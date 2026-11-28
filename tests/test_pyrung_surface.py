@@ -82,6 +82,7 @@ USED_NAMES = {
         "ladder_to_pyrung",
         "ladder_to_pyrung_project",
         "old_form_tokens",
+        "parse_click_formula",
         "parse_tag_meta",
         "pyrung_to_ladder",
         "undecoded",

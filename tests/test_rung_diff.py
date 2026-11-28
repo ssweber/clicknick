@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 import json
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from laddercodec import Coil, Rung, Undecoded, marker_rung, write_csv
+from laddercodec import Coil, Math, Rung, Undecoded, marker_rung, write_csv
 
 from clicknick.data.data_source import CsvDataSource
 from clicknick.ladder.program import (
@@ -19,6 +21,7 @@ from clicknick.ladder.program import (
     write_legacy_encodings,
     write_unread_comments,
 )
+from clicknick.services import rung_diff
 from clicknick.services.rung_diff import (
     BundleComparison,
     BundleSources,
@@ -731,6 +734,218 @@ def test_rungs_that_differ_only_in_their_comment_bytes_are_the_same() -> None:
     after = [Rung([["-"] * 31], [Coil("Y001")], comment="Pump", comment_rtf=None)]
 
     assert not compare_rungs(before, after).differs
+
+
+# ---------------------------------------------------------------------------
+# Math formulas compare as pyrung's parse
+# ---------------------------------------------------------------------------
+
+
+def _math(
+    expression: str, dest: str = "DS100", *, mode: str = "decimal", oneshot: bool = False
+) -> Rung:
+    return Rung(
+        conditions=[["-"] * 31],
+        instructions=[Math(expression, dest, mode=mode, oneshot=oneshot)],
+        comment=None,
+    )
+
+
+def _differs(click: Rung, proposed: Rung) -> bool:
+    return compare_rungs([click], [proposed]).differs
+
+
+def test_the_key_holds_every_field_that_rung_equality_compares() -> None:
+    """``compare_key`` builds its key from these fields. A new field would go unseen."""
+    compared = [field.name for field in dataclasses.fields(Rung) if field.compare]
+
+    assert compared == ["conditions", "instructions", "comment"]
+
+
+@pytest.mark.parametrize(
+    ("click", "proposed"),
+    [
+        ("DS1 + DS2 * 3", "DS1 + ( DS2 * 3 )"),
+        ("( DS181 * 10 ) + 2991", "DS181 * 10 + 2991"),
+        ("DS1 / 2.0 + 3", "( DS1 / 2.0 ) + 3"),
+    ],
+)
+def test_a_formula_that_differs_only_in_its_brackets_is_the_same(click: str, proposed: str) -> None:
+    assert not _differs(_math(click), _math(proposed))
+
+
+def test_a_formula_that_laddercodec_writes_the_same_still_matches() -> None:
+    """laddercodec writes each address as CLICK shows it, so ``X1`` and ``X001`` give one text."""
+    assert not _differs(_math("SUM ( X001 : X010 ) + DS1"), _math("SUM ( X1 : X10 ) + DS1"))
+
+
+@pytest.mark.parametrize(
+    ("click", "proposed"),
+    [("DS1 / 2", "DS1 / 2.0"), ("DS1 + 100000", "DS1 + 1E5")],
+)
+def test_a_constant_compares_as_the_formula_holds_it(click: str, proposed: str) -> None:
+    """pyrung's parse calls these formulas equal, because it compares each constant by value."""
+    parse = rung_diff.parse_click_formula
+    assert parse(click) is not None
+    assert parse(click) == parse(_math(proposed).instructions[0].expression)
+
+    assert _differs(_math(click), _math(proposed))
+
+
+def test_brackets_that_change_what_a_hex_minus_sign_negates_count() -> None:
+    """``- 5h + 1h`` and ``- ( 5h + 1h )`` are different formulas, whatever pyrung has confirmed.
+
+    A CLICK was observed to store FFFCh for ``- 5h + 1h``, so it applies the minus sign first.
+    The first formula adds 1h to -5h, and the second negates the sum. In the second formula, the brackets
+    keep the two operators apart, so pyrung needs no settled order to parse it. If pyrung has
+    not confirmed the order of the first formula's operators, its parse returns None. That
+    formula then compares as its text, and the rungs differ too.
+    """
+    proposed = "- ( 5h + 1h )"
+    assert rung_diff.parse_click_formula(proposed, hex_mode=True) is not None
+
+    click = _math("- 5h + 1h", "DH100", mode="hex")
+    assert _differs(click, _math(proposed, "DH100", mode="hex"))
+
+
+def test_a_formula_that_parses_differently_is_a_change() -> None:
+    assert rung_diff.parse_click_formula("DS1 - DS2 + DS3") is not None
+    assert rung_diff.parse_click_formula("DS1 - ( DS2 + DS3 )") is not None
+    assert _differs(_math("DS1 - DS2 + DS3"), _math("DS1 - ( DS2 + DS3 )"))
+
+
+@pytest.mark.parametrize(
+    "proposed",
+    [
+        _math("DS1 + ( DS2 * 3 )", "DS101"),
+        _math("DS1 + ( DS2 * 3 )", oneshot=True),
+    ],
+    ids=["dest", "oneshot"],
+)
+def test_the_other_fields_of_a_math_still_count(proposed: Rung) -> None:
+    assert _differs(_math("DS1 + DS2 * 3"), proposed)
+
+
+def test_the_mode_of_a_math_still_counts() -> None:
+    """No result register suits both modes, so the decimal copy skips laddercodec's checks."""
+    hex_rung = _math("DH1 + 1h", "DH100", mode="hex")
+    decimal = copy.copy(hex_rung.instructions[0])
+    object.__setattr__(decimal, "mode", "decimal")
+    assert rung_diff.parse_click_formula(decimal.expression) is not None
+
+    assert _differs(hex_rung, Rung([["-"] * 31], [decimal], comment=None))
+
+
+def test_a_hex_formula_compares_as_its_parse_in_hex_mode(monkeypatch) -> None:
+    hex_modes: list[bool] = []
+    parse = rung_diff.parse_click_formula
+
+    def _parse(text: str, *, hex_mode: bool = False):
+        hex_modes.append(hex_mode)
+        return parse(text, hex_mode=hex_mode)
+
+    monkeypatch.setattr("clicknick.services.rung_diff.parse_click_formula", _parse)
+    click = _math("DH1 AND Fh OR DH2", "DH100", mode="hex")
+
+    assert not _differs(click, _math("( DH1 AND Fh ) OR DH2", "DH100", mode="hex"))
+    assert _differs(click, _math("DH1 AND ( Fh OR DH2 )", "DH100", mode="hex"))
+    assert hex_modes and all(hex_modes)
+
+    hex_modes.clear()
+    assert not _differs(_math("DS1 + DS2 * 3"), _math("DS1 + ( DS2 * 3 )"))
+    assert hex_modes and not any(hex_modes)
+
+
+def _no_tree(text: str, *, hex_mode: bool = False) -> None:
+    """Stand in for pyrung's parse when it returns None.
+
+    pyrung returns None when the value that CLICK stores could depend on an order of two
+    operators that no test on a real CLICK has settled.
+    """
+    return None
+
+
+def _not_a_formula(text: str, *, hex_mode: bool = False) -> None:
+    raise ValueError(f"Cannot read the Math formula {text!r}.")
+
+
+@pytest.mark.parametrize("parse", [_no_tree, _not_a_formula], ids=["None", "ValueError"])
+def test_a_formula_that_pyrung_cannot_parse_compares_as_its_text(monkeypatch, parse) -> None:
+    monkeypatch.setattr("clicknick.services.rung_diff.parse_click_formula", parse)
+
+    assert _differs(_math("DS1 + DS2 * 3"), _math("DS1 + ( DS2 * 3 )"))
+    assert not _differs(_math("DS1 + DS2 * 3"), _math("DS1 + DS2 * 3"))
+
+
+def test_a_formula_compares_as_its_text_when_one_side_has_no_parse(monkeypatch) -> None:
+    parse = rung_diff.parse_click_formula
+
+    def _parse(text: str, *, hex_mode: bool = False):
+        return None if "(" in text else parse(text, hex_mode=hex_mode)
+
+    monkeypatch.setattr("clicknick.services.rung_diff.parse_click_formula", _parse)
+
+    assert _differs(_math("DS1 + DS2 * 3"), _math("DS1 + ( DS2 * 3 )"))
+
+
+# Every tumbler Math rung that CLICK holds in one form and pyrung's export writes in another,
+# as (rung, CLICK's formula, pyrung's formula, destination). The fixtures are in laddercodec's
+# and pyrung's tests/fixtures/tumbler.
+_TUMBLER = [
+    (
+        "PLCDateTime R6",
+        "SD20 * 10000 + SD21 * 100 + SD22",
+        "( ( SD20 * 10000 ) + ( SD21 * 100 ) ) + SD22",
+        "DD39",
+    ),
+    (
+        "PLCDateTime R7",
+        "SD24 * 10000 + SD25 * 100 + SD26",
+        "( ( SD24 * 10000 ) + ( SD25 * 100 ) ) + SD26",
+        "DD40",
+    ),
+    (
+        "PLCDateTime R8",
+        "SD19 * 10000 + SD21 * 100 + SD22",
+        "( ( SD19 * 10000 ) + ( SD21 * 100 ) ) + SD22",
+        "DD37",
+    ),
+    (
+        "PLCDateTime R9",
+        "SD24 * 10000 + SD25 * 100 + SD26",
+        "( ( SD24 * 10000 ) + ( SD25 * 100 ) ) + SD26",
+        "DD38",
+    ),
+    ("PLCDateTime R10", "SD21 * 100 + SD22", "( SD21 * 100 ) + SD22", "DD41"),
+    ("PLCDateTime R11", "SD24 * 100 + SD25", "( SD24 * 100 ) + SD25", "DD42"),
+    ("AckAlarm R1", "( DS7 * 10 ) + 2991 + 8", "( ( DS7 * 10 ) + 2991 ) + 8", "DS121"),
+    ("AckWarning R1", "( DS8 * 10 ) + 3991 + 8", "( ( DS8 * 10 ) + 3991 ) + 8", "DS122"),
+]
+
+
+@pytest.mark.parametrize(
+    ("click", "proposed", "dest"),
+    [pytest.param(click, proposed, dest, id=name) for name, click, proposed, dest in _TUMBLER],
+)
+def test_tumblers_math_rungs_are_the_same_as_pyrung_exports_them(
+    click: str, proposed: str, dest: str
+) -> None:
+    assert rung_diff.parse_click_formula(click) is not None
+
+    assert not _differs(_math(click, dest), _math(proposed, dest))
+
+
+def test_a_whole_paste_keeps_clicks_formula_for_an_equal_rung() -> None:
+    click = [_math("DS1 + DS2 * 3"), *_rungs("Y001")]
+    proposed = [_math("DS1 + ( DS2 * 3 )"), *_rungs("Y002")]
+    change = compare_rungs(click, proposed)
+    assert change.opcodes[0] == ("equal", 0, 1, 0, 1)
+
+    merged = change.merged()
+
+    assert merged[0].instructions[0].expression == "DS1 + DS2 * 3"
+    assert merged[1] == proposed[1]
+    assert change.merged(skipped=set(change.differences)) == tuple(click)
 
 
 def test_same_rungs_do_not_differ() -> None:

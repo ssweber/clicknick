@@ -20,7 +20,8 @@ from collections.abc import Collection, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from laddercodec import Rung, csv_rows, read_csv
+from laddercodec import Math, Rung, csv_rows, read_csv
+from pyrung.click import parse_click_formula
 
 from ..ladder.codec_warnings import pass_on, recording
 from ..ladder.program import (
@@ -96,14 +97,57 @@ def load_bundle(folder: Path) -> list[ProposedProgram]:
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class _ParsedMath:
+    """What Review Changes compares for a Math instruction whose formula pyrung can parse."""
+
+    # pyrung's tree of the formula, grouped so that it gives the value that CLICK stores.
+    # Its equality ignores brackets. It also compares each constant by its value, so 2
+    # equals 2.0.
+    formula: Hashable
+    # Every token of the formula except its brackets, in order and as the Math holds it. So
+    # each constant compares as the formula holds it, and 2 differs from 2.0.
+    tokens: tuple[str, ...]
+    dest: str
+    mode: str
+    oneshot: bool
+
+
+def _instruction_key(token: object) -> Hashable:
+    """Return what Review Changes compares for one instruction token of a rung.
+
+    A Math formula compares as pyrung's parse of it and as its tokens without brackets. So
+    two formulas that differ only in their brackets are the same, and every other difference
+    counts. If pyrung returns None or raises ValueError, the formula compares as its text.
+    pyrung returns None when the value that CLICK stores could depend on an order of two
+    operators that no test on a real CLICK has settled. Every other token compares as it is.
+    """
+    if not isinstance(token, Math):
+        return token
+    try:
+        formula = parse_click_formula(token.expression, hex_mode=token.mode == "hex")
+    except ValueError:
+        return token
+    if formula is None:
+        return token
+    # laddercodec writes the expression with one space between tokens
+    tokens = tuple(word for word in token.expression.split(" ") if word not in ("(", ")"))
+    return _ParsedMath(formula, tokens, token.dest, token.mode, token.oneshot)
+
+
 def compare_key(rung: Rung) -> Hashable:
     """Return what Review Changes compares for *rung*.
 
-    Two rungs are the same rung when their keys are equal. The key is *rung* itself, so
-    laddercodec's ``Rung ==`` decides. It compares the conditions, the instructions and the
-    comment text. It leaves out the comment's RTF bytes.
+    Two rungs are the same rung when their keys are equal. The key holds the fields that
+    laddercodec's ``Rung ==`` compares: the conditions, the instructions and the comment
+    text. It leaves out the comment's RTF bytes. Two Math formulas that differ only in their
+    brackets are the same, if pyrung can parse both (``_instruction_key``).
     """
-    return rung
+    return (
+        rung.conditions,
+        tuple(_instruction_key(token) for token in rung.instructions),
+        rung.comment,
+    )
 
 
 @dataclass(frozen=True)
@@ -278,23 +322,30 @@ class ProgramChange:
     def merged(self, skipped: Collection[DifferenceKey] = ()) -> tuple[Rung, ...]:
         """Return the rungs that CLICK has after the paste.
 
-        These are the proposed rungs, except that CLICK keeps its own rungs where a difference
-        is *skipped*. If ClickNick cannot read all of CLICK's copy of the program, this returns
-        the proposed rungs and ignores *skipped*. Skipping could keep the UNDECODED marker or
-        the empty stand-in rung that CLICK's copy holds in place of a rung that ClickNick
-        cannot read.
+        These are the proposed rungs of each difference that is not *skipped*. Everywhere
+        else, in each skipped difference and in each run of equal rungs, they are CLICK's own
+        rungs. Two rungs are equal when their ``compare_key`` values are equal. Their Math
+        formulas can still differ in brackets, so a whole paste keeps CLICK's text of each
+        formula there.
+
+        If ClickNick cannot read all of CLICK's copy of the program, this returns the
+        proposed rungs and ignores *skipped*. Skipping could keep the UNDECODED marker or the
+        empty stand-in rung that CLICK's copy holds in place of a rung that ClickNick cannot
+        read.
         """
         if self.unreadable:
             return self.after
         rungs: list[Rung] = []
         block = 0
         for tag, i1, i2, j1, j2 in self.opcodes:
-            if tag != "equal":
-                block += 1
-                if self.differences[block - 1] in skipped:
-                    rungs.extend(self.before[i1:i2])
-                    continue
-            rungs.extend(self.after[j1:j2])
+            if tag == "equal":
+                rungs.extend(self.before[i1:i2])
+                continue
+            block += 1
+            if self.differences[block - 1] in skipped:
+                rungs.extend(self.before[i1:i2])
+            else:
+                rungs.extend(self.after[j1:j2])
         return tuple(rungs)
 
     def steps(

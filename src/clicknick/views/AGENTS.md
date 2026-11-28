@@ -55,6 +55,20 @@ stages them in the store instead.
   programs differ, which rungs differ, and the diff text. It compares rungs by `compare_key`. The window
   calls the same function wherever it asks whether two rungs are the same. The diff text shows the rungs
   that differ as pyrung source. Pyrung source plays no part in the comparison.
+- `compare_key` compares the fields that laddercodec's `Rung ==` compares, except a Math formula. A Math
+  formula compares as pyrung's parse of it (`parse_click_formula`) and as its tokens without brackets. The
+  parse groups the formula so that it gives the value that CLICK stores. So `DS1 + DS2 * 3` and
+  `DS1 + ( DS2 * 3 )` are the same rung, and `DS1 - DS2 + DS3` and `DS1 - ( DS2 + DS3 )` are not. Brackets
+  are the only difference that the comparison ignores. Each constant compares as the formula holds it, so
+  `DS1 / 2` and `DS1 / 2.0` differ.
+- The parse returns None when the value that CLICK stores could depend on an order of two operators that no
+  test on a real CLICK has settled. ClickNick then compares the formula as its text. It does the same when
+  the parse raises ValueError. pyrung owns the lists that decide when the parse returns None, in
+  `pyrung/click/codegen/formula.py`. Do not widen them from ClickNick, and do not call
+  `parse_with_unconfirmed_pairs`.
+- `ProgramChange.merged` returns CLICK's rungs for each run of equal rungs. A whole paste then writes CLICK's
+  own text of each formula there. A step pastes the folder's rungs of a difference. If such a rung also holds
+  a formula that the parse calls equal to CLICK's, the step writes the folder's text of that formula.
 - ClickNick reads the folder once (`load_bundle`) and compares and copies from memory. A CLICK save generates
   the workspace again and deletes `csv_output/`, and the window must still know whether what it pasted landed.
 - Given the workspace source (`source_dir`), the diff shows that source through the exporter's
