@@ -1117,10 +1117,13 @@ class ReviewChangesWindow(tk.Toplevel):
     def _whole_program(self, name: str, rungs: tuple[Rung, ...]) -> list[Rung]:
         """Return the program to paste whole.
 
-        It is the folder's program, except that a skipped difference keeps CLICK's rungs.
+        If the program was compared with CLICK, it is what ``ProgramChange.merged`` returns.
+        That is the folder's program, except where a difference is skipped or where rungs
+        compare equal. CLICK's own rungs stay there. If the program was not compared, it is
+        the folder's program.
         """
-        change = self._choosable(name)
-        if change is None or not self._skipped_in(name):
+        change = self._changes.get(name)
+        if change is None:
             return list(rungs)
         return list(change.merged(self._skipped_of(name)))
 

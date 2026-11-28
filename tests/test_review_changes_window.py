@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from laddercodec import Coil, Rung, Undecoded, marker_rung, write_csv
+from laddercodec import Coil, Math, Rung, Undecoded, marker_rung, write_csv
 from pyclickplc.addresses import get_addr_key
 
 from clicknick.connection_session import SavedProgram
@@ -883,13 +883,18 @@ def _seven_steps() -> ProgramChange:
 
 
 def test_program_with_many_steps_is_copied_whole(monkeypatch, copies) -> None:
-    window = _on_main(monkeypatch, _seven_steps())
+    change = _seven_steps()
+    window = _on_main(monkeypatch, change)
+    program = window._programs["main.csv"]
+    window._programs["main.csv"] = dataclasses.replace(
+        program, rungs=change.after, rung_count=len(change.after)
+    )
 
     assert window._current_step() is None
     assert "would take 7 steps, so it is copied whole" in _status(window)
     window._step_through_btn.pack.assert_called()
     window._on_action()  # Copy: the folder's whole program
-    assert copies[-1] == (RUNGS, 1)
+    assert copies[-1] == (change.after, 1)
 
     few = _on_main(monkeypatch, _rungs_differ(1, 3))
     assert few._current_step() is not None
@@ -974,11 +979,19 @@ def test_many_steps_stay_rung_by_rung(monkeypatch, why: str) -> None:
     change = _seven_steps()
     if why == "old encoding":
         change = dataclasses.replace(change, legacy=(_legacy(2),))
+    if why == "slow paste":
+        # Seven new rungs among 100, which CLICK pastes slowly
+        proposed = _coils(*(f"Y{n:03d}" for n in range(1, 14)))
+        rest = _coils(*(f"C{n}" for n in range(1, 88)))
+        change = compare_rungs([*proposed[1::2], *rest], [*proposed, *rest])
     window = _on_main(monkeypatch, change)
     if why == "slow paste":
         program = window._programs["main.csv"]
-        rungs = tuple(_coils(*(f"C{n}" for n in range(1, 101))))
-        window._programs["main.csv"] = dataclasses.replace(program, rungs=rungs, rung_count=100)
+        window._programs["main.csv"] = dataclasses.replace(
+            program, rungs=change.after, rung_count=len(change.after)
+        )
+        assert len(change.after) == 100
+        assert len(change.steps()) == 7
 
     assert window._copied_whole_for_steps("main.csv") == 0
 
@@ -2094,6 +2107,26 @@ def test_whole_program_copies_the_program_as_chosen(monkeypatch, copies) -> None
     window._on_action()
 
     assert copies == [(RUNGS[1:], 1)]
+
+
+def test_a_whole_copy_keeps_clicks_text_of_a_formula_that_compares_equal(
+    monkeypatch, copies
+) -> None:
+    def _math(expression: str) -> Rung:
+        return Rung([["-"] * 31], [Math(expression, "DS100")], comment=None)
+
+    click = [_math("DS1 + DS2 * 3"), *_coils("Y001")]
+    proposed = [_math("DS1 + ( DS2 * 3 )"), *_coils("Y002")]
+    window = _on_main(monkeypatch, compare_rungs(click, proposed))
+    program = window._programs["main.csv"]
+    window._programs["main.csv"] = dataclasses.replace(
+        program, rungs=tuple(proposed), rung_count=len(proposed)
+    )
+    _switch_copy(window, whole=True)
+
+    window._on_action()
+
+    assert copies == [((click[0], proposed[1]), 1)]
 
 
 def test_a_difference_cannot_be_skipped_once_its_step_is_done(monkeypatch, copies) -> None:
