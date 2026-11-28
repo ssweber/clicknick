@@ -19,7 +19,7 @@
 
 - `clicknick-rung program save` now prints the list of rungs it cannot copy before the step to take. 0.27.0 printed the step first.
 - The Simulator's panel now shows the modules that ClickNick knows when CLICK's Project.ini also lists a module that ClickNick does not know. A notice names that module by its position, such as **Expansion 2**, and its module ID. 0.27.0 showed only the X and Y addresses that the program uses.
-- ClickNick now writes each Math formula from CLICK into the workspace's `src/plc` with brackets in the order that a CLICK PLC computes it. When an operation has a constant on each side, ClickNick wraps the first constant in `LiteralExpr(...)`, such as `math((LiteralExpr(0x6) | 0x3) & 0x8, DH1)`. Without `LiteralExpr`, Python computes the operation once, in its own order, when the file loads. With it, pyrung computes the operation at each scan, in CLICK's order. The workspace's `AGENTS.pyrung.md` now explains CLICK's order and when to write `LiteralExpr`.
+- ClickNick now writes each Math formula from CLICK into the workspace's `src/plc` with brackets in the order that a CLICK PLC computes it. When an operation has a constant on each side, ClickNick wraps the first constant in `LiteralExpr(...)`, such as `math((LiteralExpr(0x6) | 0x3) & 0x8, DH1)`. Without `LiteralExpr`, Python computes the operation once, with Python's arithmetic, when the file loads. With it, pyrung computes the operation at each scan, as CLICK does. For example, `5 / 0` raises `ZeroDivisionError` when the file loads, but `LiteralExpr(5) / 0` stores 0 and sets the division-error flag. The workspace's `AGENTS.pyrung.md` now explains CLICK's order and when to write `LiteralExpr`.
 
 ### Fixed
 
