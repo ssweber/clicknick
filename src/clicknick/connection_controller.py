@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Protocol
 from .connection_session import CONNECT_FIRST, ClickConnection
 from .data.address_store import AddressStore
 from .detection.window_detector import ClickInstance, ClickWindowDetector
+from .utils.click_temp import click_temp_dir
 from .utils.mdb_shared import find_fallback_csv
 from .views.dialogs import CsvFallbackDialog
 from .views.overlay import Overlay
@@ -216,7 +217,7 @@ class ConnectionController:
             and all(instance.hwnd != click.hwnd for instance in click_instances)
             and not app.detector.check_window_exists(click.pid)
         ):
-            self._handle_window_closed()
+            self._on_window_gone(click)
         self._show_instances()
         app._remove_stale_compare_copies({instance.hwnd for instance in self.click_instances})
 
@@ -456,16 +457,43 @@ class ConnectionController:
 
     # -- Following the connected window ----------------------------------------
 
+    def _on_window_gone(self, click: ClickConnection) -> None:
+        """Handle the close of the connected window *click*.
+
+        While the data asks whether to save before it closes (``DataSession.confirming_close``),
+        only record the window's temp folder on the data. A Data View save then avoids that
+        folder, and Yes does not Sync into the closed project's database. The watch handles
+        the close after the question, because the window stays closed.
+        """
+        data = self._app._data
+        if data is not None and data.confirming_close:
+            data.click_window_closed(click_temp_dir(click.hwnd))
+            return
+        self._handle_window_closed()
+
     def _handle_window_closed(self):
-        """Clean up after the connected window closed, and refresh the window list in 2 seconds."""
+        """Clean up after the connected window closed, and refresh the window list in 2 seconds.
+
+        Database data closes, and its unsaved address edits go without a prompt. Before the
+        Data View Editor closes with it, the user is asked whether to save its unsaved edits.
+        """
         app = self._app
         app._update_status("⚠ The CLICK window closed", "error")
         self.cancel_monitoring_status()
 
+        click = app._click
+        data = app._data
+        if data is not None and click is not None:
+            data.click_window_closed(click_temp_dir(click.hwnd))
         dropped_choice = self.close_session()
         # Database data belongs to the closed project; CSV data stays usable.
-        if app.using_database:
-            app._close_data(prompt_save=False)
+        if data is not None and app.using_database:
+            # The address edits go with the project. A Data View can still be saved elsewhere,
+            # but not in the window's temp folder, because CLICK deletes it.
+            data.offer_to_save_dataview()
+            # During the question, the user may have loaded other data. That data stays.
+            if app._data is data:
+                app._close_data(prompt_save=False)
 
         app.selected_instance_var.set("")
 
@@ -662,14 +690,21 @@ class ConnectionController:
 
         Stop turns off only the popups. The watch ends when the session does. Popups need
         loaded data.
+
+        On Windows, Tk runs this tick while a message box is open. While the data asks whether
+        to save before it closes (``DataSession.confirming_close``), the tick handles no change
+        and shows no popup. Handling a change would close the data that the question is about.
+        The first tick after the question sees the change again. The window stays closed, and
+        the title still names the new project.
         """
         app = self._app
         session = app._session
         if session is None:
             return
         click = session.click
+        waiting = app._data is not None and app._data.confirming_close
         if not app.detector.check_window_exists(click.pid):
-            self._handle_window_closed()
+            self._on_window_gone(click)
             return
 
         current_title = app.detector.get_window_title(click.hwnd)
@@ -679,6 +714,10 @@ class ConnectionController:
             # another NewProject1.ckp, so the file name alone cannot show the change. A title
             # that could not be read is None or empty, and it does not count.
             session.project_unloaded = True
+        if waiting:
+            # The flag above is set even now, because a title without a project lasts only a
+            # moment.
+            return
         if new_filename and (new_filename != click.filename or session.project_unloaded):
             try:
                 self._handle_project_change(current_title, new_filename)

@@ -30,6 +30,14 @@ if TYPE_CHECKING:
 
 PlcValue = bool | int | float | str
 
+
+def _inside(path: Path, folder: Path) -> bool:
+    """Return True if *path* is *folder* or lies under it. Windows paths ignore case."""
+    return Path(os.path.normcase(os.path.abspath(path))).is_relative_to(
+        os.path.normcase(os.path.abspath(folder))
+    )
+
+
 #: How often to check whether a simulation started or stopped.
 SIM_ATTACH_CHECK_MS = 1000
 
@@ -542,17 +550,40 @@ class DataviewEditorWindow(tk.Toplevel):
         self.notebook.add(panel, text=name)
         self.notebook.select(panel)
 
+    def _in_closed_click_folder(self, path: Path) -> bool:
+        """Return True if *path* is in the temp folder of a CLICK window that closed.
+
+        CLICK deletes that folder, and a file saved there never reaches the project. The
+        data session records the folder when ClickNick sees the window close.
+        """
+        gone = self._session.closed_click_folder
+        return gone is not None and _inside(path, gone)
+
+    def _refuse_closed_click_folder(self, folder: Path, title: str) -> bool:
+        """Tell the user and return True if *folder* is in a closed CLICK window's temp folder."""
+        if not self._in_closed_click_folder(folder):
+            return False
+        messagebox.showerror(
+            title,
+            f"{folder} is in the temp folder of the CLICK window that closed. CLICK deletes "
+            "that folder. Choose another folder.",
+            parent=self,
+        )
+        return True
+
     def _dialog_folder(self) -> Path:
         """Return the folder where Open, Save As and Export start.
 
         This is the project's DataView folder if it exists. Otherwise it is the folder last
-        used in this window, then Documents, then the home folder.
+        used in this window, then Documents, then the home folder. A folder in the temp
+        folder of a CLICK window that closed is skipped.
         """
         folder = self.shared_data.dataview_folder
-        if folder is not None and folder.is_dir():
+        if folder is not None and folder.is_dir() and not self._in_closed_click_folder(folder):
             return folder
-        if self._last_folder is not None and self._last_folder.is_dir():
-            return self._last_folder
+        last = self._last_folder
+        if last is not None and last.is_dir() and not self._in_closed_click_folder(last):
+            return last
         documents = Path.home() / "Documents"
         return documents if documents.is_dir() else Path.home()
 
@@ -574,8 +605,9 @@ class DataviewEditorWindow(tk.Toplevel):
     def _save_as(self, panel: DataviewPanel) -> bool:
         """Save a dataview into a folder the user picks, named after the dataview.
 
-        Return False, with the dataview still unsaved, if the user cancels, the file is
-        open in another tab, or the save fails.
+        Return False, with the dataview still unsaved, if the user cancels, picks a folder
+        in the temp folder of a CLICK window that closed, the file is open in another tab,
+        or the save fails.
         """
         self.notebook.select(panel)
         initial_dir = self._dialog_folder()
@@ -586,6 +618,8 @@ class DataviewEditorWindow(tk.Toplevel):
             initialdir=initial_dir,
         )
         if not folder_path:
+            return False
+        if self._refuse_closed_click_folder(Path(folder_path), "Save Data View"):
             return False
         self._last_folder = Path(folder_path)
 
@@ -622,10 +656,15 @@ class DataviewEditorWindow(tk.Toplevel):
         return saved
 
     def _save_panel(self, panel: DataviewPanel) -> bool:
-        """Save a dataview to its file, or ask where to save an untitled one."""
+        """Save a dataview to its file, or ask where to save an untitled one.
+
+        Also ask where to save a dataview whose file is in the temp folder of a CLICK window
+        that closed.
+        """
         # CLICK deletes a window's temp folder when that window closes. If the file's
-        # folder is gone, ask where to save.
-        if panel.file_path is None or not panel.file_path.parent.is_dir():
+        # folder is gone, or is about to go, ask where to save.
+        path = panel.file_path
+        if path is None or not path.parent.is_dir() or self._in_closed_click_folder(path):
             return self._save_as(panel)
         saved = panel.save()
         self._update_tab_title(panel)
@@ -652,6 +691,8 @@ class DataviewEditorWindow(tk.Toplevel):
         )
 
         if not folder_path:
+            return
+        if self._refuse_closed_click_folder(Path(folder_path), "Export Data View"):
             return
         self._last_folder = Path(folder_path)
 
@@ -1440,21 +1481,46 @@ class DataviewEditorWindow(tk.Toplevel):
         """
         return all(self._commit_cell_editor(panel) for panel in self._iter_open_panels())
 
+    def drop_open_cell_editors(self) -> list[str]:
+        """Commit the text typed in each tab's cell editor, and cancel those that do not commit.
+
+        Show no warning. Return a line for each cancelled cell, with its tab, address,
+        column and text. The app calls this when the CLICK window has closed, because the
+        user cannot finish the edit in a window that is about to close.
+        """
+        dropped = []
+        for panel in self._iter_open_panels():
+            mt = panel.sheet.MT
+            if mt.text_editor.open:
+                mt.mouseclick_outside_editor_or_dropdown_all_canvases()
+                if mt.text_editor.open:
+                    # tksheet commits nothing while the focus is outside ClickNick
+                    self.focus_force()
+            line = panel.drop_cell_editor()
+            if line is not None:
+                dropped.append(line)
+        return dropped
+
     def has_unsaved_changes(self) -> bool:
         """Check if any open dataviews have unsaved changes."""
         return any(panel.is_dirty for panel in self._iter_open_panels())
 
-    def save_all(self) -> bool:
+    def save_all(self, *, skip_failed: bool = False) -> bool:
         """Save every modified dataview, asking where to save untitled ones.
 
-        Stop and return False at the first dataview that is not saved. That happens when the
-        user cancels or the save fails, and a failed save tells the user why. A caller that
-        is closing the window then closes nothing. Text still in a cell editor is saved too.
+        A dataview whose file is in the temp folder of a CLICK window that closed is saved
+        only into a folder that the user picks. A dataview is not saved when the user cancels
+        or the save fails, and a failed save tells the user why. Then this method returns
+        False. It stops at that dataview, unless *skip_failed* is True. A caller that is
+        closing the window then closes nothing. Text still in a cell editor is saved too.
         If a cell editor will not commit, nothing is saved.
         """
         if not self.commit_open_cell_editor():
             return False
+        saved = True
         for panel in self._iter_open_panels():
             if panel.is_dirty and not self._save_panel(panel):
-                return False
-        return True
+                if not skip_failed:
+                    return False
+                saved = False
+        return saved

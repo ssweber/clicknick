@@ -1,4 +1,7 @@
-"""Import from CSV never imports a field the file has no column for."""
+"""Import from CSV never imports a field that the file has no column for.
+
+It also imports nothing after a file fails to load, even when another file loaded before.
+"""
 
 from __future__ import annotations
 
@@ -112,6 +115,39 @@ def test_a_full_file_offers_every_option(tk_root, tmp_path):
             "comment": "Overwrite",
             "first_scan": "Merge",
         }
+    finally:
+        if dialog.winfo_exists():
+            dialog.destroy()
+
+
+def test_a_file_that_fails_to_load_leaves_no_file_loaded(tk_root, tmp_path, monkeypatch):
+    good = tmp_path / "good.csv"
+    good.write_text("Address,Nickname\r\nC1,Motor\r\n", encoding="utf-8")
+    bad = tmp_path / "bad.csv"
+    bad.write_text("Nickname\r\nMotor\r\n", encoding="utf-8")  # no Address column
+    errors = []
+    monkeypatch.setattr(
+        "clicknick.widgets.import_csv_dialog.messagebox.showerror",
+        lambda *args, **kwargs: errors.append(args),
+    )
+    dialog = ImportCsvDialog(tk_root)
+    try:
+        for path in (good, bad):
+            monkeypatch.setattr(
+                "clicknick.widgets.import_csv_dialog.filedialog.askopenfilename",
+                lambda path=path, **kwargs: str(path),
+            )
+            dialog._on_browse()
+
+        assert len(errors) == 1 and str(bad) in errors[0][1]
+        assert dialog.csv_path is None
+        assert dialog.all_blocks == []
+        assert dialog.sheet.get_sheet_data() == []
+        assert dialog.file_label.cget("text") == "No file selected"
+        assert str(dialog.import_btn.cget("state")) == "disabled"
+
+        dialog._on_import()
+        assert dialog.result is None
     finally:
         if dialog.winfo_exists():
             dialog.destroy()

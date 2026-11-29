@@ -19,33 +19,10 @@ How to use it:
 
 ## Order
 
-1. Deferred bugs (nothing), in their order.
-2. Recording, ClickNick side (item 10; waits on pyrung).
-3. The release after 0.26.0: pyrung's link APIs (waits on pyrung).
-4. Small follow-ups (nothing), whenever a branch touches their file.
-5. User checks a mock can automate (4b), then the open user checks (Sam).
-
-## Deferred bugs (nothing)
-
-Reviews deferred these, and until 2026-11-29 only their job folders recorded them. Each one is still in the code
-on `main`. The first two can lose a user's work or stop the Simulator.
-
-1. Closing CLICK's window throws away unsaved Data View edits with no prompt. `_handle_window_closed`
-   (`connection_controller.py:459`) calls `_close_data(prompt_save=False)`, and `DataSession.force_close`
-   (`data_session.py:164`) closes the Dataview window. Unsaved address edits are meant to go, because
-   `CONNECTION.md` says that database data closes without a prompt when the window closes. An untitled Data View, or one saved outside CLICK's temp
-   folder, could still be saved, so the user should be asked. The project-change path asks first.
-2. An exception in a Simulator job ends the job thread. `_SerialWorker._loop` (`simulation_session.py:225`)
-   calls `job()` with no `try`. In `_write_program`, `_writing` is set before the job, and `plan_carry` in the
-   job is not guarded. If `plan_carry` raises, `_writing` stays set. Every later write then says that the
-   program is already being written. `submit` also keeps queuing jobs to the thread that has ended.
-3. Import from CSV keeps the blocks of the previous file. When a second file fails to load, `_on_browse`
-   (`widgets/import_csv_dialog.py:211`) has already set `csv_path`, and `_load_csv` (:178) leaves the old
-   blocks and the Import button. Import then merges the old file's blocks under the new file's name.
-4. The connection watch keeps running while a close prompt is open. `_monitor_task`
-   (`connection_controller.py:657`) can handle a window close or a project change in the middle of
-   `DataSession._confirm_close` (`data_session.py:106`), which `app.py`'s `_close_data` and `on_closing` open.
-   Read from the code. No one has reproduced it.
+1. Recording, ClickNick side (item 10; waits on pyrung).
+2. The release after 0.26.0: pyrung's link APIs (waits on pyrung).
+3. Small follow-ups (nothing), whenever a branch touches their file.
+4. User checks a mock can automate (4b), then the open user checks (Sam).
 
 ## The release after 0.26.0
 
@@ -154,6 +131,20 @@ Do each when a branch next touches its file.
 - `utils/debug_trace.py` is imported only by itself. Delete it.
 - When the CLICK window is not focused, a project change with a cell mid-edit shows "Cell Being Edited" and
   then "Project Changed", one after the other. One message would be clearer.
+- The connection watch waits only while `DataSession.close` asks whether to save (`confirming_close`,
+  `data_session.py`). During the Data View Editor's own close and tab-close prompts, and during the Address
+  Editor's close prompt, the watch can still handle a window close or a project change and close the data.
+  While the watch waits, it records a title that names no project (`project_unloaded`), but it does not record
+  a title that names another file. Suppose CLICK shows another project and then the first one again during the
+  question, with no title that names no project in between. Then the watch never handles the change. Read from
+  the code. No one has reproduced either case.
+- A Sync delete still acts on the whole row. Suppose the user clears the last content of a row, and CLICK
+  writes another field of that row between Sync's fresh read and its write. The delete then removes CLICK's
+  value. The fix that made Sync write only the changed fields found this.
+- The Data View Editor keeps out of a closed CLICK window's DataView folder only after the connection watch
+  sees the close (`DataSession.closed_click_folder`). The watch ticks every 100 ms, so a save in that gap still
+  writes into the folder that CLICK deletes. A native folder dialog may also stop Tk's timers, so a later tab
+  in the same Save All could miss it. Read from the code. No one has reproduced it.
 
 ## 9. The undecoded marker
 

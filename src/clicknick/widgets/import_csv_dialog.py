@@ -201,12 +201,24 @@ class ImportCsvDialog(tk.Toplevel):
             self.import_btn.configure(state="normal")
 
         except Exception as e:
+            path = self.csv_path
+            # Import must not merge the blocks of the file that was loaded before this one
+            self._clear_file()
             messagebox.showerror(
                 "Import from CSV",
-                f"Could not read {self.csv_path}.\n\n{e}\n\n"
+                f"Could not read {path}.\n\n{e}\n\n"
                 "Check that the file is a CSV file with an Address column.",
                 parent=self,
             )
+
+    def _clear_file(self) -> None:
+        """Show no file: no path, no blocks, an empty sheet and Import disabled."""
+        self.csv_path = None
+        self.all_blocks = []
+        self.fields = frozenset()
+        self.sheet.set_sheet_data([])
+        self.file_label.configure(text="No file selected", foreground="gray")
+        self.import_btn.configure(state="disabled")
 
     def _on_browse(self) -> None:
         """Handle browse button click."""

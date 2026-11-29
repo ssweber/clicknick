@@ -2672,6 +2672,97 @@ def test_a_failed_write_changes_nothing_and_offers_a_restart(ready):
     assert ready.sim.to_tag("X001") == "StartPB"
 
 
+def _raise_boom(*_args, **_kwargs):
+    raise ValueError("boom")
+
+
+def test_a_write_that_raises_before_the_reload_ends_and_the_next_write_goes_through(
+    ready, monkeypatch
+):
+    import clicknick.simulation_session as simulation_session
+
+    plan_carry = simulation_session.plan_carry
+
+    def plan_for_the_write_raises(*args):
+        # Only the write passes the declared links and their feedbacks. The offer plans too.
+        if len(args) == 7:
+            _raise_boom()
+        return plan_carry(*args)
+
+    _motor_running(ready)
+    _rebuild(ready, {"Y001": "MotorRun"})
+    monkeypatch.setattr(simulation_session, "plan_carry", plan_for_the_write_raises)
+    mark = len(ready.dap.calls)
+
+    ready.sim.run_time_edit()
+    ready.scheduler.run_ready()
+
+    assert not ready.sim.writing
+    assert ("reload",) not in _calls_since(ready.dap, mark)
+    assert (
+        "Writing the program failed: ValueError: boom. The simulation still runs the previous one."
+        in ready.messages("error")
+    )
+    assert ready.sim.program_change.actions == ("run_time_edit", "stop_and_write", "restart")
+
+    monkeypatch.setattr(simulation_session, "plan_carry", plan_carry)
+    ready.sim.run_time_edit()
+    ready.scheduler.run_ready()
+
+    assert ("reload",) in _calls_since(ready.dap, mark)
+    assert "already being written" not in ready.messages("error")
+    assert ready.sim.to_tag("Y001") == "MotorRun"
+
+
+def test_a_write_that_raises_after_the_reload_ends_and_offers_a_restart(ready, monkeypatch):
+    from clicknick.services.program_carry import CarryPlan
+
+    _motor_running(ready)
+    _rebuild(ready, {"Y001": "MotorRun"})
+    monkeypatch.setattr(CarryPlan, "written", _raise_boom)
+
+    ready.sim.run_time_edit()
+    ready.scheduler.run_ready()
+
+    assert not ready.sim.writing
+    errors = ready.messages("error")
+    assert (
+        "The simulation runs the new program, but ClickNick could not read where the forces "
+        "and links went: ValueError: boom. Click Restart to start the simulation again with "
+        "your forces and links."
+    ) in errors
+    assert "cannot tell which program" not in errors
+    change = ready.sim.program_change
+    assert change.actions == ("run_time_edit", "stop_and_write", "restart")
+    assert "After the last write, ClickNick could not read where the forces and links went" in (
+        change.text
+    )
+    assert "Could not write the program" not in change.text
+
+
+def test_the_action_worker_runs_the_next_job_after_one_raises(ready):
+    import threading
+
+    done = threading.Event()
+    worker = ready.sim._worker  # The harness runs jobs inline, but the worker is the real one
+    worker.submit(lambda: _raise_boom())
+    worker.submit(done.set)
+
+    assert done.wait(5), "the worker stopped at the job that raised"
+    worker.close()
+    ready.scheduler.run_ready()
+    assert "A Simulator action failed: ValueError: boom" in ready.messages("error")
+
+
+def test_a_launch_whose_dap_cannot_be_made_fails(ready):
+    ready.sim._dap_factory = _raise_boom
+
+    ready.open()
+
+    assert ready.sim.status is SimStatus.FAILED
+    assert "The simulation could not start: boom" in ready.messages("error")
+
+
 def test_a_save_that_does_not_convert_keeps_the_old_program_running(ready, monkeypatch, tmp_path):
     from clicknick.simulation_session import WATCH_MS
 

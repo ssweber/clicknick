@@ -65,6 +65,12 @@ class FakeDataview(FakeEditor):
         super().__init__()
         self.saved = False
         self.refreshed = False
+        # The data session that a save reads, as the real window reads it
+        self.session: DataSession | None = None
+        # The closed CLICK window's temp folder that each save_all() call saw
+        self.gone = []
+        # The cells that drop_open_cell_editors() cancels
+        self.dropped: list[str] = []
 
     def refresh_file_list(self) -> None:
         self.refreshed = True
@@ -72,7 +78,15 @@ class FakeDataview(FakeEditor):
     def has_unsaved_changes(self) -> bool:
         return True
 
-    def save_all(self) -> bool:
+    def drop_open_cell_editors(self) -> list[str]:
+        dropped, self.dropped = self.dropped, []
+        return dropped
+
+    def _saw(self) -> None:
+        self.gone.append(self.session.closed_click_folder if self.session else None)
+
+    def save_all(self, *, skip_failed=False) -> bool:
+        self._saw()
         self.saved = True
         return True
 
@@ -243,6 +257,152 @@ def test_closing_clicknick_asks_about_dataview_edits(monkeypatch):
     ]
     assert dataview.saved and dataview.closed
     assert app.root.destroy.called
+
+
+# -- When CLICK's window closes, ClickNick asks about Data View edits -----------------------------
+
+
+class SavesOnRetryDataview(FakeDataview):
+    """A Data View Editor whose first save does not finish, as when the user cancels it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.saves = 0
+
+    def save_all(self, *, skip_failed=False) -> bool:
+        self._saw()
+        self.saves += 1
+        self.saved = self.saves > 1
+        return self.saved
+
+
+class CleanDataview(FakeDataview):
+    def has_unsaved_changes(self) -> bool:
+        return False
+
+
+def _window_closes_with(monkeypatch, dataview, *, is_database=True, answers=(True,)):
+    """Close CLICK's window over data with *dataview* open, answering each question in turn.
+
+    Return the app and the questions and warnings that it showed.
+    """
+    app, prompts = _app(monkeypatch)
+    replies = iter(answers)
+    monkeypatch.setattr(
+        "tkinter.messagebox.askyesno",
+        lambda *args, **kwargs: prompts.append(("askyesno", *args[:2])) or next(replies),
+    )
+    monkeypatch.setattr(
+        "tkinter.messagebox.showwarning",
+        lambda *args, **kwargs: prompts.append(("showwarning", *args[:2])),
+    )
+    store = FakeStore(is_database=is_database, unsaved=True)
+    app._data = DataSession(store)
+    app._data.register_dataview_window(dataview)
+    dataview.session = app._data
+
+    app._connection._handle_window_closed()
+
+    store.save_all_changes.assert_not_called()
+    return app, prompts
+
+
+def _asked_about_dataview(prompts, times=1) -> None:
+    assert [prompt[:2] for prompt in prompts] == [("askyesno", "Unsaved Changes")] * times
+    assert all(prompt[2].startswith("The CLICK window closed") for prompt in prompts)
+    assert all("No discards the changes." in prompt[2] for prompt in prompts)
+
+
+@pytest.mark.parametrize("save", [True, False], ids=["save", "discard"])
+def test_the_click_window_closing_asks_to_save_dataview_edits(monkeypatch, tmp_path, save):
+    monkeypatch.setattr("clicknick.utils.click_temp.temp_root", lambda: tmp_path)
+    dataview = FakeDataview()
+
+    app, prompts = _window_closes_with(monkeypatch, dataview, answers=(save,))
+
+    _asked_about_dataview(prompts)
+    assert dataview.saved is save
+    # A Data View from the closed window's temp folder is not saved there
+    assert dataview.gone == ([tmp_path / "CLICK (000000DE)"] if save else [])
+    assert dataview.closed
+    assert app._data is None
+
+
+def test_the_click_window_closing_asks_again_when_the_save_does_not_finish(monkeypatch):
+    dataview = SavesOnRetryDataview()
+
+    app, prompts = _window_closes_with(monkeypatch, dataview, answers=(True, True))
+
+    _asked_about_dataview(prompts, times=2)
+    assert dataview.saves == 2 and dataview.saved
+    assert dataview.closed
+    assert app._data is None
+
+
+@pytest.mark.parametrize("save", [True, False], ids=["save", "discard"])
+def test_the_click_window_closing_drops_a_cell_that_will_not_commit(monkeypatch, save):
+    """The text of a cell that will not commit is dropped, and it counts as an edit.
+
+    After Yes and the save, a message names the cell.
+    """
+    dataview = CleanDataview()
+    cell = "DataView1, X001 New Value: abc (Must be 0 or 1)"
+    dataview.dropped = [cell]
+
+    _, prompts = _window_closes_with(monkeypatch, dataview, answers=(save,))
+
+    _asked_about_dataview(prompts[:1])
+    warnings = prompts[1:]
+    if save:
+        ((kind, title, message),) = warnings
+        assert (kind, title) == ("showwarning", "Unsaved Changes")
+        assert message.endswith(f"\n\n{cell}")
+    else:
+        assert warnings == []
+    assert dataview.closed and dataview.saved is save
+
+
+def test_the_click_window_closing_asks_nothing_for_a_saved_dataview(monkeypatch):
+    dataview = CleanDataview()
+
+    app, prompts = _window_closes_with(monkeypatch, dataview, answers=())
+
+    assert prompts == []
+    assert dataview.closed
+    assert app._data is None
+
+
+def test_the_click_window_closing_leaves_a_dataview_over_csv_data_open(monkeypatch, tmp_path):
+    monkeypatch.setattr("clicknick.utils.click_temp.temp_root", lambda: tmp_path)
+    dataview = FakeDataview()
+
+    app, prompts = _window_closes_with(monkeypatch, dataview, is_database=False, answers=())
+
+    assert prompts == []
+    assert not dataview.closed and not dataview.saved
+    assert app._data.dataview_window is dataview
+    # Its later saves keep out of the closed window's temp folder
+    assert app._data.closed_click_folder == tmp_path / "CLICK (000000DE)"
+
+
+def test_the_click_window_closing_keeps_data_loaded_during_the_question(monkeypatch):
+    """If the user loads a CSV while the question is open, the CSV data stays loaded."""
+    dataview = FakeDataview()
+    loaded = DataSession(FakeStore(is_database=False))
+
+    def load_csv(*_args, **_kwargs):
+        app._data = loaded
+        return False
+
+    app, _prompts = _app(monkeypatch)
+    monkeypatch.setattr("tkinter.messagebox.askyesno", load_csv)
+    app._data = DataSession(FakeStore(is_database=True))
+    app._data.register_dataview_window(dataview)
+
+    app._connection._handle_window_closed()
+
+    assert app._data is loaded
+    assert not loaded.store.stop_file_monitoring.called
 
 
 # -- app#2: a project change keeps CSV data ---------------------------------------------------
@@ -944,6 +1104,171 @@ def test_a_database_load_whose_session_closed_during_the_save_prompt_is_dropped(
     new.start_file_monitoring.assert_not_called()
     assert app._data is None
     app.nickname_manager.set_store.assert_called_once_with(None)
+
+
+def _ticks_during_the_close_prompt(monkeypatch, app, change, *, answer=None) -> list:
+    """Make the close prompt run the watch's ticks, as Tk does while a message box is open.
+
+    Before each tick, call *change* with the tick's number. Answer the prompt with *answer*.
+    Return what each prompt saw: whether the data and the session were still open.
+    """
+    data, session = app._data, app._session
+    seen = []
+
+    def prompt(*_args, **_kwargs):
+        for n in range(3):
+            change(n)
+            for tick in app.root.take(100):
+                tick()
+        seen.append((app._data is data, not session.close.called))
+        return answer
+
+    monkeypatch.setattr("tkinter.messagebox.askyesnocancel", prompt)
+    return seen
+
+
+def test_the_watch_handles_a_window_closed_during_a_close_prompt_after_it(monkeypatch):
+    app, _prompts = _app(monkeypatch)
+    _open(app, FakeStore(is_database=True))
+    dataview = FakeDataview()
+    app._data.register_dataview_window(dataview)
+    session = app._session
+    app._connection.refresh_click_instances = MagicMock()
+    app._connection._watch_connection()
+
+    def closes(_n):
+        app.detector.check_window_exists = lambda _pid: False
+
+    seen = _ticks_during_the_close_prompt(monkeypatch, app, closes)
+
+    # File > Load Nicknames from CSV, cancelled at the question about the Data View edits
+    assert not app._open_data(FakeStore(is_database=False))
+    assert seen == [(True, True)]
+    assert not dataview.closed
+
+    (tick,) = app.root.take(100)
+    tick()
+
+    session.close.assert_called_once()
+    assert dataview.closed
+    assert app._data is None
+
+
+def test_yes_writes_nothing_into_a_window_closed_during_the_close_prompt(monkeypatch, tmp_path):
+    """Close ClickNick, and CLICK's window closes while each question is open. Answer Yes.
+
+    The Data View save sees the closed window's temp folder, so it saves only where the user
+    picks. Sync does not write into the closed project's database, and the user is told.
+    """
+    monkeypatch.setattr("clicknick.utils.click_temp.temp_root", lambda: tmp_path)
+    app, _prompts = _app(monkeypatch)
+    store = FakeStore(is_database=True, unsaved=True)
+    _open(app, store)
+    dataview = FakeDataview()
+    app._data.register_dataview_window(dataview)
+    dataview.session = app._data
+    app._connection.refresh_click_instances = MagicMock()
+    app._connection._watch_connection()
+    warnings = []
+    monkeypatch.setattr(
+        "tkinter.messagebox.showwarning", lambda *args, **kwargs: warnings.append(args[:2])
+    )
+
+    def closes(_n):
+        app.detector.check_window_exists = lambda _pid: False
+
+    seen = _ticks_during_the_close_prompt(monkeypatch, app, closes, answer=True)
+
+    app.on_closing()
+
+    # The Data View question and the address question, each with the data and session open
+    assert seen == [(True, True), (True, True)]
+    assert dataview.gone == [tmp_path / "CLICK (000000DE)"]
+    store.save_all_changes.assert_not_called()
+    assert warnings == [
+        (
+            "Unsaved Changes",
+            "ClickNick could not save your address changes, because the CLICK window closed. "
+            "The changes are discarded.",
+        )
+    ]
+    assert app.root.destroy.called
+
+
+def test_a_close_prompt_inside_another_keeps_the_watch_waiting(monkeypatch):
+    """A second close prompt can open during the first, such as when the user picks a window.
+
+    The watch waits until the first prompt is answered too.
+    """
+    app, _prompts = _app(monkeypatch)
+    _open(app, FakeStore(is_database=True, unsaved=True))
+    data = app._data
+    waiting = []
+
+    def prompt(*_args, **_kwargs):
+        if len(waiting) == 0:
+            waiting.append(data.confirming_close)
+            data.close(prompt_save=True)  # The inner prompt is cancelled
+            waiting.append(data.confirming_close)
+        return None
+
+    monkeypatch.setattr("tkinter.messagebox.askyesnocancel", prompt)
+
+    assert not data.close(prompt_save=True)
+
+    assert waiting == [True, True]
+    assert not data.confirming_close
+
+
+def test_the_refresh_waits_while_a_close_prompt_is_open(monkeypatch, tmp_path):
+    """The window list's refresh records a window close seen during the prompt, like the watch."""
+    monkeypatch.setattr("clicknick.utils.click_temp.temp_root", lambda: tmp_path)
+    app, _prompts = _app(monkeypatch)
+    _open(app, FakeStore(is_database=True, unsaved=True))
+    data, session = app._data, app._session
+    seen = []
+
+    def prompt(*_args, **_kwargs):
+        app.detector.check_window_exists = lambda _pid: False
+        app._connection.click_instances = []
+        app._connection.refresh_click_instances()
+        seen.append((app._data is data, not session.close.called, data.closed_click_folder))
+        return None
+
+    monkeypatch.setattr("tkinter.messagebox.askyesnocancel", prompt)
+
+    assert not app._open_data(FakeStore(is_database=False))
+
+    assert seen == [(True, True, tmp_path / "CLICK (000000DE)")]
+
+
+def test_the_watch_handles_a_project_change_seen_during_a_close_prompt_after_it(monkeypatch):
+    app, prompts = _app(monkeypatch)
+    click = ClickConnection("111", 222, "NewProject1.ckp")
+    app._session = old_session = _session(click)
+    editor = _open(app, FakeStore(is_database=True, unsaved=True))
+    app.detector.get_window_title = lambda _hwnd: _NEW_PROJECT1
+    app._connection._watch_connection()
+    # During File > New, the title names no project for a moment. After the prompt, the title
+    # names a project with the same file name.
+    titles = ["CLICK Programming Software (Version4.00)", _NEW_PROJECT1, _NEW_PROJECT1]
+
+    def file_new(n):
+        app.detector.get_window_title = lambda _hwnd: titles[n]
+
+    seen = _ticks_during_the_close_prompt(monkeypatch, app, file_new)
+
+    assert not app._open_data(FakeStore(is_database=False))
+    assert seen == [(True, True)]
+    assert not editor.closed
+
+    (tick,) = app.root.take(100)
+    tick()
+
+    old_session.close.assert_called_once()
+    assert editor.closed
+    assert app._data is None
+    _assert_loads(app, click)
 
 
 def test_popup_detection_runs_only_while_monitoring(monkeypatch):

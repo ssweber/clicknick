@@ -47,9 +47,12 @@ wait for each other (`utils/dialog_queue.py`).
   asked for a box, the box shows what the newer build found. If the newer build has nothing new to say, the box
   does not open.
 - If you add a box that can open when a build ends or after a Sync, show it through `_dialogs.show`.
-- A box that does not go through `_dialogs` can still open on top of these. Three boxes open directly:
+- A box that does not go through `_dialogs` can still open on top of these. Four boxes open directly:
   - The two **Project Changed** boxes in `ConnectionController`. The code after each one must wait until the
     user closes it.
+  - The **Unsaved Changes** question about Data View edits when the window closes
+    (`DataSession.offer_to_save_dataview`). The data closes after the user answers it. If the user loaded other
+    data while the question was open, that data stays.
   - The **Unsaved Changes** reminder that `clicknick-cli` asks for (`LiveServer._show_save_prompt`). The live
     server shows one reminder at a time by itself.
 - The Simulator offers to write a changed program in a banner in its own window. That offer is not a box.
@@ -89,6 +92,19 @@ wait for each other (`utils/dialog_queue.py`).
 - While a CLICK window is connected, its session's watch (`_monitor_task`) checks every 100 ms whether the window
   closed or shows another project. The watch shows autocomplete popups while `monitoring` is on and data is
   loaded. The new project's session starts watching even when following the project fails part way.
+- On Windows, Tk runs the watch while a message box is open. While `DataSession.close` asks whether to save
+  (`confirming_close`), the watch handles no window close and no project change, and it shows no popup.
+  Handling one would close the data that the question is about. The first tick after the question handles the
+  change, because the window stays closed and the title still names the new project. During the question, the
+  watch still records a title that names no project (`project_unloaded`), because CLICK shows that title only
+  for a moment. `_open_data` (a CSV or database load), `connect_to_instance` and `on_closing` reach this
+  question. The refresh of the window list (`refresh_click_instances`) waits the same way. `confirming_close`
+  counts the open questions, because a second `close()` can start during the first one, such as when the user
+  picks a window in the list.
+- If the watch or the refresh sees the window close during the question, it records the window's temp folder
+  on the data (`DataSession.click_window_closed`). Then the Data View Editor saves no Data View into that folder.
+  Yes to the question about address edits on database data saves nothing, because the database belongs to the
+  closed project. A message tells the user.
 - The watch counts the window as closed only when `check_window_exists` finds no visible window of CLICK's
   process. If the window lookup raises, `check_window_exists` prints the error and returns True. The watch,
   `refresh_click_instances` and the CSV load then keep the session and the data, and the watch checks again
@@ -107,8 +123,18 @@ wait for each other (`utils/dialog_queue.py`).
   workspaces only fills in the form.
 - `monitoring` is the user's choice. It starts on. **Stop** turns it off, and only **Start** or a window that the
   user picks turns it on again. A project change, the CSV fallback and an automatic connect leave it as it was.
-- When the window closes, database data closes without a prompt, and CSV data stays loaded. The app reads the
-  CSV path (`_csv_path`) from the loaded CSV store.
+- When the window closes, database data closes, and CSV data stays loaded. The app reads the CSV path
+  (`_csv_path`) from the loaded CSV store. Unsaved address edits on database data go without a prompt. If the
+  Data View Editor has unsaved edits, ClickNick first asks whether to save them. The question has Yes and No,
+  and no Cancel, because the data closes either way. Before it asks, ClickNick cancels each cell editor whose
+  text will not commit (`drop_open_cell_editors`). That text counts as an edit, and a message after the save
+  names each such cell. Yes saves every Data View that it can. If the user cancels a save or a save fails, the
+  question comes back.
+- CLICK deletes the window's temp folder when the window closes, and a file saved there never reaches the
+  project. `_handle_window_closed` records the folder on the data, for CSV data too
+  (`DataSession.closed_click_folder`). Every save in the Data View Editor reads it from the data: Save, Save All,
+  Export and the close prompts. A Data View whose file is in that folder is saved only into a folder that the
+  user picks outside it, even while the temp folder still exists. Save As and Export refuse that folder.
 - Refreshing the window list connects to the first window only when nothing is connected and no data is loaded.
   Otherwise the user picks. The list skips titles without a project. So ClickNick closes a connected window that
   is missing from the list only when its process is gone.

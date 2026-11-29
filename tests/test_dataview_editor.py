@@ -946,6 +946,185 @@ def test_save_of_a_tab_in_a_deleted_folder_asks_where_to_save(
     assert panel.file_path.exists()
 
 
+def test_after_the_click_window_closed_its_tabs_are_saved_only_where_the_user_picks(
+    editor, dialogs, tk_root, tmp_path
+):
+    gone = tmp_path / "CLICK (000000DE)"  # The closed window's temp folder, not deleted yet
+    folder = gone / "DataView"
+    folder.mkdir(parents=True)
+    path = folder / "DataView1.cdv"
+    shutil.copy(FIXTURES / "DataView1.cdv", path)
+    before = path.read_bytes()
+    window = editor()
+    window._open_dataview(path)
+    tk_root.update()
+    (panel,) = window._iter_open_panels()
+    panel.add_address("DS1")
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    dialogs.folders.extend([str(folder), str(target)])
+    window._session.click_window_closed(gone)
+
+    assert not window.save_all(), "the temp folder is refused"
+    assert len(dialogs.errors) == 1 and "CLICK window that closed" in dialogs.errors[0]
+    assert window.save_all()
+
+    assert path.read_bytes() == before
+    assert panel.file_path == target / "DataView1.cdv"
+    assert "DS1" in [row.address for row in DataViewFile.load(panel.file_path).rows]
+
+
+def _closed_window_tabs(editor, tk_root, tmp_path, names):
+    """Return an editor with a changed tab for each of *names*, from a CLICK window's temp folder.
+
+    The window has closed, and its temp folder still exists. Also return the folder.
+    """
+    gone = tmp_path / "CLICK (000000DE)"
+    folder = gone / "DataView"
+    folder.mkdir(parents=True)
+    window = editor()
+    for name in names:
+        shutil.copy(FIXTURES / "DataView1.cdv", folder / f"{name}.cdv")
+        window._open_dataview(folder / f"{name}.cdv")
+    tk_root.update()
+    for panel in window._iter_open_panels():
+        panel.add_address("DS1")
+    window._session.click_window_closed(gone)
+    return window, folder
+
+
+def _saved_with_ds1(path: Path) -> bool:
+    return "DS1" in [row.address for row in DataViewFile.load(path).rows]
+
+
+def test_after_the_click_window_closed_every_save_keeps_out_of_its_temp_folder(
+    editor, dialogs, tk_root, tmp_path
+):
+    """CSV data stays loaded when the CLICK window closes, and so does the Data View Editor.
+
+    Save, the tab-close prompt and the window's close prompt save a tab from the closed
+    window's temp folder only into a folder that the user picks outside it.
+    """
+    window, folder = _closed_window_tabs(editor, tk_root, tmp_path, ["One", "Two", "Three"])
+    before = {path: path.read_bytes() for path in folder.iterdir()}
+    one, two, three = window._iter_open_panels()
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+
+    window.notebook.select(one)
+    dialogs.folders.append(str(target))
+    window._save_current()
+    assert one.file_path == target / "One.cdv"
+
+    window.notebook.select(two)
+    dialogs.yes_no_cancel.append(True)
+    dialogs.folders.append(str(target))
+    window._close_current_tab()
+    tk_root.update()
+    assert window._iter_open_panels() == [one, three]
+
+    dialogs.yes_no_cancel.extend([True, True])
+    dialogs.folders.extend([str(folder), str(target)])
+    window._on_close()
+    assert _exists(window), "the temp folder is refused, and the window stays open"
+    window._on_close()
+    assert not _exists(window)
+
+    assert {path: path.read_bytes() for path in folder.iterdir()} == before
+    assert all(_saved_with_ds1(target / f"{name}.cdv") for name in ("One", "Two", "Three"))
+    assert len(dialogs.errors) == 1 and "CLICK window that closed" in dialogs.errors[0]
+
+
+def test_export_refuses_the_temp_folder_of_a_closed_click_window(
+    editor, dialogs, tk_root, tmp_path
+):
+    window, folder = _closed_window_tabs(editor, tk_root, tmp_path, ["One"])
+    dialogs.folders.append(str(folder.parent))
+
+    window._export()
+
+    assert [path.name for path in folder.parent.iterdir()] == ["DataView"]
+    assert len(dialogs.errors) == 1 and "CLICK window that closed" in dialogs.errors[0]
+
+
+def test_yes_to_the_close_prompt_after_the_click_window_closed_saves_only_where_picked(
+    editor, dialogs, tk_root, tmp_path, monkeypatch
+):
+    """The watch sees CLICK's window close during the close prompt. Then the user says Yes."""
+    gone = tmp_path / "CLICK (000000DE)"
+    path = gone / "DataView" / "One.cdv"
+    path.parent.mkdir(parents=True)
+    shutil.copy(FIXTURES / "DataView1.cdv", path)
+    before = path.read_bytes()
+    window = editor()
+    window._open_dataview(path)
+    tk_root.update()
+    (panel,) = window._iter_open_panels()
+    panel.add_address("DS1")
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    dialogs.folders.append(str(target))
+    session = window._session
+
+    def window_closes_then_yes(title, message, **kwargs):
+        session.click_window_closed(gone)
+        return True
+
+    monkeypatch.setattr("tkinter.messagebox.askyesnocancel", window_closes_then_yes)
+
+    assert session.close(prompt_save=True)
+
+    assert path.read_bytes() == before
+    assert _saved_with_ds1(target / "One.cdv")
+    assert not _exists(window)
+
+
+def test_after_the_click_window_closed_yes_saves_the_tabs_around_a_refused_cell(
+    editor, dialogs, tk_root, tmp_path, monkeypatch
+):
+    """A refused New Value in one tab does not stop the save of another tab.
+
+    One Yes saves the other tab. The refused text is dropped, and a message names its cell.
+    """
+    window, panel, path = _typed(
+        editor, tk_root, tmp_path, monkeypatch, row=0, column=COL_NEW_VALUE, text="abc"
+    )
+    panel.sheet.MT.close_text_editor(SimpleNamespace(keysym="Return"))
+    tk_root.update()  # The refusal is shown, and the cell opens again with the text
+    other = tmp_path / "other" / "Other.cdv"
+    other.parent.mkdir()
+    shutil.copy(FIXTURES / "DataView1.cdv", other)
+    window._open_dataview(other)
+    tk_root.update()
+    (second,) = [tab for tab in window._iter_open_panels() if tab is not panel]
+    second.add_address("DS1")
+    before = path.read_bytes()
+    dialogs.errors.clear()
+    dialogs.yes_no.append(True)
+
+    window._session.offer_to_save_dataview()
+    tk_root.update()
+
+    assert len(dialogs.shown) == 1, "one question"
+    assert _saved_with_ds1(other)
+    assert path.read_bytes() == before
+    assert not panel.sheet.MT.text_editor.open
+    (message,) = dialogs.errors
+    assert message.endswith("\n\nDataView1, X001 New Value: abc (Must be 0 or 1)")
+
+
+def test_a_cell_editor_that_will_not_commit_is_cancelled_and_named(
+    editor, dialogs, tk_root, tmp_path, monkeypatch
+):
+    window, panel, _path = _typed(editor, tk_root, tmp_path, monkeypatch, focused=False)
+
+    assert window.drop_open_cell_editors() == ["DataView1, Y001 Address: x1"]
+
+    assert not panel.sheet.MT.text_editor.open
+    assert not window.has_unsaved_changes()
+    assert dialogs.errors == []
+
+
 def test_text_typed_in_a_real_cell_is_committed(editor, dialogs, tk_root, tmp_path, monkeypatch):
     window, panel, _path = _typed(editor, tk_root, tmp_path, monkeypatch)
 
