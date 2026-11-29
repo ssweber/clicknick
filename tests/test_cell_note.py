@@ -43,3 +43,23 @@ def test_cell_note_equality():
 
     assert note1 == note2
     assert note1 != note3
+
+
+def test_cell_note_warning_only():
+    note = CellNote(warning_note="Check the byte")
+    assert note.symbol == "!"
+    assert str(note) == "Warning: Check the byte"
+    assert bool(note) is True
+
+
+def test_cell_note_warning_and_dirty():
+    """A warning comes before the original value, in the symbol and in the text."""
+    note = CellNote(warning_note="Check the byte", dirty_note="A")
+    assert note.symbol == "!"
+    assert str(note) == "Warning: Check the byte\n\nOriginal: A"
+
+
+def test_cell_note_error_comes_before_a_warning():
+    note = CellNote(error_note="Invalid value", warning_note="Check the byte")
+    assert note.symbol == "⚠"
+    assert str(note) == "Invalid value\n\nWarning: Check the byte"

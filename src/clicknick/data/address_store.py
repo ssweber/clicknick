@@ -28,7 +28,7 @@ from pyclickplc.banks import (
     DataType,
 )
 from pyclickplc.blocks import compute_all_block_ranges, find_paired_tag_index, parse_block_tag
-from pyclickplc.validation import SYSTEM_NICKNAME_TYPES
+from pyclickplc.validation import SYSTEM_NICKNAME_TYPES, initial_value_warning
 
 from ..models.address_row import AddressRow, initial_values_differ
 from ..models.validation import (
@@ -289,6 +289,15 @@ class AddressStore:
         # the value into SC_.mdb, and Save never passes it to format_csv.
         if init_valid and row.data_type == DataType.TXT and row.initial_value == "\r":
             init_valid, init_error = False, CARRIAGE_RETURN_ERROR
+        # pyclickplc warns about a Text value that a CLICK PLC loads as another byte. The store
+        # sets no warning while the initial value has an error, so a carriage return gets only
+        # ClickNick's error. A retentive row gets no warning, because CLICK does not use a
+        # retentive address's initial value. A TXT has no T/TD-style pair, so the row's own
+        # Retentive decides. A warning does not make the row invalid, so it never stops Sync
+        # or Save.
+        init_warning = ""
+        if init_valid and not row.retentive:
+            init_warning = initial_value_warning(row.initial_value, row.data_type)
 
         is_valid = nickname_valid and comment_valid and init_valid
 
@@ -301,6 +310,7 @@ class AddressStore:
             or row.comment_error != comment_error
             or row.initial_value_valid != init_valid
             or row.initial_value_error != init_error
+            or row.initial_value_warning != init_warning
         ):
             validation = {
                 "is_valid": is_valid,
@@ -310,6 +320,7 @@ class AddressStore:
                 "comment_error": comment_error,
                 "initial_value_valid": init_valid,
                 "initial_value_error": init_error,
+                "initial_value_warning": init_warning,
             }
             # Validation is derived state. It lives on visible rows only, never on overrides,
             # because overrides are user input and undo frames capture them.

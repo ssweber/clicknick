@@ -17,7 +17,7 @@ from types import MappingProxyType
 
 import pytest
 from pyclickplc.addresses import get_addr_key, parse_addr_key
-from pyclickplc.banks import INTERLEAVED_PAIRS
+from pyclickplc.banks import INTERLEAVED_PAIRS, DataType
 from pyclickplc.blocks import parse_block_tag
 
 from clicknick.data.address_store import AddressStore
@@ -40,6 +40,7 @@ VALIDATION_FIELDS = (
     "comment_error",
     "initial_value_valid",
     "initial_value_error",
+    "initial_value_warning",
     "loaded_with_error",
 )
 
@@ -47,12 +48,15 @@ VALIDATION_FIELDS = (
 # block tags and pair tags.
 # A value with a space at either end is stored trimmed when set. If CLICK's database holds
 # such a value, a staged edit trims it.
+# On a TXT row, the initial value "€" gets a warning while Retentive is off, and "\r" gets an
+# error.
 KEYS = (
     [get_addr_key("C", n) for n in range(1, 9)]
     + [get_addr_key("DS", n) for n in (1, 2)]
     + [get_addr_key(mem, n) for mem in ("T", "TD") for n in range(1, 5)]
     + [get_addr_key(mem, n) for mem in ("CT", "CTD") for n in (1, 2)]
     + [get_addr_key(mem, n) for mem in ("X", "SC", "SD") for n in (1, 2)]
+    + [get_addr_key("TXT", n) for n in (1, 2)]
 )
 NICKNAMES = [
     "",
@@ -89,7 +93,7 @@ COMMENTS = [
     "<Tm bg='Blue'>",
     "<Cnt_D /> count",
 ]
-INITIAL_VALUES = ["", "0", "5"]
+INITIAL_VALUES = ["", "0", "5", "€", "\r"]
 FIELD_VALUES = {
     "nickname": NICKNAMES,
     "comment": COMMENTS,
@@ -403,6 +407,7 @@ def test_incremental_state_matches_full_rebuild(seed: int) -> None:
     rng = random.Random(seed)
     t = {n: get_addr_key("T", n) for n in (1, 3)}
     td = {n: get_addr_key("TD", n) for n in (1, 3)}
+    txt = {n: get_addr_key("TXT", n) for n in (1, 2)}
     source = Source(
         {
             KEYS[0]: _row(KEYS[0], nickname="Alpha", comment="<Blk>"),
@@ -415,6 +420,9 @@ def test_incremental_state_matches_full_rebuild(seed: int) -> None:
             get_addr_key("SC", 1): _row(get_addr_key("SC", 1), nickname="log"),
             get_addr_key("X", 1): _row(get_addr_key("X", 1), nickname="_IO1_Module_Error"),
             get_addr_key("SD", 1): _row(get_addr_key("SD", 1), nickname="_Fixed_Scan_Time(ms)"),
+            # TXT rows with Retentive off, so that "€" gets a warning. TXT2 loads with one.
+            txt[1]: _row(txt[1], data_type=DataType.TXT, retentive=False),
+            txt[2]: _row(txt[2], data_type=DataType.TXT, retentive=False, initial_value="€"),
         }
     )
     store = AddressStore(source)

@@ -308,6 +308,31 @@ class TestCsvModeStore:
             ).encode()
         )
 
+    def test_a_text_value_with_a_warning_is_saved(self, tmp_path):
+        """A CLICK PLC starts a TXT whose initial value is ``€`` with the byte ACh.
+
+        The row shows pyclickplc's warning for it. A warning is not an error, so Save writes
+        the value in cp1252.
+        """
+        path = tmp_path / "names.csv"
+        path.write_bytes(f"{HEADER}\r\n".encode() + b'X001,BIT,"Start",0,No,""\r\n')
+        store = AddressStore(CsvDataSource(str(path)))
+        store.load_initial_data()
+        txt1 = get_addr_key("TXT", 1)
+
+        with store.edit_session("Euro") as session:
+            session.set_field(txt1, "retentive", False)
+            session.set_field(txt1, "initial_value", "€")
+        row = store.visible_state[txt1]
+        assert "ACh" in row.initial_value_warning
+        assert not row.has_reportable_error
+        store.save_all_changes()
+
+        assert path.read_bytes() == (
+            f'{HEADER}\r\nX001,BIT,"Start",0,No,""\r\nTXT1,TEXT,"",€,No,""\r\n'.encode("cp1252")
+        )
+        assert not store.is_dirty(txt1)
+
     def test_a_save_writes_the_file_in_cp1252(self, tmp_path):
         path = tmp_path / "names.csv"
         rows = [AddressRow("C", 1, nickname="Café", comment="5°")]

@@ -11,7 +11,13 @@ from pyclickplc.addresses import get_addr_key
 from clicknick.data.address_store import AddressStore
 from clicknick.utils import mdb_operations
 from clicknick.views.address_editor.panel import AddressPanel
-from clicknick.views.address_editor.panel_constants import COL_COMMENT, COL_NICKNAME
+from clicknick.views.address_editor.panel_constants import (
+    COL_COMMENT,
+    COL_INIT_VALUE,
+    COL_NICKNAME,
+    COLOR_ERROR_BG,
+    COLOR_WARNING_BG,
+)
 from clicknick.views.address_editor.window import AddressEditorWindow
 
 MODULE = "clicknick.views.address_editor.window"
@@ -234,6 +240,54 @@ def test_styling_covers_rows_a_filter_hides(tk_root, store) -> None:
     styler.apply_all_styling()
 
     assert (0, COL_NICKNAME) in sheet.cell_notes
+
+
+def _styled_txt1(tk_root, store, value):
+    """Set TXT1's initial value with Retentive off, and return the sheet and its styler."""
+    from clicknick.views.address_editor.row_styler import AddressRowStyler
+    from clicknick.views.address_editor.sheet import AddressEditorSheet
+
+    txt1 = get_addr_key("TXT", 1)
+    with store.edit_session("Edit") as session:
+        session.set_field(txt1, "retentive", False)
+        session.set_field(txt1, "initial_value", value)
+    sheet = AddressEditorSheet(tk_root)
+    sheet.set_sheet_data([["", "", "", "", ""]])
+    styler = AddressRowStyler(
+        sheet=sheet, store=store, get_rows=lambda: [store.visible_state[txt1]]
+    )
+    return sheet, styler
+
+
+@pytest.mark.parametrize("full", [True, False], ids=["all rows", "one row"])
+def test_a_text_initial_value_warning_is_orange_with_its_text_in_the_note(
+    tk_root, store, full
+) -> None:
+    """A CLICK PLC starts a TXT whose initial value is ``€`` with the byte ACh."""
+    sheet, styler = _styled_txt1(tk_root, store, "€")
+    warning = store.visible_state[get_addr_key("TXT", 1)].initial_value_warning
+    assert "ACh" in warning
+
+    if full:
+        styler.apply_all_styling()
+    else:
+        styler.update_rows_styling({0})
+
+    assert sheet.props(0, COL_INIT_VALUE, "highlight").bg == COLOR_WARNING_BG
+    note = sheet.cell_notes[(0, COL_INIT_VALUE)]
+    assert note.symbol == "!"
+    assert str(note) == f"Warning: {warning}"
+
+
+def test_a_text_initial_value_error_stays_red_with_no_warning(tk_root, store) -> None:
+    sheet, styler = _styled_txt1(tk_root, store, "\r")
+
+    styler.apply_all_styling()
+
+    assert sheet.props(0, COL_INIT_VALUE, "highlight").bg == COLOR_ERROR_BG
+    note = sheet.cell_notes[(0, COL_INIT_VALUE)]
+    assert note.symbol == "⚠"
+    assert "Warning" not in str(note)
 
 
 def test_rename_changes_nicknames_and_leaves_comments(tk_root) -> None:

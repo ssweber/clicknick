@@ -72,3 +72,18 @@ def test_verify_reports_the_store_error_for_a_text_carriage_return() -> None:
     assert verify_mdb_addresses(store) == [
         f"MDB: TXT1 initial value invalid: {CARRIAGE_RETURN_ERROR}"
     ]
+
+
+def test_verify_reports_no_issue_for_a_text_initial_value_warning() -> None:
+    """The store warns that a CLICK PLC starts a TXT whose initial value is ``€`` with ACh.
+
+    A warning is not an error, so Verify lists nothing for it.
+    """
+    txt1 = get_addr_key("TXT", 1)
+    store = AddressStore(
+        _DatabaseSource({txt1: AddressRow("TXT", 1, initial_value="€", data_type=DataType.TXT)})
+    )
+    store.load_initial_data()
+
+    assert "ACh" in store.visible_state[txt1].initial_value_warning
+    assert verify_mdb_addresses(store) == []

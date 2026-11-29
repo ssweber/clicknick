@@ -1308,6 +1308,116 @@ class TestSaveRefusesErrors:
         assert [row.addr_key for row in source.saved[0]] == [c1]
 
 
+def _set_text_values(store, values):
+    """Set each TXT's initial value in one session, and turn its Retentive off.
+
+    A TXT is retentive by default. The store shows no warning on a retentive row.
+    """
+    with store.edit_session("Values") as session:
+        for addr_key, value in values.items():
+            session.set_field(addr_key, "retentive", False)
+            session.set_field(addr_key, "initial_value", value)
+
+
+class TestTextInitialValueWarning:
+    """The store shows pyclickplc's initial_value_warning for a Text initial value.
+
+    A CLICK C2-03CPU was observed to start a TXT whose initial value is ``€`` with the byte ACh,
+    and one whose initial value is ``’`` with 19h. That held after ClickNick's Sync wrote the
+    values into SC_.mdb, and after CLICK's nickname import read them.
+    """
+
+    def test_a_loaded_value_gets_the_warning_and_no_error(self):
+        txt1 = get_addr_key("TXT", 1)
+        store, _ = _live_store(
+            {txt1: AddressRow("TXT", 1, initial_value="€", data_type=DataType.TXT)}
+        )
+
+        row = store.visible_state[txt1]
+        assert row.initial_value_warning == (
+            "A CLICK PLC starts this address with the byte ACh ('¬'), not with '€'. Leave the "
+            "initial value blank, and copy '€' to the address in your program."
+        )
+        assert row.is_valid
+        assert row.initial_value_valid
+        assert row.initial_value_error == ""
+        assert not row.has_reportable_error
+        assert not store.has_errors()
+        assert store.get_total_error_count() == 0
+        assert store.get_error_count_for_type("TXT") == 0
+
+    def test_the_warning_follows_an_edit_undo_and_redo(self):
+        txt1 = get_addr_key("TXT", 1)
+        store, _ = _live_store({})
+        assert store.visible_state[txt1].initial_value_warning == ""
+
+        _set_text_values(store, {txt1: "’"})
+        assert "19h" in store.visible_state[txt1].initial_value_warning
+
+        with store.edit_session("Letter") as session:
+            session.set_field(txt1, "initial_value", "A")
+        assert store.visible_state[txt1].initial_value_warning == ""
+
+        store.undo()
+        assert "19h" in store.visible_state[txt1].initial_value_warning
+        store.undo()
+        assert store.visible_state[txt1].initial_value_warning == ""
+        store.redo()
+        assert "19h" in store.visible_state[txt1].initial_value_warning
+
+    def test_a_retentive_row_gets_no_warning(self):
+        """CLICK does not use a retentive TXT's initial value. The Address Editor shows "-" for it."""
+        txt1 = get_addr_key("TXT", 1)
+        store, _ = _live_store(
+            {txt1: AddressRow("TXT", 1, initial_value="€", retentive=True, data_type=DataType.TXT)}
+        )
+        assert store.visible_state[txt1].initial_value_warning == ""
+
+        with store.edit_session("Retentive") as session:
+            session.set_field(txt1, "retentive", False)
+        assert "ACh" in store.visible_state[txt1].initial_value_warning
+
+        store.undo()
+        assert store.visible_state[txt1].initial_value_warning == ""
+
+    def test_a_character_that_reaches_the_plc_as_written_gets_no_warning(self):
+        txt1, ds1 = get_addr_key("TXT", 1), get_addr_key("DS", 1)
+        store, _ = _live_store({})
+        _set_text_values(store, {txt1: "é"})
+        with store.edit_session("Number") as session:
+            session.set_field(ds1, "retentive", False)
+            session.set_field(ds1, "initial_value", "5")
+
+        assert store.visible_state[txt1].initial_value_warning == ""
+        assert store.visible_state[ds1].initial_value_warning == ""
+
+    def test_an_error_replaces_the_warning(self):
+        """pyclickplc warns about a carriage return. The store shows its own error alone."""
+        txt1 = get_addr_key("TXT", 1)
+        store, _ = _live_store({})
+        _set_text_values(store, {txt1: "€"})
+        assert store.visible_state[txt1].initial_value_warning
+
+        with store.edit_session("CR") as session:
+            session.set_field(txt1, "initial_value", "\r")
+
+        row = store.visible_state[txt1]
+        assert row.initial_value_error == CARRIAGE_RETURN_ERROR
+        assert row.initial_value_warning == ""
+
+    def test_a_warning_does_not_block_sync(self):
+        txt1, txt2 = get_addr_key("TXT", 1), get_addr_key("TXT", 2)
+        store, source = _live_store({})
+        _set_text_values(store, {txt1: "€", txt2: "’"})
+        assert store.visible_state[txt1].initial_value_warning
+        assert store.visible_state[txt2].initial_value_warning
+
+        assert store.save_all_changes() == {txt1, txt2}
+        assert source.rows[txt1].initial_value == "€"
+        assert source.rows[txt2].initial_value == "’"
+        assert store.visible_state[txt1].initial_value_warning
+
+
 class TestLoadedWithErrorSurvivesReloads:
     """store#8: a CLICK-written system nickname stays exempt after a CLICK save or Sync."""
 

@@ -85,6 +85,9 @@ class AddressRow:
     comment_error: str = field(default="", compare=False)
     initial_value_valid: bool = field(default=True, compare=False)
     initial_value_error: str = field(default="", compare=False)
+    # A warning never makes the row invalid. The store sets it only while the initial value
+    # has no error and the row is not retentive.
+    initial_value_warning: str = field(default="", compare=False)
 
     # Track if row was loaded with invalid data
     loaded_with_error: bool = field(default=False, compare=False)

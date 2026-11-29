@@ -22,6 +22,7 @@ from .panel_constants import (
     COLOR_HIGHLIGHT_TEMP,
     COLOR_NON_EDITABLE_BG,
     COLOR_NON_EDITABLE_FG,
+    COLOR_WARNING_BG,
 )
 
 if TYPE_CHECKING:
@@ -38,7 +39,7 @@ class AddressRowStyler:
     """Encapsulates ALL styling logic for AddressPanel sheets.
 
     Responsible for:
-    - Validation colors (red bg for errors, notes for error messages)
+    - Validation colors (red bg for errors, orange bg for warnings, notes for their messages)
     - Dirty tracking colors (yellow bg per column)
     - Block tag colors (row index background from comments)
     - Non-editable styling (gray bg for SC/SD/XD/YD)
@@ -164,12 +165,19 @@ class AddressRowStyler:
                 fg="black",
             )
 
-        # 7. Invalid initial value gets red background
+        # 7. Invalid initial value gets red background, and one with a warning gets orange
         if not row.initial_value_valid and row.initial_value != "":
             self.sheet.highlight_cells(
                 row=data_idx,
                 column=COL_INIT_VALUE,
                 bg=COLOR_ERROR_BG,
+                fg="black",
+            )
+        elif row.initial_value_warning:
+            self.sheet.highlight_cells(
+                row=data_idx,
+                column=COL_INIT_VALUE,
+                bg=COLOR_WARNING_BG,
                 fg="black",
             )
 
@@ -218,20 +226,21 @@ class AddressRowStyler:
                     error_note=nick_error, dirty_note=nick_dirty
                 )
 
-            # Init value note (error and/or dirty)
+            # Init value note (error or warning, and/or dirty)
             init_error = (
                 row.initial_value_error
                 if (not row.initial_value_valid and row.initial_value != "")
                 else None
             )
+            init_warning = row.initial_value_warning or None
             init_dirty = None
             if self._is_field_dirty(addr_key, "initial_value"):
                 base_init = self._get_base_value(addr_key, "initial_value")
                 if base_init is not None:
                     init_dirty = str(base_init)
-            if init_error or init_dirty:
+            if init_error or init_warning or init_dirty:
                 target[(data_idx, COL_INIT_VALUE)] = CellNote(
-                    error_note=init_error, dirty_note=init_dirty
+                    error_note=init_error, dirty_note=init_dirty, warning_note=init_warning
                 )
 
             # Comment note (error and/or dirty)
@@ -290,10 +299,17 @@ class AddressRowStyler:
         addr_key = row.addr_key
 
         # Helper to set a single cell note
-        def set_cell_note(col: int, error_note: str | None, dirty_note: str | None) -> None:
+        def set_cell_note(
+            col: int,
+            error_note: str | None,
+            dirty_note: str | None,
+            warning_note: str | None = None,
+        ) -> None:
             cell_key = (data_idx, col)
-            if error_note or dirty_note:
-                cell_note = CellNote(error_note=error_note, dirty_note=dirty_note)
+            if error_note or warning_note or dirty_note:
+                cell_note = CellNote(
+                    error_note=error_note, dirty_note=dirty_note, warning_note=warning_note
+                )
                 self.sheet.note(data_idx, col, note=str(cell_note))
                 self.sheet.cell_notes[cell_key] = cell_note
             else:
@@ -320,7 +336,7 @@ class AddressRowStyler:
             base_init = self._get_base_value(addr_key, "initial_value")
             if base_init is not None:
                 init_dirty = str(base_init)
-        set_cell_note(COL_INIT_VALUE, init_error, init_dirty)
+        set_cell_note(COL_INIT_VALUE, init_error, init_dirty, row.initial_value_warning or None)
 
         # Comment
         comment_error = row.comment_error if (not row.comment_valid and row.comment != "") else None

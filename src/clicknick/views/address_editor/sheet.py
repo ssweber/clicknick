@@ -457,6 +457,7 @@ class AddressEditorSheet(Sheet):
 
         Symbols:
         - ⚠ for error notes (validation errors)
+        - ! for warning notes
         - ✱ for dirty notes (original values)
 
         Symbol is determined from CellNote object in self.cell_notes cache.
