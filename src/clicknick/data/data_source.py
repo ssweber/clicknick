@@ -321,7 +321,8 @@ class CsvDataSource(DataSource):
         Raises:
             ValueError: The last load found a file it could not read; it is
                 left as it is. It is also raised if a nickname, comment or initial
-                value has a character that cp1252 does not have. The message names
+                value has a character that cp1252 does not have, or if a Text initial
+                value is a line feed, a carriage return or 1Ah. The message names
                 the address. The file is left as it is.
             OSError: The file cannot be written, such as while Excel holds it open.
         """

@@ -24,6 +24,13 @@ EDGE_CHARACTERS = " \t"
 # The error for a comment with a line break or another control code at either end
 CONTROL_EDGE_ERROR = "Cannot start or end with a line break or a control character"
 
+# The error for a Text initial value that is a carriage return
+CARRIAGE_RETURN_ERROR = (
+    "Cannot be a carriage return. CLICK's nickname import refuses a row that holds one. "
+    "ClickNick cannot save it to a nickname CSV or build the workspace with it. Clear the "
+    "value, and copy the character to the address in your program"
+)
+
 
 def cp1252_error(text: str) -> str:
     """Return the error for the first character of *text* that cp1252 does not have, or "".

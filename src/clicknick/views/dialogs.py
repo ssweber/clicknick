@@ -331,7 +331,9 @@ class CsvFallbackDialog:
                     f"Could not save the copy to {dest_path}:\n{e}",
                     parent=self.window,
                 )
-            except ValueError as e:  # A character that CLICK cannot hold
+            except ValueError as e:
+                # format_csv refuses a character that CLICK cannot hold, and a Text initial
+                # value that is a line feed, a carriage return or 1Ah.
                 tk.messagebox.showerror(
                     "Save Address CSV Copy",
                     f"Could not save the copy to {dest_path}:\n{e}\n\n"
