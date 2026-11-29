@@ -4,7 +4,7 @@
 
 .DEFAULT_GOAL := default
 
-.PHONY: default install lint test test-backend smoke docs-serve docs-build docs-check upgrade build trust-report action-icons clean
+.PHONY: default install lint test test-backend user-checks smoke docs-serve docs-build docs-check upgrade build trust-report action-icons clean
 
 DOCS_ADDR ?= localhost:8000
 
@@ -32,6 +32,12 @@ test:
 # Cross-backend oracle: Access ODBC vs the Jet worker on the same MDB. Not run in CI.
 test-backend:
 	uv run pytest --quiet --tb=short -m backend tests/test_backend_oracle.py
+
+# Walk Sam's user checks in the real app, with a mock project and no CLICK (tests/user_checks).
+# Not run in CI. CHECK=name runs the checks whose names contain name. The page of texts
+# that the checks saw goes to dist/user-checks/notices.md.
+user-checks:
+	uv run pytest --quiet --tb=short -m usercheck tests/user_checks $(if $(CHECK),-k $(CHECK))
 
 # Check ClickNick against new projects that the CLICK runner makes (devtools/click_smoke.py).
 # It starts CLICK on this desktop, so it is not run in CI. SMOKE_ARGS passes options,

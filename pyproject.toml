@@ -199,6 +199,7 @@ norecursedirs = []
 filterwarnings = []
 markers = [
     "backend: cross-backend oracle tests needing a real Access ODBC driver and the Jet worker (make test-backend)",
+    "usercheck: the checks in tests/user_checks, which walk Sam's user checks in the real app (make user-checks)",
 ]
-# Oracle tests are opt-in; `make test-backend` overrides this with `-m backend`.
-addopts = ["-m", "not backend"]
+# Both kinds are opt-in. `make test-backend` and `make user-checks` replace this with their own `-m`.
+addopts = ["-m", "not backend and not usercheck"]

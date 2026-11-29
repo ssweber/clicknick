@@ -51,3 +51,57 @@ The service tests need no Tk window. They still load tkinter, because importing 
 
 `test_backup_oracle.py` checks the backup rules in `src/clicknick/services/AGENTS.md`. It runs random edits,
 builds, backups and restores, with injected copy, move, time-file and prune failures.
+
+## User checks
+
+The checks in `tests/user_checks` walk items of the roadmap's "Open user checks" that need no CLICK. A check
+opens the real `ClickNickApp`, its windows and its sessions, and drives them with Tk calls and synthetic Tk
+events. Your mouse and keyboard are left alone, but the windows show on your desktop while a check runs.
+`make test` and CI leave the checks out. Run them yourself:
+
+```bash
+make user-checks UV_NO_SYNC=1                   # every check
+make user-checks UV_NO_SYNC=1 CHECK=tag_browser # the checks whose names contain tag_browser
+```
+
+The run writes `dist/user-checks/notices.md`. That page lists every message box, file dialog, status line and
+notice that each check saw, under the step that showed it, in run order. Sam reads it to judge the wording,
+because a check cannot.
+
+To add a check, write a test function in a `test_*.py` file in `tests/user_checks`. Nothing else is needed.
+`conftest.py` gives the test the `usercheck` marker.
+
+```python
+def test_csv_save_reports_the_rows_edited(app, mock_project, notices) -> None:
+    """CSV Save reports the number of rows edited."""
+    notices.step("Load the nicknames with File > Load Nicknames from CSV")
+    notices.answer("Select Nickname CSV", str(mock_project.nicknames))
+    choose_menu(app.root, "File", "Load Nicknames from CSV...")
+    ...
+    assert editor.status_var.get() == "Saved 2 rows"
+```
+
+- The first line of the docstring is the check's title on the page. Copy the roadmap item's text into it.
+- `app` is a `ClickNickApp` with its main window hidden. Its window detector finds no CLICK window, so a
+  check never reaches a real one.
+- `mock_project` is the conveyor project of `devtools/mock_project.py`, saved in the test's temp folder.
+  `devtools/record_simulator_gif.py` uses the same project. To make a save in CLICK, call
+  `mock_project.save()` with a new program, TagMap or Project.ini text. It writes the ladder CSVs, the
+  nickname CSV and the pyrung workspace again, as a build does after a CLICK save. It also replaces the
+  result of `mock_project.analysis`. Pass `MockProject` your own program to start from another project.
+- `notices` records what the check sees. `notices.step()` starts a step. Every message box, file dialog and
+  `simpledialog` goes through `notices`. A box that only shows a message returns OK. A box or dialog that asks
+  takes the answer that you gave earlier with `notices.answer(match, value)`, where *match* is part of its
+  title or text. A file dialog returns *value* as the chosen path. If no answer matches, the box returns as if
+  the user cancelled, and the check fails when it ends. A dialog that ClickNick draws itself, such as the
+  Rename or Export to CSV dialog, does not go through `notices`. Drive its widgets directly.
+- The main window's status line is recorded. So are the texts of each window that `_watched()` in
+  `conftest.py` lists, from the moment the window opens: the Address Editor's status line and the notice
+  above its table. To record another window's text, add it to `_watched()`. For one check only, call
+  `notices.watch(variable_or_widget, "where it shows")` or `notices.record("where it shows", text)`.
+- `drive.py` acts as a user does: `choose_menu`, `type_into_cell`, `double_click_tree_item`, and `settle`
+  and `wait_until`, which let Tk run.
+- A check that starts a simulation must not clash with another simulation on this computer, because both
+  would listen on Modbus port 502. Set a free port with `SimulationSession.set_modbus_port()` before
+  `turn_on()`.
+- When a check passes, delete its item from the roadmap's "Open user checks".

@@ -131,6 +131,13 @@ make test
 # Needs an Access ODBC driver installed; not part of `make test` or CI:
 make test-backend
 
+# User checks: walk items of the roadmap's "Open user checks" in the real app, with a mock
+# project and no CLICK. Windows show on your desktop while they run. Not part of `make test`
+# or CI. CHECK=tag_browser runs only the checks whose names contain tag_browser.
+# tests/AGENTS.md says how to add one:
+make user-checks
+make user-checks CHECK=tag_browser
+
 # Build the wheel plus the release trust report and SBOM into dist/trust/
 # (needs network for uv audit; TRUST_ARGS=--skip-audit when offline):
 make trust-report
