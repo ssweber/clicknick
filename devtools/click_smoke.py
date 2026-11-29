@@ -57,7 +57,7 @@ each project:
   runner's ``export``) must show it.
   The check does not redraw CLICK's ladder after the Sync, because the redraw opens CLICK's
   Import dialog, and the runner stops at a window that it does not expect;
-- ``csv_round_trip``: File > Export to CSV (``CsvDataSource.save_changes``) writes the
+- ``csv_round_trip``: File > Export to CSV (``CsvDataSource.write_rows``) writes the
   nicknames. The file must be cp1252, with ``°`` as the byte B0. The runner imports the file
   into the same CLICK (``import_one``). The import picks Delete Existing, so CLICK first
   empties its address table. The import must change SC_.mdb, and SC_.mdb must then hold a
@@ -1418,7 +1418,7 @@ def check_csv_round_trip(project: Project, details: dict[str, Any]) -> str:
     folder = project.folder / "csv"
     folder.mkdir()
     path = folder / "clicknick.csv"
-    count = CsvDataSource(str(path)).save_changes(list(store.visible_state.values()))
+    count = CsvDataSource(str(path)).write_rows(list(store.visible_state.values()))
     data = path.read_bytes()
     facts = cr.export_facts(data)
     line = next((line for line in data.splitlines() if SMOKE_NICKNAME.encode() in line), b"")

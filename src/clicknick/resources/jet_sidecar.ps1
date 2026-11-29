@@ -10,6 +10,13 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 [Console]::OutputEncoding = $utf8
 Add-Type -AssemblyName System.Data
 $columns = '[AddrKey],[MemoryType],[Address],[Nickname],[Comment],[Use],[DataType],[InitialValue],[Retentive]'
+# The columns that a save may update. Each entry gives the column's OLE DB type and its index in an upsert row.
+$updateColumns = @{
+    Nickname = @{ Type = 'LongVarWChar'; Index = 4 }
+    Comment = @{ Type = 'LongVarWChar'; Index = 5 }
+    InitialValue = @{ Type = 'LongVarWChar'; Index = 6 }
+    Retentive = @{ Type = 'Boolean'; Index = 7 }
+}
 
 function New-DbCommand {
     # Builds an in-process command object; it changes no system state, so ShouldProcess does not apply.
@@ -101,27 +108,44 @@ while ($null -ne ($line = [Console]::ReadLine())) {
                             -Sql 'SELECT COUNT(*) FROM [address] WHERE [AddrKey]=?' `
                             -Values @($null) -Types @('Integer')
                         $commands += $exists
-                        $update = New-DbCommand -Connection $connection -Transaction $transaction `
-                            -Sql 'UPDATE [address] SET [Nickname]=?,[Comment]=?,[InitialValue]=?,[Retentive]=? WHERE [AddrKey]=?' `
-                            -Values @($null, $null, $null, $null, $null) `
-                            -Types @('LongVarWChar', 'LongVarWChar', 'LongVarWChar', 'Boolean', 'Integer')
-                        $commands += $update
                         $insert = New-DbCommand -Connection $connection -Transaction $transaction `
                             -Sql 'INSERT INTO [address] ([AddrKey],[MemoryType],[Address],[DataType],[Nickname],[Comment],[InitialValue],[Retentive]) VALUES (?,?,?,?,?,?,?,?)' `
                             -Values @($null, $null, $null, $null, $null, $null, $null, $null) `
                             -Types @('Integer', 'LongVarWChar', 'LongVarWChar', 'Integer', 'LongVarWChar', 'LongVarWChar', 'LongVarWChar', 'Boolean')
                         $commands += $insert
+                        # One UPDATE command for each list of columns, made the first time a row needs it.
+                        $updates = @{}
                         foreach ($key in $request.deletes) {
                             Set-DbParameter -Command $delete -Values @($key)
                             [void]$delete.ExecuteNonQuery()
                         }
                         foreach ($row in $request.upserts) {
+                            if ($row.Count -ne 9) { throw "An upsert row has $($row.Count) items instead of 9." }
+                            # Item 8 lists the columns to update if the file holds the row. The other
+                            # columns keep their values.
+                            $set = @($row[8] | ForEach-Object { [string]$_ })
+                            foreach ($column in $set) {
+                                if (-not $updateColumns.Contains($column)) { throw "Unknown column to update: '$column'" }
+                            }
                             Set-DbParameter -Command $exists -Values @($row[0])
                             if ($exists.ExecuteScalar() -gt 0) {
-                                Set-DbParameter -Command $update -Values @($row[4], $row[5], $row[6], $row[7], $row[0])
-                                [void]$update.ExecuteNonQuery()
+                                if ($set.Count -gt 0) {
+                                    $setKey = $set -join ','
+                                    if (-not $updates.ContainsKey($setKey)) {
+                                        $assignments = ($set | ForEach-Object { '[' + $_ + ']=?' }) -join ','
+                                        $types = @($set | ForEach-Object { $updateColumns[$_].Type }) + @('Integer')
+                                        $update = New-DbCommand -Connection $connection -Transaction $transaction `
+                                            -Sql ('UPDATE [address] SET ' + $assignments + ' WHERE [AddrKey]=?') `
+                                            -Values (@($null) * $types.Count) -Types $types
+                                        $commands += $update
+                                        $updates[$setKey] = $update
+                                    }
+                                    $values = @($set | ForEach-Object { $row[$updateColumns[$_].Index] }) + @($row[0])
+                                    Set-DbParameter -Command $updates[$setKey] -Values $values
+                                    [void]$updates[$setKey].ExecuteNonQuery()
+                                }
                             } else {
-                                Set-DbParameter -Command $insert -Values $row
+                                Set-DbParameter -Command $insert -Values $row[0..7]
                                 [void]$insert.ExecuteNonQuery()
                             }
                         }

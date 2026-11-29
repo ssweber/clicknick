@@ -27,7 +27,7 @@ class _DatabaseSource:
     def load_all_addresses(self):
         return dict(self._rows)
 
-    def save_changes(self, rows):
+    def save_changes(self, rows, changed_fields):
         return len(rows)
 
 

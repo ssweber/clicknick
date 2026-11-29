@@ -28,25 +28,21 @@ How to use it:
 ## Deferred bugs (nothing)
 
 Reviews deferred these, and until 2026-11-29 only their job folders recorded them. Each one is still in the code
-on `main`. The first three can lose a user's work or stop the Simulator.
+on `main`. The first two can lose a user's work or stop the Simulator.
 
 1. Closing CLICK's window throws away unsaved Data View edits with no prompt. `_handle_window_closed`
    (`connection_controller.py:459`) calls `_close_data(prompt_save=False)`, and `DataSession.force_close`
    (`data_session.py:164`) closes the Dataview window. Unsaved address edits are meant to go, because
    `CONNECTION.md` says that database data closes without a prompt when the window closes. An untitled Data View, or one saved outside CLICK's temp
    folder, could still be saved, so the user should be asked. The project-change path asks first.
-2. Sync writes whole rows. `_upsert_rows` (`utils/mdb_operations.py:217`) sets Nickname, Comment, InitialValue
-   and Retentive on every row it writes. An edit made in CLICK between Sync's fresh read and its write is lost,
-   even in a field that ClickNick did not change. To fix it, pass the changed field names to
-   `DataSource.save_changes`. Then both ODBC and the Jet fallback update only those fields.
-3. An exception in a Simulator job ends the job thread. `_SerialWorker._loop` (`simulation_session.py:225`)
+2. An exception in a Simulator job ends the job thread. `_SerialWorker._loop` (`simulation_session.py:225`)
    calls `job()` with no `try`. In `_write_program`, `_writing` is set before the job, and `plan_carry` in the
    job is not guarded. If `plan_carry` raises, `_writing` stays set. Every later write then says that the
    program is already being written. `submit` also keeps queuing jobs to the thread that has ended.
-4. Import from CSV keeps the blocks of the previous file. When a second file fails to load, `_on_browse`
+3. Import from CSV keeps the blocks of the previous file. When a second file fails to load, `_on_browse`
    (`widgets/import_csv_dialog.py:211`) has already set `csv_path`, and `_load_csv` (:178) leaves the old
    blocks and the Import button. Import then merges the old file's blocks under the new file's name.
-5. The connection watch keeps running while a close prompt is open. `_monitor_task`
+4. The connection watch keeps running while a close prompt is open. `_monitor_task`
    (`connection_controller.py:657`) can handle a window close or a project change in the middle of
    `DataSession._confirm_close` (`data_session.py:106`), which `app.py`'s `_close_data` and `on_closing` open.
    Read from the code. No one has reproduced it.

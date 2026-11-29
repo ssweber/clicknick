@@ -18,8 +18,17 @@ from .jet_sidecar import JetConnection
 from .mdb_shared import create_access_connection, find_click_database
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Mapping, Sequence
     from typing import Any
+
+# The SC_.mdb column that each editable AddressRow field is stored in, in the order that an
+# UPDATE sets them.
+FIELD_COLUMNS = {
+    "nickname": "Nickname",
+    "comment": "Comment",
+    "initial_value": "InitialValue",
+    "retentive": "Retentive",
+}
 
 
 class MdbConnection:
@@ -197,7 +206,11 @@ def _delete_rows(cursor, rows: list[AddressRow]) -> int:
 
 
 def stored_row(row: AddressRow) -> AddressRow:
-    """Return *row* as SC_.mdb holds it after ``save_changes`` writes it.
+    """Return *row* as SC_.mdb holds it after ``save_changes`` inserts or deletes it.
+
+    An update by ``save_changes`` writes only the fields that the user changed. In each of
+    those fields, SC_.mdb then holds the value that this function returns. The other columns
+    keep what SC_.mdb held.
 
     CLICK stores '0' as the InitialValue of a row that it creates with none, for every data
     type except TXT. For TXT it stores NULL. CLICK holds '' after File > Open. CLICK reads
@@ -214,38 +227,58 @@ def stored_row(row: AddressRow) -> AddressRow:
     return row
 
 
-def _upsert_rows(cursor, rows: list[AddressRow]) -> int:
-    """Helper: Defensively Insert or Update rows."""
+def _check_fields(changed_fields: Mapping[int, Collection[str]]) -> None:
+    """Raise ``ValueError`` if *changed_fields* names a field that ClickNick does not write."""
+    unknown = set().union(*changed_fields.values()) - FIELD_COLUMNS.keys()
+    if unknown:
+        raise ValueError(f"ClickNick cannot write these fields to SC_.mdb: {sorted(unknown)}")
+
+
+def _changed_columns(fields: Collection[str]) -> list[str]:
+    """Return the SC_.mdb columns that hold *fields*, in the order of ``FIELD_COLUMNS``."""
+    return [column for field, column in FIELD_COLUMNS.items() if field in fields]
+
+
+def _column_values(row: AddressRow) -> dict[str, Any]:
+    """Return the value that *row* stores in each column of ``FIELD_COLUMNS``."""
+    return {
+        "Nickname": row.nickname,
+        "Comment": row.comment,
+        "InitialValue": stored_row(row).initial_value,
+        "Retentive": bool(row.retentive),
+    }
+
+
+def _upsert_rows(
+    cursor, rows: list[AddressRow], changed_fields: Mapping[int, Collection[str]]
+) -> int:
+    """Update each row of *rows* that SC_.mdb holds, and insert the others.
+
+    An update sets only the columns of the row's fields in *changed_fields*. A row that
+    *changed_fields* does not name is not updated. An insert writes every column.
+    """
     modified_count = 0
 
     for row in rows:
-        # DEFENSIVE: Ignore 'exists_in_mdb' flag. Check the DB directly.
-        # This prevents "Duplicate Key" errors if our state is out of sync.
+        # Check SC_.mdb itself for the row. CLICK can add a row after ClickNick read the file.
         cursor.execute("SELECT Count(*) FROM address WHERE AddrKey = ?", (row.addr_key,))
         count = cursor.fetchone()[0]
 
         if count > 0:
-            # UPDATE
-            cursor.execute(
-                """
-                UPDATE address 
-                SET Nickname = ?, Comment = ?, InitialValue = ?, Retentive = ? 
-                WHERE AddrKey = ?
-                """,
-                (
-                    row.nickname,
-                    row.comment,
-                    stored_row(row).initial_value,
-                    row.retentive,
-                    row.addr_key,
-                ),
-            )
+            columns = _changed_columns(changed_fields.get(row.addr_key, ()))
+            if columns:
+                values = _column_values(row)
+                assignments = ", ".join(f"{column} = ?" for column in columns)
+                cursor.execute(
+                    f"UPDATE address SET {assignments} WHERE AddrKey = ?",
+                    (*(values[column] for column in columns), row.addr_key),
+                )
         else:
-            # INSERT
+            values = _column_values(row)
             cursor.execute(
                 """
                 INSERT INTO address (
-                    AddrKey, MemoryType, Address, DataType, 
+                    AddrKey, MemoryType, Address, DataType,
                     Nickname, Comment, InitialValue, Retentive
                 )
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -255,10 +288,7 @@ def _upsert_rows(cursor, rows: list[AddressRow]) -> int:
                     row.memory_type,
                     row.address,
                     row.data_type,
-                    row.nickname,
-                    row.comment,
-                    stored_row(row).initial_value,
-                    row.retentive,
+                    *(values[column] for column in FIELD_COLUMNS.values()),
                 ),
             )
         modified_count += 1
@@ -266,55 +296,64 @@ def _upsert_rows(cursor, rows: list[AddressRow]) -> int:
     return modified_count
 
 
-def save_changes(conn: MdbConnection, rows: Sequence[AddressRow]) -> int:
-    """Save dirty rows to database defensively.
+def save_changes(
+    conn: MdbConnection,
+    rows: Sequence[AddressRow],
+    changed_fields: Mapping[int, Collection[str]],
+) -> int:
+    """Write *rows* to SC_.mdb in one transaction, and return the number of rows.
 
-    Splits operations into Deletes and Upserts (Insert/Update) to handle
-    state synchronization issues robustly.
+    *changed_fields* maps the addr_key of a row to the fields that the user changed in it.
+    A row with no content that the program does not use is deleted. SC_.mdb then holds no
+    row for its address. For a row that SC_.mdb holds, this function updates only the
+    columns of its changed fields. SC_.mdb keeps the values in the other columns, so a value
+    that CLICK wrote after ClickNick read the file stays. A row that SC_.mdb does not hold is
+    inserted with every column.
+
+    Raises:
+        RuntimeError: The connection is not open.
+        ValueError: *changed_fields* names a field that ClickNick does not write to SC_.mdb.
+            Nothing is written.
     """
     if not conn._conn:
         raise RuntimeError("Not connected to database")
+    _check_fields(changed_fields)
 
-    # 1. Sort rows by intent
     to_delete = []
     to_upsert = []
 
     for row in rows:
-        # Use existing logic to determine intent
         if row.needs_full_delete(is_dirty=True):
             to_delete.append(row)
         else:
             to_upsert.append(row)
 
     if isinstance(conn._conn, JetConnection):
-        return conn._conn.save_addresses(
-            [row.addr_key for row in to_delete],
-            [
+        upserts = []
+        for row in to_upsert:
+            values = _column_values(row)
+            upserts.append(
                 [
                     row.addr_key,
                     row.memory_type,
                     str(row.address),
                     int(row.data_type),
-                    row.nickname,
-                    row.comment,
-                    stored_row(row).initial_value,
-                    bool(row.retentive),
+                    *(values[column] for column in FIELD_COLUMNS.values()),
+                    # The columns that the worker updates if SC_.mdb holds the row.
+                    _changed_columns(changed_fields.get(row.addr_key, ())),
                 ]
-                for row in to_upsert
-            ],
-        )
+            )
+        return conn._conn.save_addresses([row.addr_key for row in to_delete], upserts)
 
     cursor = conn._conn.cursor()
     total_modified = 0
 
     try:
-        # 2. Handle Deletions (Batchable)
         if to_delete:
             total_modified += _delete_rows(cursor, to_delete)
 
-        # 3. Handle Upserts (Defensive Check-then-Act)
         if to_upsert:
-            total_modified += _upsert_rows(cursor, to_upsert)
+            total_modified += _upsert_rows(cursor, to_upsert, changed_fields)
 
         conn._conn.commit()
         return total_modified
@@ -389,7 +428,8 @@ def ensure_addresses_exist(db_path: str, addresses: Sequence[str]) -> dict[str, 
             )
 
         if missing_rows:
-            save_changes(conn, missing_rows)
+            # No field is changed, so a row that CLICK adds before this write is not updated.
+            save_changes(conn, missing_rows, {})
 
     inserted_count = len(missing_rows)
     existing_count = requested_count - inserted_count

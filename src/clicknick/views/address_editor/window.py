@@ -502,7 +502,7 @@ class AddressEditorWindow(tk.Toplevel):
         try:
             if export_mode == "all":
                 csv_source = CsvDataSource(str(file_path))
-                count = csv_source.save_changes(list(self._store.visible_state.values()))
+                count = csv_source.write_rows(list(self._store.visible_state.values()))
                 messagebox.showinfo(
                     "Export Complete",
                     f"Exported {count} rows to\n{file_path}",
@@ -521,7 +521,7 @@ class AddressEditorWindow(tk.Toplevel):
                 # The displayed rows are the ones that pass the tab's filters.
                 visible_rows = [panel.rows[idx] for idx in panel._displayed_rows]
                 csv_source = CsvDataSource(str(file_path))
-                count = csv_source.save_changes(visible_rows)
+                count = csv_source.write_rows(visible_rows)
                 messagebox.showinfo(
                     "Export Complete",
                     f"Exported the {count} rows that the filter shows to\n{file_path}",

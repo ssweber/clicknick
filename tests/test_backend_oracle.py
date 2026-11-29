@@ -152,7 +152,8 @@ def test_writes_are_read_identically_by_both_backends(oracle_db, writer):
     changes = [*edited, new_bit, new_word, deleted]
     connection = _open(writer, oracle_db)
     try:
-        assert mdb_operations.save_changes(connection, changes) == len(changes)
+        every_field = {row.addr_key: set(mdb_operations.FIELD_COLUMNS) for row in changes}
+        assert mdb_operations.save_changes(connection, changes, every_field) == len(changes)
     finally:
         connection.close()
 
@@ -182,7 +183,7 @@ def test_backends_can_update_each_others_rows(oracle_db, first_writer, second_wr
     )
     connection = _open(first_writer, oracle_db)
     try:
-        assert mdb_operations.save_changes(connection, [row]) == 1
+        assert mdb_operations.save_changes(connection, [row], {}) == 1
     finally:
         connection.close()
     assert _assert_backends_agree(oracle_db)[row.addr_key] == mdb_operations.stored_row(row)
@@ -190,7 +191,8 @@ def test_backends_can_update_each_others_rows(oracle_db, first_writer, second_wr
     updated = replace(row, comment="second", retentive=not row.retentive)
     connection = _open(second_writer, oracle_db)
     try:
-        assert mdb_operations.save_changes(connection, [updated]) == 1
+        changed = {row.addr_key: {"comment", "retentive"}}
+        assert mdb_operations.save_changes(connection, [updated], changed) == 1
     finally:
         connection.close()
     assert _assert_backends_agree(oracle_db)[row.addr_key] == mdb_operations.stored_row(updated)
@@ -199,7 +201,35 @@ def test_backends_can_update_each_others_rows(oracle_db, first_writer, second_wr
     assert removed.needs_full_delete(is_dirty=True)
     connection = _open(second_writer, oracle_db)
     try:
-        assert mdb_operations.save_changes(connection, [removed]) == 1
+        assert mdb_operations.save_changes(connection, [removed], {}) == 1
     finally:
         connection.close()
     assert row.addr_key not in _assert_backends_agree(oracle_db)
+
+
+@pytest.mark.parametrize("writer", ["odbc", "jet"])
+def test_update_keeps_what_click_wrote_after_the_read(oracle_db, writer):
+    """CLICK changes DS1 after ClickNick's read. Saving a new nickname keeps CLICK's values."""
+    ds1 = _assert_backends_agree(oracle_db)[get_addr_key("DS", 1)]
+    # CLICK's write, through a raw ODBC connection
+    with closing(_odbc_raw_connect(oracle_db)) as click, closing(click.cursor()) as cursor:
+        cursor.execute(
+            "UPDATE [address] SET [Comment]=?,[InitialValue]=?,[Retentive]=? WHERE [AddrKey]=?",
+            ("from CLICK", "42", not ds1.retentive, ds1.addr_key),
+        )
+        click.commit()
+
+    connection = _open(writer, oracle_db)
+    try:
+        edited = replace(ds1, nickname="FROM_CLICKNICK")
+        assert mdb_operations.save_changes(connection, [edited], {ds1.addr_key: {"nickname"}}) == 1
+    finally:
+        connection.close()
+
+    after = _assert_backends_agree(oracle_db)[ds1.addr_key]
+    assert (after.nickname, after.comment, after.initial_value, after.retentive) == (
+        "FROM_CLICKNICK",
+        "from CLICK",
+        "42",
+        not ds1.retentive,
+    )

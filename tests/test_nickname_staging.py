@@ -31,7 +31,7 @@ class _Database:
     def load_all_addresses(self) -> dict[int, AddressRow]:
         return self._rows
 
-    def save_changes(self, rows: list[AddressRow]) -> int:
+    def save_changes(self, rows: list[AddressRow], changed_fields) -> int:
         self.saved.extend(rows)
         return len(rows)
 
@@ -121,7 +121,7 @@ def test_an_empty_plan_stages_nothing(store: AddressStore) -> None:
 
 def test_rows_read_from_a_nicknames_csv(tmp_path: Path, store: AddressStore) -> None:
     path = tmp_path / "nicknames.csv"
-    CsvDataSource(str(path)).save_changes(
+    CsvDataSource(str(path)).write_rows(
         [
             AddressRow("X", 3, nickname="Jog"),
             AddressRow("X", 1, nickname="Start", comment="Green button"),

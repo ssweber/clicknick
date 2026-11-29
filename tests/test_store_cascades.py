@@ -30,7 +30,7 @@ class Source:
     def load_all_addresses(self):
         return dict(self.rows)
 
-    def save_changes(self, rows):
+    def save_changes(self, rows, changed_fields):
         for row in rows:
             self.rows[row.addr_key] = row
         return len(rows)

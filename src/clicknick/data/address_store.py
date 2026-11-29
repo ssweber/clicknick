@@ -1103,10 +1103,11 @@ class AddressStore:
         """Save changes to data source.
 
         CLICK writes SC_.mdb while it is connected. For the database, this method first reads
-        the rows again, as a file-monitor poll would. The rows it writes then carry CLICK's
-        current value for every field that the user did not change. That read also decides
-        whether a row is inserted, updated or deleted. An edit that the database already holds
-        is not written. A CSV file is rewritten whole. Once rows are written into the
+        the rows again, as a file-monitor poll would. An edit that the database already holds
+        is not written. That read, with the user's edits, also decides which rows are deleted.
+        The database updates only the changed fields of a row that it holds. It inserts a row
+        that it does not hold with every field. So a value that CLICK writes to another field
+        after the read stays. A CSV file is rewritten whole. Once rows are written into the
         database, this method calls the sync listeners (``add_sync_listener``).
 
         Returns:
@@ -1126,8 +1127,12 @@ class AddressStore:
             return set()
 
         writes_dirty_rows = self._data_source.supports_used_field
+        # The addr_keys of the rows that the database holds, as of the fresh read
+        stored_keys: set[int] = set()
         if writes_dirty_rows:
-            self._apply_database_rows(self._data_source.load_all_addresses())
+            fresh_rows = self._data_source.load_all_addresses()
+            stored_keys = set(fresh_rows)
+            self._apply_database_rows(fresh_rows)
 
         dirty_keys = self.get_dirty_keys()
         error_count = self.get_total_error_count() if dirty_keys else 0
@@ -1135,20 +1140,27 @@ class AddressStore:
             rows = "1 row has" if error_count == 1 else f"{error_count} rows have"
             raise RuntimeError(f"Cannot save: {rows} validation errors. Fix them first.")
 
+        changed_fields = {key: frozenset(self.user_overrides[key]) for key in dirty_keys}
         if not writes_dirty_rows:
             # The CSV data source rewrites the whole file, so it gets every row.
-            self._data_source.save_changes(list(self.visible_state.values()))
+            self._data_source.save_changes(list(self.visible_state.values()), changed_fields)
         elif dirty_keys:
-            self._data_source.save_changes([self.visible_state[key] for key in dirty_keys])
-
-        # The base is what the data source holds after the save. ``stored_row`` says what
-        # that is, so the next read changes nothing.
-        for key in dirty_keys:
-            self.base_state[key] = _flag_loaded_error(
-                self._data_source.stored_row(
-                    replace(self.base_state[key], **self.user_overrides[key])
-                )
+            self._data_source.save_changes(
+                [self.visible_state[key] for key in dirty_keys], changed_fields
             )
+
+        # The base is what the data source holds after the save, so the next read changes
+        # nothing. ``stored_row`` says what an insert or a delete stores.
+        for key in dirty_keys:
+            base = self.base_state[key]
+            override = self.user_overrides[key]
+            row = replace(base, **override)
+            stored = self._data_source.stored_row(row)
+            if key in stored_keys and not row.needs_full_delete(is_dirty=True):
+                # The database updates only the changed fields of a row that it holds.
+                # The other fields keep the values of the fresh read.
+                stored = replace(base, **{name: getattr(stored, name) for name in override})
+            self.base_state[key] = _flag_loaded_error(stored)
 
         affected_keys = set(self.user_overrides.keys())
         self.user_overrides.clear()

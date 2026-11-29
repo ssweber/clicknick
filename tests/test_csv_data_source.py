@@ -49,7 +49,7 @@ class TestClickExport:
         rows = CsvDataSource(str(CLICK_EXPORT)).load_all_addresses()
         out = tmp_path / "out.csv"
 
-        assert CsvDataSource(str(out)).save_changes(list(rows.values())) == len(rows)
+        assert CsvDataSource(str(out)).write_rows(list(rows.values())) == len(rows)
 
         expected = CLICK_EXPORT.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
         assert out.read_bytes() == expected
@@ -73,7 +73,7 @@ class TestClickExport:
         rows = CsvDataSource(str(CLICK_TXT_EXPORT)).load_all_addresses()
         out = tmp_path / "out.csv"
 
-        CsvDataSource(str(out)).save_changes(list(rows.values()))
+        CsvDataSource(str(out)).write_rows(list(rows.values()))
 
         expected = (
             CLICK_TXT_EXPORT.read_bytes()
@@ -194,7 +194,7 @@ class TestEncodingAndColumns:
         rows = source.load_all_addresses()
 
         assert rows[get_addr_key("DS", 3)].retentive is retentive
-        source.save_changes(list(rows.values()))
+        source.write_rows(list(rows.values()))
         assert f",{'Yes' if retentive else 'No'}," in path.read_text(encoding="utf-8")
 
 
@@ -337,7 +337,7 @@ class TestCsvModeStore:
         path = tmp_path / "names.csv"
         rows = [AddressRow("C", 1, nickname="Café", comment="5°")]
 
-        CsvDataSource(str(path)).save_changes(rows)
+        CsvDataSource(str(path)).write_rows(rows)
 
         assert path.read_bytes() == (f'{HEADER}\r\nC1,BIT,"Café",0,No,"5°"\r\n'.encode("cp1252"))
 
@@ -349,7 +349,7 @@ class TestCsvModeStore:
         source = CsvDataSource(str(path))
 
         rows = source.load_all_addresses()
-        source.save_changes(list(rows.values()))
+        source.write_rows(list(rows.values()))
 
         assert [row.nickname for row in rows.values()] == ["Café"]
         assert path.read_bytes() == before
@@ -366,7 +366,7 @@ class TestCsvModeStore:
         source = CsvDataSource(str(path))
 
         rows = source.load_all_addresses()
-        source.save_changes(list(rows.values()))
+        source.write_rows(list(rows.values()))
 
         assert [row.nickname for row in rows.values()] == ["Pump\x81A"]
         assert cp1252_error("Pump\x81A") == ""
@@ -382,7 +382,7 @@ class TestCsvModeStore:
         rows = [AddressRow("C", 1, nickname="Motor"), AddressRow("C", 2, **{field: "a→b"})]
 
         with pytest.raises(ValueError, match="C2"):
-            CsvDataSource(str(path)).save_changes(rows)
+            CsvDataSource(str(path)).write_rows(rows)
 
         assert path.read_bytes() == before
 
@@ -390,14 +390,14 @@ class TestCsvModeStore:
         path = tmp_path / "names.csv"
 
         with pytest.raises(ValueError, match="C1"):
-            CsvDataSource(str(path)).save_changes([AddressRow("C", 1, nickname="→")])
+            CsvDataSource(str(path)).write_rows([AddressRow("C", 1, nickname="→")])
 
         assert not path.exists()
 
     def test_a_save_writes_a_shorter_file_whole(self, tmp_path):
         path = _write(tmp_path / "names.csv", f"{HEADER}\n" + 'C1,BIT,"Long name",0,No,""\n' * 9)
 
-        CsvDataSource(str(path)).save_changes([AddressRow("C", 1, nickname="M")])
+        CsvDataSource(str(path)).write_rows([AddressRow("C", 1, nickname="M")])
 
         assert path.read_bytes() == f'{HEADER}\r\nC1,BIT,"M",0,No,""\r\n'.encode()
 
@@ -406,7 +406,7 @@ class TestCsvModeStore:
         path = _write(tmp_path / "names.csv", f'{HEADER}\nX001,BIT,"Start",0,No,""\n')
 
         with open(path, "rb"):
-            CsvDataSource(str(path)).save_changes([AddressRow("C", 1, nickname="Motor")])
+            CsvDataSource(str(path)).write_rows([AddressRow("C", 1, nickname="Motor")])
 
         assert '"Motor"' in path.read_text(encoding="utf-8")
         assert [p.name for p in tmp_path.iterdir()] == ["names.csv"]
@@ -424,7 +424,7 @@ class TestCsvModeStore:
         assert handle not in (None, ctypes.c_void_p(-1).value)
         try:
             with pytest.raises(PermissionError, match=r"^names\.csv is open in another program"):
-                CsvDataSource(str(path)).save_changes([AddressRow("C", 1, nickname="Motor")])
+                CsvDataSource(str(path)).write_rows([AddressRow("C", 1, nickname="Motor")])
         finally:
             kernel32.CloseHandle(ctypes.c_void_p(handle))
 
@@ -443,7 +443,7 @@ class TestCsvModeStore:
                     r"Read-only attribute and save again\.$"
                 ),
             ):
-                CsvDataSource(str(path)).save_changes([AddressRow("C", 1, nickname="Motor")])
+                CsvDataSource(str(path)).write_rows([AddressRow("C", 1, nickname="Motor")])
         finally:
             path.chmod(stat.S_IREAD | stat.S_IWRITE)
 
@@ -453,7 +453,7 @@ class TestCsvModeStore:
     def test_a_new_file_is_neither_hidden_nor_system(self, tmp_path):
         path = tmp_path / "export.csv"
 
-        CsvDataSource(str(path)).save_changes([AddressRow("C", 1, nickname="Motor")])
+        CsvDataSource(str(path)).write_rows([AddressRow("C", 1, nickname="Motor")])
 
         hidden_or_system = stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM
         assert not os.stat(path).st_file_attributes & hidden_or_system
@@ -463,7 +463,7 @@ class TestCsvModeStore:
         path = _write(tmp_path / "names.csv", f'{HEADER}\nX001,BIT,"Start",0,No,""\n')
         ctypes.windll.kernel32.SetFileAttributesW(str(path), stat.FILE_ATTRIBUTE_HIDDEN)
 
-        CsvDataSource(str(path)).save_changes([AddressRow("C", 1, nickname="Motor")])
+        CsvDataSource(str(path)).write_rows([AddressRow("C", 1, nickname="Motor")])
 
         assert '"Motor"' in path.read_text(encoding="utf-8")
         assert os.stat(path).st_file_attributes & stat.FILE_ATTRIBUTE_HIDDEN
@@ -481,7 +481,7 @@ class TestFieldValues:
         It splits the row at a comma or a quote that has no quotes around it.
         """
         path = tmp_path / "txt.csv"
-        CsvDataSource(str(path)).save_changes(
+        CsvDataSource(str(path)).write_rows(
             [AddressRow("TXT", 5, nickname="Sep", data_type=6, initial_value=value)]
         )
 
@@ -497,7 +497,7 @@ class TestFieldValues:
         two values are longer than the one character that a Text address holds.
         """
         path = tmp_path / "txt.csv"
-        CsvDataSource(str(path)).save_changes(
+        CsvDataSource(str(path)).write_rows(
             [AddressRow("TXT", 5, nickname="Sep", data_type=6, initial_value=value)]
         )
 
@@ -511,7 +511,7 @@ class TestFieldValues:
             AddressRow("TXT", 5, nickname="Sep", data_type=6, initial_value=value),
             AddressRow("TXT", 6, nickname="Next", data_type=6, comment="No"),
         ]
-        CsvDataSource(str(path)).save_changes(rows)
+        CsvDataSource(str(path)).write_rows(rows)
 
         loaded = CsvDataSource(str(path)).load_all_addresses()
 
@@ -526,7 +526,7 @@ class TestFieldValues:
         """
         path = tmp_path / "space.csv"
         comment = "  lead and trail  \r\nsecond line"
-        CsvDataSource(str(path)).save_changes(
+        CsvDataSource(str(path)).write_rows(
             [AddressRow("C", 1, nickname=" Motor ", comment=comment)]
         )
 
@@ -537,7 +537,7 @@ class TestFieldValues:
 
     def test_lines_end_with_crlf(self, tmp_path):
         path = tmp_path / "out.csv"
-        CsvDataSource(str(path)).save_changes([AddressRow("C", 1, nickname="Motor")])
+        CsvDataSource(str(path)).write_rows([AddressRow("C", 1, nickname="Motor")])
 
         assert path.read_bytes() == (f'{HEADER}\r\nC1,BIT,"Motor",0,No,""\r\n').encode()
 
@@ -563,6 +563,6 @@ class TestClickExportWithANonAsciiNickname:
     def test_export_to_csv_writes_the_same_bytes(self, tmp_path):
         path = tmp_path / "export.csv"
 
-        CsvDataSource(str(path)).save_changes([AddressRow("X", 1, nickname="\u00e9")])
+        CsvDataSource(str(path)).write_rows([AddressRow("X", 1, nickname="\u00e9")])
 
         assert path.read_bytes() == CLICK_EXPORT_E_ACUTE

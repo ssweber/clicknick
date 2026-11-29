@@ -6,6 +6,7 @@ import gc
 import io
 import json
 import queue
+import re
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -168,7 +169,8 @@ def test_real_jet_fallback_load_save_and_readonly_connection_test(jet_database):
             initial_value="0000123",
             retentive=not row.retentive,
         )
-        assert mdb_operations.save_changes(connection, [changed]) == 1
+        every_field = {row.addr_key: set(mdb_operations.FIELD_COLUMNS)}
+        assert mdb_operations.save_changes(connection, [changed], every_field) == 1
     with mdb_operations.MdbConnection(str(path)) as connection:
         actual = mdb_operations.load_all_addresses(connection)[row.addr_key]
         assert (actual.nickname, actual.comment, actual.initial_value, actual.retentive) == (
@@ -177,7 +179,7 @@ def test_real_jet_fallback_load_save_and_readonly_connection_test(jet_database):
             changed.initial_value,
             changed.retentive,
         )
-        mdb_operations.save_changes(connection, [row])
+        mdb_operations.save_changes(connection, [row], every_field)
     assert worker._process is process
     result = mdb_operations.ensure_addresses_exist(str(path), ["C1999"])
     assert result["inserted_count"] == 1
@@ -185,7 +187,7 @@ def test_real_jet_fallback_load_save_and_readonly_connection_test(jet_database):
         added = [
             r for k, r in mdb_operations.load_all_addresses(connection).items() if k not in original
         ]
-        mdb_operations.save_changes(connection, [replace(r, used=False) for r in added])
+        mdb_operations.save_changes(connection, [replace(r, used=False) for r in added], {})
         assert mdb_operations.load_all_addresses(connection) == original
 
 
@@ -193,9 +195,9 @@ def test_real_jet_failed_batch_rolls_back(jet_database):
     path, worker = jet_database
     baseline = worker.request("read", path=str(path))["rows"]
     row = baseline[0]
-    update = [row[0], row[1], row[2], row[6], "ROLLBACK_TEST", row[4], row[7], row[8]]
+    update = [row[0], row[1], row[2], row[6], "ROLLBACK_TEST", row[4], row[7], row[8], ["Nickname"]]
     # A NULL primary key after the first update must roll back the entire batch.
-    invalid = [None, "C", "999", 0, "INVALID", "", "", False]
+    invalid = [None, "C", "999", 0, "INVALID", "", "", False, []]
     with pytest.raises(jet_sidecar.JetError):
         worker.request("save", path=str(path), deletes=[], upserts=[update, invalid])
     assert worker.request("read", path=str(path))["rows"] == baseline
@@ -514,13 +516,15 @@ def test_real_jet_full_sheet_insert_update_rollback_delete(jet_database):
         replace(row, nickname=f"BENCH_{row.memory_type}_{row.address}", comment="C" * 128)
         for row in skeleton.values()
     ]
+    every_field = {row.addr_key: set(mdb_operations.FIELD_COLUMNS) for row in rows}
     with mdb_operations.MdbConnection(str(path)) as connection:
-        assert mdb_operations.save_changes(connection, rows) == len(rows)
+        assert mdb_operations.save_changes(connection, rows, every_field) == len(rows)
         loaded = mdb_operations.load_all_addresses(connection)
         assert len(loaded) == len(rows)
         assert all(loaded[row.addr_key].comment == row.comment for row in rows)
         updated = [replace(row, comment="U" * 128) for row in rows]
-        assert mdb_operations.save_changes(connection, updated) == len(rows)
+        comments = {row.addr_key: {"comment"} for row in updated}
+        assert mdb_operations.save_changes(connection, updated, comments) == len(rows)
         baseline = mdb_operations.load_all_addresses(connection)
         assert all(baseline[row.addr_key].comment == row.comment for row in updated)
 
@@ -535,10 +539,11 @@ def test_real_jet_full_sheet_insert_update_rollback_delete(jet_database):
                 "ROLLBACK",
                 row.initial_value,
                 row.retentive,
+                ["Comment"],
             ]
             for row in rows
         ]
-        upserts.append([None, "C", "999", 0, "INVALID", "", "", False])
+        upserts.append([None, "C", "999", 0, "INVALID", "", "", False, []])
         with pytest.raises(jet_sidecar.JetError):
             worker.request("save", path=str(path), deletes=[], upserts=upserts)
         assert mdb_operations.load_all_addresses(connection) == baseline
@@ -552,7 +557,10 @@ def test_real_jet_reused_commands_preserve_nulls_and_variable_text(jet_database)
     comments = ["", "O'Brien\r\n" + "text " * 1900, None]
     initials = ["0000123", None, "0"]
     upserts = [
-        [row[0], row[1], row[2], row[6], f"REUSE_{i}", comments[i], initials[i], i % 2 == 0]
+        [
+            *(row[0], row[1], row[2], row[6], f"REUSE_{i}", comments[i], initials[i], i % 2 == 0),
+            ["Nickname", "Comment", "InitialValue", "Retentive"],
+        ]
         for i, row in enumerate(original)
     ]
     worker.request("save", path=str(path), deletes=[], upserts=upserts)
@@ -565,3 +573,56 @@ def test_real_jet_reused_commands_preserve_nulls_and_variable_text(jet_database)
             initials[i],
             i % 2 == 0,
         )
+
+
+def test_real_jet_update_keeps_what_click_wrote_after_the_read(jet_database):
+    """CLICK changes DS1 after ClickNick's read. Saving a new nickname keeps CLICK's values."""
+    path, _worker = jet_database
+    with mdb_operations.MdbConnection(str(path)) as connection:
+        read = mdb_operations.load_all_addresses(connection)
+        ds1 = next(row for row in read.values() if (row.memory_type, row.address) == ("DS", 1))
+        # CLICK writes a comment, an initial value and Retentive after the read.
+        click = replace(ds1, comment="from CLICK", initial_value="42", retentive=not ds1.retentive)
+        every_field = {ds1.addr_key: set(mdb_operations.FIELD_COLUMNS)}
+        mdb_operations.save_changes(connection, [click], every_field)
+
+        edited = replace(ds1, nickname="FROM_CLICKNICK")
+        assert mdb_operations.save_changes(connection, [edited], {ds1.addr_key: {"nickname"}}) == 1
+        actual = mdb_operations.load_all_addresses(connection)[ds1.addr_key]
+
+    assert (actual.nickname, actual.comment, actual.initial_value, actual.retentive) == (
+        "FROM_CLICKNICK",
+        "from CLICK",
+        "42",
+        not ds1.retentive,
+    )
+
+
+@pytest.mark.parametrize(
+    ("held", "columns", "error"),
+    [
+        (True, [["Use"]], "Unknown column to update: 'Use'"),
+        (False, [["Use"]], "Unknown column to update: 'Use'"),
+        (True, [], "An upsert row has 8 items instead of 9."),
+        (False, [], "An upsert row has 8 items instead of 9."),
+    ],
+    ids=["unknown-column-update", "unknown-column-insert", "8-items-update", "8-items-insert"],
+)
+def test_real_jet_save_refuses_a_bad_upsert_row_and_rolls_back(jet_database, held, columns, error):
+    path, worker = jet_database
+    baseline = worker.request("read", path=str(path))["rows"]
+    first, second = baseline[0], baseline[1]
+    update = [first[0], first[1], first[2], first[6], "ROLLBACK_TEST", first[4], first[7], first[8]]
+    if held:
+        bad = [second[0], second[1], second[2], second[6], "X", second[4], second[7], second[8]]
+    else:
+        assert 33555431 not in {row[0] for row in baseline}  # C999
+        bad = [33555431, "C", "999", 0, "X", "", "", False]
+    with pytest.raises(jet_sidecar.JetError, match=re.escape(error)):
+        worker.request(
+            "save",
+            path=str(path),
+            deletes=[],
+            upserts=[[*update, ["Nickname"]], [*bad, *columns]],
+        )
+    assert worker.request("read", path=str(path))["rows"] == baseline

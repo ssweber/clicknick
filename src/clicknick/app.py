@@ -1210,7 +1210,8 @@ class ClickNickApp:
 
         # Delete the rows
         try:
-            deleted_count = fresh_source.save_changes(rows_to_delete)
+            # Every row is deleted, so no field is changed.
+            deleted_count = fresh_source.save_changes(rows_to_delete, {})
             noun = "row" if deleted_count == 1 else "rows"
             messagebox.showinfo(
                 "Clean MDB",

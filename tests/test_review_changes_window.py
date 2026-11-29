@@ -1637,7 +1637,7 @@ class _Database:
     def load_all_addresses(self) -> dict[int, AddressRow]:
         return {get_addr_key("X", 1): AddressRow("X", 1, nickname="Start")}
 
-    def save_changes(self, rows: list[AddressRow]) -> int:
+    def save_changes(self, rows: list[AddressRow], changed_fields) -> int:
         return len(rows)
 
 
@@ -1654,7 +1654,7 @@ def _nicknames_window(tmp_path: Path, store: AddressStore | None):
     The same file names X003 Jog.
     """
     window = _folder_window(tmp_path)
-    CsvDataSource(str(window._folder / "nicknames.csv")).save_changes(
+    CsvDataSource(str(window._folder / "nicknames.csv")).write_rows(
         [AddressRow("X", 1, nickname="Start_PB"), AddressRow("X", 3, nickname="Jog")]
     )
     window._get_project_store = lambda: store
