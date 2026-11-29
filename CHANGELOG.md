@@ -8,6 +8,8 @@
 
 ## Unreleased
 
+## v0.28.0 (2026-11-29)
+
 Upgrade if you edit Data Views, paste with Review Changes or run the Simulator. A Data View that you save in ClickNick is no longer lost when CLICK closes, Review Changes says how to select each rung that it pastes over or deletes, and the Simulator computes Math in CLICK's order.
 
 ### What's new
