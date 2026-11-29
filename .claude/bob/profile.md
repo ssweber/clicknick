@@ -25,10 +25,9 @@ check `/plugins` before dispatching builders.
 ## Environment (put in every builder and reviewer brief)
 
 - Each worktree has its own `.venv`, made from its `uv.lock` with the released pyclickplc, pyrung and
-  laddercodec. The orchestrator makes it after `worktree new`:
-  `env -u UV_PROJECT_ENVIRONMENT uv sync --locked --all-extras --dev --project <worktree>`. A builder or
-  reviewer never uses the main checkout's `.venv`, and never runs `uv run`, `uv sync` or `make` in the main
-  checkout. The main checkout's `.venv` holds Sam's `make install-dev` (the local sibling checkouts), and a sync
+  laddercodec. `R worktree new` makes it (`worktree_setup` in config.toml), and `R worktree setup <name>`
+  makes it again. A builder or reviewer never uses the main checkout's `.venv`, and never runs `uv run`,
+  `uv sync` or `make` in the main checkout. The main checkout's `.venv` holds Sam's `make install-dev` (the local sibling checkouts), and a sync
   there puts the released packages back. Agents from other repos that work in this one follow the same rule.
 - A branch that needs an unreleased sibling installs it into its own `.venv`:
   `uv pip install --python <worktree>/.venv/Scripts/python.exe <sibling checkout or worktree>`. It merges only
