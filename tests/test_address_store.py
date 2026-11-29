@@ -9,6 +9,7 @@ from pyclickplc.banks import DataType
 from clicknick.data.address_store import AddressStore
 from clicknick.data.undo_frame import MAX_UNDO_DEPTH
 from clicknick.models.address_row import AddressRow
+from clicknick.models.validation import CARRIAGE_RETURN_ERROR
 from clicknick.utils import mdb_operations
 from clicknick.views.address_editor.view_builder import build_unified_view
 
@@ -1270,6 +1271,32 @@ class TestSaveRefusesErrors:
         assert not row.has_reportable_error
         assert store.save_all_changes() == {sc1}
         assert source.saved[0][0].comment == "hot"
+
+    def test_a_text_carriage_return_blocks_sync_until_the_user_clears_it(self):
+        """ClickNick cannot build the workspace with a Text initial value of a carriage return.
+
+        pyclickplc accepts the value, and CLICK's database can hold it. The store shows an
+        error for it, so Sync never writes it. CSV mode does the same
+        (``tests/test_csv_data_source.py``).
+        """
+        txt1, c1 = get_addr_key("TXT", 1), get_addr_key("C", 1)
+        store, source = _live_store(
+            {txt1: AddressRow("TXT", 1, initial_value="\r", data_type=DataType.TXT)}
+        )
+
+        row = store.visible_state[txt1]
+        assert row.initial_value_error == CARRIAGE_RETURN_ERROR
+        assert row.has_reportable_error
+        with store.edit_session("Rename") as session:
+            session.set_field(c1, "nickname", "Pump")
+        with pytest.raises(RuntimeError, match="validation errors"):
+            store.save_all_changes()
+        assert source.saved == []
+
+        with store.edit_session("Clear") as session:
+            session.set_field(txt1, "initial_value", "")
+        assert store.save_all_changes() == {txt1, c1}
+        assert source.rows[txt1].initial_value == ""
 
     def test_masked_system_nickname_does_not_block_save(self):
         sc1, c1 = get_addr_key("SC", 1), get_addr_key("C", 1)

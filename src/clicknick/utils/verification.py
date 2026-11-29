@@ -14,11 +14,7 @@ from pyclickplc.banks import BANKS, NON_EDITABLE_TYPES, PAIRED_RETENTIVE_TYPES
 from pyclickplc.validation import SYSTEM_NICKNAME_TYPES
 
 from ..data.cdv_file import check_cdv_files
-from ..models.validation import (
-    nickname_duplicate_checker,
-    validate_initial_value,
-    validate_nickname,
-)
+from ..models.validation import nickname_duplicate_checker, validate_nickname
 
 if TYPE_CHECKING:
     from ..data.address_store import AddressStore
@@ -96,7 +92,8 @@ def verify_mdb_addresses(store: AddressStore) -> list[str]:
     Checks:
     - addr_key can be parsed back correctly
     - Address is within valid range for memory type
-    - Nickname and initial value pass validation (system types allow leading _)
+    - Nickname passes validation (system types allow leading _)
+    - Initial value has no error in the store
     - NON_EDITABLE_TYPES have empty or "0" initial_value
     - XD/YD hidden slots don't have nicknames
     - T/TD and CT/CTD pairs have matching retentive settings
@@ -152,9 +149,10 @@ def verify_mdb_addresses(store: AddressStore) -> list[str]:
         if not nick_valid:
             issues.append(f"MDB: {display} nickname invalid: {nick_error}")
 
-        init_valid, init_error = validate_initial_value(row.initial_value, row.data_type)
-        if not init_valid:
-            issues.append(f"MDB: {display} initial value invalid: {init_error}")
+        # The store's _validate_row adds rules to pyclickplc's, such as the one for a Text
+        # carriage return. Read its result, so Verify and the store agree on each initial value.
+        if not row.initial_value_valid:
+            issues.append(f"MDB: {display} initial value invalid: {row.initial_value_error}")
 
         # 4. NON_EDITABLE_TYPES should have empty or "0" initial_value
         #    (system types like SC/SD can have PLC-preset initial values)

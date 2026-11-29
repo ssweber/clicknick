@@ -62,11 +62,11 @@ docs = [
 requires-dist = [
     { name = "executing", specifier = "==2.2.1" },
     { name = "laddercodec", specifier = "==0.5.1" },
-    { name = "pyclickplc", specifier = "==0.12.0" },
+    { name = "pyclickplc", specifier = "==0.13.0" },
     { name = "pymodbus", specifier = "==3.12.1" },
     { name = "pyodbc", specifier = "==5.3.0" },
     { name = "pyrsistent", specifier = "==0.20.0" },
-    { name = "pyrung", specifier = "==0.19.0" },
+    { name = "pyrung", specifier = "==0.20.0" },
     { name = "pywin32", specifier = "==311" },
     { name = "tksheet", specifier = "==7.6.0" },
     { name = "tomlkit", specifier = "==0.15.1" },
@@ -229,14 +229,14 @@ wheels = [
 
 [[package]]
 name = "pyclickplc"
-version = "0.12.0"
+version = "0.13.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pymodbus" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/84/bd/933ad074bd982ace1ea852024dbf36030b798f6ff1e673615e84da6e2eb8/pyclickplc-0.12.0.tar.gz", hash = "sha256:4973c71e0dec6cdd9c50e01cad40fbe396db6012ce5cad0d199818632794dba4", size = 281474, upload-time = "2026-11-25T22:55:47.879Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/46/52/4b8e2243389e30d7cb9f60e1a8404a9636c8a94c2d555d30da7fb3de9053/pyclickplc-0.13.0.tar.gz", hash = "sha256:3907e0282325f9c5e7dc4b8578b20b22eedc962db70435cd1d3f4237c5667e25", size = 286638, upload-time = "2026-11-28T17:34:52.983Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/25/2b/a4c02b1d7dd770a87e52c7248a9d5c6437e43ab8f19f53d5771dd37ec44d/pyclickplc-0.12.0-py3-none-any.whl", hash = "sha256:82dd009c941cb5ac07f0b0ba35f6c3181a11cc5dab3af11a0b8c1269b53a18f1", size = 96172, upload-time = "2026-11-25T22:55:46.6Z" },
+    { url = "https://files.pythonhosted.org/packages/2a/a6/6942cd5ffd00e8ed53977e563fd11c9295b517c56728d1b24725a2e4aa20/pyclickplc-0.13.0-py3-none-any.whl", hash = "sha256:aeb04f14cb5c9ce1f6e11e4c2f440541b5885040e4d8036050c2bdf3ca0f32be", size = 98236, upload-time = "2026-11-28T17:34:51.61Z" },
 ]
 
 [[package]]
@@ -316,7 +316,7 @@ wheels = [
 
 [[package]]
 name = "pyrung"
-version = "0.19.0"
+version = "0.20.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "executing" },
@@ -326,9 +326,9 @@ dependencies = [
     { name = "pyrsistent" },
     { name = "tomlkit" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/9c/45/dd2fb5d783a2fbb84618fb38fbdb35ea6d7dfa38c82be7a177984877d629/pyrung-0.19.0.tar.gz", hash = "sha256:adff90c45d3f3083353f3037f189d7223c5000745c6eea75c288fa1cf04d4d74", size = 5649232, upload-time = "2026-11-28T11:11:06.814Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/af/af/c795f2e4a4dcccdcd8f2075725a0b4956fbc885746fedc310ef8e0d07d0e/pyrung-0.20.0.tar.gz", hash = "sha256:c62c828797e48b661b218c8010c35a52ffbeceff8d707ecdddb944053996d42d", size = 5687608, upload-time = "2026-11-28T23:36:40.975Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e5/bf/a4a33ca99ba8e8adfdca1f04c4b3d453698e8cec610841d89d2b35d84615/pyrung-0.19.0-py3-none-any.whl", hash = "sha256:00dab9c810ef45089e5f6c352fcf1cbc169723ceaadb714afe3c9c16cb968594", size = 2098529, upload-time = "2026-11-28T11:11:04.888Z" },
+    { url = "https://files.pythonhosted.org/packages/62/6d/979b2b366600dc83acb7136163346657799e61ec6596e13a772282109c2e/pyrung-0.20.0-py3-none-any.whl", hash = "sha256:2baf14317d061ae4bdd38213219287d4274f800090c14d77154df47aa0eb3a02", size = 2108691, upload-time = "2026-11-28T23:36:38.961Z" },
 ]
 
 [[package]]

@@ -229,7 +229,9 @@ def _write_nicknames_csv(csv_dir: Path, nickname_rows: Mapping[int, AddressRow])
     check_cp1252(nickname_rows.values())
     nick_dest = csv_dir / "nicknames.csv"
     # pyclickplc's format_csv refuses a character that CLICK cannot hold. The check above
-    # names every such row first.
+    # names every such row first. format_csv also refuses a Text initial value that is a
+    # line feed, a carriage return or 1Ah, and names the address. The Address Editor shows
+    # an error for each of these values, so Sync never writes one.
     CsvDataSource(str(nick_dest)).save_changes(list(nickname_rows.values()))
     return nick_dest
 
