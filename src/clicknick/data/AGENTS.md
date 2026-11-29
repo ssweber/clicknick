@@ -136,9 +136,40 @@ Tools > Redraw Nicknames in CLICK works the same way, whatever the setting. A re
 request belong to the CLICK window (its hwnd). If another window is connected, or none, ClickNick drops them.
 A skipped or failed redraw shows as a status line and never fails the Sync.
 
-The first time a redraw after a Sync shows the names, ClickNick shows a message box with an OK button
-(`REDRAW_NOTICE` in `connection_controller.py`). It says what the redraw does and how to turn it off. ClickNick
-shows it once for each Windows user. It never shows it once the user has set Tools > Redraw Ladder on Sync.
+The redraw also runs after a Data View save. CLICK keeps an open project's Data Views as .cdv files in its
+window's DataView folder. When the user saves in CLICK, CLICK packs into the .ckp the files that the project
+already has. CLICK was observed to ignore a .cdv that it had never seen, even after the redraw and a save. A .cdv
+that ClickNick writes there does not make CLICK count the project as changed. CLICK was observed to close
+without asking to save, and the change was lost. After the redraw, CLICK asked to save, and the saved .ckp held
+the bytes that ClickNick wrote. A plain File > Save in CLICK, with no redraw, also packed the changed .cdv.
+
+- The Data View Editor reports to its `DataSession` (`dataview_saved`) the files that it wrote: Save (Save As
+  for an untitled Data View), Export, and the close prompts' saves. A Save All reports its files in one call,
+  when it ends. A Save All that starts during another one reports its own files. `DataSession` leaves out the
+  files in `closed_click_folder`. The app passes the rest to `ConnectionController.after_dataview_save`.
+- `after_dataview_save` asks for one redraw (`redraw_nicknames(after_dataview_save=True)`) when a file is in the
+  connected window's DataView folder (`click_dataview_folder`). It does not tell a file that CLICK knows from a
+  new one. With no window connected, or no file in that folder, it does nothing.
+- Tools > Redraw Ladder on Sync covers this redraw too. If the setting is off, nothing runs, and the status line
+  tells the user to save the project in CLICK.
+- If one of the saved Data Views is open in CLICK, a File > Save in CLICK was observed to write CLICK's own copy
+  over ClickNick's file. Closing the Data View in CLICK first kept ClickNick's file. So, whatever the setting,
+  `after_dataview_save` then shows one warning for the save command that names every such Data View
+  (`_warn_open_in_click`). `detection/dataview_windows.py` finds CLICK's Data View windows (class
+  `TfrmDataView`, title `Data View -[<file stem>]`) and compares the stems as Windows compares file names.
+- If the redraw shows the names, the status line says that CLICK asks to save its project. It also says that a
+  new Data View goes into the project through CLICK's own import. Otherwise it says what to do. A waiting
+  request remembers both reasons, a Sync and a Data View save, and the status line names both.
+- The save prompts before the data closes can save the Data View Editor's files and then Sync. A redraw
+  started by the Data View save would read SC_.mdb before the Sync writes it. So `_close_data` and
+  `_open_data` run the prompts inside `ConnectionController.redraws_held`. That block holds every redraw
+  request. When the prompts end, after both writes, the held requests become one redraw for the window that is
+  still connected. If another redraw is still running then, the request waits for it. ClickNick drops a
+  waiting request when it closes or connects to another window.
+
+The first time a redraw after a Sync or a Data View save shows the names, ClickNick shows a message box with an
+OK button (`REDRAW_NOTICE` in `connection_controller.py`). It says what the redraw does and how to turn it off.
+ClickNick shows it once for each Windows user. It never shows it once the user has set Tools > Redraw Ladder on Sync.
 `AppSettings` (`config.py`) saves the setting and whether the message has shown in
 `%LOCALAPPDATA%\ClickNick\settings.json` (`services/settings_file.py`). Each time either value changes, it reads
 the file again and writes it with only that value changed. So two ClickNicks that run at once keep each other's

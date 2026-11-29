@@ -396,6 +396,7 @@ def test_unloadable_odbc_loads_off_ui_thread_and_handles_result(jet_database, mo
         nickname_manager=Mock(),
         _start_analysis_build=Mock(),
         _on_database_synced=Mock(),
+        _on_dataview_saved=Mock(),
         _dialogs=DialogQueue(),
     )
     view._open_data = lambda store, **kw: app_module.ClickNickApp._open_data(view, store, **kw)
@@ -494,6 +495,7 @@ def test_switch_closes_old_session_before_loading_new_database(monkeypatch):
     )
     view._close_data = lambda **kw: app_module.ClickNickApp._close_data(view, **kw)
     connection = ConnectionController(view)
+    view._connection = connection
     connection.monitoring = False
     connection._show_instances = Mock()
     connection._watch_connection = Mock()

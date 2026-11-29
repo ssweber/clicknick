@@ -215,3 +215,29 @@ def test_every_open_cell_editor_is_committed_even_after_one_fails() -> None:
     assert not session.commit_open_cell_editors()
 
     assert (first.commit_calls, second.commit_calls) == (1, 1)
+
+
+# -- Data View saves ------------------------------------------------------------------
+
+
+def test_a_data_view_save_is_passed_on_in_one_call(tmp_path) -> None:
+    reports: list = []
+    session = DataSession(FakeStore(), on_dataview_saved=reports.append)
+    paths = [tmp_path / "One.cdv", tmp_path / "Two.cdv"]
+
+    session.dataview_saved(paths)
+
+    assert reports == [paths]
+
+
+def test_a_save_into_the_closed_click_windows_folder_is_not_passed_on(tmp_path) -> None:
+    reports: list = []
+    session = DataSession(FakeStore(), on_dataview_saved=reports.append)
+    gone = tmp_path / "CLICK (000000DE)"
+    session.click_window_closed(gone)
+    kept = tmp_path / "elsewhere" / "Two.cdv"
+
+    session.dataview_saved([gone / "DataView" / "One.cdv"])
+    session.dataview_saved([tmp_path / "click (000000de)" / "DataView" / "One.cdv", kept])
+
+    assert reports == [[kept]]  # Windows paths ignore case.

@@ -14,7 +14,7 @@ The Address Editor opens different address sections in separate windows, takes p
 
 After a Sync, CLICK redraws the renamed nicknames in its ladder. CLICK's Open dialog shows for a moment while it does. If CLICK had a dialog open, ClickNick tells you. Close the dialog, then choose **Tools > Redraw Nicknames in CLICK**.
 
-If you turn off **Tools > Redraw Ladder on Sync**, CLICK does not redraw after a Sync. CLICK then shows the new names only after you choose **Tools > Redraw Nicknames in CLICK**. ClickNick remembers the setting.
+If you turn off **Tools > Redraw Ladder on Sync**, CLICK does not redraw after a Sync or a Data View save. CLICK then shows the new names only after you choose **Tools > Redraw Nicknames in CLICK**. After a Data View save, save the project in CLICK. CLICK closes without asking you to save the project. ClickNick remembers the setting.
 
 ## Organize
 
@@ -38,7 +38,7 @@ Autocomplete in every instruction dialog is [tour stop 2](tour/autocomplete.md).
 
 The Address Editor's filter box also understands what the program does with a tag. `input:` shows tags the ladder reads but never writes, your physical inputs and HMI bits. `output:` shows tags it writes but never reads, your physical outputs. `pivot:` shows the ones in between, and `isolated:` shows nicknamed addresses no rung touches. `upstream:MotorOut` shows everything that feeds a tag, however many rungs away; `downstream:StartPB` shows everything a tag feeds. For a tag that a subroutine writes, `upstream:` stops at the rungs that call the subroutine. If ClickNick cannot read a rung outside a For loop, these filters look only at the rungs before it in that program. A notice above the table names the rung. `tree:Tank_Pump1` shows that nickname and the ones under it, such as `Tank_Pump1_Run`. Double-clicking the nickname in the Tag Browser sets the same filter. Prefixes combine with text, so `upstream:MotorOut ^Alm` narrows to the alarms that can hold a motor off.
 
-Data Views are built by name. Load the `.cdv` files from the open project into tabs, add addresses by nickname, and drag to reorder. Double-click a tag in the Tag Browser to add it to the Data View, or double-click a group to add the whole structure or block at once. A Data View created in ClickNick is imported into CLICK by hand.
+Data Views are built by name. Load the `.cdv` files from the open project into tabs, add addresses by nickname, and drag to reorder. Double-click a tag in the Tag Browser to add it to the Data View, or double-click a group to add the whole structure or block at once. When you save a Data View of the open project, ClickNick makes CLICK redraw its ladder. It does the same after a Sync. CLICK then asks you to save the project when you close it. The saved project holds your changes to the Data Views that it already had. If CLICK has that Data View open, ClickNick warns you after the save. Close the Data View in CLICK before you save the project in CLICK. Otherwise CLICK writes its own copy over your changes. A Data View created in ClickNick is imported into CLICK by hand.
 
 ## Where these write
 

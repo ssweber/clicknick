@@ -692,6 +692,15 @@ class ClickNickApp:
         if self._click is not None:
             self._connection.after_sync()
 
+    def _on_dataview_saved(self, paths: list[Path]) -> None:
+        """Make CLICK count its project as changed after a Data View save into its folder.
+
+        The data session calls this once for each save command in the Data View Editor,
+        with the files that the command wrote. ``ConnectionController.after_dataview_save``
+        acts only on a file in the connected window's DataView folder.
+        """
+        self._connection.after_dataview_save(paths)
+
     def _open_address_editor(
         self, initial_filter: str | None = None, *, close_after_sync: bool = False
     ):
@@ -1797,7 +1806,10 @@ class ClickNickApp:
         from .data_session import DataSession
 
         if self._data is not None:
-            if not self._data.close(self.root, prompt_save=True):
+            # A Yes can save the Data View Editor's files and then Sync. One redraw follows both.
+            with self._connection.redraws_held():
+                closed = self._data.close(self.root, prompt_save=True)
+            if not closed:
                 return False
             self._data = None
         if still_wanted is not None and not still_wanted():
@@ -1806,7 +1818,7 @@ class ClickNickApp:
             return False
         store.start_file_monitoring(self.root)
         store.add_sync_listener(self._on_database_synced)
-        self._data = DataSession(store)
+        self._data = DataSession(store, on_dataview_saved=self._on_dataview_saved)
         self.nickname_manager.set_store(store)
         return True
 
@@ -1814,7 +1826,11 @@ class ClickNickApp:
         """Close the current data and its windows. Return False if the user cancels."""
         if self._data is not None:
             if prompt_save:
-                if not self._data.close(self.root, prompt_save=True):
+                # A Yes can save the Data View Editor's files and then Sync. One redraw
+                # follows both, before ClickNick closes or connects to another window.
+                with self._connection.redraws_held():
+                    closed = self._data.close(self.root, prompt_save=True)
+                if not closed:
                     return False
             else:
                 self._data.force_close()

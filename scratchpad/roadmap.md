@@ -145,6 +145,16 @@ Do each when a branch next touches its file.
   sees the close (`DataSession.closed_click_folder`). The watch ticks every 100 ms, so a save in that gap still
   writes into the folder that CLICK deletes. A native folder dialog may also stop Tk's timers, so a later tab
   in the same Save All could miss it. Read from the code. No one has reproduced it.
+- After a switch to another CLICK window, the status line shows nothing about the first window's redraw
+  (`ConnectionController._start_redraw`). If that redraw followed a Data View save and CLICK was busy or the
+  redraw failed, the user is not told that CLICK will close without asking to save. The same holds when the
+  user picks another window while a close prompt is open: the close prompts' redraw (`redraws_held`) is then
+  for a window that is no longer connected, and it is dropped.
+- With Tools > Redraw Ladder on Sync off, a later Sync's status line replaces the one that told the user to save
+  the project in CLICK after a Data View save.
+- A redraw request that waits for a running redraw (`_redraw_pending`) is dropped when ClickNick closes or
+  connects to another window. The close prompts' redraw (`redraws_held`) waits like that if a redraw that
+  started just before them is still running. Read from the code. No one has reproduced it.
 
 ## 9. The undecoded marker
 
@@ -376,6 +386,10 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
 ### Tag Browser, Dataview, Overlay
 - x1 / XD0u from the Tag Browser.
 - Dataview save-over prompt (CLICK wrote the .cdv since load).
+- Data View open in CLICK 2.60 and 3.x, opened from the project's list: save it in the Data View Editor -> the
+  warning names it. The class `TfrmDataView` and the title `Data View -[<stem>]` were seen only in CLICK 4.00,
+  in the window that Import Data View leaves open. The redraw then reports CLICK busy, because that window is
+  open. Check that the status line and the warning read well together.
 - Overlay: Esc, click away, click back, Enter on a nickname, empty Enter in the Address Picker.
 
 ### App lifecycle

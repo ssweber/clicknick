@@ -9,6 +9,7 @@ the lightweight CLI can use it.
 
 from __future__ import annotations
 
+import os
 import re
 import tempfile
 from collections.abc import Callable
@@ -69,6 +70,13 @@ def temp_root() -> Path:
 def click_temp_dir(hwnd: int) -> Path:
     """Return the temp folder of the CLICK window *hwnd*. The folder may not exist."""
     return temp_root() / f"CLICK ({hwnd:08X})"
+
+
+def path_in_folder(path: Path, folder: Path) -> bool:
+    """Return True if *path* is *folder* or lies under it. Windows paths ignore case."""
+    return Path(os.path.normcase(os.path.abspath(path))).is_relative_to(
+        os.path.normcase(os.path.abspath(folder))
+    )
 
 
 _SCR_NAME = re.compile(r"Scr\d+\.tmp", re.IGNORECASE)

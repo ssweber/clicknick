@@ -15,13 +15,6 @@ jobs_dir = "../clicknick-wt/buildbot/jobs"
 # `worktree rm` then removes each job folder quiet for this many days, unless it holds a file
 # named KEEP (`run.py jobs prune`). Put KEEP in every folder a roadmap or the plan cites.
 jobs_keep_days = 14
-# `worktree new` runs this in each new worktree, so that the worktree has its own .venv
-# (`worktree setup NAME` runs it again). A bounded run that uses a worktree without .venv is
-# refused. UV_PROJECT_ENVIRONMENT would point uv at another checkout's environment, so the
-# runner takes it out of every bounded run and of the setup command.
-worktree_setup = ["uv", "sync", "--locked", "--all-extras", "--dev"]
-worktree_requires = [".venv"]
-unset_env = ["UV_PROJECT_ENVIRONMENT"]
 
 # PreToolUse hook. Regexes are searched in the shell command text, quoted strings and heredoc
 # bodies blanked.

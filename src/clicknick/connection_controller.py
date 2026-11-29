@@ -16,28 +16,32 @@ of its own:
 - the Monitoring status line that is due a second after a load (``_status_after_id``);
 - whether the ODBC warning has shown;
 - whether a nickname redraw is running, and the request made while it runs
-  (``_redraw_pending``).
+  (``_redraw_pending``);
+- the redraw request made while the save prompts before a data close run
+  (``redraws_held``).
 """
 
 from __future__ import annotations
 
 import logging
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import replace
 from tkinter import messagebox
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from .connection_session import CONNECT_FIRST, ClickConnection
 from .data.address_store import AddressStore
 from .detection.window_detector import ClickInstance, ClickWindowDetector
-from .utils.click_temp import click_temp_dir
+from .utils.click_temp import click_temp_dir, path_in_folder
 from .utils.mdb_shared import find_fallback_csv
 from .views.dialogs import CsvFallbackDialog
 from .views.overlay import Overlay
 
 if TYPE_CHECKING:
     import tkinter as tk
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
+    from pathlib import Path
     from tkinter import ttk
 
     from .config import AppSettings
@@ -54,16 +58,38 @@ logger = logging.getLogger(__name__)
 REDRAW_COMMAND = "Redraw Nicknames in CLICK"
 # The Tools menu setting that redraws them after each Sync
 REDRAW_ON_SYNC = "Redraw Ladder on Sync"
-# The notice after the first redraw that follows a Sync. It does not show once the user has
-# set Tools > Redraw Ladder on Sync.
+# The notice after the first redraw that follows a Sync or a Data View save. It does not
+# show once the user has set Tools > Redraw Ladder on Sync.
 REDRAW_NOTICE = (
-    "CLICK doesn't redraw its ladder when ClickNick syncs nicknames. So after a Sync, "
-    "ClickNick opens CLICK's File > Import > Nickname and cancels it. CLICK then shows the "
-    "new names.\n\n"
+    "CLICK doesn't redraw its ladder when ClickNick syncs nicknames. When ClickNick saves a "
+    "Data View, CLICK doesn't count its project as changed. CLICK would then close without "
+    "asking you to save the project, and the Data View change would be lost.\n\n"
+    "So after a Sync or a Data View save, ClickNick opens CLICK's File > Import > Nickname "
+    "and cancels it. CLICK then shows the new names, and it asks to save the project when "
+    "you close it.\n\n"
     f"To stop this, turn off Tools > {REDRAW_ON_SYNC}."
 )
+# What the user does so that CLICK keeps a Data View change when no redraw has run. CLICK was
+# observed to pack a changed .cdv into the project on a plain File > Save. It keeps only the
+# Data Views that its project already has.
+DATAVIEW_SAVE_STEPS = "Save the project in CLICK to keep the changes to its Data Views"
+# CLICK was observed to ignore a .cdv that it had never seen, even after the redraw and a save.
+NEW_DATAVIEW_STEPS = "To add a new Data View to the project, import it in CLICK"
 # The status line when a command needs a CLICK window and none is connected
 NOT_CONNECTED = f"⚠ {CONNECT_FIRST}"
+
+
+def _merge_requests(
+    request: tuple[int, bool, bool] | None, new: tuple[int, bool, bool]
+) -> tuple[int, bool, bool]:
+    """Return the redraw request that serves *request* and *new*.
+
+    A request is (CLICK window, after_sync, after_dataview_save). If *request* is for another
+    window, return *new*, because that window's request is dropped.
+    """
+    if request is None or request[0] != new[0]:
+        return new
+    return (new[0], request[1] or new[1], request[2] or new[2])
 
 
 class ConnectionHost(Protocol):
@@ -127,9 +153,13 @@ class ConnectionController:
         self._status_after_id = None
         self._odbc_warning_shown = False
         # Whether a nickname redraw is running (redraw_nicknames). A redraw requested
-        # meanwhile is kept as (CLICK window, after_sync) and runs when the running one ends.
+        # meanwhile is kept as (CLICK window, after_sync, after_dataview_save) and runs when
+        # the running one ends.
         self._redraw_running = False
-        self._redraw_pending: tuple[int, bool] | None = None
+        self._redraw_pending: tuple[int, bool, bool] | None = None
+        # How many redraws_held blocks are open, and the request made in them, in the same form
+        self._redraw_holds = 0
+        self._redraw_held: tuple[int, bool, bool] | None = None
 
     # -- The window list -----------------------------------------------------
 
@@ -756,7 +786,79 @@ class ConnectionController:
             "connected",
         )
 
-    def redraw_nicknames(self, *, after_sync: bool) -> None:
+    def after_dataview_save(self, paths: list[Path]) -> None:
+        """Make CLICK count its project as changed after the Data View Editor wrote *paths*.
+
+        CLICK keeps an open project's Data Views in its window's DataView folder, and it
+        writes them into the project when the user saves in CLICK. A file that ClickNick
+        writes there does not make CLICK count the project as changed. CLICK was observed to
+        close without asking to save, and the change was lost. After the redraw, CLICK asks.
+
+        Do nothing unless a file in *paths* is in the connected window's DataView folder. If
+        the user turned Tools > Redraw Ladder on Sync off, redraw nothing. The status line
+        then tells the user to save the project in CLICK. CLICK was observed to write a
+        changed .cdv into the project on a plain save, with no redraw.
+
+        Then, if CLICK has any of those Data Views open, one message names them all and tells
+        the user to close them in CLICK first (``_warn_open_in_click``).
+        """
+        session = self._app._session
+        if session is None:
+            return
+        from .data.cdv_file import click_dataview_folder
+
+        folder = click_dataview_folder(session.click.hwnd)
+        if folder is None:
+            return
+        inside = [path for path in paths if path_in_folder(path, folder)]
+        if not inside:
+            return
+        if self._app.settings.redraw_on_sync:
+            self.redraw_nicknames(after_sync=False, after_dataview_save=True)
+        else:
+            self._app._update_status(
+                f"✓ Saved the Data View changes. {DATAVIEW_SAVE_STEPS}", "connected"
+            )
+        self._warn_open_in_click(session.click, inside)
+
+    def _warn_open_in_click(self, click: ClickConnection, paths: list[Path]) -> None:
+        """Warn the user if CLICK has a Data View open that ClickNick just saved in *paths*.
+
+        If that Data View is open in CLICK, a File > Save in CLICK was observed to write
+        CLICK's own copy over the file that ClickNick saved. Closing the Data View in CLICK
+        first kept ClickNick's file. The file was saved as usual, so the message only says
+        what to do.
+        """
+        from .detection.dataview_windows import open_in_click
+
+        names = open_in_click(int(click.pid), [path.stem for path in paths])
+        if not names:
+            return
+        if len(names) == 1:
+            text = (
+                f"The Data View {names[0]} is open in CLICK. Close it in CLICK before you save "
+                "the project in CLICK. Otherwise CLICK writes its own copy over the changes "
+                "that you saved in ClickNick."
+            )
+        else:
+            text = (
+                "These Data Views are open in CLICK:\n\n"
+                + "\n".join(names)
+                + "\n\nClose them in CLICK before you save the project in CLICK. Otherwise "
+                "CLICK writes its own copies over the changes that you saved in ClickNick."
+            )
+        app = self._app
+
+        def warn() -> None:
+            # The Data View Editor may have closed while another message was open.
+            data = app._data
+            editor: Any = data.dataview_window if data is not None else None
+            parent = editor if editor is not None and editor.winfo_exists() else app.root
+            messagebox.showwarning("Data View Open in CLICK", text, parent=parent)
+
+        app._dialogs.show(warn)
+
+    def redraw_nicknames(self, *, after_sync: bool, after_dataview_save: bool = False) -> None:
         """Make the connected CLICK window redraw its nicknames from SC_.mdb.
 
         Run ``services.click_redraw.redraw_nicknames`` on a thread of its own and show the
@@ -768,9 +870,15 @@ class ConnectionController:
         or fails, the status line then says that the nicknames are in CLICK's database and
         how to redraw them.
 
+        Pass *after_dataview_save* when the Data View Editor has just saved into the
+        window's DataView folder. If the redraw shows the names, the status line then says
+        that CLICK asks to save its project. If the redraw is skipped or fails, the status
+        line tells the user to save the project in CLICK.
+
         If you call this while a redraw runs, the request runs after that redraw ends. It
         waits because that redraw may have read SC_.mdb before the Sync wrote it. Several
-        requests made meanwhile run once.
+        requests made meanwhile run once. Inside ``redraws_held``, the request waits until
+        the block ends.
 
         If another CLICK window, or none, is connected when a redraw ends, the status line
         shows nothing, and the waiting request does not run. A project change opens a new
@@ -781,15 +889,43 @@ class ConnectionController:
         if session is None:
             self._app._update_status(NOT_CONNECTED, "error")
             return
-        if self._redraw_running:
-            hwnd = session.click.hwnd
-            pending = self._redraw_pending
-            again = after_sync or (pending is not None and pending[0] == hwnd and pending[1])
-            self._redraw_pending = (hwnd, again)
+        request = (session.click.hwnd, after_sync, after_dataview_save)
+        if self._redraw_holds:
+            self._redraw_held = _merge_requests(self._redraw_held, request)
             return
-        self._start_redraw(session, after_sync)
+        if self._redraw_running:
+            self._redraw_pending = _merge_requests(self._redraw_pending, request)
+            return
+        self._start_redraw(session, after_sync, after_dataview_save)
 
-    def _start_redraw(self, session: ConnectionSession, after_sync: bool) -> None:
+    @contextmanager
+    def redraws_held(self) -> Iterator[None]:
+        """Hold the redraw requests made in the block, and ask for one redraw when it ends.
+
+        The save prompts before data closes can save the Data View Editor's files and then
+        Sync. A redraw started by the Data View save would read SC_.mdb before the Sync
+        writes it. The Sync's redraw would then wait for it, and nothing runs a waiting
+        redraw once ClickNick closes or connects to another window. With the prompts in this
+        block, one redraw starts after both writes, while the window is still connected.
+
+        The request belongs to the window that was connected when it was made. If another
+        window, or none, is connected when the block ends, the request is dropped. Blocks
+        can nest, and only the outer one asks for the redraw.
+        """
+        self._redraw_holds += 1
+        try:
+            yield
+        finally:
+            self._redraw_holds -= 1
+            if not self._redraw_holds:
+                held, self._redraw_held = self._redraw_held, None
+                session = self._app._session
+                if held is not None and session is not None and session.click.hwnd == held[0]:
+                    self.redraw_nicknames(after_sync=held[1], after_dataview_save=held[2])
+
+    def _start_redraw(
+        self, session: ConnectionSession, after_sync: bool, after_dataview_save: bool
+    ) -> None:
         import queue
 
         from .services.click_redraw import RedrawOutcome, RedrawResult, redraw_nicknames
@@ -818,11 +954,15 @@ class ConnectionController:
             current = self._app._session
             reported = current is not None and current.click.hwnd == click.hwnd
             if reported:
-                self._report_redraw(result, after_sync)
+                self._report_redraw(result, after_sync, after_dataview_save)
             pending, self._redraw_pending = self._redraw_pending, None
             if pending is not None and current is not None and current.click.hwnd == pending[0]:
-                self._start_redraw(current, pending[1])
-            if reported and after_sync and result.outcome is RedrawOutcome.REFRESHED:
+                self._start_redraw(current, pending[1], pending[2])
+            if (
+                reported
+                and (after_sync or after_dataview_save)
+                and result.outcome is RedrawOutcome.REFRESHED
+            ):
                 self._show_redraw_notice()
 
         splash = self._show_splash(click.hwnd)
@@ -835,7 +975,7 @@ class ConnectionController:
         self._app.root.after(100, finish)
 
     def _show_redraw_notice(self) -> None:
-        """Show the notice that explains the redraw after a Sync, unless it is not due.
+        """Show the notice that explains the redraw after a Sync or a Data View save, if due.
 
         Show nothing if the notice has shown before, or if the user has set Tools > Redraw
         Ladder on Sync. The notice is saved as shown before it shows. So a redraw that ends
@@ -880,15 +1020,44 @@ class ConnectionController:
 
         threading.Thread(target=work, name="clicknick-redraw").start()
 
-    def _report_redraw(self, result: RedrawResult, after_sync: bool) -> None:
+    def _report_redraw(
+        self, result: RedrawResult, after_sync: bool, after_dataview_save: bool
+    ) -> None:
         from .services.click_redraw import RedrawOutcome
 
         app = self._app
-        if result.outcome is RedrawOutcome.REFRESHED:
+        refreshed = result.outcome is RedrawOutcome.REFRESHED
+        if refreshed and after_dataview_save:
+            if after_sync:
+                done = (
+                    "✓ Synced the nicknames and saved the Data View changes. CLICK shows the new "
+                    "names and asks to save its project when you close it"
+                )
+            else:
+                done = (
+                    "✓ Saved the Data View changes. CLICK asks to save its project when you "
+                    "close it"
+                )
+            app._update_status(f"{done}. {NEW_DATAVIEW_STEPS}", "connected")
+            return
+        if refreshed:
             app._update_status("✓ CLICK shows the nicknames from its database", "connected")
             return
         busy = result.outcome is RedrawOutcome.BUSY
-        if after_sync:
+        if after_dataview_save:
+            what = "CLICK was busy" if busy else "CLICK did not redraw its nicknames"
+            if after_sync:
+                message = (
+                    "⚠ Synced the nicknames into CLICK's database and saved the Data View "
+                    f"changes, but {what} ({result.detail}). Use Tools > {REDRAW_COMMAND} to "
+                    f"show the names. {DATAVIEW_SAVE_STEPS}"
+                )
+            else:
+                message = (
+                    f"⚠ Saved the Data View changes, but {what} ({result.detail}). "
+                    f"{DATAVIEW_SAVE_STEPS}"
+                )
+        elif after_sync:
             what = "CLICK was busy" if busy else "CLICK did not redraw them"
             message = (
                 f"⚠ Synced the nicknames into CLICK's database, but {what} ({result.detail}). "

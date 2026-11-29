@@ -136,6 +136,6 @@ touches.
 | `src/clicknick/utils/` | `src/clicknick/CONNECTION.md` for `click_temp.py` and `dialog_queue.py`. |
 | `src/clicknick/ladder/` | `src/clicknick/ladder/AGENTS.md`. |
 | `src/clicknick/widgets/` | `src/clicknick/SIMULATION.md` for `console_input.py` (the Console). `src/clicknick/CONNECTION.md` for `nickname_combobox.py` (the autocomplete popup). Only this file for the others. |
-| `src/clicknick/detection/` | `src/clicknick/CONNECTION.md` for `window_detector.py` (the list of CLICK windows). Only this file for the others. |
+| `src/clicknick/detection/` | `src/clicknick/CONNECTION.md` for `window_detector.py` (the list of CLICK windows) and `dataview_windows.py` (CLICK's Data View windows). Only this file for the others. |
 | `src/clicknick/resources/` | Only this file. |
 | `tests/` | `tests/AGENTS.md`, and the file for the code that the test covers. |

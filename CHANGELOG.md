@@ -19,6 +19,10 @@
 - The Address Editor now shows an error for a Text initial value that is a line feed, a carriage return or the control character 1Ah. This holds whether you work on CLICK's database or on a nickname CSV. Sync and Save write nothing while a row has one of these errors. On CLICK's database, **Tools > Repairs > Verify MDB & CDV** lists the same error. Clear the value. To start the TXT with the character, copy it to the address in your program. CLICK cannot open a project that holds a line feed or 1Ah. CLICK's nickname import refuses a row whose initial value is a carriage return, and ClickNick cannot build the workspace with one. 0.27.0 accepted all three.
 - The Address Editor's **File > Export to CSV**, **Save Copy and Load** in the **CSV Mode** window, and **Ladder > Compare with > Other CLICK window** now refuse a Text initial value that is a line feed, a carriage return or 1Ah. Export to CSV and the Save Copy and Load button each show a message that names the address. Neither writes a file. Compare with leaves out all the nicknames of that CLICK window, and the main window's status line says why. 0.27.0 wrote the value into the file. Clear the value in the Address Editor, or in CLICK, and save. Then try again.
 
+### Added
+
+- When you save a Data View in the Data View Editor that CLICK has open in its own Data View window, ClickNick now warns you. Close that Data View in CLICK before you save the project in CLICK. Otherwise CLICK writes its own copy over the changes that you saved in ClickNick. A Save All names every such Data View in one message. ClickNick knows CLICK's Data View window as CLICK 4.00 shows it. No one has yet checked it with CLICK 2.60 or 3.x.
+
 ### Changed
 
 - `clicknick-rung program save` now prints the list of rungs it cannot copy before the step to take. 0.27.0 printed the step first.
@@ -27,6 +31,7 @@
 
 ### Fixed
 
+- When you save one of the open project's Data Views in the Data View Editor, CLICK now counts its project as changed. When you close CLICK, it asks you to save the project, and the saved project holds your change. ClickNick runs the same redraw as after a Sync, and CLICK's Open dialog shows for a moment. 0.27.0 saved the file, but CLICK did not count the project as changed. CLICK closed without asking to save, and the change was lost. If you turned off **Tools > Redraw Ladder on Sync**, ClickNick runs no redraw. The status line then tells you to save the project in CLICK. CLICK keeps only the Data Views that its project already has. To add a Data View that you created in ClickNick, import it in CLICK.
 - The Simulator's Hardware card now grows to fit a long message, such as one that names an unknown CPU and six unknown modules. 0.27.0 drew the end of the text below the card.
 - When ClickNick cannot copy some rungs from CLICK as they are, the Simulator's refusal to start now says that Ladder > Compare with > Folder on your own copy lists them in red. When the list is long, the Simulator shows only some of the rungs, and 0.27.0 gave no way to find the rest.
 - The Address Editor's jump menus now offer only addresses that exist. CTD and CT no longer list 301 and 401, and X and Y now list 21, the first address of the PLUS CPU's slot 1. 0.27.0 scrolled from CT 301 to the first row with address 301 of another type.

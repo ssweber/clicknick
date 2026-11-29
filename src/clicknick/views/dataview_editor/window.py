@@ -17,6 +17,7 @@ from pyclickplc import ConnectionState, ModbusService, ReconnectConfig
 from pyclickplc.addresses import get_addr_key
 from pyclickplc.banks import INTERLEAVED_PAIRS
 
+from ...utils.click_temp import path_in_folder
 from ...widgets.custom_notebook import CustomNotebook
 from ...widgets.new_dataview_dialog import NewDataviewDialog
 from ...widgets.nickname_combobox import NicknameCombobox
@@ -29,13 +30,6 @@ if TYPE_CHECKING:
 
 
 PlcValue = bool | int | float | str
-
-
-def _inside(path: Path, folder: Path) -> bool:
-    """Return True if *path* is *folder* or lies under it. Windows paths ignore case."""
-    return Path(os.path.normcase(os.path.abspath(path))).is_relative_to(
-        os.path.normcase(os.path.abspath(folder))
-    )
 
 
 #: How often to check whether a simulation started or stopped.
@@ -557,7 +551,7 @@ class DataviewEditorWindow(tk.Toplevel):
         data session records the folder when ClickNick sees the window close.
         """
         gone = self._session.closed_click_folder
-        return gone is not None and _inside(path, gone)
+        return gone is not None and path_in_folder(path, gone)
 
     def _refuse_closed_click_folder(self, folder: Path, title: str) -> bool:
         """Tell the user and return True if *folder* is in a closed CLICK window's temp folder."""
@@ -645,6 +639,8 @@ class DataviewEditorWindow(tk.Toplevel):
 
         saved = panel.save_as(new_path)
         self._update_tab_title(panel)
+        if saved:
+            self._report_saved(new_path)
 
         # Refresh file list if saved to dataview folder
         if (
@@ -668,7 +664,19 @@ class DataviewEditorWindow(tk.Toplevel):
             return self._save_as(panel)
         saved = panel.save()
         self._update_tab_title(panel)
+        if saved:
+            self._report_saved(path)
         return saved
+
+    def _report_saved(self, path: Path) -> None:
+        """Tell the data session that a save wrote *path*.
+
+        A Save All reports its files together when it ends.
+        """
+        if self._saved_by_save_all:
+            self._saved_by_save_all[-1].append(path)
+        else:
+            self._session.dataview_saved([path])
 
     def _save_current(self) -> None:
         """Save the current dataview."""
@@ -700,7 +708,8 @@ class DataviewEditorWindow(tk.Toplevel):
 
         # Exporting to the same bound path is equivalent to Save.
         if panel.file_path and export_path == panel.file_path:
-            panel.save()
+            if panel.save():
+                self._report_saved(export_path)
             self._update_tab_title(panel)
             return
 
@@ -722,7 +731,8 @@ class DataviewEditorWindow(tk.Toplevel):
             if not result:
                 return
 
-        panel.export(export_path)
+        if panel.export(export_path):
+            self._report_saved(export_path)
 
         # Refresh file list if exported to dataview folder
         if (
@@ -1389,6 +1399,8 @@ class DataviewEditorWindow(tk.Toplevel):
         self._nav_window: NavWindow | None = None
         self._active_panel: DataviewPanel | None = None
         self._pending_closed_panel: DataviewPanel | None = None
+        # The files that each running Save All has written, the innermost last
+        self._saved_by_save_all: list[list[Path]] = []
 
         # Modbus integration state
         self._modbus: ModbusService | None = None
@@ -1517,10 +1529,19 @@ class DataviewEditorWindow(tk.Toplevel):
         """
         if not self.commit_open_cell_editor():
             return False
-        saved = True
-        for panel in self._iter_open_panels():
-            if panel.is_dirty and not self._save_panel(panel):
-                if not skip_failed:
-                    return False
-                saved = False
-        return saved
+        # A message box during a save runs Tk events, and one of them can start another
+        # Save All. That one ends first, and it reports its own files when it ends.
+        written: list[Path] = []
+        self._saved_by_save_all.append(written)
+        try:
+            saved = True
+            for panel in self._iter_open_panels():
+                if panel.is_dirty and not self._save_panel(panel):
+                    if not skip_failed:
+                        return False
+                    saved = False
+            return saved
+        finally:
+            self._saved_by_save_all.pop()
+            if written:
+                self._session.dataview_saved(written)
