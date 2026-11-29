@@ -76,10 +76,10 @@ can be automated like this, as opt-in scripts or tests:
 - unassigned I/O
 - the planned-reload items
 - the Data View small fixes, against the simulator's Modbus
-- the Tag Browser double-click
-- CSV Save counts
 
 A script cannot judge the wording. Collect each notice into one page for Sam to read in one sitting.
+The checks are tests in `tests/user_checks` (`make user-checks`). `tests/AGENTS.md` says how to add one, and
+where the page of notices goes. The Tag Browser double-click and the CSV Save count are automated there.
 These checks cannot be automated without CLICK: the overlay, project change and Save As, Review Changes paste
 steps, and Sync racing a CLICK save.
 
@@ -369,7 +369,6 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
 - Remove Block leaves 'Fill' (no leading space).
 - Edit two nicknames, let CLICK save one first, Sync -> "Synced 1 changes", main window "1 tags synced".
 - Edit a nickname, save the same in CLICK, Sync -> "CLICK already has these changes. There is nothing to write."
-- (4b) CSV Save reports the number of rows edited.
 
 ### Database helper messages (Sync without Access ODBC)
 - Not a check in CLICK. Sam decides the wording. `src/clicknick/utils/jet_sidecar.py` line 95: when the changes
@@ -489,8 +488,6 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
   nothing; clicking another cell while it is open does not loop the warning; Esc restores the old value.
 - CLICK window closed, CSV loaded from its temp folder -> Dataview Open/Save As start in the last-used folder or
   Documents. (CLICK)
-- Tag Browser: double-click Tank_Pump1 (with Tank_Pump1_Run, Tank_Pump10) -> filter tree:Tank_Pump1 shows only
-  Tank_Pump1 and Tank_Pump1_Run.
 - Simulator: run 10m, close, reopen, Pop out works.
 - Dataview: rejected New Value (abc) open, click another tab -> warning shows, no stuck editor.
 - CLICK window closed (temp folder deleted), Save on a tab opened from its DataView folder -> asks where to

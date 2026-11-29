@@ -3,8 +3,9 @@
 Needs no CLICK install. The only mock is the connection to CLICK: this script
 exports a conveyor program to CLICK ladder CSVs and nicknames, generates the
 pyrung workspace from them the way a build does, and writes a Project.ini for
-the hardware. Everything after that is real: SimulatorWindow, its ConsolePanel,
-SimulationSession, the pyrung DAP subprocess and its Modbus server.
+the hardware. mock_project.py does that part. Everything after that is real:
+SimulatorWindow, its ConsolePanel, SimulationSession, the pyrung DAP subprocess
+and its Modbus server.
 
     uv run --with pillow python devtools/record_simulator_gif.py
 
@@ -40,53 +41,16 @@ from dataclasses import astuple, dataclass
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
 
+from mock_project import PROJECT_FILE, MockProject
 from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter, ImageGrab
-from pyclickplc import read_csv
-from pyrung import (
-    And,
-    Bool,
-    Counter,
-    Int,
-    Or,
-    Timer,
-    branch,
-    comment,
-    copy,
-    count_up,
-    latch,
-    named_array,
-    on_delay,
-    out,
-    program,
-    reset,
-    rise,
-    rung,
-)
-from pyrung.click import (
-    ClickBlocks,
-    TagMap,
-    ladder_to_pyrung,
-    ladder_to_pyrung_project,
-    pyrung_to_ladder,
-)
 from sim_driver import Driver, Scene
 
 from clicknick.app import ICON_PNG_BASE64  # Also makes the process DPI-aware, as the app is.
-from clicknick.services.analysis_service import (
-    AnalysisResult,
-    AnalysisService,
-    AnalysisStatus,
-    _build_tag_addr_key_map,
-)
 from clicknick.simulation_session import SimStatus, SimulationSession
 from clicknick.views import sim_palette
 from clicknick.views.simulator_window import SimulatorWindow
 
-PROJECT_FILE = "ClickConveyor.ckp"
-#: C0-11DD1E-D CPU (X001-X008, Y001-Y006) and a C0-08ND3 expansion (X101-X108).
-PROJECT_INI = "[SystemConfig]\nItem1=212\nItem2=8\n"
 #: Draw the UI as a 125% display does. Fonts get real extra pixels, so text stays sharp.
 #: Resizing a capture would only blur it.
 UI_SCALE = 1.25
@@ -101,183 +65,6 @@ DOT_ALPHA = 0.5
 CLICK_SECONDS = 0.45
 CLICK_COLOR = (255, 90, 0)
 CLICK_ALPHA = 0.65
-
-# ---------------------------------------------------------------------------
-# The mocked CLICK project: pyrung's examples/click_conveyor.py, with BinBSensor
-# on the expansion because no CLICK CPU has an X009.
-# ---------------------------------------------------------------------------
-
-x, y, c, t, ct, sc, ds, dd, dh, df, xd, yd, xd0u, yd0u, td, ctd, sd, txt = ClickBlocks()
-
-StartBtn = Bool()
-StopCircuitOK = Bool()
-EstopOK = Bool()
-Auto = Bool()
-Manual = Bool()
-EntrySensor = Bool()
-DiverterBtn = Bool()
-BinASensor = Bool()
-BinBSensor = Bool()
-ConveyorMotor = Bool()
-DiverterCmd = Bool()
-StatusLight = Bool()
-Running = Bool()
-IsLarge = Bool()
-CountReset = Bool()
-
-
-@named_array(Int, stride=4, readonly=True)
-class SortState:
-    IDLE = 0
-    DETECTING = 1
-    SORTING = 2
-    RESETTING = 3
-
-
-SortState = cast(Any, SortState)
-
-State = Int(choices=SortState)
-SizeReading = Int()
-SizeThreshold = Int()
-DetTimer = Timer.clone("DetTimer")
-HoldTimer = Timer.clone("HoldTimer")
-BinACounter = Counter.clone("BinACounter")
-BinBCounter = Counter.clone("BinBCounter")
-
-mapping = TagMap(
-    [
-        StartBtn.map_to(x[1]),
-        StopCircuitOK.map_to(x[2]),
-        EstopOK.map_to(x[3]),
-        Auto.map_to(x[4]),
-        Manual.map_to(x[5]),
-        EntrySensor.map_to(x[6]),
-        DiverterBtn.map_to(x[7]),
-        BinASensor.map_to(x[8]),
-        BinBSensor.map_to(x[101]),
-        ConveyorMotor.map_to(y[1]),
-        DiverterCmd.map_to(y[2]),
-        StatusLight.map_to(y[3]),
-        Running.map_to(c[1]),
-        IsLarge.map_to(c[2]),
-        CountReset.map_to(c[3]),
-        *SortState.map_to(ds.select(1, 4)),
-        State.map_to(ds[5]),
-        SizeReading.map_to(ds[6]),
-        SizeThreshold.map_to(ds[7]),
-        DetTimer.Done.map_to(t[1]),
-        DetTimer.Acc.map_to(td[1]),
-        HoldTimer.Done.map_to(t[2]),
-        HoldTimer.Acc.map_to(td[2]),
-        BinACounter.Done.map_to(ct[1]),
-        BinACounter.Acc.map_to(ctd[1]),
-        BinBCounter.Done.map_to(ct[2]),
-        BinBCounter.Acc.map_to(ctd[2]),
-    ],
-    include_system=False,
-)
-
-
-@program
-def logic():
-    comment("Start/stop: the NC stop button resets when pressed or a wire breaks")
-    with rung(StartBtn, Or(Auto, Manual)):
-        latch(Running)
-    with rung(~StopCircuitOK):
-        reset(Running)
-    with rung(~EstopOK):
-        reset(Running)
-
-    comment("Motor output: EstopOK gates all outputs")
-    with rung(EstopOK):
-        with branch(Running):
-            out(ConveyorMotor)
-        with branch(Running):
-            out(StatusLight)
-
-    comment("IDLE to DETECTING: a box arrives")
-    with rung(State == SortState.IDLE, rise(EntrySensor)):
-        copy(SortState.DETECTING, State)
-
-    comment("DETECTING: read size for 0.5 seconds")
-    with rung(State == SortState.DETECTING):
-        on_delay(DetTimer, 500)
-    with rung(State == SortState.DETECTING, SizeReading > SizeThreshold):
-        latch(IsLarge)
-    with rung(DetTimer.Done):
-        copy(SortState.SORTING, State)
-
-    comment("SORTING: hold the diverter for 2 seconds")
-    with rung(State == SortState.SORTING):
-        on_delay(HoldTimer, 2000)
-    with rung(HoldTimer.Done):
-        copy(SortState.RESETTING, State)
-
-    comment("RESETTING: clean up and return to idle")
-    with rung(State == SortState.RESETTING):
-        reset(IsLarge)
-        copy(SortState.IDLE, State)
-
-    comment("Diverter output: auto sort or the manual button, gated by EstopOK")
-    with rung(
-        EstopOK,
-        Or(
-            And(State == SortState.SORTING, IsLarge, Auto),
-            And(Manual, DiverterBtn),
-        ),
-    ):
-        out(DiverterCmd)
-
-    comment("Bin counters")
-    with rung(rise(BinASensor)):
-        count_up(BinACounter, preset=9999).reset(CountReset)
-    with rung(rise(BinBSensor)):
-        count_up(BinBCounter, preset=9999).reset(CountReset)
-
-
-@dataclass(frozen=True)
-class MockProject:
-    analysis: AnalysisService
-    store: Any  # The two members SimulatorWindow reads of an AddressStore.
-    project_ini: Path
-
-
-def build_mock_project(root: Path) -> MockProject:
-    """Stand in for a connected CLICK project saved under *root*."""
-    csv_dir = root / "csv"
-    pyrung_to_ladder(logic, mapping, validate=False).write(csv_dir)
-    nicknames = csv_dir / "nicknames.csv"
-    mapping.to_nickname_file(nicknames)
-
-    project_dir = root / "pyrung_project"
-    ladder_to_pyrung_project(
-        csv_dir, nickname_csv=nicknames, output_dir=project_dir, machine_name="ClickConveyor"
-    )
-    namespace: dict[str, object] = {}
-    code = ladder_to_pyrung(csv_dir, nickname_csv=nicknames)
-    exec(compile(code, "<analysis>", "exec"), namespace)  # noqa: S102
-    generated = namespace["logic"]
-
-    rows = dict(read_csv(nicknames))
-    tag_to_key, key_to_tag = _build_tag_addr_key_map(rows)
-    analysis = AnalysisService()
-    analysis._result = AnalysisResult(
-        dataview=generated.dataview(),
-        program=generated,
-        project_dir=project_dir,
-        tag_to_addr_key=tag_to_key,
-        addr_key_to_tag=key_to_tag,
-    )
-    analysis._status = AnalysisStatus.READY
-    analysis._generation = 1
-
-    project_ini = root / "Project.ini"
-    project_ini.write_text(PROJECT_INI, encoding="utf-8")
-    store = SimpleNamespace(
-        visible_state=rows, add_observer=lambda _cb: None, remove_observer=lambda _cb: None
-    )
-    return MockProject(analysis, store, project_ini)
-
 
 # ---------------------------------------------------------------------------
 # Capture
@@ -643,7 +430,13 @@ def run_scene(root: tk.Misc, scene: Scene, on_done: Callable[[BaseException | No
 def record(*, keep_workdir: bool) -> Capture:
     workdir = Path(tempfile.mkdtemp(prefix="clicknick_gif_"))
     print(f"Mock project: {workdir}")
-    project = build_mock_project(workdir)
+    project = MockProject(workdir)
+    # SimulatorWindow reads only these members of an AddressStore.
+    store = SimpleNamespace(
+        visible_state=project.rows(),
+        add_observer=lambda _cb: None,
+        remove_observer=lambda _cb: None,
+    )
 
     root = tk.Tk()
     root.withdraw()
@@ -664,7 +457,7 @@ def record(*, keep_workdir: bool) -> Capture:
     win = SimulatorWindow(
         root,
         simulation=sim,
-        get_store=lambda: project.store,
+        get_store=lambda: store,
         get_analysis=lambda: project.analysis,
         open_dataview=lambda: None,
         title_suffix=PROJECT_FILE,
