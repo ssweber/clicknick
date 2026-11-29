@@ -141,6 +141,10 @@ wait for each other (`utils/dialog_queue.py`).
 - The combobox always lists and selects the connected window, under the project that it shows
   (`_show_instances`).
 - Closing ClickNick goes through `_close_data(prompt_save=True)`. Cancel or a failed save keeps ClickNick open.
+- `_close_data` and `_open_data` run the save prompts inside `ConnectionController.redraws_held`. Yes can save
+  the Data View Editor's files and then Sync. The one redraw for both starts after both writes, while the
+  window is still connected. A redraw that waits for another one would not run after ClickNick closes or
+  connects to another window.
 
 ### Another project in the same window
 
@@ -176,3 +180,16 @@ The root `AGENTS.md` has the rule that every lookup goes through `utils/click_te
 
 The Dataview model takes the folder as a getter (`_dataview_folder`). With no window connected, the getter
 returns the loaded CSV's folder, or none.
+
+When the user saves in CLICK, CLICK packs into the project the .cdv files in the DataView folder that the
+project already has. CLICK was observed to ignore a new .cdv there. A file that ClickNick writes there does
+not make CLICK count the project as changed. CLICK then closes without asking to save. So after the Data
+View Editor saves a file into the connected window's DataView folder, ClickNick runs the nickname redraw
+(`ConnectionController.after_dataview_save`). CLICK then counts the project as changed. The section on Sync in
+`src/clicknick/data/AGENTS.md` says when the redraw runs. `utils/click_temp.py` compares the paths
+(`path_in_folder`). Windows paths ignore case.
+
+If CLICK has one of those Data Views open, a File > Save in CLICK was observed to write CLICK's own copy over
+ClickNick's file. So after the save, ClickNick warns the user to close that Data View in CLICK first.
+`detection/dataview_windows.py` lists the CLICK process's Data View windows. CLICK 4.00 was observed to give
+each one the class `TfrmDataView` and the title `Data View -[<file stem>]`.

@@ -123,8 +123,8 @@ def editor(tk_root, monkeypatch, tmp_path):
     monkeypatch.setattr(DataviewEditorWindow, "_toggle_nav", lambda self: None)
     built: list[DataviewEditorWindow] = []
 
-    def make(store: AddressStore | None = None) -> DataviewEditorWindow:
-        session = DataSession(store or _store())
+    def make(store: AddressStore | None = None, on_dataview_saved=None) -> DataviewEditorWindow:
+        session = DataSession(store or _store(), on_dataview_saved=on_dataview_saved)
         session.dataview = SharedDataviewData(
             session.store, get_folder=lambda: tmp_path / "DataView"
         )
@@ -1436,3 +1436,140 @@ def test_a_destroyed_panel_has_no_idle_warning_left(editor, dialogs, tk_root):
     tk_root.update()
 
     assert dialogs.errors == []
+
+
+# -- Each save command reports the files that it wrote, once ------------------
+
+
+def _tabs(editor, tk_root, tmp_path, names):
+    """Return an editor with a changed tab for each of *names*, and a list of its reports.
+
+    The tabs come from the DataView folder in *tmp_path*. Each report is the list of files
+    that one save command wrote.
+    """
+    reports: list[list[Path]] = []
+    window = editor(on_dataview_saved=reports.append)
+    for name in names:
+        window._open_dataview(_copy(tmp_path).rename(tmp_path / "DataView" / f"{name}.cdv"))
+    tk_root.update()
+    for panel in window._iter_open_panels():
+        panel.add_address("DS1")
+    return window, reports
+
+
+def test_save_reports_the_file_that_it_wrote(editor, dialogs, tk_root, tmp_path):
+    window, reports = _tabs(editor, tk_root, tmp_path, ["One"])
+
+    window._save_current()
+
+    assert reports == [[tmp_path / "DataView" / "One.cdv"]]
+
+
+def test_save_all_reports_every_file_in_one_report(editor, dialogs, tk_root, tmp_path):
+    window, reports = _tabs(editor, tk_root, tmp_path, ["One", "Two", "Three"])
+
+    assert window.save_all()
+
+    folder = tmp_path / "DataView"
+    assert reports == [[folder / "One.cdv", folder / "Two.cdv", folder / "Three.cdv"]]
+
+
+def test_the_close_prompts_report_once_for_each_save(editor, dialogs, tk_root, tmp_path):
+    window, reports = _tabs(editor, tk_root, tmp_path, ["One", "Two", "Three"])
+    one, _two, _three = window._iter_open_panels()
+    folder = tmp_path / "DataView"
+
+    window.notebook.select(one)
+    dialogs.yes_no_cancel.append(True)
+    window._close_current_tab()
+    tk_root.update()
+    assert reports == [[folder / "One.cdv"]]
+
+    dialogs.yes_no_cancel.append(True)
+    window._on_close()
+
+    assert not _exists(window)
+    assert reports == [[folder / "One.cdv"], [folder / "Two.cdv", folder / "Three.cdv"]]
+
+
+def test_yes_to_the_data_sessions_close_prompt_reports_once(editor, dialogs, tk_root, tmp_path):
+    window, reports = _tabs(editor, tk_root, tmp_path, ["One", "Two"])
+
+    dialogs.yes_no_cancel.append(True)
+    assert window._session.close(prompt_save=True)
+
+    folder = tmp_path / "DataView"
+    assert reports == [[folder / "One.cdv", folder / "Two.cdv"]]
+
+
+def test_save_as_and_export_report_the_file_that_they_wrote(editor, dialogs, tk_root, tmp_path):
+    reports: list[list[Path]] = []
+    window = editor(on_dataview_saved=reports.append)
+    dialogs.new_names.append("First")
+    window._new_dataview()
+    window._get_current_panel().add_address("DS1")
+    folder = tmp_path / "DataView"
+    folder.mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+
+    dialogs.folders.append(str(folder))
+    window._save_current()  # An untitled Data View is saved as a file that the user picks
+    dialogs.folders.append(str(elsewhere))
+    window._export()
+    dialogs.folders.append(str(folder))
+    window._export()  # Onto its own file, which is a Save
+
+    assert reports == [[folder / "First.cdv"], [elsewhere / "First.cdv"], [folder / "First.cdv"]]
+
+
+def test_a_save_that_writes_nothing_reports_nothing(editor, dialogs, tk_root, tmp_path):
+    reports: list[list[Path]] = []
+    window = editor(on_dataview_saved=reports.append)
+    dialogs.new_names.append("First")
+    window._new_dataview()
+    window._get_current_panel().add_address("DS1")
+
+    dialogs.folders.append("")  # The user cancels the folder dialog.
+    window._save_current()
+    dialogs.folders.append("")
+    assert not window.save_all()
+
+    assert reports == []
+
+
+def test_a_save_all_that_stops_reports_the_files_written_before(editor, dialogs, tk_root, tmp_path):
+    window, reports = _tabs(editor, tk_root, tmp_path, ["One"])
+    dialogs.new_names.append("Untitled")
+    window._new_dataview()
+    window._get_current_panel().add_address("DS1")
+
+    dialogs.folders.append("")  # The user cancels the folder for the untitled Data View.
+    assert not window.save_all()
+
+    assert reports == [[tmp_path / "DataView" / "One.cdv"]]
+
+
+def test_a_save_all_started_during_another_reports_its_own_files_when_it_ends(
+    editor, dialogs, tk_root, tmp_path, monkeypatch
+):
+    """A message box during a save runs Tk events, and one of them can start a Save All."""
+    window, reports = _tabs(editor, tk_root, tmp_path, ["One", "Two", "Three"])
+    save_panel = window._save_panel
+    nested: list[list[list[Path]]] = []
+
+    def save_then_save_all(panel):
+        saved = save_panel(panel)
+        if not nested:
+            nested.append([])
+            assert window.save_all()  # Another Save All, while the first saves One
+            nested[0] = list(reports)
+        return saved
+
+    monkeypatch.setattr(window, "_save_panel", save_then_save_all)
+
+    assert window.save_all()
+
+    folder = tmp_path / "DataView"
+    assert nested == [[[folder / "Two.cdv", folder / "Three.cdv"]]]
+    assert reports == [[folder / "Two.cdv", folder / "Three.cdv"], [folder / "One.cdv"]]

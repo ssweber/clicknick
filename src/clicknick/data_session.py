@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     import tkinter as tk
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
     from .data.address_store import AddressStore
@@ -66,8 +67,14 @@ def _close_quietly(window: EditorWindow) -> None:
 class DataSession:
     """Owns the current AddressStore and the windows and models bound to it."""
 
-    def __init__(self, store: AddressStore) -> None:
+    def __init__(
+        self,
+        store: AddressStore,
+        on_dataview_saved: Callable[[list[Path]], None] | None = None,
+    ) -> None:
+        """Own *store*. ``dataview_saved`` passes the Data View Editor's saves to *on_dataview_saved*."""
         self.store = store
+        self._on_dataview_saved = on_dataview_saved
         self.dataview: SharedDataviewData | None = None
         self._editors: list[AddressEditor] = []
         self._dataview_window: DataviewWindow | None = None
@@ -94,6 +101,20 @@ class DataSession:
     def click_window_closed(self, folder: Path) -> None:
         """Record *folder*, the temp folder of the connected CLICK window, which has closed."""
         self._closed_click_folder = folder
+
+    def dataview_saved(self, paths: Sequence[Path]) -> None:
+        """Report the .cdv files that one save in the Data View Editor wrote.
+
+        Pass every file that one command wrote, such as a Save All. The callback that the app
+        gave this session receives them in one call. It does not receive a file in
+        ``closed_click_folder``, and it is not called when no file is left.
+        """
+        from .utils.click_temp import path_in_folder
+
+        gone = self._closed_click_folder
+        kept = [path for path in paths if gone is None or not path_in_folder(path, gone)]
+        if kept and self._on_dataview_saved is not None:
+            self._on_dataview_saved(kept)
 
     # -- Windows -------------------------------------------------------------
 

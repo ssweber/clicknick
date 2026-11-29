@@ -2,11 +2,13 @@
 
 The window redraws its nicknames. After the first redraw, a notice explains it, once for
 each Windows user. Tools > Redraw Nicknames in CLICK redraws by hand and shows no notice.
+A Data View save into the connected window's DataView folder redraws too.
 """
 
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -38,6 +40,13 @@ class FakeRoot:
     def after(self, delay, callback):
         self.scheduled.append((delay, callback))
         return f"after#{len(self.scheduled)}"
+
+    def after_cancel(self, _after_id) -> None:
+        pass
+
+    def destroy(self) -> None:
+        """Drop every callback. ClickNick has closed, and Tk runs none of them."""
+        self.scheduled.clear()
 
     def run(self, delay: int, limit: int = 1000) -> None:
         """Run the callbacks scheduled with *delay*, and those they schedule with it.
@@ -623,3 +632,452 @@ def test_the_menu_entry_is_enabled_only_while_a_window_is_connected(click, state
     app._refresh_ui()
 
     app.tools_menu.entryconfigure.assert_called_once_with(5, state=state)
+
+
+# -- The Data View save hook -------------------------------------------------------------
+#
+# CLICK was observed to close without asking to save after ClickNick changed a .cdv in its
+# DataView folder, and the change was lost. After the redraw, CLICK asked to save, and the
+# saved project held the change.
+
+
+@pytest.fixture
+def click_folder(monkeypatch, tmp_path, open_in_click) -> Path:
+    """Return the DataView folder of the connected CLICK window (hwnd 222), in a temp folder.
+
+    CLICK has no Data View open until a test adds one to *open_in_click*.
+    """
+    monkeypatch.setattr("clicknick.utils.click_temp.temp_root", lambda: tmp_path)
+    folder = tmp_path / "CLICK (000000DE)" / "DataView"
+    folder.mkdir(parents=True)
+    return folder
+
+
+@pytest.fixture
+def open_in_click(monkeypatch) -> SimpleNamespace:
+    """Return the stems of the Data Views that CLICK has open (*stems*) and each lookup (*calls*).
+
+    No test lists the real desktop's windows.
+    """
+    found = SimpleNamespace(stems=[], calls=[])
+
+    def lookup(pid, stems):
+        found.calls.append((pid, list(stems)))
+        return [stem for stem in stems if stem.casefold() in {s.casefold() for s in found.stems}]
+
+    monkeypatch.setattr("clicknick.detection.dataview_windows.open_in_click", lookup)
+    return found
+
+
+@pytest.fixture
+def warnings(monkeypatch) -> list:
+    """Return the title and text of each warning that the controller shows."""
+    shown: list = []
+    monkeypatch.setattr(
+        "clicknick.connection_controller.messagebox.showwarning",
+        lambda title, message, **_kwargs: shown.append((title, message)),
+    )
+    return shown
+
+
+def _dataview_app(click: ClickConnection | None = CLICK) -> ClickNickApp:
+    """Return an app with CSV data loaded. A Data View save does not need the database."""
+    app = _app(click)
+    app._open_data(_store(CsvSource()))
+    return app
+
+
+def test_a_data_view_save_into_the_connected_folder_redraws_once(redraws, click_folder) -> None:
+    app = _dataview_app()
+
+    app._data.dataview_saved([click_folder / "One.cdv"])  # Save, or a close prompt's Yes
+
+    redraws.assert_called_once_with(after_sync=False, after_dataview_save=True)
+
+
+def test_a_save_all_into_the_connected_folder_redraws_once(redraws, click_folder) -> None:
+    app = _dataview_app()
+
+    app._data.dataview_saved([click_folder / "One.cdv", click_folder / "Two.cdv"])
+
+    redraws.assert_called_once_with(after_sync=False, after_dataview_save=True)
+
+
+def test_a_new_file_in_the_connected_folder_redraws_too(redraws, click_folder, tmp_path) -> None:
+    """ClickNick cannot tell a file that CLICK knows from a new one, and does not try."""
+    app = _dataview_app()
+
+    app._data.dataview_saved([tmp_path / "elsewhere" / "One.cdv", click_folder / "New.cdv"])
+
+    redraws.assert_called_once_with(after_sync=False, after_dataview_save=True)
+
+
+def test_with_redraw_ladder_on_sync_off_a_data_view_save_says_what_to_do(
+    redraws, click_folder
+) -> None:
+    app = _dataview_app()
+    app.settings.redraw_on_sync = False
+
+    app._data.dataview_saved([click_folder / "One.cdv"])
+
+    redraws.assert_not_called()
+    app._update_status.assert_called_once_with(
+        "✓ Saved the Data View changes. Save the project in CLICK to keep the changes to "
+        "its Data Views",
+        "connected",
+    )
+
+
+def test_a_data_view_save_elsewhere_redraws_nothing(redraws, click_folder, tmp_path) -> None:
+    app = _dataview_app()
+    other_window = tmp_path / "CLICK (000001BC)" / "DataView"
+    other_window.mkdir(parents=True)
+
+    app._data.dataview_saved([tmp_path / "elsewhere" / "One.cdv", other_window / "One.cdv"])
+
+    redraws.assert_not_called()
+    app._update_status.assert_not_called()
+
+
+def test_a_data_view_save_without_a_connected_window_redraws_nothing(redraws, click_folder) -> None:
+    app = _dataview_app(click=None)
+
+    app._data.dataview_saved([click_folder / "One.cdv"])
+
+    redraws.assert_not_called()
+    app._update_status.assert_not_called()
+
+
+def test_a_data_view_save_into_a_closed_windows_folder_redraws_nothing(
+    redraws, click_folder
+) -> None:
+    """The data recorded the folder when its window closed.
+
+    Windows can give a new window the handle of a closed one. The connected window then has
+    the closed window's folder name.
+    """
+    app = _dataview_app()
+    app._data.click_window_closed(click_folder.parent)
+
+    app._data.dataview_saved([click_folder / "One.cdv"])
+
+    redraws.assert_not_called()
+    app._update_status.assert_not_called()
+
+
+def test_a_data_view_save_redraws_nothing_when_the_window_has_no_dataview_folder(
+    redraws, click_folder
+) -> None:
+    app = _dataview_app()
+    path = click_folder / "One.cdv"
+    click_folder.rmdir()
+
+    app._data.dataview_saved([path])
+
+    redraws.assert_not_called()
+
+
+def test_a_redraw_after_a_data_view_save_says_that_click_asks_to_save(
+    notices, desktop, click_folder
+) -> None:
+    app = _dataview_app()
+    app.settings.redraw_notice_due = True
+    app.settings.mark_redraw_notice_shown = MagicMock()
+    desktop.results.append(RedrawResult(RedrawOutcome.REFRESHED))
+
+    app._data.dataview_saved([click_folder / "One.cdv"])
+    app.root.run(100)
+
+    assert desktop.calls == [(111, 222)]
+    assert _status(app) == (
+        "✓ Saved the Data View changes. CLICK asks to save its project when you close it. "
+        "To add a new Data View to the project, import it in CLICK",
+        "connected",
+    )
+    assert notices == [("Redraw Ladder on Sync", REDRAW_NOTICE)]
+
+
+def test_the_notice_shows_once_across_data_view_saves_and_syncs(
+    notices, fresh, click_folder
+) -> None:
+    fresh.desktop.results.append(RedrawResult(RedrawOutcome.REFRESHED))
+    fresh.app._data.dataview_saved([click_folder / "One.cdv"])
+    fresh.app.root.run(100)
+
+    _sync(fresh, "Pump")
+    fresh.desktop.results.append(RedrawResult(RedrawOutcome.REFRESHED))
+    fresh.app._data.dataview_saved([click_folder / "One.cdv"])
+    fresh.app.root.run(100)
+
+    assert fresh.desktop.calls == [(111, 222)] * 3
+    assert notices == [("Redraw Ladder on Sync", REDRAW_NOTICE)]
+
+
+@pytest.mark.parametrize(
+    ("result", "what"),
+    [
+        (RedrawResult(RedrawOutcome.BUSY, "CLICK does not answer"), "CLICK was busy"),
+        (
+            RedrawResult(RedrawOutcome.FAILED, 'CLICK showed "Open"'),
+            "CLICK did not redraw its nicknames",
+        ),
+    ],
+    ids=["busy", "failed"],
+)
+def test_a_failed_redraw_after_a_data_view_save_says_what_to_do(
+    desktop, click_folder, result, what
+) -> None:
+    app = _dataview_app()
+    desktop.results.append(result)
+
+    app._data.dataview_saved([click_folder / "One.cdv"])
+    app.root.run(100)
+
+    assert _status(app) == (
+        f"⚠ Saved the Data View changes, but {what} ({result.detail}). Save the project "
+        "in CLICK to keep the changes to its Data Views",
+        "error",
+    )
+
+
+def test_a_waiting_sync_and_data_view_save_report_both(desktop) -> None:
+    app = _app()
+    desktop.results += [
+        RedrawResult(RedrawOutcome.REFRESHED),
+        RedrawResult(RedrawOutcome.BUSY, "CLICK does not answer"),
+    ]
+
+    app._connection.redraw_nicknames(after_sync=False)
+    app._connection.redraw_nicknames(after_sync=True)  # Both wait for the first redraw.
+    app._connection.redraw_nicknames(after_sync=False, after_dataview_save=True)
+    app.root.run(100)
+
+    assert desktop.threads == 2
+    assert _status(app) == (
+        "⚠ Synced the nicknames into CLICK's database and saved the Data View changes, but "
+        "CLICK was busy (CLICK does not answer). Use Tools > Redraw Nicknames in CLICK to "
+        "show the names. Save the project in CLICK to keep the changes to its Data Views",
+        "error",
+    )
+
+
+def test_a_sync_and_a_data_view_save_that_share_a_redraw_report_both(desktop) -> None:
+    app = _app()
+    desktop.results += [RedrawResult(RedrawOutcome.REFRESHED)] * 2
+
+    app._connection.redraw_nicknames(after_sync=False)
+    app._connection.redraw_nicknames(after_sync=True)  # Both wait for the first redraw.
+    app._connection.redraw_nicknames(after_sync=False, after_dataview_save=True)
+    app.root.run(100)
+
+    assert desktop.threads == 2
+    assert _status(app) == (
+        "✓ Synced the nicknames and saved the Data View changes. CLICK shows the new names and "
+        "asks to save its project when you close it. To add a new Data View to the project, "
+        "import it in CLICK",
+        "connected",
+    )
+
+
+# -- The close prompts: a Data View save, then a Sync ------------------------------------
+
+
+class SavingDataviewWindow:
+    """A Data View Editor with unsaved edits. Its Save All writes *path* and logs it in *log*."""
+
+    def __init__(self, app: ClickNickApp, path: Path, log: list) -> None:
+        self.app = app
+        self.path = path
+        self.log = log
+
+    def commit_open_cell_editor(self) -> bool:
+        return True
+
+    def has_unsaved_changes(self) -> bool:
+        return True
+
+    def save_all(self, *, skip_failed: bool = False) -> bool:
+        self.log.append("Data View written")
+        self.app._data.dataview_saved([self.path])
+        return True
+
+    def close_without_prompt(self) -> None:
+        pass
+
+    def refresh_title(self) -> None:
+        pass
+
+    def winfo_exists(self) -> bool:
+        return True
+
+
+class LoggedDatabaseSource(DatabaseSource):
+    """CLICK's database. A Sync's write is logged in *log*."""
+
+    def __init__(self, log: list) -> None:
+        super().__init__()
+        self.log = log
+
+    def save_changes(self, rows, changed_fields):
+        self.log.append("SC_.mdb written")
+        return super().save_changes(rows, changed_fields)
+
+
+def _both_edits(desktop: SimpleNamespace, click_folder: Path, monkeypatch) -> ClickNickApp:
+    """Return an app with an unsaved rename and an unsaved Data View. Yes answers each prompt.
+
+    *desktop.calls* logs the writes and each redraw, in order.
+    """
+    monkeypatch.setattr("tkinter.messagebox.askyesnocancel", lambda *a, **k: True)
+    app = _app()
+    store = _store(LoggedDatabaseSource(desktop.calls))
+    app._open_data(store)
+    _rename(store)
+    app._data.register_dataview_window(
+        SavingDataviewWindow(app, click_folder / "One.cdv", desktop.calls)
+    )
+    desktop.results.append(RedrawResult(RedrawOutcome.REFRESHED))
+    return app
+
+
+def _switch(app: ClickNickApp, monkeypatch) -> None:
+    """Connect to another CLICK window, whose database never loads."""
+    controller = app._connection
+    monkeypatch.setattr("clicknick.utils.mdb_shared.get_database_backend", lambda: "odbc")
+    for name in ("_load_instance_database", "_show_instances", "_watch_connection"):
+        monkeypatch.setattr(controller, name, lambda *_a, **_k: None)
+
+    def open_session(click, **_kwargs) -> None:
+        app._session = ConnectionSession(click)
+
+    monkeypatch.setattr(controller, "_open_connection_session", open_session)
+    controller.connect_to_instance("333", "Other.ckp - CLICK", "Other.ckp", 444)
+    assert app._click == ClickConnection("333", 444, "Other.ckp")
+
+
+@pytest.mark.parametrize("leave", ["exit", "switch"])
+def test_yes_to_both_close_prompts_redraws_once_after_both_writes(
+    desktop, click_folder, monkeypatch, leave
+) -> None:
+    """The redraw that CLICK runs reads SC_.mdb after the Sync wrote it.
+
+    Nothing runs a waiting redraw once ClickNick closes or connects to another window.
+    """
+    app = _both_edits(desktop, click_folder, monkeypatch)
+
+    if leave == "exit":
+        app.on_closing()  # The window X or File > Exit
+    else:
+        _switch(app, monkeypatch)
+    app.root.run(100)
+
+    assert desktop.calls == ["Data View written", "SC_.mdb written", (111, 222)]
+    assert desktop.threads == 1
+
+
+def test_yes_to_both_close_prompts_reports_both_while_the_window_stays(
+    desktop, click_folder, monkeypatch
+) -> None:
+    """Loading CSV data closes the database data, and the CLICK window stays connected."""
+    app = _both_edits(desktop, click_folder, monkeypatch)
+
+    assert app._open_data(_store(CsvSource()))
+    app.root.run(100)
+
+    assert desktop.calls == ["Data View written", "SC_.mdb written", (111, 222)]
+    assert _status(app)[0].startswith("✓ Synced the nicknames and saved the Data View changes.")
+
+
+def test_a_held_redraw_for_a_window_that_is_no_longer_connected_is_dropped(desktop) -> None:
+    app = _app()
+
+    with app._connection.redraws_held():
+        app._connection.redraw_nicknames(after_sync=True)
+        app._session = ConnectionSession(ClickConnection("333", 444, "Other.ckp"))
+
+    assert desktop.threads == 0
+    app._update_status.assert_not_called()
+
+
+# -- A Data View that CLICK has open -----------------------------------------------------
+#
+# If a Data View is open in CLICK, a File > Save in CLICK was observed to write CLICK's own
+# copy over ClickNick's file. Closing the Data View in CLICK first kept ClickNick's file.
+
+
+@pytest.mark.parametrize("redraw_on_sync", [True, False], ids=["redraw", "no-redraw"])
+def test_a_save_of_a_data_view_open_in_click_warns_after_the_save(
+    redraws, click_folder, open_in_click, warnings, redraw_on_sync
+) -> None:
+    app = _dataview_app()
+    app.settings.redraw_on_sync = redraw_on_sync
+    open_in_click.stems.append("main")  # CLICK's title gives the stem in any case.
+
+    app._data.dataview_saved([click_folder / "Main.cdv"])
+
+    assert open_in_click.calls == [(111, ["Main"])]
+    assert warnings == [
+        (
+            "Data View Open in CLICK",
+            "The Data View Main is open in CLICK. Close it in CLICK before you save the project "
+            "in CLICK. Otherwise CLICK writes its own copy over the changes that you saved in "
+            "ClickNick.",
+        )
+    ]
+    assert redraws.call_count == (1 if redraw_on_sync else 0)
+
+
+def test_a_save_all_names_every_data_view_open_in_click_in_one_warning(
+    redraws, click_folder, open_in_click, warnings, tmp_path
+) -> None:
+    app = _dataview_app()
+    open_in_click.stems += ["Main", "Pumps", "Elsewhere"]
+
+    app._data.dataview_saved(
+        [
+            click_folder / "Main.cdv",
+            click_folder / "Tanks.cdv",
+            click_folder / "Pumps.cdv",
+            tmp_path / "Elsewhere.cdv",  # Not in CLICK's folder
+        ]
+    )
+
+    assert open_in_click.calls == [(111, ["Main", "Tanks", "Pumps"])]
+    assert warnings == [
+        (
+            "Data View Open in CLICK",
+            "These Data Views are open in CLICK:\n\nMain\nPumps\n\nClose them in CLICK before "
+            "you save the project in CLICK. Otherwise CLICK writes its own copies over the "
+            "changes that you saved in ClickNick.",
+        )
+    ]
+
+
+def test_a_save_of_a_data_view_that_click_does_not_show_warns_nothing(
+    redraws, click_folder, open_in_click, warnings
+) -> None:
+    app = _dataview_app()
+    open_in_click.stems.append("Pumps")
+
+    app._data.dataview_saved([click_folder / "Main.cdv"])
+
+    assert warnings == []
+    redraws.assert_called_once_with(after_sync=False, after_dataview_save=True)
+
+
+@pytest.mark.parametrize("where", ["elsewhere", "closed window", "no window"])
+def test_a_save_outside_the_connected_folder_looks_for_no_click_window(
+    redraws, click_folder, open_in_click, warnings, tmp_path, where
+) -> None:
+    app = _dataview_app(click=None if where == "no window" else CLICK)
+    open_in_click.stems.append("Main")
+    path = click_folder / "Main.cdv"
+    if where == "elsewhere":
+        path = tmp_path / "Main.cdv"
+    elif where == "closed window":
+        app._data.click_window_closed(click_folder.parent)
+
+    app._data.dataview_saved([path])
+
+    assert open_in_click.calls == []
+    assert warnings == []

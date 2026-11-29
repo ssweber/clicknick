@@ -571,7 +571,9 @@ def test_export_writes_copy_without_rebinding_tab_path(monkeypatch, tmp_path):
 
     window = DataviewEditorWindow.__new__(DataviewEditorWindow)
     window.shared_data = SimpleNamespace(dataview_folder=tmp_path / "DataView")
-    window._session = SimpleNamespace(closed_click_folder=None)  # No CLICK window has closed
+    # No CLICK window has closed
+    window._session = SimpleNamespace(closed_click_folder=None, dataview_saved=MagicMock())
+    window._saved_by_save_all = []
     window._last_folder = None
     window._get_current_panel = lambda: panel
     window._iter_open_panels = lambda: [panel]
@@ -590,6 +592,7 @@ def test_export_writes_copy_without_rebinding_tab_path(monkeypatch, tmp_path):
     assert panel.file_path == source_path
     assert panel.save_calls == 0
     assert window._update_tab_title.call_count == 0
+    window._session.dataview_saved.assert_called_once_with([expected_export_path])
 
 
 def test_panel_export_keeps_binding_and_dirty(monkeypatch, tmp_path):
