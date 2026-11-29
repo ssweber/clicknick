@@ -66,6 +66,12 @@
 - The Address Editor's **File > Import from CSV** now clears the dialog when the file that you pick cannot be read. The dialog shows no file and no blocks, and Import is disabled until you pick a file that loads. In 0.27.0, the dialog kept the blocks of the file that you picked before. Import then merged that earlier file's blocks.
 - When you close ClickNick, load nicknames from a CSV or connect to another CLICK window, ClickNick asks whether to save your changes. It now waits for your answer before it acts on a change in the CLICK window. If the window closes or shows another project during the question, ClickNick handles that after you answer. If the window closed, Yes cannot save address changes into the closed project, and ClickNick tells you so. It asks where to save each Data View from the window's DataView folder. In 0.27.0, ClickNick could close the data and its editor windows while the question about them was still open.
 
+### Updated libraries
+
+- pyrung 0.20.0 to 0.21.0: a Data View Write to the Simulator now stores each TXT that it sends and reads back before the next scan, and an error in a scan in RUN now switches the Simulator to STOP. [Changelog](https://github.com/ssweber/pyrung/blob/v0.21.0/CHANGELOG.md).
+- laddercodec 0.5.1 to 0.6.1: fixes for rare forms. [Changelog](https://github.com/ssweber/laddercodec/blob/v0.6.1/CHANGELOG.md).
+- pyclickplc 0.13.0 to 0.13.1: a block tag in a comment with a `<` before it, such as `Level < 5 <Motor>`, now gets its right name. [Changelog](https://github.com/ssweber/pyclickplc/blob/v0.13.1/CHANGELOG.md).
+
 ## v0.27.0 - 2026-11-25
 
 You can now simulate a program that holds a rung that ClickNick cannot copy from CLICK. The Simulator runs the program up to that rung. 0.26.0 refused to run such a program. Check Program and the Address Editor's filters now stop at that rung too, and name it. Rung comments with a character outside ASCII, such as `é`, `→` or Chinese text, now reach CLICK unchanged when you paste them.
