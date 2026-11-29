@@ -12,6 +12,9 @@ targeted_wait = 1800                       # seconds a run waits for a slot, the
 # The job-notes directory (`<jobs>` in the skill): BRIEF, HANDOFF, REVIEW and design notes. The
 # read-only agents may write here too, but cannot remove or rename files. Not in a checkout.
 jobs_dir = "../clicknick-wt/buildbot/jobs"
+# `worktree rm` then removes each job folder quiet for this many days, unless it holds a file
+# named KEEP (`run.py jobs prune`). Put KEEP in every folder a roadmap or the plan cites.
+jobs_keep_days = 14
 
 # PreToolUse hook. Regexes are searched in the shell command text, quoted strings and heredoc
 # bodies blanked.

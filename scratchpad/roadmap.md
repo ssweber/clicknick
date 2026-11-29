@@ -19,17 +19,37 @@ How to use it:
 
 ## Order
 
-1. The Address Editor warning on a TXT initial value (nothing).
+1. Deferred bugs (nothing), in their order.
 2. Recording, ClickNick side (item 10; waits on pyrung).
-3. The release after 0.26.0: pyrung's link APIs (waits on pyrung) and an unknown module (waits on pyclickplc).
+3. The release after 0.26.0: pyrung's link APIs (waits on pyrung).
 4. Small follow-ups (nothing), whenever a branch touches their file.
 5. User checks a mock can automate (4b), then the open user checks (Sam).
 
-## Next (nothing)
+## Deferred bugs (nothing)
 
-- The Address Editor warning on a TXT initial value. Show pyclickplc's `initial_value_warning`. Without it, a user
-  who sets a TXT initial value of `€` gets no caution, and a CLICK PLC starts that TXT as `¬` (ACh). It needs a
-  warning kind in `AddressRow`, the row styler and the cell note.
+Reviews deferred these, and until 2026-11-29 only their job folders recorded them. Each one is still in the code
+on `main`. The first three can lose a user's work or stop the Simulator.
+
+1. Closing CLICK's window throws away unsaved Data View edits with no prompt. `_handle_window_closed`
+   (`connection_controller.py:459`) calls `_close_data(prompt_save=False)`, and `DataSession.force_close`
+   (`data_session.py:164`) closes the Dataview window. Unsaved address edits are meant to go, because
+   `CONNECTION.md` says that database data closes without a prompt when the window closes. An untitled Data View, or one saved outside CLICK's temp
+   folder, could still be saved, so the user should be asked. The project-change path asks first.
+2. Sync writes whole rows. `_upsert_rows` (`utils/mdb_operations.py:217`) sets Nickname, Comment, InitialValue
+   and Retentive on every row it writes. An edit made in CLICK between Sync's fresh read and its write is lost,
+   even in a field that ClickNick did not change. To fix it, pass the changed field names to
+   `DataSource.save_changes`. Then both ODBC and the Jet fallback update only those fields.
+3. An exception in a Simulator job ends the job thread. `_SerialWorker._loop` (`simulation_session.py:225`)
+   calls `job()` with no `try`. In `_write_program`, `_writing` is set before the job, and `plan_carry` in the
+   job is not guarded. If `plan_carry` raises, `_writing` stays set. Every later write then says that the
+   program is already being written. `submit` also keeps queuing jobs to the thread that has ended.
+4. Import from CSV keeps the blocks of the previous file. When a second file fails to load, `_on_browse`
+   (`widgets/import_csv_dialog.py:211`) has already set `csv_path`, and `_load_csv` (:178) leaves the old
+   blocks and the Import button. Import then merges the old file's blocks under the new file's name.
+5. The connection watch keeps running while a close prompt is open. `_monitor_task`
+   (`connection_controller.py:657`) can handle a window close or a project change in the middle of
+   `DataSession._confirm_close` (`data_session.py:106`), which `app.py`'s `_close_data` and `on_closing` open.
+   Read from the code. No one has reproduced it.
 
 ## The release after 0.26.0
 
@@ -41,13 +61,21 @@ for this in next release". Each item says what it needs, as above.
   `_restore_bench` and the patch retry in `simulation_session.py`. The same APIs bring three changes to the
   Simulator: a link on a slot that a range reaches, a dimmed point where no rung touches the address, and a
   placeholder CPU with live switches when no CPU is configured.
-- An unknown module (waits on pyclickplc). pyclickplc would read a module that it does not know as unknown,
-  instead of raising `ValueError`. This is item 3 of pyclickplc's roadmap.
 
 ## 1. Housekeeping (nothing)
 
-- The arc folders under `../clicknick-wt/buildbot/jobs/` can go once this file holds their open items. Keep
-  the runner's job folders, because the other repos cite their answers.
+- bob's `run.py worktree rm` deletes each job folder under `../clicknick-wt/buildbot/jobs/` in which nothing
+  has changed for 14 days (`jobs_keep_days`). A folder that holds a file named `KEEP` stays. When this file or
+  the plan cites a folder, put a `KEEP` in that folder. Every folder cited on 2026-11-29 has one, and so does
+  every runner folder with a RESULTS file.
+- Eight folders may hold deferred findings that are not in this file yet: `lo-backuprace`, `lo-dataview`,
+  `lo-outline`, `lo-simdata`, `sim-offer-once`, `sim2-reload`, `sim3-plan` and `py-cdv-csv`. Read each
+  folder's REVIEW and HANDOFF, and move what is still open on `main` into this file. Then delete the folder's
+  `KEEP`.
+- Two job files hold CLICK answers and Sam's notes that no test, doc or roadmap line holds:
+  `sweep/ARC.md` ("CLICK answers", 2026-11-12) and `sweep/USER-CHECKS.md` (Questions 1 to 9, such as how CLICK
+  writes the Scr*.tmp files during a save). `io-unassigned/BRIEF.md` holds Sam's ground truth for unassigned
+  I/O. Commit these answers to the repo, then delete the `KEEP` in `sweep` and `io-unassigned`.
 
 ## 4. CLICK runner (CLICK)
 
@@ -102,6 +130,34 @@ Do each when a branch next touches its file.
   becomes "Level < 5 <Motor>", which reads as a block named `5 <Motor`. This waits on pyclickplc.
 - `jobs/hw-round/hw_write.py` and `jobs/fill-binary/fill_write.py` import `rung_fingerprint`, which ClickNick
   removed. Their decode step reports "aborted" after the write.
+- The workspace pairing is read once, when the connection session opens (`load_workspace_pairing`,
+  `connection_session.py:341`). If CLICK rewrites Project.ini after the window title changes, or the PLC is
+  renamed during the session, the new project pairs with the old PLC's workspace, and builds write into it. A
+  search of `src/` on 2026-11-29 found no build step that checks the sidecar's PLC name. The user check "File >
+  Open or Save As: Project.ini before or after the title" (App lifecycle) says which case is real. The fix: pair
+  again when Project.ini changes, or refuse a build whose sidecar names another PLC.
+- `DapService` takes `on_output` (`services/dap_service.py:82`), but the session builds it without one
+  (`simulation_session.py:2202`). pyrung's output events are dropped, and the Console never shows them.
+- A Yes in the close prompt saves through `store.save_all_changes()` (`data_session.py:141`) but does not call
+  `record_sync`, which only `_on_editor_synced` (`app.py:674`) calls. That save is missing from "synced since
+  CLICK last saved" if the connection session outlives the data.
+- In the Data View Editor, a nickname that is also an address resolves two ways. With the nickname `DS5` on
+  DS100, the Nickname box inserts DS100, but typing `DS5` in the address cell gives DS5, because
+  `_display_address` (`views/dataview_editor/panel.py:82`) tries the address first.
+- `clicknick-cli ";"`, or any command line with only blank commands, sends nothing and exits 0. `_commands`
+  (`live/cli.py:73`) drops the empty commands after `main` checks that a command was given.
+- Save to a CSV file writes only pyclickplc's six columns (`format_csv`, `data/data_source.py:338`). Any other
+  column in the user's file is lost. Say so in the help, or keep the columns.
+- A folder at the CSV path gets the message that the file "is open in another program" (`_write_file`,
+  `data/data_source.py:147`), because opening a folder raises `PermissionError` and `_is_read_only` is false.
+  Read from the code. No one has reproduced it.
+- `tests/conftest.py`'s `tk_root` fails when Tk cannot start, but eight test modules catch `TclError` and skip:
+  `test_annotation_dialog.py`, `test_check_selection_window.py`, `test_comment_upgrade.py`,
+  `test_dataview_editor.py`, `test_dialogs.py`, `test_import_csv_dialog.py`, `test_overlay.py` and
+  `test_simulator_views.py`. Make them use `tk_root`.
+- `utils/debug_trace.py` is imported only by itself. Delete it.
+- When the CLICK window is not focused, a project change with a cell mid-edit shows "Cell Being Edited" and
+  then "Project Changed", one after the other. One message would be clearer.
 
 ## 9. The undecoded marker
 
@@ -353,6 +409,9 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
   connected -> refuses.
 - Save As with unsaved edits, Keep -> open Address Editor and Dataview titles show the new name; an `input:`
   filter works once the new build finishes.
+- File > Open or Save As: Project.ini before or after the title. (runner) Does CLICK rewrite SC_.mdb and
+  Project.ini before the window title changes, or after? The workspace pairing item in Small follow-ups
+  depends on it.
 
 ### Live CLI and workspace
 - `clicknick-cli tag apply` + Sync on a row with block tag + text -> comment text and block tag kept.
