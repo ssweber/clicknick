@@ -111,7 +111,7 @@ def test_the_workspace_snapshot_names_the_feedbacks_its_program_links(tmp_path):
         AddressRow("X", 3, comment="[link=Cmd, on_delay=2s]"),
         AddressRow("X", 4, nickname="Door", comment="[link=Cmd]"),  # no response, so no link runs
     ]
-    CsvDataSource(str(tmp_path / "nicknames.csv")).save_changes(rows)
+    CsvDataSource(str(tmp_path / "nicknames.csv")).write_rows(rows)
 
     assert linked_feedbacks(tmp_path) == {"Start", "X003"}
     assert linked_feedbacks(tmp_path / "missing") == frozenset()
@@ -123,7 +123,7 @@ def test_linked_feedbacks_name_a_tag_as_pyrung_reads_it(tmp_path, nickname):
     from pyrung.click import TagMap
 
     rows = [AddressRow("X", 1, nickname=nickname, comment="[link=Cmd, timed=100ms] Start PB")]
-    CsvDataSource(str(tmp_path / "nicknames.csv")).save_changes(rows)
+    CsvDataSource(str(tmp_path / "nicknames.csv")).write_rows(rows)
     pyrung_names = [
         entry.logical.name for entry in TagMap.from_nickname_file(tmp_path / "nicknames.csv").tags()
     ]

@@ -101,7 +101,7 @@ class _ClickDatabase:
     def load_all_addresses(self) -> dict[int, AddressRow]:
         return dict(self.rows)
 
-    def save_changes(self, rows) -> int:
+    def save_changes(self, rows, changed_fields) -> int:
         for row in rows:
             self.rows[row.addr_key] = row
         return len(rows)

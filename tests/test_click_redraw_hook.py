@@ -73,7 +73,7 @@ class DatabaseSource:
             raise OSError("database locked")
         return dict(self.rows)
 
-    def save_changes(self, rows):
+    def save_changes(self, rows, changed_fields):
         for row in rows:
             self.rows[row.addr_key] = AddressRow(
                 memory_type=row.memory_type, address=row.address, nickname=row.nickname

@@ -28,7 +28,7 @@ class MockDataSource:
     def load_all_addresses(self):
         return self._initial_rows
 
-    def save_changes(self, rows):
+    def save_changes(self, rows, changed_fields):
         return len(rows)
 
 
@@ -1004,7 +1004,7 @@ class TestDerivedStateStaysConsistent:
     def test_failed_sync_keeps_undo_history(self, named_store):
         self._rename(named_store, get_addr_key("C", 1), "AlphaNew")
 
-        def fail_save(rows):
+        def fail_save(rows, changed_fields):
             raise RuntimeError("database locked")
 
         named_store._data_source.save_changes = fail_save
@@ -1142,9 +1142,14 @@ class TestDerivedStateStaysConsistent:
         c1 = get_addr_key("C", 1)
         source = named_store._data_source
 
-        def save_changes(rows):
+        def save_changes(rows, changed_fields):
+            # SC_.mdb holds C1, so the write updates only the changed fields.
             for row in rows:
-                source._initial_rows[row.addr_key] = mdb_operations.stored_row(row)
+                stored = mdb_operations.stored_row(row)
+                source._initial_rows[row.addr_key] = replace(
+                    source._initial_rows[row.addr_key],
+                    **{name: getattr(stored, name) for name in changed_fields[row.addr_key]},
+                )
             return len(rows)
 
         source.save_changes = save_changes
@@ -1174,28 +1179,47 @@ class LiveSource:
     def __init__(self, rows):
         self.rows = dict(rows)
         self.saved: list[list[AddressRow]] = []
+        self.saved_fields: list[dict[int, frozenset[str]]] = []
         self.fail_load = False
+        # Called when a save starts, after the store's fresh read, to act as CLICK writing then
+        self.before_write = None
 
     def load_all_addresses(self):
         if self.fail_load:
             raise OSError("database locked")
         return dict(self.rows)
 
-    def save_changes(self, rows):
+    def save_changes(self, rows, changed_fields):
+        if self.before_write is not None:
+            self.before_write()
         self.saved.append(list(rows))
+        self.saved_fields.append({key: frozenset(names) for key, names in changed_fields.items()})
         for row in rows:
-            # The database keeps content only, as SC_.mdb does.
-            self.rows[row.addr_key] = AddressRow(
-                memory_type=row.memory_type,
-                address=row.address,
-                nickname=row.nickname,
-                comment=row.comment,
-                initial_value=mdb_operations.stored_row(row).initial_value,
-                retentive=row.retentive,
-                used=row.used,
-                data_type=row.data_type,
-            )
+            held = self.rows.get(row.addr_key)
+            stored = mdb_operations.stored_row(row)
+            if held is None:
+                self.rows[row.addr_key] = _database_content(row)
+            else:
+                # An update writes only the changed fields, as save_changes does in SC_.mdb.
+                names = changed_fields.get(row.addr_key, ())
+                self.rows[row.addr_key] = replace(
+                    held, **{name: getattr(stored, name) for name in names}
+                )
         return len(rows)
+
+
+def _database_content(row):
+    """Return *row* as SC_.mdb holds it after an insert. The database keeps content only."""
+    return AddressRow(
+        memory_type=row.memory_type,
+        address=row.address,
+        nickname=row.nickname,
+        comment=row.comment,
+        initial_value=mdb_operations.stored_row(row).initial_value,
+        retentive=row.retentive,
+        used=row.used,
+        data_type=row.data_type,
+    )
 
 
 def _live_store(rows):
@@ -1500,6 +1524,41 @@ class TestSyncAgainstALiveDatabase:
         assert store.base_state[x1].nickname == "StartButton"
         assert not store.has_unsaved_changes()
 
+    def test_click_change_after_the_fresh_read_is_kept(self):
+        x1 = get_addr_key("X", 1)
+        store, source = _live_store(
+            {x1: AddressRow(memory_type="X", address=1, nickname="Start", comment="old")}
+        )
+        with store.edit_session("Rename") as session:
+            session.set_field(x1, "nickname", "StartButton")
+
+        def click_writes():
+            source.rows[x1] = replace(source.rows[x1], comment="from CLICK")
+
+        source.before_write = click_writes
+
+        assert store.save_all_changes() == {x1}
+
+        assert source.saved_fields == [{x1: frozenset({"nickname"})}]
+        assert (source.rows[x1].nickname, source.rows[x1].comment) == ("StartButton", "from CLICK")
+        store._on_database_update()  # the next poll
+        assert store.visible_state[x1].comment == "from CLICK"
+        assert not store.has_unsaved_changes()
+
+    def test_sync_passes_the_fields_of_each_override_with_its_cascades(self):
+        t1, td1 = get_addr_key("T", 1), get_addr_key("TD", 1)
+        store, source = _live_store({t1: AddressRow(memory_type="T", address=1, nickname="Delay")})
+        retentive = not store.visible_state[t1].retentive
+        with store.edit_session("Edit") as session:
+            session.set_field(t1, "comment", "Start delay")
+            session.set_field(t1, "retentive", retentive)
+
+        assert store.save_all_changes() == {t1, td1}
+
+        assert source.saved_fields == [
+            {t1: frozenset({"comment", "retentive"}), td1: frozenset({"retentive"})}
+        ]
+
     def test_insert_or_delete_is_decided_from_a_fresh_read(self):
         c1 = get_addr_key("C", 1)
         store, source = _live_store({c1: AddressRow(memory_type="C", address=1, nickname="Old")})
@@ -1546,6 +1605,13 @@ class CsvSource(LiveSource):
     supports_used_field = False
     stored_row = staticmethod(mdb_operations.stored_row)
     is_database = False
+
+    def save_changes(self, rows, changed_fields):
+        self.saved.append(list(rows))
+        self.saved_fields.append({key: frozenset(names) for key, names in changed_fields.items()})
+        for row in rows:
+            self.rows[row.addr_key] = _database_content(row)
+        return len(rows)
 
 
 class TestSyncListeners:

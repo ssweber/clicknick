@@ -4249,7 +4249,7 @@ def test_declared_links_whose_nicknames_and_comments_swap_keep_their_own_timing(
     # In CLICK, X002 and X003 swap nicknames and comments. Each link stays with its name, so
     # it moves to the other address.
     (project / "csv").mkdir()
-    CsvDataSource(str(project / "csv" / "nicknames.csv")).save_changes(
+    CsvDataSource(str(project / "csv" / "nicknames.csv")).write_rows(
         [
             AddressRow("X", 2, nickname="Begin", comment="[link=Go, timed=100ms]"),
             AddressRow("X", 3, nickname="Start", comment="[link=Cmd, timed=100ms]"),

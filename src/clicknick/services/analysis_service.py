@@ -232,7 +232,7 @@ def _write_nicknames_csv(csv_dir: Path, nickname_rows: Mapping[int, AddressRow])
     # names every such row first. format_csv also refuses a Text initial value that is a
     # line feed, a carriage return or 1Ah, and names the address. The Address Editor shows
     # an error for each of these values, so Sync never writes one.
-    CsvDataSource(str(nick_dest)).save_changes(list(nickname_rows.values()))
+    CsvDataSource(str(nick_dest)).write_rows(list(nickname_rows.values()))
     return nick_dest
 
 

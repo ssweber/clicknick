@@ -69,7 +69,7 @@ def _copy_nicknames(click_dir: Path, staged: Path) -> str:
     except Exception as exc:  # The driver's own errors, or a locked file
         return f"its nicknames were left out: {exc}"
     try:
-        CsvDataSource(str(staged / _NICKNAMES)).save_changes(list(rows.values()))
+        CsvDataSource(str(staged / _NICKNAMES)).write_rows(list(rows.values()))
     except ValueError as exc:
         # format_csv refuses a character that cp1252 does not have, and a Text initial value
         # that is a line feed, a carriage return or 1Ah.

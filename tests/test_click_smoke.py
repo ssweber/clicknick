@@ -842,8 +842,9 @@ EXPORT_HEADER = "Address,Data Type,Nickname,Initial Value,Retentive,Address Comm
 class FakeDatabase:
     """Stands in for CLICK's SC_.mdb, as ``MdbDataSource`` reads and writes it.
 
-    It keeps each row that ClickNick writes, as ``stored_row`` says SC_.mdb keeps it. After each
-    write it writes the file *path* again. The file holds each row's address, and its comment
+    It keeps each row that ClickNick inserts, as ``stored_row`` says SC_.mdb keeps it. In a row
+    that it holds, it updates only the changed fields. After each write it writes the file
+    *path* again. The file holds each row's address, and its comment
     in Jet 4's compressed form if the comment has one, and in UTF-16-LE if not.
     """
 
@@ -864,13 +865,19 @@ class FakeDatabase:
     def load_all_addresses(self) -> dict[int, AddressRow]:
         return dict(self.rows)
 
-    def save_changes(self, rows: Sequence[AddressRow]) -> int:
+    def save_changes(self, rows: Sequence[AddressRow], changed_fields) -> int:
         for row in rows:
             stored = self.stored_row(row)
-            if stored.has_content:
+            held = self.rows.get(row.addr_key)
+            if not stored.has_content:
+                self.rows.pop(row.addr_key, None)
+            elif held is None:
                 self.rows[row.addr_key] = stored
             else:
-                self.rows.pop(row.addr_key, None)
+                names = changed_fields.get(row.addr_key, ())
+                self.rows[row.addr_key] = dataclasses.replace(
+                    held, **{name: getattr(stored, name) for name in names}
+                )
         self.write_file()
         return len(rows)
 
@@ -1238,15 +1245,15 @@ def rewrite_clicknicks_csv(
     """Make Export to CSV write the bytes that *rewrite* makes of the file that it writes now."""
     from clicknick.data.data_source import CsvDataSource
 
-    save = CsvDataSource.save_changes
+    write = CsvDataSource.write_rows
 
-    def save_changes(self: CsvDataSource, rows: Sequence[AddressRow]) -> int:
-        count = save(self, rows)
+    def write_rows(self: CsvDataSource, rows: Sequence[AddressRow]) -> int:
+        count = write(self, rows)
         path = Path(self.file_path)
         path.write_bytes(rewrite(path.read_bytes()))
         return count
 
-    monkeypatch.setattr(CsvDataSource, "save_changes", save_changes)
+    monkeypatch.setattr(CsvDataSource, "write_rows", write_rows)
 
 
 @pytest.mark.parametrize(

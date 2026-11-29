@@ -92,8 +92,11 @@ changed rows in the shared unified view. The store logs any exception that an ob
 `save_all_changes` writes the edits. It raises `RuntimeError` when the data source is read-only. Otherwise,
 with no edits, it returns at once. When there are edits and any row has a reportable validation error, it
 writes nothing and raises `RuntimeError`. This holds for every caller. For the database, it first reads
-SC_.mdb, because CLICK writes that file while it is connected. So the rows that it writes hold CLICK's current
-values in the fields that the user did not change.
+SC_.mdb, because CLICK writes that file while it is connected. The store passes the fields of each row's
+override to `DataSource.save_changes`. In a row that SC_.mdb holds, Access ODBC and the Jet worker update only
+those columns. So a value that CLICK writes to another field between the read and the write stays. A new row is
+inserted with every column. After the write, the store sets the base row from `stored_row` for an insert or a
+delete. For an update, it sets only the changed fields.
 
 CLICK's ladder paints nicknames from a table in CLICK's memory. CLICK shows the names from a Sync only after that
 table reloads, and no window message reloads it. `services/click_redraw.py` forces the reload. It posts CLICK's

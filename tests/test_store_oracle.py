@@ -122,17 +122,28 @@ class Source:
     def load_all_addresses(self) -> dict[int, AddressRow]:
         return dict(self.rows)
 
-    def save_changes(self, rows) -> int:
+    def save_changes(self, rows, changed_fields) -> int:
         for row in rows:
-            # The database keeps content, used and data type only, as SC_.mdb does.
             stored = mdb_operations.stored_row(row)
-            self.rows[row.addr_key] = _row(
-                row.addr_key,
-                **{name: getattr(stored, name) for name in CONTENT_FIELDS},
-                used=row.used,
-                data_type=row.data_type,
-            )
+            held = self.rows.get(row.addr_key)
+            if held is None:
+                # The database keeps content, used and data type only, as SC_.mdb does.
+                self.rows[row.addr_key] = _row(
+                    row.addr_key,
+                    **{name: getattr(stored, name) for name in CONTENT_FIELDS},
+                    used=row.used,
+                    data_type=row.data_type,
+                )
+            else:
+                # An update writes only the changed fields, as save_changes does in SC_.mdb.
+                self.rows[row.addr_key] = _updated(held, stored, changed_fields)
         return len(rows)
+
+
+def _updated(held: AddressRow, stored: AddressRow, changed_fields) -> AddressRow:
+    """Return *held* with the fields of *stored* that *changed_fields* names for it."""
+    names = changed_fields.get(stored.addr_key, ())
+    return replace(held, **{name: getattr(stored, name) for name in names})
 
 
 def _differs(row: AddressRow, base: AddressRow, name: str) -> bool:
@@ -473,14 +484,22 @@ def test_incremental_state_matches_full_rebuild(seed: int) -> None:
 
 
 class _MdbFake(Source):
-    """SC_.mdb as save_changes leaves it: a deleted row is gone, a written row is stored_row."""
+    """SC_.mdb as save_changes leaves it.
 
-    def save_changes(self, rows) -> int:
+    A deleted row is gone, and an inserted row is stored_row. An updated row holds the
+    changed fields of stored_row and keeps its other fields.
+    """
+
+    def save_changes(self, rows, changed_fields) -> int:
         for row in rows:
+            stored = mdb_operations.stored_row(row)
+            held = self.rows.get(row.addr_key)
             if row.needs_full_delete(is_dirty=True):
                 self.rows.pop(row.addr_key, None)
+            elif held is None:
+                self.rows[row.addr_key] = stored
             else:
-                self.rows[row.addr_key] = mdb_operations.stored_row(row)
+                self.rows[row.addr_key] = _updated(held, stored, changed_fields)
         return len(rows)
 
 
@@ -491,7 +510,7 @@ class _CsvFake(_MdbFake):
     is_database = False
     file_path = "oracle.csv"
 
-    def save_changes(self, rows) -> int:
+    def save_changes(self, rows, changed_fields) -> int:
         self.rows = {
             row.addr_key: mdb_operations.stored_row(replace(row, used=False))
             for row in rows

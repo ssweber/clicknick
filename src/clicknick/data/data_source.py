@@ -32,7 +32,7 @@ from ..utils.mdb_operations import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Mapping, Sequence
 
 # The AddressRow field each nickname CSV column sets
 COLUMN_FIELDS = {
@@ -200,11 +200,16 @@ class DataSource(ABC):
         """
 
     @abstractmethod
-    def save_changes(self, rows: Sequence[AddressRow]) -> int:
-        """Save dirty rows to the data source.
+    def save_changes(
+        self, rows: Sequence[AddressRow], changed_fields: Mapping[int, Collection[str]]
+    ) -> int:
+        """Save *rows* to the data source.
 
         Args:
-            rows: Sequence of AddressRow objects (dirty ones will be saved)
+            rows: The rows to write. For the database, these are the edited rows. For a CSV
+                file, they are every row.
+            changed_fields: The fields that the user changed in each row, by addr_key. The
+                database writes only these fields of a row that it already holds.
 
         Returns:
             Number of rows modified
@@ -212,7 +217,7 @@ class DataSource(ABC):
 
     @abstractmethod
     def stored_row(self, row: AddressRow) -> AddressRow:
-        """Return *row* as this data source holds it after ``save_changes`` writes it.
+        """Return *row* as this data source holds it after ``save_changes`` writes every field.
 
         The store takes the result as its base row after a Sync, so that the next read of
         the data source changes nothing. A row that the data source does not keep, because
@@ -313,10 +318,20 @@ class CsvDataSource(DataSource):
         """
         return stored_row(row)
 
-    def save_changes(self, rows: Sequence[AddressRow]) -> int:
-        """Save to the CSV file.
+    def save_changes(
+        self, rows: Sequence[AddressRow], changed_fields: Mapping[int, Collection[str]]
+    ) -> int:
+        """Rewrite the CSV file with *rows* through ``write_rows``.
 
-        Rewrites the entire CSV with all rows that have content.
+        A whole file holds every field, so this method does not read *changed_fields*.
+        """
+        return self.write_rows(rows)
+
+    def write_rows(self, rows: Sequence[AddressRow]) -> int:
+        """Rewrite the CSV file with every row of *rows* that has content.
+
+        Returns:
+            The number of rows written.
 
         Raises:
             ValueError: The last load found a file it could not read; it is
@@ -354,7 +369,7 @@ def convert_mdb_csv_to_user_csv(source_path: str, dest_path: str) -> None:
 
     # Save using CsvDataSource (reuses existing save logic)
     csv_source = CsvDataSource(dest_path)
-    csv_source.save_changes(list(addresses.values()))
+    csv_source.write_rows(list(addresses.values()))
 
 
 class MdbDataSource(DataSource):
@@ -406,19 +421,22 @@ class MdbDataSource(DataSource):
         with MdbConnection(self._db_path) as conn:
             return load_all_addresses(conn)
 
-    def save_changes(self, rows: Sequence[AddressRow]) -> int:
+    def save_changes(
+        self, rows: Sequence[AddressRow], changed_fields: Mapping[int, Collection[str]]
+    ) -> int:
         """Save rows to the MDB database.
 
-        Caller is responsible for passing only dirty rows.
+        Caller is responsible for passing only dirty rows. For a row that SC_.mdb holds,
+        only the fields in *changed_fields* are written (``mdb_operations.save_changes``).
         """
         if not rows:
             return 0
 
         with MdbConnection(self._db_path) as conn:
-            return save_changes(conn, rows)
+            return save_changes(conn, rows, changed_fields)
 
     def stored_row(self, row: AddressRow) -> AddressRow:
-        """Return *row* as SC_.mdb holds it after ``save_changes`` writes it."""
+        """Return *row* as SC_.mdb holds it after ``save_changes`` inserts or deletes it."""
         return stored_row(row)
 
     @property

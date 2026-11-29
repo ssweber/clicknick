@@ -57,7 +57,7 @@ class _MockDataSource:
     def load_all_addresses(self):
         return self._rows
 
-    def save_changes(self, rows):
+    def save_changes(self, rows, changed_fields):
         return len(rows)
 
 
