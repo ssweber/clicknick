@@ -70,7 +70,9 @@ def _copy_nicknames(click_dir: Path, staged: Path) -> str:
         return f"its nicknames were left out: {exc}"
     try:
         CsvDataSource(str(staged / _NICKNAMES)).save_changes(list(rows.values()))
-    except ValueError as exc:  # format_csv refuses a character that cp1252 does not have
+    except ValueError as exc:
+        # format_csv refuses a character that cp1252 does not have, and a Text initial value
+        # that is a line feed, a carriage return or 1Ah.
         return f"its nicknames were left out: {exc}"
     return ""
 

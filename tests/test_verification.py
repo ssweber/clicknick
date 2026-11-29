@@ -2,8 +2,33 @@
 
 from types import SimpleNamespace
 
+from pyclickplc.addresses import get_addr_key
+from pyclickplc.banks import DataType
+
+from clicknick.data.address_store import AddressStore
 from clicknick.models.address_row import AddressRow
+from clicknick.models.validation import CARRIAGE_RETURN_ERROR
+from clicknick.utils import mdb_operations
 from clicknick.utils.verification import verify_mdb_addresses
+
+
+class _DatabaseSource:
+    """CLICK's database, holding the rows that the test gives it."""
+
+    supports_used_field = True
+    stored_row = staticmethod(mdb_operations.stored_row)
+    file_path = "test.mdb"
+    is_read_only = False
+    is_database = True
+
+    def __init__(self, rows):
+        self._rows = rows
+
+    def load_all_addresses(self):
+        return dict(self._rows)
+
+    def save_changes(self, rows):
+        return len(rows)
 
 
 def _verify_row(row: AddressRow) -> list[str]:
@@ -31,3 +56,19 @@ def test_verify_still_rejects_non_io_leading_underscore_on_x() -> None:
     assert len(issues) == 1
     assert "X1 nickname invalid" in issues[0]
     assert "Cannot start with _" in issues[0]
+
+
+def test_verify_reports_the_store_error_for_a_text_carriage_return() -> None:
+    """pyclickplc accepts a Text carriage return, and the store shows an error for it.
+
+    Verify reports the store's error, so it agrees with the Address Editor.
+    """
+    txt1 = get_addr_key("TXT", 1)
+    store = AddressStore(
+        _DatabaseSource({txt1: AddressRow("TXT", 1, initial_value="\r", data_type=DataType.TXT)})
+    )
+    store.load_initial_data()
+
+    assert verify_mdb_addresses(store) == [
+        f"MDB: TXT1 initial value invalid: {CARRIAGE_RETURN_ERROR}"
+    ]

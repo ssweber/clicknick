@@ -13,7 +13,7 @@ from pyclickplc.addresses import get_addr_key, parse_address
 from clicknick.data.address_store import AddressStore
 from clicknick.data.data_source import CsvDataSource
 from clicknick.models.address_row import AddressRow
-from clicknick.models.validation import cp1252_error
+from clicknick.models.validation import CARRIAGE_RETURN_ERROR, cp1252_error
 
 CLICK_EXPORT = Path(__file__).parent / "NicknameExport.csv"
 # CLICK's export of Text initial values: a letter, a comma, a quote, a space and none.
@@ -262,6 +262,51 @@ class TestCsvModeStore:
         assert store.is_dirty(key)
         assert store.visible_state[key].nickname == "Stop"
         assert store.base_state[key].nickname == ""
+
+    def test_a_text_carriage_return_is_an_error_until_the_user_clears_it(self, tmp_path):
+        """CLICK exports a Text initial value of a carriage return as a bare CR in the cell.
+
+        ``format_csv`` refuses that value. The row shows an error, and Save refuses before
+        ``format_csv`` runs. Once the user clears the value, Save writes the file. SC_.mdb mode
+        does the same (``tests/test_address_store.py``).
+        """
+        path = tmp_path / "names.csv"
+        path.write_bytes(
+            f"{HEADER}\r\n".encode()
+            + b'X001,BIT,"Start",0,No,""\r\n'
+            + b'TXT1,TEXT,"Msg",\r,No,""\r\n'
+        )
+        store = AddressStore(CsvDataSource(str(path)))
+        store.load_initial_data()
+        txt1, x2 = get_addr_key("TXT", 1), get_addr_key("X", 2)
+
+        row = store.visible_state[txt1]
+        assert row.initial_value == "\r"
+        assert not row.initial_value_valid
+        assert row.initial_value_error == CARRIAGE_RETURN_ERROR
+        assert row.has_reportable_error
+
+        with store.edit_session("Rename") as session:
+            session.set_field(x2, "nickname", "Stop")
+        before = path.read_bytes()
+        with pytest.raises(RuntimeError, match="validation errors"):
+            store.save_all_changes()
+        assert path.read_bytes() == before
+
+        with store.edit_session("Clear") as session:
+            session.set_field(txt1, "initial_value", "")
+        assert not store.visible_state[txt1].has_reportable_error
+        store.save_all_changes()
+
+        assert (
+            path.read_bytes()
+            == (
+                f"{HEADER}\r\n"
+                'X001,BIT,"Start",0,No,""\r\n'
+                'X002,BIT,"Stop",0,No,""\r\n'
+                'TXT1,TEXT,"Msg",,No,""\r\n'
+            ).encode()
+        )
 
     def test_a_save_writes_the_file_in_cp1252(self, tmp_path):
         path = tmp_path / "names.csv"

@@ -32,6 +32,7 @@ from pyclickplc.validation import SYSTEM_NICKNAME_TYPES
 
 from ..models.address_row import AddressRow, initial_values_differ
 from ..models.validation import (
+    CARRIAGE_RETURN_ERROR,
     TRIMMED_FIELDS,
     cp1252_error,
     trim_entry,
@@ -282,6 +283,12 @@ class AddressStore:
         )
 
         init_valid, init_error = validate_initial_value(row.initial_value, row.data_type)
+        # pyclickplc's validate_initial_value accepts a Text carriage return. Its format_csv
+        # raises ValueError for one. ClickNick writes rows through format_csv when it saves a
+        # nickname CSV and when it builds the workspace. With this error, Sync never writes
+        # the value into SC_.mdb, and Save never passes it to format_csv.
+        if init_valid and row.data_type == DataType.TXT and row.initial_value == "\r":
+            init_valid, init_error = False, CARRIAGE_RETURN_ERROR
 
         is_valid = nickname_valid and comment_valid and init_valid
 

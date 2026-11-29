@@ -42,8 +42,8 @@ classifiers = [
 # that they match.
 dependencies = [
     "laddercodec==0.5.1",
-    "pyclickplc==0.12.0",
-    "pyrung==0.19.0",
+    "pyclickplc==0.13.0",
+    "pyrung==0.20.0",
     "pywin32==311",
     "pyodbc==5.3.0",
     "tksheet==7.6.0",
