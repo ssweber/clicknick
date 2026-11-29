@@ -19,11 +19,17 @@ How to use it:
 
 ## Order
 
-1. The CLICK runner's waiting jobs (CLICK). Sam ruled on 2026-11-17 that they come ahead of recording.
-2. Recording, ClickNick side (item 10; waits on pyrung's recording core and console commands for every
-   change).
-3. Small follow-ups (nothing), whenever a branch touches their file.
-4. The release after 0.26.0. Sam has not ranked it yet.
+1. The Address Editor warning on a TXT initial value (nothing).
+2. Recording, ClickNick side (item 10; waits on pyrung).
+3. The release after 0.26.0: pyrung's link APIs (waits on pyrung) and an unknown module (waits on pyclickplc).
+4. Small follow-ups (nothing), whenever a branch touches their file.
+5. User checks a mock can automate (4b), then the open user checks (Sam).
+
+## Next (nothing)
+
+- The Address Editor warning on a TXT initial value. Show pyclickplc's `initial_value_warning`. Without it, a user
+  who sets a TXT initial value of `€` gets no caution, and a CLICK PLC starts that TXT as `¬` (ACh). It needs a
+  warning kind in `AddressRow`, the row styler and the cell note.
 
 ## The release after 0.26.0
 
@@ -55,26 +61,6 @@ uses one CLICK at a time. Both rounds are in `../clicknick-wt/buildbot/jobs/plc-
 write to the PLC, and any change to those rules, still needs Sam's go. The PLC login is `admin` (prefilled) /
 `123click`, which is deliberately not secret.
 
-Jobs waiting, from the plan's item 4 and the other sessions:
-- The encoding of the Address.csv that CLICK 3.43 and 2.x write, once the branch `probe/click-export-mdb`
-  merges with the runner's CLICK 3.x support. `read_mdb_csv` reads Address.csv only as UTF-8 with a BOM
-  (`utf-8-sig`). If an older CLICK writes it in cp1252, the read raises `UnicodeDecodeError` for a file with a
-  non-ASCII nickname or comment.
-
-Needs Sam or the PLC:
-- laddercodec's PLC runs B and C. They need distinct live X inputs, from an input override or from Sam.
-- laddercodec's question: which X point is the 17th element of a Send or Receive that starts at X001. Only a
-  running PLC shows which X point it reads.
-- pyrung's Y gaps in slots 2 to 8, and `fc15_y_gap` in slot 1. Both drive outputs. Each run needs Sam's go,
-  with outputs allowed.
-- The rule behind the digits that CLICK prints for a DF near 1e30. It needs data writes to the PLC.
-- A real Tab key press or a Ctrl+V paste into a comment in the Address Picker. The runner sends only window
-  messages.
-
-Autocomplete follow-up (nothing): Copy's destinations use `ANY` in `detection/window_mapping.py`. That offers
-banks that CLICK's Address Picker greys there: X, T, CT, SC and XD for a single Copy's destination, and YD too
-for a Block's.
-
 Sandbox fallback, only if the desktop stops working: Sam would have to enable Windows Sandbox and run the CLICK
 installer in it once by hand. The probe files written for it on 2026-11-13 are gone, so they would have to be
 written again.
@@ -100,49 +86,22 @@ steps, and Sync racing a CLICK save.
 
 Do each when a branch next touches its file.
 
-- A notice about an unreadable rung in a subroutine uses pyrung's name for the subroutine. When main does not
-  call the subroutine by name, pyrung falls back to the CSV file name, which can differ from CLICK's name
-  after `_slugify` or a " (2)" suffix. Carry `prog.name` with the marker to fix it.
-- `review_changes_window.py`: Review Changes names a subroutine that is only in CLICK by its CSV file stem in
-  the delete step. `rung apply` lists it by the stem in its "only in CLICK" line. The stem can differ from
-  CLICK's name for the reason in the first bullet of this list.
-- `review_changes_window.py`, a decision first: Review Changes refuses nothing when the folder's main.csv calls
-  a subroutine that the folder lacks. It offers to paste main with the call and to delete the subroutine. For
-  a folder that is not the workspace's, pyrung refuses to convert the CSVs to source, and the diff shows each
-  rung's instructions. Whether Review Changes should warn is not decided. The planner decides.
 - The Address Editor sets its filter notice only in `_apply_filters`. When a build finishes, it recomputes
   neither the notice nor the rows, so a notice can name a rung that the new build no longer has.
 - `tests/test_live_server.py` (`_session_in`, the "folder gone" case) sets the private `AnalysisService._status`
   and `_project_dir`. Use a stand-in such as `_UnbuiltAnalysis` in `tests/test_live_rung_apply.py`.
 - The Simulator has no way to clear the PLC data file once you pick one.
-- CLICK can save the PLC data file with unclear Text values after the session reads it and before pyrung's
-  launch reads it. pyrung then skips those addresses, and the user sees no notice, because the session
-  ignores pyrung's `skippedAddresses`.
 - A bad PLC data file picked while the Simulator is off shows no message until Start.
 - A failed program write shows no banner while a build runs.
-- When TXT4 and TXT5 are both empty side by side, the Simulator's "next to an empty Text address" message does
-  not match the line in the user's file.
-- ClickNick's `read_mdb_csv` reads a blank DataType as BIT. The database path (`mdb_operations`) reads it as
-  the bank's type. Nothing shows that CLICK writes a blank DataType. If it did, Save As CSV would write a file
-  that ClickNick then refuses.
-- `AnnotationService.recompose_comment` (`services/annotation_service.py`) strips the spaces at the ends of a
-  comment's free text. Edit Annotations, `clicknick-cli tag` and the Simulator's links rebuild a comment with
-  it. Sam ruled on 2026-11-18 that a comment keeps those spaces.
-- The help does not say that CLICK's own CSV import drops the spaces at the ends of a comment. A comment that
-  keeps them in ClickNick loses them when the user imports ClickNick's CSV into CLICK.
 - Stale text: the docstring at `tests/test_analysis_service.py:126` says that pyrung refuses the row (pyclickplc's
   `read_csv` does). The `EXPORT_SAVE` comment in `devtools/click_runner.py` names a live run and its job. A
   docstring line near `devtools/click_runner.py:2398` is 137 columns.
-- cp1252's five undefined bytes, 0x81, 0x8D, 0x8F, 0x90 and 0x9D
-  (`../clicknick-wt/buildbot/jobs/runner-batch2/RESULTS.md`, J2). CLICK stores U+0081 and exports it as the
-  byte 0x81. ClickNick and pyclickplc refuse it, and Python's cp1252 cannot read such an export. The planner
-  decides, with pyclickplc's session, whether ClickNick and pyclickplc follow Windows' table for these five
-  bytes.
-- A bare space in CLICK's own export (`../clicknick-wt/buildbot/jobs/runner-batch2/RESULTS.md`, J3.1). CLICK
-  writes a Text initial value of a bare space unquoted, and its own import of that file stores NULL. Check that
-  pyclickplc reads that line.
 - These parts of `app.py` are candidates for a later split: the Tools and Repairs menu actions, launching
   Review Changes and Compare with, `_export_pyrung_project`, and the unused `_check_odbc_drivers_and_warn`.
+- pyclickplc's `parse_block_tag` misreads a comment with a `<`. The comment "Level < 5" with Add Block "Motor"
+  becomes "Level < 5 <Motor>", which reads as a block named `5 <Motor`. This waits on pyclickplc.
+- `jobs/hw-round/hw_write.py` and `jobs/fill-binary/fill_write.py` import `rung_fingerprint`, which ClickNick
+  removed. Their decode step reports "aborted" after the write.
 
 ## 9. The undecoded marker
 
@@ -153,94 +112,8 @@ decoding stopped at the rung, the comment ends with `; decoding stopped, so this
 to the end`. `encode()` refuses the marker. `write_csv` also writes a marker in place of a rung that no CSV cell
 reads back as CLICK holds it, such as a text compare that reads two ways.
 
-The branch `bob/laddercodec-next` did this much:
+The marker work through #184 is merged (see Shelved). These cases and follow-ups are on the shelf, except the one below.
 
-- It moved ClickNick onto laddercodec's renamed API, and dropped unknown rule names from saved check
-  selections. That finished the move onto pyrung's named imports.
-- Every call into laddercodec that reads CLICK's bytes or writes a CSV records laddercodec's warnings
-  (`ladder/codec_warnings.py`). Each warning class has a rule, and a laddercodec warning with no rule counts
-  as a rung that ClickNick cannot read. The coordinator asked for this on 2026-11-20, after two review rounds
-  found placeholders that reached the workspace with no finding.
-- A rung whose comment laddercodec cannot decode keeps its logic and loses its comment in a save, as in
-  0.25.0 (laddercodec v0.4.0 set the comment to None). Save Clipboard to CSV refuses it, and a paste refuses a
-  comment that starts with `UNDECODED comment:`.
-- One lock guards each `recording()` block, because the build worker and the Tk thread both call laddercodec.
-- `program_save` writes an unreadable finding, and a replacement rung, for three kinds of rung: a rung that
-  decodes as a marker, a rung that `write_csv` would write as a marker, and a rung that `write_csv` would split
-  into more than one rung. The replacement is laddercodec's marker, or ClickNick's empty stand-in inside a For
-  loop (see the For loop cases below). The runner showed on CLICK 4.00 that a paste, and a save
-  before Syntax Check, keep a NOP fed from the rail beside outputs on one rung. One function makes the check
-  (`_rung_problems` in `ladder/program.py`).
-- Save Clipboard to CSV refuses the same three kinds of rung. `clicknick-rung load` copies a .bin file that
-  decodes as a marker as it is, and adds no addresses to SC_.mdb. It passes every other laddercodec warning on
-  and adds the addresses. Every paste path refuses a marker in a CSV, with the rung's number
-  (`prepare_rungs_load`).
-- `program_save` writes each subroutine with `stop="return"`.
-
-Since #182, `program_save` writes laddercodec's marker in place of a rung that it cannot read. That needs
-pyrung 0.18.1, which ClickNick pins. `program_save` still records the finding with the rung's number. The
-planner ruled the For loop cases on 2026-11-21:
-
-- A rung inside a For loop gets the empty stand-in. pyrung refuses a marker inside a loop, so one such rung
-  would fail the whole workspace build.
-- An unreadable `next()` gets the stand-in too. The stand-in closes no loop. So pyrung's loop goes on past it,
-  and each later unreadable rung gets a stand-in until a `next()` that `program_save` writes closes the loop.
-  `program_save` reads the loops from the rungs that it writes, as pyrung does.
-- An unreadable `for()` outside a loop gets a marker. At 79fc8a6, pyrung's main refused the `next()` below
-  it, whatever `program_save` wrote, and its message named the marker's rung as the one that may have held
-  the `for()`. pyrung 0.18.1 builds this case.
-
-pyrung merged the `lone_next` change in its #124 (0d59e21). 0.18.1 is the first release that holds it. When
-pyrung's import finds a `next()` with no `for()` above it, and a marker stands above that `next()`, it writes
-the `next()` as an empty placeholder rung, `with rung(): pass`. It adds `lone_next=[...]` to the marker's
-`undecoded(...)` call, with the `next()` rungs counted from 0. The Program ends at the marker, and the workspace
-builds. pyrung's message for the marker names the `next()` rung. pyrung still refuses a lone `next()` with no
-marker above it, and a marker inside a loop. So the marker for an unreadable `for()` builds. A stand-in there
-would be refused, unless an earlier marker stood above it.
-`test_an_unreadable_for_gets_a_marker_and_the_program_stops_there` pins the marker case. pyrung 0.18.0 fails the
-build with the stand-in that 0.26.0 writes. Its `ladder_to_pyrung` returns source with a `next()` and no `for()`
-above it, and running that source raises a `TypeError` that names no rung.
-
-No branch changes these two cases yet:
-
-- If the user writes the loop in place of `undecoded()` and does not delete pyrung's placeholder for a lone
-  `next()`, the exported folder holds an empty rung there. While CLICK's copy still holds the unreadable rung,
-  Review Changes refuses that program. Its message names the placeholder as an empty rung, as if it stood in
-  for CLICK's unreadable rung. After CLICK's copy reads cleanly, Review Changes would propose the placeholder
-  as an extra empty rung after the loop. No one has checked that second step.
-- A `for()` that ClickNick reads, a `for()` inside it that it cannot read, and the two `next()` rungs (saved
-  as `-S---M`: S is the stand-in and M the marker) stay refused. The stand-in opens no loop, so the second
-  `next()` has no `for()` above it and no marker above it. The case would build if ClickNick wrote a stand-in
-  in place of the readable inner `next()` that pairs with the unreadable `for()`. It can pair them only while
-  the unreadable rung still shows its `ForLoop`. The refusal also tells the user to "Add the for() rung in
-  CLICK", which CLICK already has.
-
-pyrung's roadmap plans a marker that stops the scan only when a scan reaches it. pyrung could then accept the
-marker inside a loop, and the stand-in could go.
-
-pyrung 0.18.1 reads the marker. Its `ladder_to_pyrung` writes an `undecoded(...)` call in place of the rung.
-The Program ends at that call. pyrung 0.18.0 raised `ValueError` there, because it did not know `undecoded`
-in the AF column. These steps are left:
-
-- Drop the empty stand-in rung that a For loop still needs (`_replace_unreadable`, `is_stand_in`, and the
-  refusals in `prepare_rungs_load` and `_placeholder_refusal`). Since #182, `program_save` writes the marker
-  outside a loop.
-- When the stand-in goes, check again that Review Changes' whole-program paste (`ProgramChange.merged` when
-  CLICK's copy is unreadable) refuses a marker, and that the legacy-encoding record still names the rung.
-  #182 has tests for both on the marker.
-- Review Changes refuses a whole copy that leaves out a CLICK rung that ClickNick cannot read
-  (`ProgramChange.dropped_unreadable`, #184). It cannot tell the rung's logic from another
-  rung, so two gaps stay. It misses a dropped rung when the user adds another rung in its place: CLICK
-  `[R1, M, R3]` against the folder `[R1, NEW, R3]` is a 1:1 replace, and `[R1, R3', R4new]` is a 2:2 one. It
-  refuses wrongly when the user writes the logic in place and deletes a rung next to it: `[R1, M, R3, R4]`
-  against `[R1, L, R4]` is a 2:1 replace, and the text says that the folder leaves the rung out. Deleting R3
-  in CLICK first works around it. A whole-copy finding (`rung=None`) beside a marker makes every rung unequal,
-  so the program is one difference, and a rung added anywhere hides a deleted call. This case is rare.
-- Follow-up branch, which needs no pyrung release: make Review Changes refuse before the first step when
-  CLICK's copy is readable, so that CLICK is never left half pasted. Today the earlier steps paste, and then
-  `prepare_rungs_load` refuses the step that holds a marker, a comment that starts with `UNDECODED comment:`,
-  or a rung that needs CLICK v4 (`NeedsClickV4Error`). The new refusal counts only the rungs that the copy
-  would really take, and leaves out skipped differences. The planner schedules it.
 - Follow-up, which needs no pyrung release: a Simulator write after a CLICK save waits about 0.8 s for the
   read of `src/plc` (`read_program_stops`). The worker's Python start and its import of pyrung take most of
   that time. pyrung's reload alone takes about 0.035 s. The builder of #184 measured both
@@ -248,22 +121,6 @@ in the AF column. These steps are left:
   build of a CLICK save writes `src/plc` again. The fix to try: take a snapshot of `src/plc` right after the
   analysis build writes it. While `src/plc` still matches that snapshot, take the stops from that build
   (`AnalysisService.undecoded_rungs`) and do not read. The coordinator asked for this bullet on 2026-11-25.
-
-What a move to laddercodec's `read_bundle` and `write_bundle` would change (out of scope for
-`bob/laddercodec-next`):
-
-- `write_bundle` names a subroutine's file after its name with the whitespace stripped from both ends. It
-  refuses two names that differ only in case, a control character, and the names that `check_program_name`
-  refuses. It never adds a suffix. ClickNick's `_slugify` also collapses runs of spaces and strips dots from
-  the end, and `_dedupe_filename_stem` adds " (2)". So a subroutine whose name has two spaces in a row or a
-  trailing dot gets a new file name, and Review Changes would compare it as a removed program and a new one.
-  CLICK refuses two subroutine names that differ only in case (GUI-036, seen by the CLICK runner on
-  2026-11-18). Nobody has tried `Foo.` and `Foo` in CLICK.
-- `read_bundle` returns main first, then the subroutines sorted by name with case ignored.
-  `list_program_bundle` and `rung_diff.load_bundle` list the subroutines first and main last, so that Review
-  Changes pastes the subroutines before main's Call instructions. A move would have to keep that order.
-- `write_bundle` writes main with `stop="end"` and each subroutine with `stop="return"`, as `program_save`
-  does.
 
 ## 10. Recording, ClickNick side (waits on pyrung's recording core and console commands for every change)
 
@@ -298,64 +155,158 @@ Plan 1, step 4. pyrung, ClickNick and the VS Code extension release together.
 - Remove the Console pane's refusals of `record` and `replay` (a3f84e1, f1b1471) once ClickNick's write and
   name mapping cover them.
 
+## Shelved
+
+Sam ruled on 2026-11-28 that only wrong output or a crash, in a form that people actually write, gets fixed now.
+Every other CLICK edge case goes on this shelf. When unsure, shelve it. A shelved item gets no fix, no PLC round
+and no question to Sam. The shelf is reviewed once the current roadmap is covered.
+
+- CLICK 3.43 and 2.x write Address.csv in an unknown encoding. `read_mdb_csv` reads only UTF-8 with a BOM, so a
+  cp1252 file with a non-ASCII nickname or comment raises `UnicodeDecodeError`. Export from those versions after
+  the branch `probe/click-export-mdb` merges with the runner's CLICK 3.x support.
+- laddercodec's PLC runs B and C need distinct live X inputs on the conformance PLC, from an input override. The
+  cases are not written down in the roadmap. See `../clicknick-wt/buildbot/jobs/runner-batch2/PR.md` and
+  `../clicknick-wt/buildbot/jobs/next-pins/LEDGER.md` (2026-11-21, laddy).
+- Which X point is the 17th element of a Send or Receive that starts at X001? Only a running PLC shows it.
+- pyrung's Y gaps in slots 2 to 8, and `fc15_y_gap` in slot 1, drive outputs on the PLC. The run that skipped
+  `fc15_y_gap` was `make test-conformance PLC=<ip> GROUP=modbus_raw` with `PYRUNG_CONFORMANCE_OUTPUTS` unset. Set
+  it to run them. See `../clicknick-wt/buildbot/jobs/hw-round/RESULTS.md`.
+- The rule behind the digits that CLICK prints for a DF near 1e30. Write DF values near 1e30 to the PLC, and read
+  back what CLICK prints. The digits that a Math instruction keeps for values near 1E+38 are in
+  `../clicknick-wt/buildbot/jobs/math-real-open/live/TABLE.md`.
+- A real Tab key press or a Ctrl+V paste into a comment in the Address Picker. The runner sends only window
+  messages.
+- Copy's destinations use `ANY` in `detection/window_mapping.py`. Autocomplete offers X, T, CT, SC and XD for a
+  single Copy's destination, and YD too for a Block's, which CLICK's Address Picker greys there.
+- The notice about an unreadable rung in a subroutine uses pyrung's name for the subroutine. When main does not
+  call the subroutine by name, pyrung uses the CSV file name, which differs from CLICK's name after `_slugify` or
+  a " (2)" suffix.
+- Review Changes names a subroutine that is only in CLICK by its CSV file stem in the delete step, and
+  `rung apply` does the same in its "only in CLICK" line. The stem differs from CLICK's name for the reason above.
+- Review Changes refuses nothing when the folder's main.csv calls a subroutine that the folder lacks. It offers to
+  paste main with the call and to delete the subroutine. For a folder that is not the workspace's, pyrung refuses
+  to convert the CSVs to source.
+- CLICK can save the PLC data file with unclear Text values between the session's read and pyrung's launch read.
+  pyrung then skips those addresses, and the session ignores pyrung's `skippedAddresses`, so no notice shows.
+- With TXT4 and TXT5 both empty side by side, the Simulator's "next to an empty Text address" message does not
+  match the line in the user's file.
+- `read_mdb_csv` reads a blank DataType as BIT, and `mdb_operations` reads it as the bank's type. If CLICK wrote a
+  blank DataType, Save As CSV would write a file that ClickNick then refuses.
+- `AnnotationService.recompose_comment` (`services/annotation_service.py`) strips the spaces at the ends of a
+  comment's free text, though Sam ruled on 2026-11-18 that a comment keeps them. Edit Annotations,
+  `clicknick-cli tag` and the Simulator's links rebuild a comment with it.
+- The help does not say that CLICK's CSV import drops the spaces at the ends of a comment, so a comment that
+  keeps them in ClickNick loses them when the user imports ClickNick's CSV into CLICK.
+- cp1252's five undefined bytes, 0x81, 0x8D, 0x8F, 0x90 and 0x9D. CLICK stores U+0081 and exports it as the byte
+  0x81. ClickNick and pyclickplc refuse it, and Python's cp1252 cannot read such an export.
+  See `../clicknick-wt/buildbot/jobs/runner-batch2/RESULTS.md`, J2.
+- CLICK writes a Text initial value of a bare space unquoted, and its own import of that file stores NULL. Check
+  that pyclickplc reads that line. See `../clicknick-wt/buildbot/jobs/runner-batch2/RESULTS.md`, J3.1.
+- If the user writes a loop in place of `undecoded()` and keeps pyrung's placeholder for a lone `next()`, the
+  exported folder holds an empty rung there. While CLICK's copy holds the unreadable rung, Review Changes refuses
+  that program and names the placeholder as an empty rung. After CLICK's copy reads cleanly, Review Changes would
+  propose the placeholder as an extra empty rung after the loop. No one has checked that second step.
+- A readable `for()`, an unreadable `for()` inside it and the two `next()` rungs (saved as `-S---M`: S is the
+  stand-in and M the marker) stay refused. The refusal also says "Add the for() rung in CLICK", which CLICK
+  already has. It would build if ClickNick wrote a stand-in for the readable inner `next()`, which it can pair
+  only while the unreadable rung still shows its `ForLoop`.
+- Drop the empty stand-in rung that a For loop still needs (`_replace_unreadable`, `is_stand_in`, and the
+  refusals in `prepare_rungs_load` and `_placeholder_refusal`). pyrung's roadmap plans a marker that stops the
+  scan only when a scan reaches it, which would let pyrung accept the marker inside a loop. pyrung 0.18.1 already
+  reads the marker, and `program_save` writes it outside a loop since #182.
+- After the stand-in goes, check again that Review Changes' whole-program paste (`ProgramChange.merged` when
+  CLICK's copy is unreadable) refuses a marker, and that the legacy-encoding record still names the rung.
+- `ProgramChange.dropped_unreadable` (#184) cannot tell an unreadable rung's logic from another rung. It misses a
+  dropped rung when the user adds another in its place: CLICK `[R1, M, R3]` against the folder `[R1, NEW, R3]` is a
+  1:1 replace, and `[R1, R3', R4new]` is a 2:2 one. It refuses wrongly when the user writes the logic in place and
+  deletes a rung next to it: `[R1, M, R3, R4]` against `[R1, L, R4]` is a 2:1 replace. A whole-copy finding
+  (`rung=None`) beside a marker makes every rung unequal, so a rung added anywhere hides a deleted call.
+- Make Review Changes refuse before the first step when CLICK's copy is readable, so that CLICK is never left half
+  pasted. Today the earlier steps paste, and then `prepare_rungs_load` refuses the step that holds a marker, a
+  comment that starts with `UNDECODED comment:`, or a rung that needs CLICK v4 (`NeedsClickV4Error`). The new
+  refusal would count only the rungs that the copy would really take.
+- A move to laddercodec's `write_bundle` changes a subroutine's file name. It strips the whitespace at both ends of
+  the name and refuses two names that differ only in case, a control character, and the names that
+  `check_program_name` refuses. ClickNick's `_slugify` also collapses runs of spaces and strips dots from the end,
+  and `_dedupe_filename_stem` adds " (2)". A subroutine whose name has two spaces in a row or a trailing dot would
+  get a new file name, and Review Changes would compare it as a removed program and a new one. CLICK refuses two
+  subroutine names that differ only in case (GUI-036). Nobody has tried `Foo.` and `Foo` in CLICK.
+- laddercodec's `read_bundle` returns main first, then the subroutines sorted by name with case ignored.
+  `list_program_bundle` and `rung_diff.load_bundle` list the subroutines first and main last, so that Review
+  Changes pastes the subroutines before main's Call instructions. A move would have to keep that order.
+  `write_bundle` writes main with `stop="end"` and each subroutine with `stop="return"`, as `program_save` does.
+- On a Windows whose ANSI code page is not 1252, what does CLICK hold and export for `ł` or `Ж`? ClickNick flags
+  both, because it keeps cp1252. CLICK turned one emoji into `??`, which fits a conversion through the system
+  code page. Changing the code page needs a reboot.
+- After you delete all rungs, empty rungs are on screen. Is one of them selected for Ctrl+V, or must the text of
+  Review Changes' step say to click the first empty rung? Sam wrote on 2026-11-16: "there are always empty rungs".
+- CLICK v2 and v3 only: autocomplete's map for their dialogs is inferred from v4. In an Out, Set or Reset, does
+  CLICK refuse X, T and CT (ClickNick no longer offers them)? In a Receive or Send, do the master address
+  (Receive's `Edit20`, Send's `Edit16`), the flags and the exception field get the popup? ClickNick offers every
+  function code's banks there.
+- On a non-English Windows, does the redraw after a Sync complete? The live runs were on an English Windows.
+  ClickNick recognises the Open dialog and its Cancel button by their control ids and the three import modes, so
+  Windows' own "Open" and "Cancel" can read otherwise. It assumes that CLICK's mode names ("Merge (Project
+  priority)", "Merge (File priority)", "Delete Existing") are English on every Windows.
+- When one of CLICK's dock panes is floated (Navigation, Output, Instruction List), CLICK's process shows another
+  top-level window. Does every redraw, **Tools > Redraw Nicknames in CLICK** included, then report CLICK busy? If
+  so, which window classes should the redraw tolerate besides the main window and tooltips?
+- CLICK can hold a Modbus TCP address with leading zeros, such as `010.002.003.004`, after an earlier paste.
+  laddercodec 0.5.0 reads it as `10.2.3.4`, so Review Changes no longer lists that rung, and CLICK keeps the padded
+  bytes. Does a Send with such a pasted address connect to 10.2.3.4 on the PLC? If not, laddercodec needs a
+  legacy-encoding finding for the padded address.
+- The connection watch treats a non-empty title of CLICK's main window with no `- name.ckp` as CLICK unloading the
+  project, so the next project that the title names is a project change, even with the same file name. Nobody has
+  checked this against the titles of CLICK 2.60-3.x, an online CLICK, or a project saved in capitals as `X.CKP`.
+  `parse_click_filename` matches only a lowercase `.ckp`, so ClickNick does not list a window whose title names
+  `X.CKP`, and a connected window that shows `X.CKP` after a Save As is treated as unloaded. Matching without case
+  needs more than the regex, because `project_name` and two other places strip only a lowercase `.ckp`.
+- In Program > Edit Rung Comments, type `a → b`, then `中` through an IME, then `😀`, each in a rung of its own.
+  Save, close and reopen the project. Does the editor show →, 中 and 😀, or `?`? The runner's WM_CHAR test gave `?`
+  for each, and no one has typed them by hand. A pasted RTF escape survives: CLICK kept a pasted → through an
+  edit, a save and a reopen. The answer decides whether laddercodec must also read the form that CLICK writes for
+  typed text, such as 中 as GBK bytes in a SimSun font.
+- Does CLICK's comment editor write an accented Western letter such as `é` in a charset-0 font or as a `\u`
+  escape? laddercodec reads both forms in full. It reads only part of a comment that holds `é` as a byte in a font
+  of a charset other than 0 or 134. The 0.26.1 CHANGELOG tells you to replace such a comment with ASCII text. If
+  CLICK writes `é` in one of the two forms that laddercodec reads, that advice can allow accented Western text.
+- In CLICK, click rung 1's number and press Ctrl+Shift+End. Is every rung shaded? The runner saw it select every
+  rung, but no person has pressed it. If yes, Review Changes can name Ctrl+Shift+End in the text that says to
+  delete a whole program before the paste.
+- In CLICK, delete a subroutine that the main program still calls. Does CLICK refuse, warn, or delete it and leave
+  the Call in main? Review Changes tells you to remove every call from main before you delete a subroutine, and
+  says nothing about what happens if you don't.
+- CLICK's **Export Nicknames** left out a nickname that ClickNick wrote, before 0.26.0. If it happens again, note
+  the CLICK version, and whether the project was saved or reopened before the export.
+- A control character in a nickname or address comment may stop CLICK from opening the project. An LF in a TXT
+  initial value makes CLICK show "Encountered an improper argument." on open, and 1Ah makes it show a GUI-285
+  box. Put a control character in a nickname or comment, save, and open the project in CLICK. Untested. See
+  `../clicknick-wt/buildbot/jobs/plc-questions/b32/RESULTS.md`.
+- On an X, SC or SD row that loaded with an error, `has_reportable_error` hides the row's other errors. In CSV
+  mode a comment such as "x→y" on such a row makes the save raise `ValueError` from `format_csv`.
+- CLICK 4.00 exits about 0.6 s after OK on a Shift Register `C1..C 1` (a space in the end address).
+- CLICK 4.00 saved no Timer preset for `DS 1` (no 0x606A tag in the saved rung), but kept a Counter preset
+  `DS 1`. Paste a Timer with preset `DS 1`, save, and decode the saved project. See
+  `../clicknick-wt/buildbot/jobs/save-cases/RESULTS.md`.
+- Write a non-cp1252 nickname or comment (`Ω`, `中`) into SC_.mdb, open the project in CLICK, and see what CLICK
+  shows and exports. The runner has no step for this, because an import goes through CSV and converts.
+- Does Shift+Down extend CLICK's rung selection, and does Delete remove every selected rung? Review Changes' delete
+  texts depend on it.
+- `--resume` of the runner restarts at a case that crashed CLICK, so a case that always crashes uses all 5 tries.
+  Run `risky_counter` cases 3 and 4 or `risky_fill` case 13. See `../clicknick-wt/buildbot/jobs/dialog-grids/`.
+- The runner's `try` picks each list once, before the fields. A case that picks FC16, sets Word Swap, fills the
+  fields, picks FC06 and presses OK cannot be run, so no one has seen whether the save keeps Word Swap. This is
+  laddy's Send case 10 of 2026-11-18.
+- The runner's `paste` cannot copy a pasted rung back to the clipboard, and cannot reopen a pasted instruction's
+  dialog and press OK with no edit. The plain Copy across text question (DF21 to TXT101, DF429 to TXT851, TXT851
+  to DS4174) needs both. See `../clicknick-wt/buildbot/jobs/copy-txt-paste/`.
+- A Math formula for which pyrung raises its Math-order `UserWarning`: ClickNick shows the user no warning.
+
 ## Open user checks
 
 Sam's checks in CLICK. None blocks a release. Before a tag, Sam gets a short smoke test, and what the rest
 find goes into bugfix releases. Items marked (4b) a mock
 can automate. Items marked (runner) the runner can answer. When a check is walked or automated, delete it.
-
-### Questions only CLICK can answer
-- Q13 (Sam, not the runner: changing the code page needs a reboot): on a Windows whose ANSI code page is not
-  1252, what does CLICK hold and export for `ł` or `Ж`? ClickNick flags both, because it keeps cp1252 until this
-  is answered. Sam saw CLICK turn one emoji into `??`, which fits a conversion through the system code page.
-  The five bytes that Python's cp1252 lacks are a small follow-up ("cp1252's five undefined bytes").
-- Q6: after you delete all rungs, empty rungs are on screen. Is one of them selected for Ctrl+V, or must the
-  step's wording say to click the first empty rung? Sam (2026-11-16): "there are always empty rungs". Not to be
-  automated.
-- Q8 (CLICK v2/v3 only): autocomplete's map for the v2/v3 dialogs is inferred from v4. In an Out, Set or Reset,
-  does CLICK refuse X, T and CT? (ClickNick no longer offers them.) In a Receive or Send, do the master
-  address (Receive's `Edit20`, Send's `Edit16`), the flags and the exception field get the popup? ClickNick
-  offers every function code's banks there.
-- Q10 (runner, non-English Windows): does the redraw after a Sync complete? The live runs were on an English
-  Windows. ClickNick recognises the Open dialog and its Cancel button by their control ids and the three
-  import modes. So Windows' own "Open" and "Cancel" can read otherwise. ClickNick assumes that CLICK's mode
-  names ("Merge (Project priority)", "Merge (File priority)", "Delete Existing") are English on every Windows.
-- Q11 (not for the runner): when one of CLICK's dock panes is floated (Navigation, Output, Instruction List),
-  CLICK's process shows another top-level window. Does every redraw, **Tools > Redraw Nicknames in CLICK**
-  included, then report CLICK busy? If so, which window classes should the redraw tolerate besides the
-  main window and tooltips?
-- Q14 (Sam): CLICK can hold a Modbus TCP address with leading zeros, such as `010.002.003.004`, after an
-  earlier paste. laddercodec 0.5.0 reads it as `10.2.3.4`, so Review Changes no longer lists that rung, and
-  CLICK keeps the padded bytes. Does a Send with such a pasted address connect to 10.2.3.4 on the PLC? If it
-  does not, laddercodec needs a legacy-encoding finding for the padded address.
-- Q15 (the runner for 4.00, Sam for 2.60-3.x): the connection watch treats a non-empty title of CLICK's main
-  window with no `- name.ckp` as CLICK unloading the project. The next project that the title names is then a
-  project change, even with the same file name. Nobody has checked this against the titles of CLICK 2.60-3.x, an
-  online CLICK, or a project saved in capitals as `X.CKP`. `parse_click_filename` matches only a lowercase `.ckp`.
-  ClickNick does not list a window whose title names `X.CKP`, and a connected window that shows `X.CKP` after a
-  Save As is treated as if CLICK had unloaded the project. Matching without case needs more than the regex,
-  because `project_name` and two other places strip only a lowercase `.ckp`.
-- Q16 (Sam): in Program > Edit Rung Comments, type `a → b`, then `中` through an IME, then `😀`, each in a rung
-  of its own. Save the project, close it and open it again. Does the editor show →, 中 and 😀, or `?`? The
-  runner's WM_CHAR test gave `?` for each. No one has typed them by hand. To keep the result, keep the saved
-  project. If the RTF is wanted, the runner opens that project and reads each rung's RTF from the clipboard.
-  A pasted RTF escape already survives: CLICK kept a pasted → through an edit, a save and a reopen. So the
-  answer decides only whether laddercodec must also read the form that CLICK writes for typed text, such as
-  中 as GBK bytes in a SimSun font.
-- Q17 (the runner or Sam): nobody has checked whether CLICK's comment editor writes an accented Western letter
-  such as `é` in a charset-0 font or as a `\u` escape. laddercodec reads both forms in full. It reads only part
-  of a comment that holds `é` as a byte in a font of a charset other than 0 or 134. The 0.26.1 CHANGELOG tells
-  you to replace a comment that laddercodec reads only in part with ASCII text. If CLICK writes `é` in one of the
-  two forms that laddercodec reads, that advice can allow accented Western text too.
-- Q18 (Sam): in CLICK, click rung 1's number and press Ctrl+Shift+End. Is every rung shaded? The runner saw it
-  select every rung, but no person has pressed it. If yes, Review Changes can name Ctrl+Shift+End in the text that
-  says to delete a whole program before the paste.
-- Q19 (the runner or Sam): in CLICK, delete a subroutine that the main program still calls. Does CLICK
-  refuse, warn, or delete it and leave the Call in main? Review Changes tells you to remove every call from
-  main before you delete a subroutine, and says nothing about what happens if you don't. The answer may add a
-  sentence to that step.
-- CLICK's **Export Nicknames** was seen to leave out a nickname that ClickNick wrote, before 0.26.0. If it
-  happens again, note the CLICK version, and whether the project was saved or reopened before the export.
 
 ### Address Editor and store
 - Fill Down / Add Block T1..TD5, then Sync.
