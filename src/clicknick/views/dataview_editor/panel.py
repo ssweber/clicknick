@@ -863,6 +863,37 @@ class DataviewPanel(ttk.Frame):
         # Stop monitoring when panel is destroyed
         self.bind("<Destroy>", self._on_destroy)
 
+    def _cell_name(self, row_idx: int, column: int) -> str:
+        """Return the name of a cell for a message, such as ``DataView1, X001 New Value``."""
+        address = self.rows[row_idx].address if row_idx < len(self.rows) else ""
+        cell = address or f"row {row_idx + 1}"
+        return f"{self.name}, {cell} {self.sheet.headers(index=column)}"
+
+    def drop_cell_editor(self) -> str | None:
+        """Commit the text typed in the open cell editor, or cancel it if it will not commit.
+
+        Show no warning. Return a line that names a cancelled cell and its text, or None if
+        nothing was cancelled. A refused New Value whose cell has not reopened yet counts as
+        an open cell editor.
+        """
+        mt = self.sheet.MT
+        if self._rejected_edit is None and mt.text_editor.open:
+            mt.mouseclick_outside_editor_or_dropdown_all_canvases()
+        rejected, self._rejected_edit = self._rejected_edit, None
+        if self._rejected_edit_after_id is not None:
+            self.after_cancel(self._rejected_edit_after_id)
+            self._rejected_edit_after_id = None
+        if rejected is not None:
+            row_idx, text, error = rejected
+            return f"{self._cell_name(row_idx, COL_NEW_VALUE)}: {text} ({error})"
+        if not mt.text_editor.open:
+            return None
+        # tksheet commits nothing while the focus is outside ClickNick
+        row, column = mt.text_editor.coords
+        line = f"{self._cell_name(mt.datarn(row), mt.datacn(column))}: {mt.text_editor.get()}"
+        mt.hide_text_editor_and_dropdown()
+        return line
+
     def reopen_rejected_edit(self) -> bool:
         """Show why a New Value was refused and reopen its cell with the typed text.
 

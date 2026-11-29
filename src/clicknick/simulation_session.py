@@ -214,11 +214,22 @@ class WiredLink:
         return "" if kind is None else kind.name
 
 
-class _SerialWorker:
-    """Runs submitted jobs one at a time, in order, on one daemon thread."""
+def _error_text(exc: Exception) -> str:
+    """Return *exc* as text that names its type, such as ``KeyError: 'value'``."""
+    text = str(exc)
+    return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
 
-    def __init__(self, name: str) -> None:
+
+class _SerialWorker:
+    """Runs submitted jobs one at a time, in order, on one daemon thread.
+
+    If a job raises, the worker prints the traceback, passes the exception to *on_error* and
+    runs the next job.
+    """
+
+    def __init__(self, name: str, on_error: Callable[[Exception], None] | None = None) -> None:
         self._name = name
+        self._on_error = on_error
         self._queue: queue.SimpleQueue[Callable[[], None] | None] = queue.SimpleQueue()
         self._thread: threading.Thread | None = None
 
@@ -227,7 +238,12 @@ class _SerialWorker:
             job = self._queue.get()
             if job is None:
                 return
-            job()
+            try:
+                job()
+            except Exception as exc:
+                traceback.print_exc()
+                if self._on_error is not None:
+                    self._on_error(exc)
 
     def submit(self, job: Callable[[], None]) -> None:
         if self._thread is None:
@@ -594,7 +610,7 @@ class SimulationSession:
         self._snapshot_reader = snapshot_reader
         self._stops_reader = stops_reader
         self._run_background = run_background
-        self._worker = _SerialWorker("sim-actions")
+        self._worker = _SerialWorker("sim-actions", on_error=self._report_job_error)
         self._run_serial = run_serial or self._worker.submit
         self._app_data_root = app_data_root
 
@@ -635,9 +651,11 @@ class SimulationSession:
         # The last finished build that was compared with the program the simulation runs.
         self._examined = -1
         # True while a write (a pyrung reload) waits for its answer. The next field says why the
-        # last write failed.
+        # last write failed. The field after it is True when pyrung took the new program but
+        # ClickNick could not read where the forces and links went.
         self._writing = False
         self._write_error: str | None = None
+        self._write_unread = False
         self._shown_change: ProgramChange | None = None
         # True when a change to the PLC data file or the Modbus port needs a restart that cannot
         # run yet. The restart waits until the write in flight is answered and no build runs.
@@ -772,6 +790,14 @@ class SimulationSession:
         except Exception:
             return False  # the UI is gone
         return True
+
+    def _report_job_error(self, exc: Exception) -> None:
+        """Show the exception that a job on the action worker raised, as an error message.
+
+        Any thread may call this.
+        """
+        text = f"A Simulator action failed: {_error_text(exc)}"
+        self._post(lambda: self._message(text, "error"))
 
     def _report_action_error(
         self, token: int, text: str, on_error: Callable[[str], None] | None
@@ -1350,8 +1376,13 @@ class SimulationSession:
         new_build = analysis.generation != self._program_generation
         if not new_build and not self._source_changed:
             return None
+        failed = (
+            "After the last write, ClickNick could not read where the forces and links went"
+            if self._write_unread
+            else "Could not write the program"
+        )
         tail = (
-            f" Could not write the program: {self._write_error}. Restart starts a new "
+            f" {failed}: {self._write_error}. Restart starts a new "
             "simulation from the workspace as it is now (CLICK's last save and any edits), "
             "from power-on values or the PLC data file."
             if self._write_error
@@ -1567,6 +1598,7 @@ class SimulationSession:
         self._examined = -1
         self._writing = False
         self._write_error = None
+        self._write_unread = False
         self._position_held = False
         self._restart_due = False
         dap = self._dap
@@ -2199,12 +2231,13 @@ class SimulationSession:
             # counts as a change.
             source = _watch_source(project_dir)
             stops = _StopsRead(self._stops_reader, project_dir)
-            dap = self._dap_factory(
-                on_state=lambda state, error: self._on_dap_state_bg(token, state, error),
-                on_scan=lambda _scan: self._on_frame_bg(token),
-                on_frame=lambda: self._on_frame_bg(token),
-            )
+            # A failure here must end the launch too, or the status stays STARTING
             try:
+                dap = self._dap_factory(
+                    on_state=lambda state, error: self._on_dap_state_bg(token, state, error),
+                    on_scan=lambda _scan: self._on_frame_bg(token),
+                    on_frame=lambda: self._on_frame_bg(token),
+                )
                 dap.launch(
                     project_dir,
                     snapshot_path=snapshot_path,
@@ -2360,6 +2393,7 @@ class SimulationSession:
             return  # The process was replaced meanwhile, and the new one has its own names.
         self._writing = False
         self._write_error = None
+        self._write_unread = False
         self._position_held = False
         self._clear_refusal()
         # Adopt the forces and links where the write placed them, by CLICK address. Do it before
@@ -2424,6 +2458,7 @@ class SimulationSession:
         *,
         known: bool = True,
         released: tuple[str, ...] = (),
+        reloaded: bool = False,
     ) -> None:
         """Handle a failed write.
 
@@ -2431,11 +2466,19 @@ class SimulationSession:
         simulation runs.
 
         *released* names what the reload's plan releases.
+
+        If *reloaded* is True, pyrung took the new program, but the write failed while
+        ClickNick read pyrung's answer. So ClickNick does not know where the forces and links
+        went, or whether the switch position was sent again.
         """
         dap = self._dap
         if token != self._token or dap is None:
             return
         self._writing = False
+        self._write_unread = reloaded
+        if reloaded:
+            # Restart starts in the position that the user had.
+            self._position_held = True
         if not known:
             text = (
                 f"{text}. ClickNick cannot tell which program the simulation runs, and it may be "
@@ -2453,8 +2496,16 @@ class SimulationSession:
             self._adopt_listing(listing)
         else:
             self._forces_baseline = None
-        still = " The simulation still runs the previous one." if known else ""
-        self._message(f"Writing the program failed: {text}.{still}", "error")
+        if reloaded:
+            self._message(
+                "The simulation runs the new program, but ClickNick could not read where the "
+                f"forces and links went: {text}. Click Restart to start the simulation again "
+                "with your forces and links.",
+                "error",
+            )
+        else:
+            still = " The simulation still runs the previous one." if known else ""
+            self._message(f"Writing the program failed: {text}.{still}", "error")
         self._links_synced = False
         self._links_refetch = False
         self._fetch_links(dap, token, sync=True)
@@ -2567,8 +2618,12 @@ class SimulationSession:
         if echo:
             self._echo("reload")
         self._emit("desired")
+        # True once pyrung has answered the reload. A failure after that leaves the new program
+        # running.
+        reloaded = False
 
-        def job() -> None:
+        def write() -> None:
+            nonlocal reloaded
             source = _watch_source(project_dir)
             stops = _StopsRead(self._stops_reader, project_dir, earlier)
             problems: list[str] = []
@@ -2644,6 +2699,7 @@ class SimulationSession:
                 listing = self._listing_as_set(forced, rows, bench_wiring, old, waiting_before)
                 self._post(lambda: self._on_write_failed(token, error, listing))
                 return
+            reloaded = True
 
             reason = None
             if how == "stop":
@@ -2752,6 +2808,16 @@ class SimulationSession:
             summary = str(body.get("result") or "")
             read = stops.result()
             self._post(lambda: self._on_written(token, summary, target, source, listing, read))
+
+        def job() -> None:
+            # A write that raises must still end, or every later write is refused as one in
+            # progress.
+            try:
+                write()
+            except Exception as exc:
+                traceback.print_exc()
+                text = _error_text(exc)
+                self._post(partial(self._on_write_failed, token, text, None, reloaded=reloaded))
 
         self._run_serial(job)
 

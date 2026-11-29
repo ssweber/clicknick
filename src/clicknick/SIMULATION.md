@@ -262,6 +262,14 @@ The switch shows the position that it had until the write is answered.
   program runs, and it offers Restart. Its notice says that the simulation may be paused, and it names what the
   plan releases. The switch position stays the user's (`_position_held`). So Restart starts in that position,
   and the write offered is for that position, until the user moves the switch.
+- If ClickNick's own code raises during the write's job, the write still ends, and `_writing` goes back to
+  False. Before pyrung answers the reload, the write fails with the message of a refused reload. The
+  simulation still runs the previous program. After the answer, the
+  simulation runs the new program, but ClickNick does not know where the forces and links went
+  (`_write_unread`). The message says so, and the switch position stays the user's (`_position_held`). Both
+  cases offer Restart.
+- The action worker (`_SerialWorker`) runs the next job after a job raises. The session shows the error as a
+  message.
 
 ## Restart
 

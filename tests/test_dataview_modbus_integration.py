@@ -571,6 +571,7 @@ def test_export_writes_copy_without_rebinding_tab_path(monkeypatch, tmp_path):
 
     window = DataviewEditorWindow.__new__(DataviewEditorWindow)
     window.shared_data = SimpleNamespace(dataview_folder=tmp_path / "DataView")
+    window._session = SimpleNamespace(closed_click_folder=None)  # No CLICK window has closed
     window._last_folder = None
     window._get_current_panel = lambda: panel
     window._iter_open_panels = lambda: [panel]
