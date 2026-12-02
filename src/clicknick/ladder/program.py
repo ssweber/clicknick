@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from laddercodec import (
     CSV_HEADER,
+    Call,
     Coil,
     CompareContact,
     ConditionToken,
@@ -27,10 +28,12 @@ from laddercodec import (
     InstructionToken,
     Next,
     Project,
+    RawInstruction,
     Rung,
     Tee,
     Timer,
     Undecoded,
+    UndecodedRungWarning,
     UndecodedStop,
     UnknownCondition,
     UnknownInstruction,
@@ -79,6 +82,9 @@ CONDITION_COLUMNS = CSV_HEADER[1:-1]
 _CSV_LOCATION_RE = re.compile(r" \(at .*?, line [0-9]+.*\)$")
 # How a CsvWriteError message starts: the index of the rung in the list that it was given
 _ROWS_INDEX_RE = re.compile(r"^rungs\[[0-9]+\]:? *")
+
+# An export error lists at most this many raw rungs
+_RAW_LISTED = 10
 
 # Written beside a CSV bundle when CLICK holds rungs in a form an older laddercodec wrote
 LEGACY_ENCODINGS_FILE = "legacy_encodings.json"
@@ -189,13 +195,18 @@ class MissingRung:
     """A rung that ``program_save_stripped`` left out of the copy."""
 
     program: str
-    # CLICK numbers rungs from 1
-    rung: int
+    # CLICK numbers rungs from 1. None means that laddercodec did not say which rung.
+    rung: int | None
     # True if every rung after this one in the program is missing too
     to_the_end: bool = False
+    # True if a marker or an empty rung stands in its place in the copy
+    replaced: bool = True
 
     def __str__(self) -> str:
-        text = f"rung {self.rung} of {self.program}"
+        number = "a rung" if self.rung is None else f"rung {self.rung}"
+        text = f"{number} of {self.program}"
+        if not self.replaced:
+            text += ", with nothing in its place"
         return f"{text}, and every rung after it" if self.to_the_end else text
 
 
@@ -206,6 +217,8 @@ class StrippedSave:
     missing: tuple[MissingRung, ...]
     # The subroutines' names in CLICK. The first is Sub1 in the copy, the second is Sub2.
     subroutines: tuple[str, ...]
+    # What laddercodec warned about a whole program. Each line can hold private names.
+    doubts: tuple[str, ...] = ()
 
 
 class NeedsClickV4Error(ValueError):
@@ -1215,7 +1228,76 @@ def _fixed_reason(rung: Rung) -> str:
         return "ClickNick cannot read this rung."
     if _unreadable_instructions(rung):
         return "ClickNick cannot read an instruction in this rung."
-    return "A ladder CSV cannot hold this rung as CLICK holds it."
+    return "A ladder CSV cannot store this rung."
+
+
+def _to_the_end(rung: Rung | None, notes: Sequence[Note]) -> bool:
+    """Return True if a marker in *rung* or in *notes* also stands for every later rung."""
+    markers = [af for af in rung.instructions if isinstance(af, Undecoded)] if rung else []
+    markers += [
+        note.warning.marker for note in notes if isinstance(note.warning, UndecodedRungWarning)
+    ]
+    return any(marker.to_the_end for marker in markers)
+
+
+def _doubts(notes: Sequence[Note], program: str = "") -> list[str]:
+    """Return a line for each of *notes* that is about a whole program."""
+    lines = []
+    for note in notes:
+        if note.rule is Rule.PROGRAM:
+            rung = "" if note.rung is None else f"rung {note.rung + 1}"
+            where = " of ".join(part for part in (rung, program) if part)
+            lines.append(f"{where}: {note.detail}" if where else note.detail)
+    return lines
+
+
+def _name_key(name: str) -> str:
+    """Return the text that is equal for two names that CLICK holds as one subroutine name.
+
+    CLICK ignores the case of A-Z, and only of A-Z.
+    """
+    return re.sub("[A-Z]", lambda match: match[0].lower(), name.strip())
+
+
+def _refuse_missing_subroutines(programs: Sequence[Program]) -> None:
+    """Raise ValueError for a Call to a subroutine that is not in *programs*, main first.
+
+    pyrung refuses such a Call too, but its message has the name that the copy uses.
+    """
+    known = {_name_key(prog.name) for prog in programs[1:]}
+    for prog in programs:
+        for number, rung in enumerate(prog.rungs, start=1):
+            for af in rung.instructions:
+                if isinstance(af, Call) and _name_key(str(af.subroutine)) not in known:
+                    raise ValueError(
+                        f"Rung {number} of {prog.name} calls the subroutine {af.subroutine}, "
+                        "which is not in the project. In CLICK, add that subroutine or delete "
+                        "the Call, then save. Then export again."
+                    )
+
+
+def _strip_refusal(error: Exception, programs: Sequence[Program]) -> str:
+    """Return laddercodec's message for *error*, the raw rungs, and what to do in CLICK."""
+    raw = [
+        f"  rung {number} of {prog.name}"
+        for prog in programs
+        for number, rung in enumerate(prog.rungs, start=1)
+        if any(isinstance(af, RawInstruction) for af in rung.instructions)
+    ]
+    if len(raw) > _RAW_LISTED:
+        raw[_RAW_LISTED:] = [f"  and {len(raw) - _RAW_LISTED} more"]
+    listed = (
+        "\n\nThese rungs hold an instruction that ClickNick can only copy as raw bytes. Look at "
+        "them first if the message above names no rung:\n" + "\n".join(raw)
+        if raw
+        else ""
+    )
+    return (
+        f"{error}{listed}\n\nClickNick cannot remove the private text from the program. In CLICK, "
+        "delete the instruction with the problem and add it again, or change the value in it. If "
+        "the problem is the name of a subroutine, rename the subroutine. Then save in CLICK and "
+        "export again."
+    )
 
 
 def _stripped_program(
@@ -1227,8 +1309,8 @@ def _stripped_program(
     ``next()``, it becomes an empty rung.
     """
     plain = dataclasses.replace(prog, rungs=[replace(rung, comment=None) for rung in prog.rungs])
-    # A note about a comment says nothing here. A note about the whole program leaves its
-    # rungs as they are.
+    # Comments are removed, so a note about one does not matter. ``_doubts`` reports a note
+    # about the whole program.
     about_rungs = [note for note in notes if note.rule is Rule.RUNG]
     # The file name goes only into the findings, which are not written
     rungs, found, _unread = _replace_unreadable("", plain, about_rungs, stop=stop)
@@ -1241,8 +1323,20 @@ def _stripped_program(
             rungs[index] = replace(marker_rung(replace(marker, error=reason)), comment=None)
         else:
             rungs[index] = replace(rungs[index], comment=None)
-        to_the_end = marker is not None and marker.to_the_end
-        missing.append(MissingRung(prog.name, number, to_the_end))
+        # Inside a For loop, the stand-in holds no marker. The decoded rung still does.
+        own = [note for note in about_rungs if note.rung == index]
+        ends = _to_the_end(plain.rungs[index], own)
+        missing.append(MissingRung(prog.name, number, ends))
+    # A rung that laddercodec warned about, but that is not among the program's rungs
+    noted = {note.rung for note in about_rungs if note.rung is not None}
+    for index in sorted(noted - set(range(len(rungs)))):
+        own = [note for note in about_rungs if note.rung == index]
+        missing.append(MissingRung(prog.name, index + 1, _to_the_end(None, own), replaced=False))
+    missing.extend(
+        MissingRung(prog.name, None, _to_the_end(None, [note]), replaced=False)
+        for note in about_rungs
+        if note.rung is None
+    )
     return dataclasses.replace(plain, rungs=rungs), missing
 
 
@@ -1253,8 +1347,11 @@ def program_save_stripped(scr_folder: Path, output: Path) -> StrippedSave:
     stays of the text inside an instruction. LEGACY_ENCODINGS_FILE and UNREAD_COMMENTS_FILE
     name the programs, so this function writes neither.
 
-    Raise what ``program_save`` raises for a folder with no program. An error that
-    ``write_bundle`` raises, such as for a Call held as raw bytes, goes to the caller.
+    Raise what ``program_save`` raises for a folder with no program. Raise ValueError for a
+    Call to a subroutine that is not there, and for an error that ``write_bundle`` raises.
+    OSError is not changed.
+
+    Warnings and error messages can hold private names. Call this inside ``silenced()``.
     """
     saved = _decode_programs(scr_folder)
     main_prog, main_notes = _main_program(scr_folder, saved)
@@ -1266,16 +1363,27 @@ def program_save_stripped(scr_folder: Path, output: Path) -> StrippedSave:
             subroutines.append(subroutine)
             missing.extend(lost)
     names = tuple(prog.name for prog in subroutines)
-    with recording() as warned:
-        write_bundle(output, Project(main=main, subroutines=subroutines), index=True, strip=True)
-    written = pass_on_legacy(sort_warnings(warned, writing=True))
+    programs = [main, *subroutines]
+    _refuse_missing_subroutines(programs)
+    doubts = [line for _source, prog, notes in saved for line in _doubts(notes, prog.name)]
+    try:
+        with recording() as warned:
+            write_bundle(
+                output, Project(main=main, subroutines=subroutines), index=True, strip=True
+            )
+    except OSError:
+        raise
+    except Exception as exc:
+        raise ValueError(_strip_refusal(exc, programs)) from exc
+    written = sort_warnings(warned, writing=True)
+    doubts.extend(_doubts(written))
     if any(note.rule is Rule.RUNG for note in written):
         # laddercodec wrote a marker with its own reason, which can quote the project
         raise CsvWriteError(
             "laddercodec could not write one of the rungs. Please report this with "
             "Help > Report Issue."
         )
-    return StrippedSave(tuple(missing), names)
+    return StrippedSave(tuple(missing), names, tuple(dict.fromkeys(doubts)))
 
 
 def _encode_refusal(rungs: list[Rung], *, first_rung: int) -> ValueError | None:

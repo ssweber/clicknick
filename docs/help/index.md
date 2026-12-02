@@ -142,7 +142,7 @@ For another CLICK window, the nicknames and the deletion of programs it lacks st
 
 **Help > Export Stripped Project...** saves a copy of the open project that you can share. Choose a parent folder. ClickNick writes the copy to a `stripped_project` folder inside it. That folder must be new or empty.
 
-The copy is a pyrung project, like the workspace, with a `csv/` folder. ClickNick builds it from the program that CLICK last saved and from CLICK's database. Save in CLICK and Sync first, because edits that you have not saved or synced are not in the copy. A workspace build does not need to finish first.
+The copy is a pyrung project, like the workspace, with a `csv/` folder. ClickNick builds it from the program that CLICK last saved and from CLICK's database. Save in CLICK and Sync first, because edits that you have not saved or synced are not in the copy. You do not need to wait for ClickNick to finish building the workspace.
 
 | Removed or replaced | Kept |
 |---|---|

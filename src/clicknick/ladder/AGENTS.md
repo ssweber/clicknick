@@ -27,7 +27,10 @@ and the save also writes a finding for the whole program to `legacy_encodings.js
 (`services/stripped_export.py`). It drops the comments, gives each marker a fixed reason, and writes neither JSON
 record, because laddercodec's reasons and the records can hold project text. `write_bundle(strip=True)` renames the
 subroutines and decides what happens to text in instructions. If it raises, the export stops. Never turn the rung
-that it names into a marker to get past the error.
+that it names into a marker to get past the error. Some rungs become markers earlier, and that is intended. A rung that
+holds something unreadable counts as undecoded, even if it also holds a raw instruction. A decoded rung that the CSV
+cannot hold becomes a marker too. The user always learns which rungs are missing and what else may be. The export runs
+inside `silenced()`, so no warning reaches stderr.
 
 For encoder/codec work, **work in the laddercodec repo** (`../laddercodec`).
 

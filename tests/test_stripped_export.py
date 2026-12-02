@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pyrung.click
 import pytest
 from laddercodec import (
     Call,
@@ -15,6 +16,7 @@ from laddercodec import (
     Contact,
     Copy,
     ForLoop,
+    LegacyEncodingWarning,
     Next,
     Program,
     RawInstruction,
@@ -32,6 +34,7 @@ from pyclickplc.banks import DataType
 
 from clicknick.app import ClickNickApp
 from clicknick.connection_session import ClickConnection, ConnectionSession
+from clicknick.ladder import program
 from clicknick.models.address_row import AddressRow
 from clicknick.services import analysis_service, stripped_export
 from clicknick.services.stripped_export import StrippedExport, export_stripped_project
@@ -233,9 +236,7 @@ def test_the_copy_keeps_the_calls_the_rungs_and_the_typed_text(
     assert project.subroutines[0].rungs[1].instructions == (
         Undecoded("ClickNick cannot read this rung.", 1, stop="return"),
     )
-    assert main[7].instructions == (
-        Undecoded("A ladder CSV cannot hold this rung as CLICK holds it.", 7),
-    )
+    assert main[7].instructions == (Undecoded("A ladder CSV cannot store this rung.", 7),)
     assert main[9].instructions == (
         Undecoded("ClickNick cannot read an instruction in this rung.", 9),
     )
@@ -345,11 +346,145 @@ def test_a_rung_that_laddercodec_marks_as_it_writes_stops_the_export(
         source.export(tmp_path / "copy")
 
 
+def test_a_marker_to_the_end_in_a_loop_says_that_later_rungs_are_missing(
+    source: _Source, tmp_path: Path
+) -> None:
+    source.programs[2] = Program(
+        SUB_A, 2, [_rung(ForLoop("3")), _rung(Coil("C1")), _marker(2, "return", to_the_end=True)]
+    )
+
+    notice = source.export(tmp_path / "copy").notice()
+
+    assert notice.startswith("At least 4 rungs are missing")
+    assert f"  rung 3 of {SUB_A}, and every rung after it\n" in notice
+
+
+def test_a_warning_about_a_rung_that_is_not_there_counts_as_missing(
+    source: _Source, tmp_path: Path
+) -> None:
+    source.use_main(_rung(Coil("C1")))
+    source.programs[2] = Program(SUB_A, 2, [_rung(Coil("C2"))])
+    source.warned = [
+        UndecodedRungWarning(Undecoded(REASON, 8, to_the_end=True), "Main Program"),
+        UndecodedRungWarning(Undecoded(REASON, 4), SUB_A),
+    ]
+
+    result = source.export(tmp_path / "copy")
+
+    assert result.notice().startswith(
+        "At least 2 rungs are missing from the copy, because ClickNick cannot copy them from "
+        "CLICK:\n"
+        "  rung 9 of Main Program, with nothing in its place, and every rung after it\n"
+        f"  rung 5 of {SUB_A}, with nothing in its place\n\n"
+    )
+    assert not result.complete
+    assert _leaks(tmp_path / "copy", PRIVATE) == []
+
+
+def test_a_warning_about_a_whole_program_says_that_the_copy_may_be_incomplete(
+    source: _Source, tmp_path: Path, monkeypatch
+) -> None:
+    class OddWarning(UserWarning):
+        program = SUB_B
+
+    OddWarning.__module__ = "laddercodec.odd"
+    source.warned = [OddWarning("lost something")]
+    write_bundle = program.write_bundle
+
+    def write(*args, **kwargs):
+        write_bundle(*args, **kwargs)
+        warnings.warn(OddWarning("lost more"), stacklevel=1)
+
+    monkeypatch.setattr(program, "write_bundle", write)
+
+    result = source.export(tmp_path / "copy")
+
+    assert (
+        "The copy may be incomplete:\n"
+        f"  {SUB_B}: laddercodec warned about this rung: lost something.\n"
+        "  laddercodec warned about this rung: lost more.\n\n"
+    ) in result.notice()
+
+
+def test_a_hardware_problem_reaches_the_user(source: _Source, tmp_path: Path) -> None:
+    (source.folder / "Project.ini").write_text("not an ini file", encoding="utf-8")
+
+    result = source.export(tmp_path / "copy")
+
+    assert "could not read the hardware configuration" in result.notice()
+    assert not result.complete
+
+
+def test_a_changed_project_ini_stops_the_export(
+    source: _Source, tmp_path: Path, monkeypatch
+) -> None:
+    generate = stripped_export._generate
+
+    def change_meanwhile(*args):
+        found = generate(*args)
+        (source.folder / "Project.ini").write_text("[SystemConfig]\n", encoding="utf-8")
+        return found
+
+    monkeypatch.setattr(stripped_export, "_generate", change_meanwhile)
+
+    with pytest.raises(RuntimeError, match="CLICK saved the project during the export"):
+        source.export(tmp_path / "copy")
+
+
+def test_no_warning_about_the_program_leaves_the_export(
+    source: _Source, tmp_path: Path, monkeypatch
+) -> None:
+    source.warned = [LegacyEncodingWarning("Copy", "copy()", "odd", 0, SUB_A)]
+    real = pyrung.click.ladder_to_pyrung_project
+
+    def noisy(*args, **kwargs):
+        warnings.warn(f"pyrung on {SUB_A}", stacklevel=1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(pyrung.click, "ladder_to_pyrung_project", noisy)
+    with warnings.catch_warnings(record=True) as shown:
+        warnings.simplefilter("always")
+        source.export(tmp_path / "copy")
+
+    assert shown == []
+
+
+def test_a_call_to_a_missing_subroutine_names_it_as_click_does(
+    source: _Source, tmp_path: Path
+) -> None:
+    source.programs[2] = Program(SUB_A, 2, [_rung(Coil("C1")), _rung(Call("Zqgone"))])
+
+    with pytest.raises(ValueError) as caught:
+        source.export(tmp_path / "copy")
+
+    assert str(caught.value) == (
+        f"Rung 2 of {SUB_A} calls the subroutine Zqgone, which is not in the project. In CLICK, "
+        "add that subroutine or delete the Call, then save. Then export again."
+    )
+
+
+def test_an_error_from_pyrung_names_no_temporary_folder(
+    source: _Source, tmp_path: Path, monkeypatch
+) -> None:
+    def fail(csv_dir, **_kwargs):
+        raise ValueError(f"no file in {csv_dir}")
+
+    monkeypatch.setattr(pyrung.click, "ladder_to_pyrung_project", fail)
+
+    with pytest.raises(ValueError) as caught:
+        source.export(tmp_path / "copy")
+
+    assert "-export-" not in str(caught.value)
+
+
 def test_a_raw_call_stops_the_export(source: _Source, tmp_path: Path) -> None:
     source.use_main(_rung(Coil("C1")), _rung(RawInstruction("Call", Call(SUB_A).build_blob())))
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as caught:
         source.export(tmp_path / "copy")
+
+    assert "  rung 2 of Main Program\n" in str(caught.value)
+    assert str(caught.value).endswith("Then save in CLICK and export again.")
 
     assert [path.name for path in tmp_path.iterdir()] == [source.folder.name]
 
@@ -366,7 +501,7 @@ def test_an_error_from_write_bundle_reaches_the_user_and_nothing_else(
 
     monkeypatch.setattr("clicknick.ladder.program.write_bundle", refuse)
 
-    with pytest.raises(StripError, match=SUB_A):
+    with pytest.raises(ValueError, match=SUB_A):
         source.export(tmp_path / "copy")
 
     assert [path.name for path in tmp_path.iterdir()] == [source.folder.name]

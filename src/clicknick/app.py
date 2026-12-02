@@ -1335,7 +1335,7 @@ class ClickNickApp:
             f"Exported stripped project ({result.file_count} files) to {destination}",
             "connected",
         )
-        show = messagebox.showwarning if result.missing else messagebox.showinfo
+        show = messagebox.showinfo if result.complete else messagebox.showwarning
         show(title, f"Exported to {destination}.\n\n{result.notice()}", parent=self.root)
 
     def _load_ladder_csv(self):

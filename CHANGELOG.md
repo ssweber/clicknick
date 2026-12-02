@@ -10,7 +10,7 @@
 
 ### What's new
 
-- **Help > Export Stripped Project** saves a copy of the open project that you can share. The copy is a pyrung project of CLICK's last save, with its addresses, rungs, settings and startup values. It has no nicknames, comments, PLC name or project name, and its subroutines are Sub1, Sub2 and so on. Each character of a TXT startup value is x. Before you share the copy, check its instructions for text and IP addresses that you want to keep private.
+- **Help > Export Stripped Project** saves a copy of the open project that you can share. The copy is a pyrung project built from CLICK's last save, with its addresses, rungs, settings and startup values. It has no nicknames, comments, PLC name or project name, and its subroutines are Sub1, Sub2 and so on. Each character of a TXT startup value is x. Rungs that ClickNick cannot copy are missing, and a message lists them. Before you share the copy, check its instructions for text and IP addresses that you want to keep private.
 
 ## v0.28.0 (2026-11-29)
 
