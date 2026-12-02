@@ -452,15 +452,30 @@ def test_no_warning_about_the_program_leaves_the_export(
 def test_a_call_to_a_missing_subroutine_names_it_as_click_does(
     source: _Source, tmp_path: Path
 ) -> None:
-    source.programs[2] = Program(SUB_A, 2, [_rung(Coil("C1")), _rung(Call("Zqgone"))])
+    source.use_main(_rung(Coil("C1")), _rung(Call("Zqgone")))
 
     with pytest.raises(ValueError) as caught:
         source.export(tmp_path / "copy")
 
     assert str(caught.value) == (
-        f"Rung 2 of {SUB_A} calls the subroutine Zqgone, which is not in the project. In CLICK, "
-        "add that subroutine or delete the Call, then save. Then export again."
+        "Rung 2 of Main Program calls the subroutine Zqgone, which is not in the project. In "
+        "CLICK, add that subroutine or delete the Call, then save. Then export again."
     )
+
+
+@pytest.mark.parametrize("called", [True, False])
+def test_a_subroutine_may_call_a_missing_subroutine(
+    source: _Source, tmp_path: Path, called: bool
+) -> None:
+    source.use_main(_rung(Call(SUB_A if called else SUB_B)))
+    source.programs[2] = Program(SUB_A, 2, [_rung(Call("Zqgone"))])
+
+    result = source.export(tmp_path / "copy")
+
+    assert result.complete
+    assert _leaks(tmp_path / "copy", [*PRIVATE, "Zqgone"]) == []
+    sub = read_bundle(tmp_path / "copy" / "csv").subroutines[0]
+    assert sub.rungs[0].instructions == (Call("Sub3"),)
 
 
 def test_an_error_from_pyrung_names_no_temporary_folder(

@@ -120,9 +120,14 @@ def recording() -> Iterator[list[Warning]]:
 def silenced() -> Iterator[None]:
     """Keep every warning in the block out of Python's warning system, and so out of stderr.
 
-    Another thread that calls laddercodec waits for the block to end, so that its warnings
-    are not lost. ``recording()`` still records inside the block.
+    A warning is kept only for a call inside ``recording()``, on this thread or another. Another
+    thread's ``recording()`` waits for the block to end. A plain warning from another thread
+    during the block is lost.
     """
+    # The filters belong to the whole process. If another thread enters its own
+    # catch_warnings() during this block and leaves it afterwards, it puts "ignore" back for
+    # the rest of the session. Only stderr loses warnings then, because recording() sets its
+    # own filter.
     with _LOCK, warnings.catch_warnings():
         warnings.simplefilter("ignore")
         yield

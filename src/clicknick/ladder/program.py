@@ -1259,21 +1259,21 @@ def _name_key(name: str) -> str:
     return re.sub("[A-Z]", lambda match: match[0].lower(), name.strip())
 
 
-def _refuse_missing_subroutines(programs: Sequence[Program]) -> None:
-    """Raise ValueError for a Call to a subroutine that is not in *programs*, main first.
+def _refuse_missing_subroutines(main: Program, subroutines: Sequence[Program]) -> None:
+    """Raise ValueError if *main* calls a subroutine that is not in *subroutines*.
 
-    pyrung refuses such a Call too, but its message has the name that the copy uses.
+    pyrung refuses such a Call too, but its message has the name that the copy uses. pyrung
+    accepts such a Call in a subroutine, so this function does not look there.
     """
-    known = {_name_key(prog.name) for prog in programs[1:]}
-    for prog in programs:
-        for number, rung in enumerate(prog.rungs, start=1):
-            for af in rung.instructions:
-                if isinstance(af, Call) and _name_key(str(af.subroutine)) not in known:
-                    raise ValueError(
-                        f"Rung {number} of {prog.name} calls the subroutine {af.subroutine}, "
-                        "which is not in the project. In CLICK, add that subroutine or delete "
-                        "the Call, then save. Then export again."
-                    )
+    known = {_name_key(prog.name) for prog in subroutines}
+    for number, rung in enumerate(main.rungs, start=1):
+        for af in rung.instructions:
+            if isinstance(af, Call) and _name_key(str(af.subroutine)) not in known:
+                raise ValueError(
+                    f"Rung {number} of {main.name} calls the subroutine {af.subroutine}, which "
+                    "is not in the project. In CLICK, add that subroutine or delete the Call, "
+                    "then save. Then export again."
+                )
 
 
 def _strip_refusal(error: Exception, programs: Sequence[Program]) -> str:
@@ -1348,7 +1348,7 @@ def program_save_stripped(scr_folder: Path, output: Path) -> StrippedSave:
     name the programs, so this function writes neither.
 
     Raise what ``program_save`` raises for a folder with no program. Raise ValueError for a
-    Call to a subroutine that is not there, and for an error that ``write_bundle`` raises.
+    Call in the main program to a subroutine that is not there, and for an error that ``write_bundle`` raises.
     OSError is not changed.
 
     Warnings and error messages can hold private names. Call this inside ``silenced()``.
@@ -1364,7 +1364,7 @@ def program_save_stripped(scr_folder: Path, output: Path) -> StrippedSave:
             missing.extend(lost)
     names = tuple(prog.name for prog in subroutines)
     programs = [main, *subroutines]
-    _refuse_missing_subroutines(programs)
+    _refuse_missing_subroutines(main, subroutines)
     doubts = [line for _source, prog, notes in saved for line in _doubts(notes, prog.name)]
     try:
         with recording() as warned:
