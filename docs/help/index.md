@@ -138,6 +138,24 @@ The same window compares CLICK's program with other ladder, so you can take only
 
 For another CLICK window, the nicknames and the deletion of programs it lacks start out unticked. If ClickNick could not read a rung comment in the other window, Review Changes asks before you paste that rung, because the rung arrives in CLICK without the comment. ClickNick never writes a folder's nicknames to CLICK's database directly. **Stage nicknames** stages them in the Address Editor, and **Sync and Close** there writes them.
 
+## Share a copy without names { #export-stripped-project }
+
+**Help > Export Stripped Project...** saves a copy of the open project that you can share. Choose a parent folder. ClickNick writes the copy to a `stripped_project` folder inside it. That folder must be new or empty.
+
+The copy is a pyrung project, like the workspace, with a `csv/` folder. ClickNick builds it from the program that CLICK last saved and from CLICK's database. Save in CLICK and Sync first, because edits that you have not saved or synced are not in the copy. A workspace build does not need to finish first.
+
+| Removed or replaced | Kept |
+|---|---|
+| Nicknames and Address Comments | Addresses and Retentive settings |
+| Rung comments | Rungs and their order |
+| The PLC name and the project name | Numeric startup values |
+| Subroutine names, which become Sub1, Sub2 and so on | |
+| TXT startup values, where each character becomes x | |
+
+Before you share the copy, check its instructions for text and IP addresses that you want to keep private.
+
+If ClickNick cannot copy some rungs from CLICK, a message lists them. An `undecoded(...)` call or an empty rung stands in place of each one. If ClickNick cannot remove the private text from the program, it writes nothing and shows why.
+
 ## Where ClickNick writes { #where-clicknick-writes }
 
 ClickNick does not directly edit the `.ckp` file. It works through the files and workflows CLICK exposes while a project is open:

@@ -23,6 +23,12 @@ the CSVs (`UnreadComment`). A save that leaves out none removes the file. Review
 before a paste loses the comment. If laddercodec names no rung of the program, the record has no rung number,
 and the save also writes a finding for the whole program to `legacy_encodings.json`.
 
+`program_save_stripped` writes the bundle for Help > Export Stripped Project
+(`services/stripped_export.py`). It drops the comments, gives each marker a fixed reason, and writes neither JSON
+record, because laddercodec's reasons and the records can hold project text. `write_bundle(strip=True)` renames the
+subroutines and decides what happens to text in instructions. If it raises, the export stops. Never turn the rung
+that it names into a marker to get past the error.
+
 For encoder/codec work, **work in the laddercodec repo** (`../laddercodec`).
 
 ## Dependency

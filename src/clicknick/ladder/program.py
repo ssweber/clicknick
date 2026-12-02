@@ -27,7 +27,6 @@ from laddercodec import (
     InstructionToken,
     Next,
     Project,
-    RawInstruction,
     Rung,
     Tee,
     Timer,
@@ -1227,9 +1226,7 @@ def _stripped_program(
     Each such rung becomes a marker with a fixed reason. Inside a For loop, and in place of a
     ``next()``, it becomes an empty rung.
     """
-    plain = dataclasses.replace(
-        prog, rungs=[replace(rung, comment=None) for rung in prog.rungs]
-    )
+    plain = dataclasses.replace(prog, rungs=[replace(rung, comment=None) for rung in prog.rungs])
     # A note about a comment says nothing here. A note about the whole program leaves its
     # rungs as they are.
     about_rungs = [note for note in notes if note.rule is Rule.RUNG]
@@ -1249,24 +1246,6 @@ def _stripped_program(
     return dataclasses.replace(plain, rungs=rungs), missing
 
 
-def _refuse_raw_calls(programs: Sequence[Program]) -> None:
-    """Raise CsvWriteError for a Call that laddercodec kept as raw bytes, and name its rung.
-
-    ``write_bundle(strip=True)`` refuses such a Call too, but its message names no rung.
-    """
-    for prog in programs:
-        for number, rung in enumerate(prog.rungs, start=1):
-            if any(
-                isinstance(af, RawInstruction) and af.class_name == "Call"
-                for af in rung.instructions
-            ):
-                raise CsvWriteError(
-                    f"ClickNick cannot replace the subroutine name in the Call in rung {number} "
-                    f"of {prog.name}. In CLICK, delete that Call, add it again and save. "
-                    "Then export again."
-                )
-
-
 def program_save_stripped(scr_folder: Path, output: Path) -> StrippedSave:
     """Decode all Scr*.tmp files into a CSV bundle with no comments and no subroutine names.
 
@@ -1274,8 +1253,8 @@ def program_save_stripped(scr_folder: Path, output: Path) -> StrippedSave:
     stays of the text inside an instruction. LEGACY_ENCODINGS_FILE and UNREAD_COMMENTS_FILE
     name the programs, so this function writes neither.
 
-    Raise what ``program_save`` raises for a folder with no program. Raise CsvWriteError for
-    a Call whose subroutine name cannot be replaced.
+    Raise what ``program_save`` raises for a folder with no program. An error that
+    ``write_bundle`` raises, such as for a Call held as raw bytes, goes to the caller.
     """
     saved = _decode_programs(scr_folder)
     main_prog, main_notes = _main_program(scr_folder, saved)
@@ -1286,7 +1265,7 @@ def program_save_stripped(scr_folder: Path, output: Path) -> StrippedSave:
             subroutine, lost = _stripped_program(prog, notes, stop="return")
             subroutines.append(subroutine)
             missing.extend(lost)
-    _refuse_raw_calls([main, *subroutines])
+    names = tuple(prog.name for prog in subroutines)
     with recording() as warned:
         write_bundle(output, Project(main=main, subroutines=subroutines), index=True, strip=True)
     written = pass_on_legacy(sort_warnings(warned, writing=True))
@@ -1296,7 +1275,7 @@ def program_save_stripped(scr_folder: Path, output: Path) -> StrippedSave:
             "laddercodec could not write one of the rungs. Please report this with "
             "Help > Report Issue."
         )
-    return StrippedSave(tuple(missing), tuple(prog.name for prog in subroutines))
+    return StrippedSave(tuple(missing), names)
 
 
 def _encode_refusal(rungs: list[Rung], *, first_rung: int) -> ValueError | None:

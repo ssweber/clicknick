@@ -55,6 +55,14 @@ and the nicknames from its database, and generates the workspace again.
   result. If a build finishes during the check, the rungs still describe the program that was checked.
   `clicknick-cli check` checks `src/plc/main.py`, so it reads the markers from that file.
 
+## Export Stripped Project
+
+`services/stripped_export.py` builds the copy from CLICK's Scr*.tmp files, SC_.mdb and Project.ini. It never reads the
+workspace, so it runs while a build runs. It writes only stripped text, also in its temporary folder. Nothing in the
+copy may hold a nickname, a comment, the PLC name, the project name or a subroutine name.
+`tests/test_stripped_export.py` searches every path and file for them. An error message can hold them, so show it
+only to the user and never print or log it.
+
 ## Backups of src/plc
 
 - `backup/src/plc` is the newest backup of `src/plc`. ClickNick takes a backup before a build replaces edited

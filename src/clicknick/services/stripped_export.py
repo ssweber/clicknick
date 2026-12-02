@@ -21,6 +21,8 @@ if TYPE_CHECKING:
 
 # The notice lists at most this many missing rungs
 _MISSING_LISTED = 10
+# A decimal or hexadecimal number, or blank
+_NUMBER_RE = re.compile(r"[-+]?[0-9A-F]*h?|[-+]?[0-9]*\.?[0-9]*(E[-+]?[0-9]+)?", re.IGNORECASE)
 _SUB_NAME_RE = re.compile(r"\bSub([1-9][0-9]*)\b", re.IGNORECASE)
 
 
@@ -35,9 +37,10 @@ class StrippedExport:
         """Return what the user needs to know about the copy before they share it."""
         text = (
             "The copy is CLICK's last save without nicknames, Address Comments, rung comments, "
-            "the PLC name, the project name and subroutine names. It still holds the startup "
-            "values. It also holds what you typed in instructions, such as text and IP "
-            "addresses. Look through the copy before you share it."
+            "the PLC name, the project name and subroutine names. Each character in a TXT "
+            "startup value is x. The other startup values are unchanged. Before you share the "
+            "copy, check its instructions for text and IP addresses that you want to keep "
+            "private."
         )
         if not self.missing:
             return text
@@ -61,13 +64,21 @@ class StrippedExport:
 
 
 def _stripped_row(row: AddressRow) -> AddressRow:
-    """Return *row* with no nickname and no Address Comment.
+    """Return *row* with no nickname, no Address Comment and no text in its initial value.
 
-    The initial value stays, and so does the character of a TXT. ``write_bundle(strip=True)``
-    keeps the text in instructions, and a TXT follows the same rule. Only this function
-    decides that.
+    The initial value of a TXT becomes "x" of the same length. This is laddercodec's rule for
+    text in instructions. A numeric initial value stays. Raise ValueError if the initial value
+    of another address is not a number, because it could be private text.
     """
-    return replace(row, nickname="", comment="")
+    value = row.initial_value
+    if "TXT" in (row.memory_type, row.data_type_display):
+        value = "x" * len(value)
+    elif _NUMBER_RE.fullmatch(value) is None:
+        raise ValueError(
+            f"The initial value of {row.display_address} is not a number. Change it in the "
+            "Address Editor and Sync. Then export again."
+        )
+    return replace(row, nickname="", comment="", initial_value=value)
 
 
 def _scr_stamps(scr_folder: Path) -> dict[str, tuple[int, int]]:
@@ -82,7 +93,7 @@ def _with_click_names(message: str, saved: StrippedSave) -> str:
     """Return *message*, followed by CLICK's name for each subroutine that it names."""
     numbers = sorted({int(number) for number in _SUB_NAME_RE.findall(message)})
     names = [
-        f"In CLICK, Sub{number} is {saved.subroutines[number - 1]}."
+        f"In the copy, Sub{number} is {saved.subroutines[number - 1]}."
         for number in numbers
         if number <= len(saved.subroutines)
     ]
@@ -134,7 +145,8 @@ def export_stripped_project(
 
     *destination* must be new or empty, and outside each folder in *keep_out*. The copy is
     built in a temporary folder beside *destination* and moved there last. If the export
-    fails, it leaves nothing at *destination*.
+    fails, it leaves nothing at *destination*. The message of an error can hold private names,
+    so show it only to the user.
     """
     from .analysis_service import (
         _read_channel_inputs,

@@ -1,0 +1,552 @@
+"""Test Help > Export Stripped Project: the copy holds no name and no comment."""
+
+from __future__ import annotations
+
+import warnings
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from laddercodec import (
+    Call,
+    Coil,
+    CompareContact,
+    Contact,
+    Copy,
+    ForLoop,
+    Next,
+    Program,
+    RawInstruction,
+    Rung,
+    Undecoded,
+    UndecodedCommentWarning,
+    UndecodedRungWarning,
+    UnknownCondition,
+    marker_rung,
+    read_bundle,
+)
+from pyclickplc import read_csv as read_nicknames
+from pyclickplc.addresses import get_addr_key
+from pyclickplc.banks import DataType
+
+from clicknick.app import ClickNickApp
+from clicknick.connection_session import ClickConnection, ConnectionSession
+from clicknick.models.address_row import AddressRow
+from clicknick.services import analysis_service, stripped_export
+from clicknick.services.stripped_export import StrippedExport, export_stripped_project
+
+# One unique word for each private place
+NICKNAME = "Zqnickname"
+COMMENT = "Zqaddresscomment"
+BLOCK = "Zqblocktag"
+RUNG_COMMENT = "Zqrungcomment"
+PLC_NAME = "Zqplcname"
+PROJECT_NAME = "Zqprojectname"
+SUB_A = "Zqsubalpha"
+SUB_B = "Zqsubbeta"
+BAD_COMMENT = "Zqbadcomment"
+REASON = "Zqreason"
+LOOP_COMMENT = "Zqloopcomment"
+PARTLY = "Zqpartly"
+ODD_CLASS = "Zqclassname"
+TXT_VALUE = "Zqtxtvalue"
+PRIVATE = [
+    NICKNAME,
+    COMMENT,
+    BLOCK,
+    RUNG_COMMENT,
+    PLC_NAME,
+    PROJECT_NAME,
+    SUB_A,
+    SUB_B,
+    BAD_COMMENT,
+    REASON,
+    LOOP_COMMENT,
+    PARTLY,
+    ODD_CLASS,
+    TXT_VALUE,
+]
+TYPED = "Typed by the user"
+
+
+def _rung(af, first=None, comment: str | None = None) -> Rung:
+    conditions: list = ["-"] * 31
+    if first is not None:
+        conditions[0] = first
+    return Rung(conditions=[conditions], instructions=[af], comment=comment)
+
+
+def _marker(index: int, stop, *, to_the_end: bool = False) -> Rung:
+    marker = Undecoded(f"bad text {REASON}", rung=index, stop=stop, to_the_end=to_the_end)
+    return marker_rung(marker, BAD_COMMENT)
+
+
+def _unknown() -> UnknownCondition:
+    return UnknownCondition(raw=ODD_CLASS.encode())
+
+
+def _programs() -> dict[int, Program]:
+    main = [
+        _rung(Coil("C1"), Contact("X001"), RUNG_COMMENT),
+        _rung(Call(SUB_A), comment=f"Runs {SUB_A}"),
+        # CLICK ignores the case of A-Z in a subroutine name
+        _rung(Call(SUB_B.upper())),
+        _rung(ForLoop("3")),
+        _rung(Coil("C2"), _unknown(), LOOP_COMMENT),
+        _rung(Next()),
+        _rung(Copy(f'"{TYPED}"', "TXT1")),
+        # No CSV cell holds this compare, and laddercodec's reason is about it
+        _rung(Coil("C3"), CompareContact("==", f'"{REASON}"=="B"', '"C"'), BAD_COMMENT),
+        _rung(Coil("C4")),
+        _rung(Coil("C5"), _unknown(), BAD_COMMENT),
+        _rung(Coil("C6"), comment=f"UNDECODED comment: {PARTLY}"),
+    ]
+    return {
+        1: Program("Main Program", 1, main),
+        2: Program(SUB_A, 2, [_rung(Call(SUB_B)), _marker(1, "return"), _rung(Coil("C7"))]),
+        3: Program(SUB_B, 3, [_rung(Coil("C8"), comment=RUNG_COMMENT)]),
+    }
+
+
+def _rows() -> dict[int, AddressRow]:
+    rows = [
+        AddressRow("C", 1, NICKNAME, COMMENT, used=True),
+        AddressRow("DS", 1, f"{NICKNAME}2", f"<{BLOCK}>", "42", False, True, DataType.INT),
+        AddressRow("DS", 2, "", f"</{BLOCK}>", "7", True, True, DataType.INT),
+        AddressRow("C", 2, "", "", "1", True),
+        AddressRow("TXT", 1, f"{NICKNAME}3", "", "Q", False, True, DataType.TXT),
+        AddressRow("TXT", 2, f"{NICKNAME}5", "", "", False, True, DataType.TXT),
+        AddressRow("TXT", 3, "", "", TXT_VALUE, True, True, DataType.TXT),
+        AddressRow("SC", 1, f"_{NICKNAME}4"),
+    ]
+    return {row.addr_key: row for row in rows}
+
+
+class _Source(SimpleNamespace):
+    """A made-up CLICK temp folder, with its programs and nickname rows."""
+
+    folder: Path
+    programs: dict[int, Program]
+    rows: dict[int, AddressRow]
+    warned: list[Warning]
+
+    def export(self, destination: Path) -> StrippedExport:
+        return export_stripped_project(
+            self.folder, self.folder / "SC_.mdb", destination, keep_out=[self.folder]
+        )
+
+    def use_main(self, *rungs: Rung) -> None:
+        self.programs[1] = Program("Main Program", 1, list(rungs))
+
+
+@pytest.fixture
+def source(tmp_path: Path, monkeypatch) -> _Source:
+    folder = tmp_path / f"CLICK {PROJECT_NAME}"
+    folder.mkdir()
+    programs = _programs()
+    for number in programs:
+        (folder / f"Scr{number}.tmp").write_bytes(str(number).encode())
+    (folder / "SC_.mdb").write_bytes(b"")
+    (folder / "Project.ini").write_text(
+        f"[SystemConfig]\nItem1=192\nPLCName={PLC_NAME}\n[CPUBuild]\nAD1=DF1,10,0\n",
+        encoding="utf-8",
+    )
+    found = _Source(folder=folder, programs=programs, rows=_rows(), warned=[])
+
+    def decode(data: bytes) -> Program:
+        for warning in found.warned:
+            if getattr(warning, "program", None) == found.programs[int(data)].name:
+                warnings.warn(warning, stacklevel=1)
+        return found.programs[int(data)]
+
+    monkeypatch.setattr("clicknick.ladder.program.decode_program", decode)
+    monkeypatch.setattr(analysis_service, "_read_nickname_rows", lambda _db: found.rows)
+    return found
+
+
+def _leaks(folder: Path, words: list[str]) -> list[str]:
+    """Return each (word, path) of *words* found in a path or in a file's bytes, in any case."""
+    found = []
+    for path in [folder, *folder.rglob("*")]:
+        name = str(path.relative_to(folder.parent)).casefold()
+        raw = path.read_bytes().lower() if path.is_file() else b""
+        for word in words:
+            low = word.lower()
+            if low in name or any(low.encode(code) in raw for code in ("utf-8", "utf-16-le")):
+                found.append(f"{word}: {path}")
+    return found
+
+
+def _tree(folder: Path) -> dict[str, bytes]:
+    return {
+        str(path.relative_to(folder)): path.read_bytes() if path.is_file() else b""
+        for path in folder.rglob("*")
+    }
+
+
+def test_no_private_word_is_in_any_path_or_file(source: _Source, tmp_path: Path) -> None:
+    source.warned = [
+        UndecodedRungWarning(_programs()[2].rungs[1].instructions[0], SUB_A),
+        UndecodedCommentWarning(10, PARTLY, "Main Program"),
+    ]
+    before = _tree(source.folder)
+    # The parent folder of the copy may be named after the project
+    parent = tmp_path / f"{PROJECT_NAME} share"
+    parent.mkdir()
+
+    result = source.export(parent / "stripped_project")
+
+    copy = parent / "stripped_project"
+    assert _leaks(copy, PRIVATE) == []
+    assert _tree(source.folder) == before
+    assert [path.name for path in parent.iterdir()] == ["stripped_project"]
+    assert not (copy / "csv" / "unread_comments.json").exists()
+    assert not (copy / "csv" / "legacy_encodings.json").exists()
+    assert result.file_count == sum(path.is_file() for path in copy.rglob("*"))
+    assert [str(item) for item in result.missing] == [
+        "rung 5 of Main Program",
+        "rung 8 of Main Program",
+        "rung 10 of Main Program",
+        f"rung 2 of {SUB_A}",
+    ]
+
+
+def test_the_search_for_private_words_finds_a_word(tmp_path: Path) -> None:
+    (tmp_path / "Zqname.txt").write_text("a ZQWORD", encoding="utf-16-le")
+
+    assert len(_leaks(tmp_path, ["zqname", "zqword", "zqnone"])) == 2
+
+
+def test_the_copy_keeps_the_calls_the_rungs_and_the_typed_text(
+    source: _Source, tmp_path: Path
+) -> None:
+    source.export(tmp_path / "copy")
+
+    project = read_bundle(tmp_path / "copy" / "csv")
+    main = project.main.rungs
+    assert len(main) == 11
+    assert main[1].instructions == (Call("Sub1"),)
+    assert main[2].instructions == (Call("Sub2"),)
+    assert [sub.name for sub in project.subroutines] == ["Sub1", "Sub2"]
+    assert project.subroutines[0].rungs[0].instructions == (Call("Sub2"),)
+    assert project.subroutines[0].rungs[1].instructions == (
+        Undecoded("ClickNick cannot read this rung.", 1, stop="return"),
+    )
+    assert main[7].instructions == (
+        Undecoded("A ladder CSV cannot hold this rung as CLICK holds it.", 7),
+    )
+    assert main[9].instructions == (
+        Undecoded("ClickNick cannot read an instruction in this rung.", 9),
+    )
+    assert TYPED in (tmp_path / "copy" / "csv" / "main.csv").read_text(encoding="utf-8")
+
+
+def test_the_copy_keeps_startup_values_and_retentive(source: _Source, tmp_path: Path) -> None:
+    source.export(tmp_path / "copy")
+
+    for path in (
+        tmp_path / "copy" / "nicknames.csv",
+        tmp_path / "copy" / "csv" / "nicknames.csv",
+    ):
+        records = read_nicknames(path)
+        assert {(record.nickname, record.comment) for record in records.values()} == {("", "")}
+        kept = {key: (rec.initial_value, rec.retentive) for key, rec in records.items()}
+        assert kept[get_addr_key("DS", 1)] == ("42", False)
+        assert kept[get_addr_key("DS", 2)] == ("7", True)
+        assert kept[get_addr_key("C", 2)][1] is True
+        assert kept[get_addr_key("TXT", 1)][0] == "x"
+        assert kept[get_addr_key("TXT", 2)][0] == ""
+        assert kept[get_addr_key("TXT", 3)] == ("x" * len(TXT_VALUE), True)
+        # An address with only a nickname has nothing left to write
+        assert get_addr_key("SC", 1) not in records
+
+
+@pytest.mark.parametrize("value", ["", "-32768", "FFFF", "1.5", "-1.17E-38", "3.4e+38"])
+def test_a_numeric_startup_value_stays(value: str) -> None:
+    row = AddressRow("DF", 1, NICKNAME, initial_value=value, data_type=DataType.FLOAT)
+
+    assert stripped_export._stripped_row(row).initial_value == value
+
+
+def test_text_in_the_startup_value_of_a_number_stops_the_export(
+    source: _Source, tmp_path: Path
+) -> None:
+    row = AddressRow("DS", 9, initial_value=TXT_VALUE, data_type=DataType.INT)
+    source.rows[row.addr_key] = row
+
+    with pytest.raises(ValueError, match="initial value of DS9 is not a number"):
+        source.export(tmp_path / "copy")
+
+    assert not (tmp_path / "copy").exists()
+
+
+def test_the_copy_runs(source: _Source, tmp_path: Path) -> None:
+    from pyrung.click import ladder_to_pyrung
+
+    copy = tmp_path / "copy"
+    source.export(copy)
+
+    assert len(list((copy / "src" / "plc" / "subroutines").glob("*.py"))) == 3
+    namespace: dict = {}
+    code = ladder_to_pyrung(copy / "csv", nickname_csv=copy / "nicknames.csv")
+    exec(compile(code, "<copy>", "exec"), namespace)  # noqa: S102
+    assert namespace["logic"].rungs
+    for path in (copy / "src").rglob("*.py"):
+        compile(path.read_text(encoding="utf-8"), str(path), "exec")
+
+
+def test_a_marker_to_the_end_says_that_later_rungs_are_missing(
+    source: _Source, tmp_path: Path
+) -> None:
+    source.use_main(_rung(Coil("C1")), _marker(1, "end", to_the_end=True))
+    for number in (2, 3):
+        (source.folder / f"Scr{number}.tmp").unlink()
+
+    result = source.export(tmp_path / "copy")
+
+    assert _leaks(tmp_path / "copy", PRIVATE) == []
+    marker = read_bundle(tmp_path / "copy" / "csv").main.rungs[1].instructions[0]
+    assert marker.to_the_end
+    assert result.notice().startswith(
+        "At least 1 rung is missing from the copy, because ClickNick cannot copy it from CLICK:\n"
+        "  rung 2 of Main Program, and every rung after it\n"
+    )
+
+
+def test_a_rung_that_laddercodec_marks_as_it_writes_stops_the_export(
+    source: _Source, tmp_path: Path, monkeypatch
+) -> None:
+    """laddercodec's own reason in such a marker can quote the project."""
+
+    def write(_folder, _project, **_kwargs):
+        warnings.warn(UndecodedRungWarning(Undecoded(REASON, 0)), stacklevel=1)
+
+    monkeypatch.setattr("clicknick.ladder.program.write_bundle", write)
+
+    with pytest.raises(ValueError, match="could not write one of the rungs"):
+        source.export(tmp_path / "copy")
+
+
+def test_a_raw_call_stops_the_export(source: _Source, tmp_path: Path) -> None:
+    source.use_main(_rung(Coil("C1")), _rung(RawInstruction("Call", Call(SUB_A).build_blob())))
+
+    with pytest.raises(ValueError):
+        source.export(tmp_path / "copy")
+
+    assert [path.name for path in tmp_path.iterdir()] == [source.folder.name]
+
+
+def test_an_error_from_write_bundle_reaches_the_user_and_nothing_else(
+    source: _Source, tmp_path: Path, monkeypatch, capfd
+) -> None:
+    class StripError(Exception):
+        pass
+
+    def refuse(folder, _project, **_kwargs):
+        (folder / "main.csv").write_text("half", encoding="utf-8")
+        raise StripError(f"Subroutine {SUB_A!r}, rung 3: a raw Math")
+
+    monkeypatch.setattr("clicknick.ladder.program.write_bundle", refuse)
+
+    with pytest.raises(StripError, match=SUB_A):
+        source.export(tmp_path / "copy")
+
+    assert [path.name for path in tmp_path.iterdir()] == [source.folder.name]
+    captured = capfd.readouterr()
+    assert SUB_A not in captured.out + captured.err
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_a_failed_export_leaves_nothing_behind(
+    source: _Source, tmp_path: Path, monkeypatch, existing: bool
+) -> None:
+    def fail(*_args, output_dir, **_kwargs):
+        (output_dir / "run.py").write_text("half", encoding="utf-8")
+        raise ValueError('Subroutine "Sub2", rung 1: no')
+
+    monkeypatch.setattr("pyrung.click.ladder_to_pyrung_project", fail)
+    copy = tmp_path / "copy"
+    if existing:
+        copy.mkdir()
+
+    with pytest.raises(ValueError) as caught:
+        source.export(copy)
+
+    # The user knows the subroutine by its name in CLICK
+    assert str(caught.value) == f'Subroutine "Sub2", rung 1: no In the copy, Sub2 is {SUB_B}.'
+    assert not copy.exists() or list(copy.iterdir()) == []
+    assert copy.exists() is existing
+    assert len(list(tmp_path.iterdir())) == 1 + existing
+
+
+def test_an_empty_folder_comes_back_when_the_move_fails(
+    source: _Source, tmp_path: Path, monkeypatch
+) -> None:
+    copy = tmp_path / "copy"
+    copy.mkdir()
+
+    def refuse(_path, _target):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(Path, "replace", refuse)
+
+    with pytest.raises(PermissionError):
+        source.export(copy)
+
+    assert list(copy.iterdir()) == []
+    assert len(list(tmp_path.iterdir())) == 2
+
+
+def test_the_export_refuses_a_folder_that_is_not_empty(source: _Source, tmp_path: Path) -> None:
+    copy = tmp_path / "copy"
+    copy.mkdir()
+    (copy / "keep.txt").write_text("keep", encoding="utf-8")
+
+    with pytest.raises(FileExistsError, match="not empty"):
+        source.export(copy)
+
+    assert _tree(copy) == {"keep.txt": b"keep"}
+
+
+def test_the_export_refuses_a_folder_of_the_open_project(source: _Source) -> None:
+    before = _tree(source.folder)
+
+    with pytest.raises(ValueError, match="belongs to the open project"):
+        source.export(source.folder / "stripped_project")
+
+    assert _tree(source.folder) == before
+
+
+def test_a_save_in_click_during_the_export_stops_it(
+    source: _Source, tmp_path: Path, monkeypatch
+) -> None:
+    generate = stripped_export._generate
+
+    def save_meanwhile(*args):
+        found = generate(*args)
+        (source.folder / "Scr2.tmp").write_bytes(b"22")
+        return found
+
+    monkeypatch.setattr(stripped_export, "_generate", save_meanwhile)
+
+    with pytest.raises(RuntimeError, match="CLICK saved the project during the export"):
+        source.export(tmp_path / "copy")
+
+    assert not (tmp_path / "copy").exists()
+
+
+# -- The menu command ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def boxes(monkeypatch) -> SimpleNamespace:
+    found = SimpleNamespace(
+        showerror=MagicMock(),
+        showinfo=MagicMock(),
+        showwarning=MagicMock(),
+        askdirectory=MagicMock(return_value="C:/tmp/out"),
+    )
+    for name in ("showerror", "showinfo", "showwarning"):
+        monkeypatch.setattr(f"clicknick.app.messagebox.{name}", getattr(found, name))
+    monkeypatch.setattr("clicknick.app.filedialog.askdirectory", found.askdirectory)
+    return found
+
+
+def _app(session) -> ClickNickApp:
+    app = ClickNickApp.__new__(ClickNickApp)
+    app._request_ui_refresh = MagicMock()
+    app.root = MagicMock()
+    app._update_status = MagicMock()
+    app._session = session
+    return app
+
+
+def _session(result) -> SimpleNamespace:
+    return SimpleNamespace(
+        has_database=True, export_stripped_project=MagicMock(side_effect=[result])
+    )
+
+
+def test_the_command_exports_to_a_folder_with_a_neutral_name(boxes) -> None:
+    session = _session(StrippedExport(5))
+
+    _app(session)._export_stripped_project()
+
+    session.export_stripped_project.assert_called_once_with(Path("C:/tmp/out/stripped_project"))
+    (call,) = boxes.showinfo.call_args_list
+    assert "Before you share the copy" in call.args[1]
+    boxes.showwarning.assert_not_called()
+
+
+def test_the_command_warns_about_missing_rungs(boxes) -> None:
+    from clicknick.ladder.program import MissingRung
+
+    missing = tuple(MissingRung("Main Program", number) for number in range(1, 13))
+
+    _app(_session(StrippedExport(5, missing)))._export_stripped_project()
+
+    (call,) = boxes.showwarning.call_args_list
+    assert "12 rungs are missing from the copy" in call.args[1]
+    assert "  rung 10 of Main Program\n  and 2 more\n" in call.args[1]
+
+
+def test_the_command_shows_why_an_export_failed(boxes) -> None:
+    _app(_session(ValueError("no Call")))._export_stripped_project()
+
+    (call,) = boxes.showerror.call_args_list
+    assert call.args[1].endswith(": no Call")
+
+
+def test_the_command_needs_the_database(boxes) -> None:
+    _app(None)._export_stripped_project()
+
+    assert boxes.showinfo.call_args.args[1] == (
+        "There is no project to export.\n\nConnect to a CLICK window first."
+    )
+    boxes.askdirectory.assert_not_called()
+
+
+def test_the_command_stops_if_the_project_changes_during_the_folder_dialog(boxes) -> None:
+    session = _session(StrippedExport(5))
+    app = _app(session)
+
+    def switch(**_kwargs):
+        app._session = _session(StrippedExport(5))
+        return "C:/tmp/out"
+
+    boxes.askdirectory.side_effect = switch
+
+    app._export_stripped_project()
+
+    session.export_stripped_project.assert_not_called()
+    assert "nothing was exported" in boxes.showinfo.call_args.args[1]
+
+
+def test_the_session_keeps_the_copy_out_of_click_and_the_workspace(
+    tmp_path: Path, monkeypatch
+) -> None:
+    calls = []
+    monkeypatch.setattr(
+        stripped_export, "export_stripped_project", lambda *args, **kw: calls.append((args, kw))
+    )
+    db = tmp_path / "click" / "SC_.mdb"
+    monkeypatch.setattr(
+        "clicknick.utils.mdb_shared.find_click_database", lambda click_hwnd: str(db)
+    )
+    session = ConnectionSession(ClickConnection("1", 2, "Main.ckp"), has_database=True)
+    session.pairing = SimpleNamespace(config=SimpleNamespace(workspace_path=tmp_path / "ws"))
+
+    session.export_stripped_project(tmp_path / "copy")
+
+    assert calls == [
+        ((db.parent, db, tmp_path / "copy"), {"keep_out": [db.parent, session.workspace_dir]})
+    ]
+    assert session.workspace_dir is not None
+
+
+def test_the_session_exports_nothing_without_the_database(tmp_path: Path) -> None:
+    session = ConnectionSession(ClickConnection("1", 2, "Main.ckp"))
+
+    with pytest.raises(RuntimeError, match="has not loaded CLICK's database"):
+        session.export_stripped_project(tmp_path / "copy")

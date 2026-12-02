@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+### Added
+
+- **Help > Export Stripped Project** saves a copy of the open project that you can share. The copy is a pyrung project of CLICK's last save, with its addresses, rungs, settings and startup values. It has no nicknames, comments, PLC name or project name, and its subroutines are Sub1, Sub2 and so on. Each character of a TXT startup value is x. Before you share the copy, check its instructions for text and IP addresses that you want to keep private.
+
 ## v0.28.0 (2026-11-29)
 
 Upgrade if you edit Data Views, paste with Review Changes or run the Simulator. A Data View that you save in ClickNick is no longer lost when CLICK closes, Review Changes says how to select each rung that it pastes over or deletes, and the Simulator computes Math in CLICK's order.
