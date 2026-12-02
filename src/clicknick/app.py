@@ -1290,6 +1290,54 @@ class ClickNickApp:
             "connected",
         )
 
+    def _export_stripped_project(self):
+        """Write a copy of the connected project to share, without its names and comments."""
+        title = "Export Stripped Project"
+        session = self._session
+        if session is None or not session.has_database:
+            messagebox.showinfo(
+                title,
+                f"There is no project to export.\n\n{no_database_reason(session)}.",
+                parent=self.root,
+            )
+            return
+        output = filedialog.askdirectory(
+            title=f"{title} — choose a parent folder",
+            parent=self.root,
+            mustexist=True,
+        )
+        if not output:
+            return
+        if self._session is not session:
+            # Tk follows a project change while the folder dialog is open
+            messagebox.showinfo(
+                title,
+                "The connected CLICK project changed while you chose the folder, so nothing "
+                "was exported. Choose Export Stripped Project again.",
+                parent=self.root,
+            )
+            return
+
+        destination = Path(output) / "stripped_project"
+        self._update_status("Exporting the stripped project…", "connected")
+        self.root.update_idletasks()
+        try:
+            result = session.export_stripped_project(destination)
+        except Exception as exc:
+            self._update_status("⚠ Could not export the stripped project", "error")
+            messagebox.showerror(
+                title,
+                f"Could not export the stripped project to {destination}: {exc}",
+                parent=self.root,
+            )
+            return
+        self._update_status(
+            f"Exported stripped project ({result.file_count} files) to {destination}",
+            "connected",
+        )
+        show = messagebox.showwarning if result.missing else messagebox.showinfo
+        show(title, f"Exported to {destination}.\n\n{result.notice()}", parent=self.root)
+
     def _load_ladder_csv(self):
         """Load a single ladder CSV file onto the clipboard, for the connected CLICK window."""
         click = self._click
@@ -1623,6 +1671,9 @@ class ClickNickApp:
         help_menu.add_command(
             label="GitHub Repository",
             command=lambda: self.open_url("https://github.com/ssweber/clicknick"),
+        )
+        help_menu.add_command(
+            label="Export Stripped Project...", command=self._export_stripped_project
         )
         help_menu.add_command(
             label="Report Issue",

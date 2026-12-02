@@ -1,0 +1,172 @@
+"""Export a copy of CLICK's saved program that holds no names and no comments.
+
+The copy is built from CLICK's files. It is not made by deleting from a workspace, where a
+private file could be missed. Every file is stripped before it is written.
+"""
+
+from __future__ import annotations
+
+import re
+import tempfile
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from ..utils.click_temp import path_in_folder, scr_files
+
+if TYPE_CHECKING:
+    from ..ladder.program import MissingRung, StrippedSave
+    from ..models.address_row import AddressRow
+
+# The notice lists at most this many missing rungs
+_MISSING_LISTED = 10
+_SUB_NAME_RE = re.compile(r"\bSub([1-9][0-9]*)\b", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class StrippedExport:
+    """Result of export_stripped_project()."""
+
+    file_count: int
+    missing: tuple[MissingRung, ...] = ()
+
+    def notice(self) -> str:
+        """Return what the user needs to know about the copy before they share it."""
+        text = (
+            "The copy is CLICK's last save without nicknames, Address Comments, rung comments, "
+            "the PLC name, the project name and subroutine names. It still holds the startup "
+            "values. It also holds what you typed in instructions, such as text and IP "
+            "addresses. Look through the copy before you share it."
+        )
+        if not self.missing:
+            return text
+        count = len(self.missing)
+        shown = [str(item) for item in self.missing[:_MISSING_LISTED]]
+        if count > len(shown):
+            shown.append(f"and {count - len(shown)} more")
+        at_least = "At least " if any(item.to_the_end for item in self.missing) else ""
+        if count == 1:
+            head, them = f"{at_least}1 rung is", "it"
+            place = "its place"
+        else:
+            head, them = f"{at_least}{count} rungs are", "them"
+            place = "place of each one"
+        lines = "\n".join(f"  {item}" for item in shown)
+        return (
+            f"{head} missing from the copy, because ClickNick cannot copy {them} from CLICK:\n"
+            f"{lines}\n"
+            f"An undecoded() marker or an empty rung stands in {place}.\n\n{text}"
+        )
+
+
+def _stripped_row(row: AddressRow) -> AddressRow:
+    """Return *row* with no nickname and no Address Comment.
+
+    The initial value stays, and so does the character of a TXT. ``write_bundle(strip=True)``
+    keeps the text in instructions, and a TXT follows the same rule. Only this function
+    decides that.
+    """
+    return replace(row, nickname="", comment="")
+
+
+def _scr_stamps(scr_folder: Path) -> dict[str, tuple[int, int]]:
+    stamps = {}
+    for path in scr_files(scr_folder):
+        stat = path.stat()
+        stamps[path.name] = (stat.st_mtime_ns, stat.st_size)
+    return stamps
+
+
+def _with_click_names(message: str, saved: StrippedSave) -> str:
+    """Return *message*, followed by CLICK's name for each subroutine that it names."""
+    numbers = sorted({int(number) for number in _SUB_NAME_RE.findall(message)})
+    names = [
+        f"In CLICK, Sub{number} is {saved.subroutines[number - 1]}."
+        for number in numbers
+        if number <= len(saved.subroutines)
+    ]
+    return " ".join([message, *names])
+
+
+def _generate(
+    scr_folder: Path,
+    rows: Mapping[int, AddressRow],
+    analog_inputs: frozenset[str],
+    project_dir: Path,
+) -> tuple[MissingRung, ...]:
+    """Write the stripped pyrung project into *project_dir*, and return the missing rungs."""
+    from pyrung.click import ladder_to_pyrung_project
+
+    from ..ladder.program import program_save_stripped
+    from .analysis_service import _write_analog_inputs, _write_nicknames_csv
+
+    csv_dir = project_dir / "csv"
+    csv_dir.mkdir(parents=True)
+    saved = program_save_stripped(scr_folder, csv_dir)
+    nickname_csv = _write_nicknames_csv(
+        csv_dir, {key: _stripped_row(row) for key, row in rows.items()}
+    )
+    _write_analog_inputs(csv_dir, analog_inputs)
+    try:
+        ladder_to_pyrung_project(
+            csv_dir,
+            nickname_csv=nickname_csv,
+            analog_inputs=analog_inputs,
+            output_dir=project_dir,
+            index=True,
+            # The copy lies outside CLICK's temp folder, and closing CLICK does not delete it
+            workspace_kind="persistent",
+        )
+    except ValueError as exc:
+        raise ValueError(_with_click_names(str(exc), saved)) from exc
+    return saved.missing
+
+
+def export_stripped_project(
+    scr_folder: Path,
+    db_path: Path,
+    destination: Path,
+    *,
+    keep_out: Iterable[Path] = (),
+) -> StrippedExport:
+    """Write the stripped copy of the program in *scr_folder* to *destination*.
+
+    *destination* must be new or empty, and outside each folder in *keep_out*. The copy is
+    built in a temporary folder beside *destination* and moved there last. If the export
+    fails, it leaves nothing at *destination*.
+    """
+    from .analysis_service import (
+        _read_channel_inputs,
+        _read_nickname_rows,
+        check_export_folder,
+        move_to_export_folder,
+    )
+
+    destination = destination.resolve()
+    for folder in keep_out:
+        if path_in_folder(destination, folder.resolve()):
+            raise ValueError(
+                f"The export folder is inside {folder}, which belongs to the open project. "
+                "Choose another parent folder."
+            )
+    check_export_folder(destination)
+    before = _scr_stamps(scr_folder)
+    if not before:
+        raise FileNotFoundError(
+            "The project folder has no Scr*.tmp ladder files. Save the project in CLICK first."
+        )
+    rows = _read_nickname_rows(db_path)
+    analog_inputs = _read_channel_inputs(scr_folder, None)
+    with tempfile.TemporaryDirectory(
+        prefix=f".{destination.name}-export-", dir=destination.parent
+    ) as stage_root:
+        staged = Path(stage_root) / "project"
+        missing = _generate(scr_folder, rows, analog_inputs, staged)
+        if _scr_stamps(scr_folder) != before:
+            raise RuntimeError(
+                "CLICK saved the project during the export, so nothing was exported. Try again."
+            )
+        file_count = sum(path.is_file() for path in staged.rglob("*"))
+        move_to_export_folder(staged, destination)
+    return StrippedExport(file_count, missing)

@@ -7,6 +7,7 @@ Returns structured data; callers decide presentation.
 from __future__ import annotations
 
 import csv
+import dataclasses
 import json
 import re
 from collections.abc import Sequence
@@ -25,6 +26,8 @@ from laddercodec import (
     ForLoop,
     InstructionToken,
     Next,
+    Project,
+    RawInstruction,
     Rung,
     Tee,
     Timer,
@@ -40,6 +43,7 @@ from laddercodec import (
     marker_rung,
     read_csv,
     replace,
+    write_bundle,
     write_csv,
 )
 from pyclickplc.addresses import format_address_display, get_addr_key, parse_address
@@ -179,6 +183,30 @@ class PrepareResult:
     addresses_inserted: int
     mdb_path: Path | None
     mdb_error: str | None
+
+
+@dataclass(frozen=True)
+class MissingRung:
+    """A rung that ``program_save_stripped`` left out of the copy."""
+
+    program: str
+    # CLICK numbers rungs from 1
+    rung: int
+    # True if every rung after this one in the program is missing too
+    to_the_end: bool = False
+
+    def __str__(self) -> str:
+        text = f"rung {self.rung} of {self.program}"
+        return f"{text}, and every rung after it" if self.to_the_end else text
+
+
+@dataclass(frozen=True)
+class StrippedSave:
+    """Result of program_save_stripped()."""
+
+    missing: tuple[MissingRung, ...]
+    # The subroutines' names in CLICK. The first is Sub1 in the copy, the second is Sub2.
+    subroutines: tuple[str, ...]
 
 
 class NeedsClickV4Error(ValueError):
@@ -1078,6 +1106,28 @@ def read_legacy_encodings(csv_dir: Path) -> tuple[LegacyEncoding, ...]:
     return tuple(found)
 
 
+def _decode_programs(scr_folder: Path) -> list[tuple[str, Program, list[Note]]]:
+    """Decode each Scr*.tmp, and return (file name, program, notes) sorted by ``prog_idx``.
+
+    Raise FileNotFoundError if *scr_folder* has no Scr*.tmp files.
+    """
+    paths = scr_files(scr_folder)
+    if not paths:
+        raise FileNotFoundError(f"No Scr*.tmp files found in {scr_folder}")
+    saved = [(path.name, *_decode_scr(path.read_bytes())) for path in paths]
+    return sorted(saved, key=lambda item: item[1].prog_idx)
+
+
+def _main_program(
+    scr_folder: Path, saved: Sequence[tuple[str, Program, list[Note]]]
+) -> tuple[Program, list[Note]]:
+    """Return the main program in *saved* and its notes, or raise ValueError if it has none."""
+    for _source, prog, notes in saved:
+        if prog.prog_idx == 1:
+            return prog, notes
+    raise ValueError(f"None of the Scr*.tmp files in {scr_folder} holds the main program.")
+
+
 def program_save(
     scr_folder: Path, output: Path | None = None, *, index: bool = False
 ) -> SaveResult:
@@ -1097,38 +1147,21 @@ def program_save(
     Raises FileNotFoundError if no Scr*.tmp files found.
     Raises ValueError if no main program (prog_idx=1) found.
     """
-    programs_found = scr_files(scr_folder)
-    if not programs_found:
-        raise FileNotFoundError(f"No Scr*.tmp files found in {scr_folder}")
+    saved = _decode_programs(scr_folder)
+    main_prog, main_notes = _main_program(scr_folder, saved)
+    sub_progs = [(prog, notes) for _source, prog, notes in saved if prog.prog_idx > 1]
+    infos = [
+        ProgramInfo(
+            source=source,
+            name=prog.name,
+            prog_idx=prog.prog_idx,
+            rung_count=len(prog.rungs),
+        )
+        for source, prog, _notes in saved
+    ]
 
     dest = output or scr_folder
     dest.mkdir(parents=True, exist_ok=True)
-
-    decoded: list[tuple[Program, list[Note]]] = []
-    infos: list[ProgramInfo] = []
-    for scr_path in programs_found:
-        data = scr_path.read_bytes()
-        prog, notes = _decode_scr(data)
-        decoded.append((prog, notes))
-        infos.append(
-            ProgramInfo(
-                source=scr_path.name,
-                name=prog.name,
-                prog_idx=prog.prog_idx,
-                rung_count=len(prog.rungs),
-            )
-        )
-
-    decoded.sort(key=lambda item: item[0].prog_idx)
-    infos.sort(key=lambda i: i.prog_idx)
-
-    main_progs = [item for item in decoded if item[0].prog_idx == 1]
-    sub_progs = [item for item in decoded if item[0].prog_idx > 1]
-
-    if not main_progs:
-        raise ValueError(f"None of the Scr*.tmp files in {scr_folder} holds the main program.")
-
-    main_prog, main_notes = main_progs[0]
     main_csv = dest / "main.csv"
     legacy_encodings = _program_findings("main.csv", main_prog, main_notes)
     main_rungs, unreadable, unread_comments = _replace_unreadable(
@@ -1162,7 +1195,7 @@ def program_save(
 
     write_legacy_encodings(dest, legacy_encodings)
     write_unread_comments(dest, unread_comments)
-    total_rungs = sum(len(prog.rungs) for prog, _ in decoded)
+    total_rungs = sum(len(prog.rungs) for _source, prog, _notes in saved)
 
     return SaveResult(
         main_csv=main_csv,
@@ -1172,6 +1205,98 @@ def program_save(
         legacy_encodings=legacy_encodings,
         unread_comments=unread_comments,
     )
+
+
+def _fixed_reason(rung: Rung) -> str:
+    """Return why the CSV cannot hold *rung*, as one of three fixed sentences.
+
+    laddercodec's own reason can quote text from the project.
+    """
+    if is_marker(rung):
+        return "ClickNick cannot read this rung."
+    if _unreadable_instructions(rung):
+        return "ClickNick cannot read an instruction in this rung."
+    return "A ladder CSV cannot hold this rung as CLICK holds it."
+
+
+def _stripped_program(
+    prog: Program, notes: Sequence[Note], *, stop: UndecodedStop
+) -> tuple[Program, list[MissingRung]]:
+    """Return *prog* with no rung comments, and the rungs that its CSV cannot hold.
+
+    Each such rung becomes a marker with a fixed reason. Inside a For loop, and in place of a
+    ``next()``, it becomes an empty rung.
+    """
+    plain = dataclasses.replace(
+        prog, rungs=[replace(rung, comment=None) for rung in prog.rungs]
+    )
+    # A note about a comment says nothing here. A note about the whole program leaves its
+    # rungs as they are.
+    about_rungs = [note for note in notes if note.rule is Rule.RUNG]
+    # The file name goes only into the findings, which are not written
+    rungs, found, _unread = _replace_unreadable("", plain, about_rungs, stop=stop)
+    missing: list[MissingRung] = []
+    for number in sorted({item.rung for item in found if item.rung is not None}):
+        index = number - 1
+        marker = next((af for af in rungs[index].instructions if isinstance(af, Undecoded)), None)
+        if marker is not None:
+            reason = _fixed_reason(plain.rungs[index])
+            rungs[index] = replace(marker_rung(replace(marker, error=reason)), comment=None)
+        else:
+            rungs[index] = replace(rungs[index], comment=None)
+        to_the_end = marker is not None and marker.to_the_end
+        missing.append(MissingRung(prog.name, number, to_the_end))
+    return dataclasses.replace(plain, rungs=rungs), missing
+
+
+def _refuse_raw_calls(programs: Sequence[Program]) -> None:
+    """Raise CsvWriteError for a Call that laddercodec kept as raw bytes, and name its rung.
+
+    ``write_bundle(strip=True)`` refuses such a Call too, but its message names no rung.
+    """
+    for prog in programs:
+        for number, rung in enumerate(prog.rungs, start=1):
+            if any(
+                isinstance(af, RawInstruction) and af.class_name == "Call"
+                for af in rung.instructions
+            ):
+                raise CsvWriteError(
+                    f"ClickNick cannot replace the subroutine name in the Call in rung {number} "
+                    f"of {prog.name}. In CLICK, delete that Call, add it again and save. "
+                    "Then export again."
+                )
+
+
+def program_save_stripped(scr_folder: Path, output: Path) -> StrippedSave:
+    """Decode all Scr*.tmp files into a CSV bundle with no comments and no subroutine names.
+
+    The subroutines become Sub1, Sub2 and so on. ``write_bundle(strip=True)`` decides what
+    stays of the text inside an instruction. LEGACY_ENCODINGS_FILE and UNREAD_COMMENTS_FILE
+    name the programs, so this function writes neither.
+
+    Raise what ``program_save`` raises for a folder with no program. Raise CsvWriteError for
+    a Call whose subroutine name cannot be replaced.
+    """
+    saved = _decode_programs(scr_folder)
+    main_prog, main_notes = _main_program(scr_folder, saved)
+    main, missing = _stripped_program(main_prog, main_notes, stop="end")
+    subroutines: list[Program] = []
+    for _source, prog, notes in saved:
+        if prog.prog_idx > 1:
+            subroutine, lost = _stripped_program(prog, notes, stop="return")
+            subroutines.append(subroutine)
+            missing.extend(lost)
+    _refuse_raw_calls([main, *subroutines])
+    with recording() as warned:
+        write_bundle(output, Project(main=main, subroutines=subroutines), index=True, strip=True)
+    written = pass_on_legacy(sort_warnings(warned, writing=True))
+    if any(note.rule is Rule.RUNG for note in written):
+        # laddercodec wrote a marker with its own reason, which can quote the project
+        raise CsvWriteError(
+            "laddercodec could not write one of the rungs. Please report this with "
+            "Help > Report Issue."
+        )
+    return StrippedSave(tuple(missing), tuple(prog.name for prog in subroutines))
 
 
 def _encode_refusal(rungs: list[Rung], *, first_rung: int) -> ValueError | None:
