@@ -28,7 +28,6 @@ from laddercodec import (
     InstructionToken,
     Next,
     Project,
-    RawInstruction,
     Rung,
     Tee,
     Timer,
@@ -82,9 +81,6 @@ CONDITION_COLUMNS = CSV_HEADER[1:-1]
 _CSV_LOCATION_RE = re.compile(r" \(at .*?, line [0-9]+.*\)$")
 # How a CsvWriteError message starts: the index of the rung in the list that it was given
 _ROWS_INDEX_RE = re.compile(r"^rungs\[[0-9]+\]:? *")
-
-# An export error lists at most this many raw rungs
-_RAW_LISTED = 10
 
 # Written beside a CSV bundle when CLICK holds rungs in a form an older laddercodec wrote
 LEGACY_ENCODINGS_FILE = "legacy_encodings.json"
@@ -219,6 +215,9 @@ class StrippedSave:
     subroutines: tuple[str, ...]
     # What laddercodec warned about a whole program. Each line can hold private names.
     doubts: tuple[str, ...] = ()
+    # The rungs that CLICK holds in an older form, and what CLICK runs. Each line can hold
+    # private names.
+    older: tuple[str, ...] = ()
 
 
 class NeedsClickV4Error(ValueError):
@@ -1219,18 +1218,6 @@ def program_save(
     )
 
 
-def _fixed_reason(rung: Rung) -> str:
-    """Return why the CSV cannot hold *rung*, as one of three fixed sentences.
-
-    laddercodec's own reason can quote text from the project.
-    """
-    if is_marker(rung):
-        return "ClickNick cannot read this rung."
-    if _unreadable_instructions(rung):
-        return "ClickNick cannot read an instruction in this rung."
-    return "A ladder CSV cannot store this rung."
-
-
 def _to_the_end(rung: Rung | None, notes: Sequence[Note]) -> bool:
     """Return True if a marker in *rung* or in *notes* also stands for every later rung."""
     markers = [af for af in rung.instructions if isinstance(af, Undecoded)] if rung else []
@@ -1276,26 +1263,13 @@ def _refuse_missing_subroutines(main: Program, subroutines: Sequence[Program]) -
                 )
 
 
-def _strip_refusal(error: Exception, programs: Sequence[Program]) -> str:
-    """Return laddercodec's message for *error*, the raw rungs, and what to do in CLICK."""
-    raw = [
-        f"  rung {number} of {prog.name}"
-        for prog in programs
-        for number, rung in enumerate(prog.rungs, start=1)
-        if any(isinstance(af, RawInstruction) for af in rung.instructions)
-    ]
-    if len(raw) > _RAW_LISTED:
-        raw[_RAW_LISTED:] = [f"  and {len(raw) - _RAW_LISTED} more"]
-    listed = (
-        "\n\nThese rungs hold an instruction that ClickNick can only copy as raw bytes. Look at "
-        "them first if the message above names no rung:\n" + "\n".join(raw)
-        if raw
-        else ""
-    )
+def _strip_refusal(error: Exception) -> str:
+    """Return laddercodec's message for *error*, followed by what to do in CLICK."""
     return (
-        f"{error}{listed}\n\nClickNick cannot remove the private text from the program. In CLICK, "
-        "delete the instruction with the problem and add it again, or change the value in it. If "
-        "the problem is the name of a subroutine, rename the subroutine. Then save in CLICK and "
+        f"{error}\n\nClickNick cannot remove the private text from the program. In CLICK, save "
+        "the project under another name, so that your own project stays as it is. In that new "
+        "project, delete the instruction that the message names, or correct its value. If the "
+        "message names no instruction, change the subroutine name in it. Then save in CLICK and "
         "export again."
     )
 
@@ -1305,8 +1279,9 @@ def _stripped_program(
 ) -> tuple[Program, list[MissingRung]]:
     """Return *prog* with no rung comments, and the rungs that its CSV cannot hold.
 
-    Each such rung becomes a marker with a fixed reason. Inside a For loop, and in place of a
-    ``next()``, it becomes an empty rung.
+    Each such rung becomes a marker. ``write_bundle(strip=True)`` gives each marker a fixed
+    reason. Inside a For loop, and in place of a ``next()``, the rung becomes an empty rung.
+    ``write_bundle`` drops the comments of these rungs too.
     """
     plain = dataclasses.replace(prog, rungs=[replace(rung, comment=None) for rung in prog.rungs])
     # Comments are removed, so a note about one does not matter. ``_doubts`` reports a note
@@ -1317,12 +1292,6 @@ def _stripped_program(
     missing: list[MissingRung] = []
     for number in sorted({item.rung for item in found if item.rung is not None}):
         index = number - 1
-        marker = next((af for af in rungs[index].instructions if isinstance(af, Undecoded)), None)
-        if marker is not None:
-            reason = _fixed_reason(plain.rungs[index])
-            rungs[index] = replace(marker_rung(replace(marker, error=reason)), comment=None)
-        else:
-            rungs[index] = replace(rungs[index], comment=None)
         # Inside a For loop, the stand-in holds no marker. The decoded rung still does.
         own = [note for note in about_rungs if note.rung == index]
         ends = _to_the_end(plain.rungs[index], own)
@@ -1348,8 +1317,8 @@ def program_save_stripped(scr_folder: Path, output: Path) -> StrippedSave:
     name the programs, so this function writes neither.
 
     Raise what ``program_save`` raises for a folder with no program. Raise ValueError for a
-    Call in the main program to a subroutine that is not there, and for an error that ``write_bundle`` raises.
-    OSError is not changed.
+    Call in the main program to a subroutine that is not there, and for an error that
+    ``write_bundle`` raises. OSError is not changed.
 
     Warnings and error messages can hold private names. Call this inside ``silenced()``.
     """
@@ -1363,7 +1332,6 @@ def program_save_stripped(scr_folder: Path, output: Path) -> StrippedSave:
             subroutines.append(subroutine)
             missing.extend(lost)
     names = tuple(prog.name for prog in subroutines)
-    programs = [main, *subroutines]
     _refuse_missing_subroutines(main, subroutines)
     doubts = [line for _source, prog, notes in saved for line in _doubts(notes, prog.name)]
     try:
@@ -1374,16 +1342,25 @@ def program_save_stripped(scr_folder: Path, output: Path) -> StrippedSave:
     except OSError:
         raise
     except Exception as exc:
-        raise ValueError(_strip_refusal(exc, programs)) from exc
+        raise ValueError(_strip_refusal(exc)) from exc
     written = sort_warnings(warned, writing=True)
     doubts.extend(_doubts(written))
     if any(note.rule is Rule.RUNG for note in written):
-        # laddercodec wrote a marker with its own reason, which can quote the project
+        # laddercodec wrote a marker that is not in *missing*
         raise CsvWriteError(
             "laddercodec could not write one of the rungs. Please report this with "
             "Help > Report Issue."
         )
-    return StrippedSave(tuple(missing), names, tuple(dict.fromkeys(doubts)))
+    lost = {(item.program, item.rung) for item in missing}
+    older = [
+        describe_legacy_encoding(item)
+        for _source, prog, notes in saved
+        for item in _program_findings("", prog, notes)
+        if item.rung is None or (item.program, item.rung) not in lost
+    ]
+    return StrippedSave(
+        tuple(missing), names, tuple(dict.fromkeys(doubts)), tuple(dict.fromkeys(older))
+    )
 
 
 def _encode_refusal(rungs: list[Rung], *, first_rung: int) -> ValueError | None:

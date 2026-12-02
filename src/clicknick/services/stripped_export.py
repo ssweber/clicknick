@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 import tempfile
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -19,13 +19,18 @@ if TYPE_CHECKING:
     from ..ladder.program import MissingRung, StrippedSave
     from ..models.address_row import AddressRow
 
-# The notice lists at most this many missing rungs
-_MISSING_LISTED = 10
-# The notice lists at most this many doubts
-_DOUBTS_LISTED = 10
+# Each list in the notice holds at most this many lines
+_LISTED = 10
 _NUMBER_RE = re.compile(r"[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)(E[-+]?[0-9]+)?", re.IGNORECASE)
 _HEX_RE = re.compile(r"[0-9A-F]{1,4}h?", re.IGNORECASE)
 _SUB_NAME_RE = re.compile(r"\bSub([1-9][0-9]*)\b", re.IGNORECASE)
+
+
+def _listed(items: Sequence[object]) -> str:
+    lines = [f"  {item}" for item in items[:_LISTED]]
+    if len(items) > _LISTED:
+        lines.append(f"  and {len(items) - _LISTED} more")
+    return "\n".join(lines)
 
 
 @dataclass(frozen=True)
@@ -36,33 +41,32 @@ class StrippedExport:
     missing: tuple[MissingRung, ...] = ()
     # What else may be missing. Each line can hold private names.
     doubts: tuple[str, ...] = ()
+    # The rungs that CLICK may run differently from how the copy reads
+    older: tuple[str, ...] = ()
 
     @property
-    def complete(self) -> bool:
-        """True if ClickNick knows of nothing that the copy lacks."""
-        return not self.missing and not self.doubts
+    def exact(self) -> bool:
+        """True if ClickNick knows of no difference in the rungs."""
+        return not (self.missing or self.doubts or self.older)
 
     def notice(self) -> str:
         """Return what the user needs to know about the copy before they share it."""
         text = (
             "The copy is CLICK's last save without nicknames, Address Comments, rung comments, "
-            "the PLC name, the project name and subroutine names. Each character in a TXT "
-            "startup value is x. The other startup values are unchanged. Before you share the "
-            "copy, check its instructions for text and IP addresses that you want to keep "
-            "private."
+            "the PLC name, the project name and subroutine names. Each character of text in an "
+            "instruction or a TXT startup value is x. Each IP address is 0.0.0.0. Numbers, "
+            "addresses, ports and $hh character codes are unchanged."
         )
+        if self.older:
+            text = (
+                "CLICK may run these rungs differently from how the copy reads:\n"
+                f"{_listed(self.older)}\n\n{text}"
+            )
         if self.doubts:
-            doubts = list(self.doubts[:_DOUBTS_LISTED])
-            if len(self.doubts) > len(doubts):
-                doubts.append(f"and {len(self.doubts) - len(doubts)} more")
-            lines = "\n".join(f"  {line}" for line in doubts)
-            text = f"The copy may be incomplete:\n{lines}\n\n{text}"
+            text = f"The copy may be incomplete:\n{_listed(self.doubts)}\n\n{text}"
         if not self.missing:
             return text
         count = len(self.missing)
-        shown = [str(item) for item in self.missing[:_MISSING_LISTED]]
-        if count > len(shown):
-            shown.append(f"and {count - len(shown)} more")
         at_least = "At least " if any(item.to_the_end for item in self.missing) else ""
         if count == 1:
             head, them = f"{at_least}1 rung is", "it"
@@ -70,7 +74,7 @@ class StrippedExport:
         else:
             head, them = f"{at_least}{count} rungs are", "them"
             place = "place of each one"
-        lines = "\n".join(f"  {item}" for item in shown)
+        lines = _listed(self.missing)
         stands = ""
         if any(item.replaced for item in self.missing):
             if not all(item.replaced for item in self.missing):
@@ -213,4 +217,4 @@ def export_stripped_project(
             )
         file_count = sum(path.is_file() for path in staged.rglob("*"))
         move_to_export_folder(staged, destination)
-    return StrippedExport(file_count, saved.missing, (*saved.doubts, *hardware))
+    return StrippedExport(file_count, saved.missing, (*saved.doubts, *hardware), saved.older)

@@ -15,19 +15,30 @@ from laddercodec import (
     CompareContact,
     Contact,
     Copy,
+    Email,
+    Fill,
     ForLoop,
+    Home,
     LegacyEncodingWarning,
+    ModbusAddress,
+    ModbusTcpTarget,
     Next,
+    PositionMove,
     Program,
     RawInstruction,
     Rung,
+    Search,
+    Send,
     Undecoded,
     UndecodedCommentWarning,
     UndecodedRungWarning,
     UnknownCondition,
+    UnknownInstruction,
+    VelocityMove,
     marker_rung,
     read_bundle,
 )
+from laddercodec.operands.unchecked import unchecked
 from pyclickplc import read_csv as read_nicknames
 from pyclickplc.addresses import get_addr_key
 from pyclickplc.banks import DataType
@@ -39,6 +50,7 @@ from clicknick.models.address_row import AddressRow
 from clicknick.services import analysis_service, stripped_export
 from clicknick.services.stripped_export import StrippedExport, export_stripped_project
 
+REMOVED = "The rung could not be decoded."
 # One unique word for each private place
 NICKNAME = "Zqnickname"
 COMMENT = "Zqaddresscomment"
@@ -54,6 +66,14 @@ LOOP_COMMENT = "Zqloopcomment"
 PARTLY = "Zqpartly"
 ODD_CLASS = "Zqclassname"
 TXT_VALUE = "Zqtxtvalue"
+COPIED = "Zqcopytext"
+# A Fill holds one character, so its word is a rare one
+FILLED = "\u00fe"
+SEARCHED = "Zqsearchtext"
+COMPARED = "Zqcomparetext"
+SUBJECT = "Zqsubject"
+BODY = "Zqbody"
+IP = "203.0.113.77"
 PRIVATE = [
     NICKNAME,
     COMMENT,
@@ -69,8 +89,14 @@ PRIVATE = [
     PARTLY,
     ODD_CLASS,
     TXT_VALUE,
+    COPIED,
+    FILLED,
+    SEARCHED,
+    COMPARED,
+    SUBJECT,
+    BODY,
+    IP,
 ]
-TYPED = "Typed by the user"
 
 
 def _rung(af, first=None, comment: str | None = None) -> Rung:
@@ -89,6 +115,11 @@ def _unknown() -> UnknownCondition:
     return UnknownCondition(raw=ODD_CLASS.encode())
 
 
+def _target(ip: str) -> ModbusTcpTarget:
+    # CLICK does not store the name of a target, so it is not a private place
+    return ModbusTcpTarget(name="target", ip=ip, port=502, device_id=7)
+
+
 def _programs() -> dict[int, Program]:
     main = [
         _rung(Coil("C1"), Contact("X001"), RUNG_COMMENT),
@@ -98,12 +129,25 @@ def _programs() -> dict[int, Program]:
         _rung(ForLoop("3")),
         _rung(Coil("C2"), _unknown(), LOOP_COMMENT),
         _rung(Next()),
-        _rung(Copy(f'"{TYPED}"', "TXT1")),
+        _rung(Copy(f'"{COPIED}"', "TXT1")),
         # No CSV cell holds this compare, and laddercodec's reason is about it
         _rung(Coil("C3"), CompareContact("==", f'"{REASON}"=="B"', '"C"'), BAD_COMMENT),
         _rung(Coil("C4")),
         _rung(Coil("C5"), _unknown(), BAD_COMMENT),
         _rung(Coil("C6"), comment=f"UNDECODED comment: {PARTLY}"),
+        _rung(Fill(f'"{FILLED}"', "TXT1", "TXT9")),
+        _rung(Search("TXT1", "TXT99", f'"{SEARCHED}"', "DS1", "C1", "==")),
+        _rung(Coil("C9"), CompareContact("==", "TXT1", f'"{COMPARED}"')),
+        _rung(Coil("C9"), CompareContact("==", f'"{COMPARED}"', "TXT1")),
+        _rung(
+            Email(
+                tag_6235=f'"{SUBJECT}"',
+                tag_6236=f'"{SUBJECT}"',
+                tag_6217=f'"{BODY}"',
+                tag_622a=f'"{BODY}"',
+            )
+        ),
+        _rung(Send(_target(IP), ModbusAddress("400001"), "DS1", 1, "C1", "C2", "C3", "DS9")),
     ]
     return {
         1: Program("Main Program", 1, main),
@@ -176,7 +220,13 @@ def _leaks(folder: Path, words: list[str]) -> list[str]:
         raw = path.read_bytes().lower() if path.is_file() else b""
         for word in words:
             low = word.lower()
-            if low in name or any(low.encode(code) in raw for code in ("utf-8", "utf-16-le")):
+            codes = [low.encode(code) for code in ("utf-8", "utf-16-le", "cp1252")]
+            # A raw(...) token holds bytes as hexadecimal digits. The two digits of one
+            # character are in many files.
+            digits = [word.encode(code).hex().encode() for code in ("cp1252", "utf-16-le")]
+            if len(word) == 1:
+                digits = []
+            if low in name or any(code in raw for code in codes + digits):
                 found.append(f"{word}: {path}")
     return found
 
@@ -221,26 +271,81 @@ def test_the_search_for_private_words_finds_a_word(tmp_path: Path) -> None:
     assert len(_leaks(tmp_path, ["zqname", "zqword", "zqnone"])) == 2
 
 
-def test_the_copy_keeps_the_calls_the_rungs_and_the_typed_text(
+def test_the_copy_keeps_the_calls_the_rungs_and_the_numbers(
     source: _Source, tmp_path: Path
 ) -> None:
     source.export(tmp_path / "copy")
 
     project = read_bundle(tmp_path / "copy" / "csv")
     main = project.main.rungs
-    assert len(main) == 11
+    assert len(main) == 17
     assert main[1].instructions == (Call("Sub1"),)
     assert main[2].instructions == (Call("Sub2"),)
     assert [sub.name for sub in project.subroutines] == ["Sub1", "Sub2"]
     assert project.subroutines[0].rungs[0].instructions == (Call("Sub2"),)
-    assert project.subroutines[0].rungs[1].instructions == (
-        Undecoded("ClickNick cannot read this rung.", 1, stop="return"),
+    assert project.subroutines[0].rungs[1].instructions == (Undecoded(REMOVED, 1, stop="return"),)
+    assert main[7].instructions == (Undecoded(REMOVED, 7),)
+    assert main[9].instructions == (Undecoded(REMOVED, 9),)
+    # Numbers, addresses and ports stay
+    text = (tmp_path / "copy" / "csv" / "main.csv").read_text(encoding="utf-8")
+    assert main[6].instructions[0] == Copy('"' + "x" * len(COPIED) + '"', "TXT1")
+    assert "port=502" in text
+    assert "400001" in text
+    assert "0.0.0.0" in text
+
+
+def test_a_character_code_stays(source: _Source, tmp_path: Path) -> None:
+    source.use_main(_rung(Copy("$41", "TXT1")))
+
+    result = source.export(tmp_path / "copy")
+
+    assert read_bundle(tmp_path / "copy" / "csv").main.rungs[0].instructions[0] == Copy(
+        "$41", "TXT1"
     )
-    assert main[7].instructions == (Undecoded("A ladder CSV cannot store this rung.", 7),)
-    assert main[9].instructions == (
-        Undecoded("ClickNick cannot read an instruction in this rung.", 9),
+    assert "$hh character codes are unchanged" in result.notice()
+
+
+def test_every_marker_in_the_files_is_counted(source: _Source, tmp_path: Path) -> None:
+    mixed = Rung(
+        conditions=[[_unknown(), *["-"] * 30]],
+        instructions=[RawInstruction("Call", Call(SUB_A).build_blob())],
+        comment=None,
     )
-    assert TYPED in (tmp_path / "copy" / "csv" / "main.csv").read_text(encoding="utf-8")
+    source.programs[1].rungs.extend([mixed, _rung(UnknownInstruction(raw=b"Zqraw"))])
+    source.programs[3].rungs.extend([_rung(Home(), _unknown()), _marker(2, "return")])
+
+    result = source.export(tmp_path / "copy")
+
+    project = read_bundle(tmp_path / "copy" / "csv")
+    names = {"Sub1": SUB_A, "Sub2": SUB_B}
+    written = [
+        (names.get(prog.name, "Main Program"), number)
+        for prog in (project.main, *project.subroutines)
+        for number, rung in enumerate(prog.rungs, start=1)
+        if program.is_marker(rung)
+    ]
+    counted = [(item.program, item.rung) for item in result.missing]
+    # Rung 5 of the main program is inside a For loop, where an empty rung stands
+    assert sorted(counted) == sorted([*written, ("Main Program", 5)])
+    assert len(written) == 7
+    assert _leaks(tmp_path / "copy", [*PRIVATE, "Zqraw"]) == []
+
+
+def test_rungs_in_an_older_form_are_listed(source: _Source, tmp_path: Path) -> None:
+    source.warned = [
+        LegacyEncodingWarning("Math", "H70000", "CLICK runs it as 4464.", 0, SUB_B),
+        # This rung is missing from the copy
+        LegacyEncodingWarning("Math", "H70000", "CLICK runs it as 4464.", 1, SUB_A),
+    ]
+
+    result = source.export(tmp_path / "copy")
+
+    assert (
+        "CLICK may run these rungs differently from how the copy reads:\n"
+        f"  {SUB_B} rung 1, Math H70000: CLICK runs it as 4464.\n\n"
+    ) in result.notice()
+    assert not StrippedExport(1, older=result.older).exact
+    assert _leaks(tmp_path / "copy", PRIVATE) == []
 
 
 def test_the_copy_keeps_startup_values_and_retentive(source: _Source, tmp_path: Path) -> None:
@@ -377,7 +482,7 @@ def test_a_warning_about_a_rung_that_is_not_there_counts_as_missing(
         "  rung 9 of Main Program, with nothing in its place, and every rung after it\n"
         f"  rung 5 of {SUB_A}, with nothing in its place\n\n"
     )
-    assert not result.complete
+    assert not result.exact
     assert _leaks(tmp_path / "copy", PRIVATE) == []
 
 
@@ -412,7 +517,7 @@ def test_a_hardware_problem_reaches_the_user(source: _Source, tmp_path: Path) ->
     result = source.export(tmp_path / "copy")
 
     assert "could not read the hardware configuration" in result.notice()
-    assert not result.complete
+    assert not result.exact
 
 
 def test_a_changed_project_ini_stops_the_export(
@@ -472,7 +577,7 @@ def test_a_subroutine_may_call_a_missing_subroutine(
 
     result = source.export(tmp_path / "copy")
 
-    assert result.complete
+    assert result.exact
     assert _leaks(tmp_path / "copy", [*PRIVATE, "Zqgone"]) == []
     sub = read_bundle(tmp_path / "copy" / "csv").subroutines[0]
     assert sub.rungs[0].instructions == (Call("Sub3"),)
@@ -492,36 +597,53 @@ def test_an_error_from_pyrung_names_no_temporary_folder(
     assert "-export-" not in str(caught.value)
 
 
-def test_a_raw_call_stops_the_export(source: _Source, tmp_path: Path) -> None:
-    source.use_main(_rung(Coil("C1")), _rung(RawInstruction("Call", Call(SUB_A).build_blob())))
+def _refused() -> list[Rung]:
+    with unchecked():
+        target = Send(_target("Zqhost"), ModbusAddress("400001"), "DS1", 1, "C1", "C2", "C3", "DS9")
+        return [
+            _rung(Copy("DS1", "XYZ9")),
+            _rung(Coil("C1"), CompareContact("==", "DS1", "QQ")),
+            _rung(target),
+        ]
+
+
+@pytest.mark.parametrize(
+    "rung",
+    [
+        _rung(RawInstruction("Call", Call(SUB_A).build_blob())),
+        _rung(RawInstruction("Math", b"\x01\x02")),
+        _rung(Home()),
+        _rung(PositionMove()),
+        _rung(VelocityMove()),
+        *_refused(),
+        # The subject comes from an address, so laddercodec cannot tell what is text
+        _rung(Email(tag_2237="1", tag_6235=SUBJECT)),
+    ],
+    ids=["raw call", "raw", "home", "position", "velocity", "copy", "compare", "send", "email"],
+)
+def test_a_rung_that_cannot_be_stripped_stops_the_export(
+    source: _Source, tmp_path: Path, capfd, rung: Rung
+) -> None:
+    source.programs[2] = Program(SUB_A, 2, [_rung(Coil("C1")), _marker(1, "return"), rung])
 
     with pytest.raises(ValueError) as caught:
         source.export(tmp_path / "copy")
 
-    assert "  rung 2 of Main Program\n" in str(caught.value)
-    assert str(caught.value).endswith("Then save in CLICK and export again.")
-
-    assert [path.name for path in tmp_path.iterdir()] == [source.folder.name]
-
-
-def test_an_error_from_write_bundle_reaches_the_user_and_nothing_else(
-    source: _Source, tmp_path: Path, monkeypatch, capfd
-) -> None:
-    class StripError(Exception):
-        pass
-
-    def refuse(folder, _project, **_kwargs):
-        (folder / "main.csv").write_text("half", encoding="utf-8")
-        raise StripError(f"Subroutine {SUB_A!r}, rung 3: a raw Math")
-
-    monkeypatch.setattr("clicknick.ladder.program.write_bundle", refuse)
-
-    with pytest.raises(ValueError, match=SUB_A):
-        source.export(tmp_path / "copy")
-
+    message = str(caught.value)
+    assert SUB_A in message.splitlines()[0]
+    assert "rung 3" in message.splitlines()[0]
+    assert "delete the instruction that the message names, or correct its value" in message
+    assert message.endswith("Then save in CLICK and export again.")
     assert [path.name for path in tmp_path.iterdir()] == [source.folder.name]
     captured = capfd.readouterr()
     assert SUB_A not in captured.out + captured.err
+
+
+def test_a_rung_of_the_main_program_is_named(source: _Source, tmp_path: Path) -> None:
+    source.use_main(_rung(Coil("C1")), _rung(Home()))
+
+    with pytest.raises(ValueError, match="(?i)main program, rung 2"):
+        source.export(tmp_path / "copy")
 
 
 @pytest.mark.parametrize("existing", [False, True])
@@ -642,7 +764,7 @@ def test_the_command_exports_to_a_folder_with_a_neutral_name(boxes) -> None:
 
     session.export_stripped_project.assert_called_once_with(Path("C:/tmp/out/stripped_project"))
     (call,) = boxes.showinfo.call_args_list
-    assert "Before you share the copy" in call.args[1]
+    assert "Each IP address is 0.0.0.0." in call.args[1]
     boxes.showwarning.assert_not_called()
 
 

@@ -24,9 +24,9 @@ before a paste loses the comment. If laddercodec names no rung of the program, t
 and the save also writes a finding for the whole program to `legacy_encodings.json`.
 
 `program_save_stripped` writes the bundle for Help > Export Stripped Project
-(`services/stripped_export.py`). It drops the comments, gives each marker a fixed reason, and writes neither JSON
-record, because laddercodec's reasons and the records can hold project text. `write_bundle(strip=True)` renames the
-subroutines and decides what happens to text in instructions. If it raises, the export stops. Never turn the rung
+(`services/stripped_export.py`). It writes neither JSON record, because the records can hold project text.
+`write_bundle(strip=True)` drops the comments, renames the subroutines, replaces the text in instructions and gives each
+marker a fixed reason. If it raises, the export stops. Never turn the rung
 that it names into a marker to get past the error. Some rungs become markers earlier, and that is intended. A rung that
 holds something unreadable counts as undecoded, even if it also holds a raw instruction. A decoded rung that the CSV
 cannot hold becomes a marker too. The user always learns which rungs are missing and what else may be. The export runs

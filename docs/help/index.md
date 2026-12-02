@@ -150,11 +150,13 @@ The copy is a pyrung project, like the workspace, with a `csv/` folder. ClickNic
 | Rung comments | Rungs and their order |
 | The PLC name and the project name | Numeric startup values |
 | Subroutine names, which become Sub1, Sub2 and so on | |
-| TXT startup values, where each character becomes x | |
+| TXT startup values, where each character becomes x | `$hh` character codes |
+| Text in instructions, where each character becomes x | Numbers in instructions |
+| IP addresses, which become 0.0.0.0 | Ports |
 
-Before you share the copy, check its instructions for text and IP addresses that you want to keep private.
+If ClickNick cannot copy some rungs from CLICK, a message lists them. An `undecoded(...)` call or an empty rung stands in place of each one. The message also lists the rungs that CLICK stores in an older form, because CLICK may run them differently from how the copy reads.
 
-If ClickNick cannot copy some rungs from CLICK, a message lists them. An `undecoded(...)` call or an empty rung stands in place of each one. If ClickNick cannot remove the private text from the program, it writes nothing and shows why.
+ClickNick cannot tell which parts of some instructions are text, such as Home, Position and Velocity. Then it writes nothing, and the message names the rung. To export the rest, save the project under another name in CLICK, delete that instruction there, save, and export again.
 
 ## Where ClickNick writes { #where-clicknick-writes }
 
