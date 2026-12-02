@@ -21,8 +21,8 @@ if TYPE_CHECKING:
 
 # The notice lists at most this many missing rungs
 _MISSING_LISTED = 10
-# A decimal or hexadecimal number, or blank
-_NUMBER_RE = re.compile(r"[-+]?[0-9A-F]*h?|[-+]?[0-9]*\.?[0-9]*(E[-+]?[0-9]+)?", re.IGNORECASE)
+_NUMBER_RE = re.compile(r"[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)(E[-+]?[0-9]+)?", re.IGNORECASE)
+_HEX_RE = re.compile(r"[0-9A-F]{1,4}h?", re.IGNORECASE)
 _SUB_NAME_RE = re.compile(r"\bSub([1-9][0-9]*)\b", re.IGNORECASE)
 
 
@@ -73,7 +73,9 @@ def _stripped_row(row: AddressRow) -> AddressRow:
     value = row.initial_value
     if "TXT" in (row.memory_type, row.data_type_display):
         value = "x" * len(value)
-    elif _NUMBER_RE.fullmatch(value) is None:
+    elif value and (
+        (_HEX_RE if row.data_type_display == "HEX" else _NUMBER_RE).fullmatch(value) is None
+    ):
         raise ValueError(
             f"The initial value of {row.display_address} is not a number. Change it in the "
             "Address Editor and Sync. Then export again."

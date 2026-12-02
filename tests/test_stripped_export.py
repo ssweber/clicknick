@@ -262,11 +262,28 @@ def test_the_copy_keeps_startup_values_and_retentive(source: _Source, tmp_path: 
         assert get_addr_key("SC", 1) not in records
 
 
-@pytest.mark.parametrize("value", ["", "-32768", "FFFF", "1.5", "-1.17E-38", "3.4e+38"])
-def test_a_numeric_startup_value_stays(value: str) -> None:
-    row = AddressRow("DF", 1, NICKNAME, initial_value=value, data_type=DataType.FLOAT)
+@pytest.mark.parametrize(
+    ("value", "data_type"),
+    [
+        ("", DataType.INT),
+        ("-32768", DataType.INT),
+        ("1.5", DataType.FLOAT),
+        ("-1.17E-38", DataType.FLOAT),
+        ("3.4e+38", DataType.FLOAT),
+        ("FFFF", DataType.HEX),
+    ],
+)
+def test_a_numeric_startup_value_stays(value: str, data_type: DataType) -> None:
+    row = AddressRow("DF", 1, NICKNAME, initial_value=value, data_type=data_type)
 
     assert stripped_export._stripped_row(row).initial_value == value
+
+
+def test_a_word_of_hexadecimal_digits_is_not_a_decimal_number() -> None:
+    with pytest.raises(ValueError, match="DS1 is not a number"):
+        stripped_export._stripped_row(
+            AddressRow("DS", 1, initial_value="Face", data_type=DataType.INT)
+        )
 
 
 def test_text_in_the_startup_value_of_a_number_stops_the_export(
