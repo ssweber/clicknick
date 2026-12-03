@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+from multiprocessing.connection import Client
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,6 +12,7 @@ from pyclickplc.addresses import get_addr_key
 
 from clicknick.connection_session import ClickConnection, ConnectionSession
 from clicknick.data.address_store import AddressStore
+from clicknick.live import session as live_session
 from clicknick.live.dispatch import DispatchContext, dispatch
 from clicknick.live.server import LiveServer, _Request
 from clicknick.models.address_row import AddressRow
@@ -316,3 +319,167 @@ def test_the_reason_follows_the_connected_session():
     with pytest.raises(ValueError) as caught:
         server.dispatch_now("get DS1")
     assert str(caught.value) == f"ClickNick has no addresses loaded. {_READING}."
+
+
+PORT_FILE = "clicknick-live.port"
+
+
+def _advertiser(folder: Path, port: int = 12345, label: str | None = None) -> LiveServer:
+    server = LiveServer(
+        FakeRoot(),
+        lambda: None,
+        lambda: folder,
+        get_session_label=lambda: label,
+        get_workspace_dir=lambda: folder / f"workspace {port}",
+    )
+    server._port = port
+    return server
+
+
+def _port_in(folder: Path) -> int | None:
+    contents = live_session.read_port_file(folder / PORT_FILE)
+    return None if contents is None else contents.port
+
+
+def _dead_owner_text() -> str:
+    """Return a port file with this process's id and an earlier start time."""
+    own = live_session.own_port_file(54321)
+    return own._replace(started=own.started - 1).to_text()
+
+
+@pytest.mark.parametrize("broken", [None, "", "54321", "garbage", b"\xff", "dead owner"])
+def test_a_port_file_without_a_running_owner_is_written_again(tmp_path: Path, broken):
+    server = _advertiser(tmp_path, label="Conveyor")
+    server._refresh_advertisement()
+    port_file = tmp_path / PORT_FILE
+    if broken is None:
+        port_file.unlink()
+    elif isinstance(broken, bytes):
+        port_file.write_bytes(broken)
+    else:
+        text = _dead_owner_text() if broken == "dead owner" else broken
+        port_file.write_text(text, encoding="utf-8")
+    (tmp_path / "clicknick-live.label").write_text("Other", encoding="utf-8")
+
+    server._refresh_advertisement()
+
+    assert _port_in(tmp_path) == 12345
+    assert live_session.label_for_dir(tmp_path) == "Conveyor"
+
+
+def test_two_running_servers_do_not_overwrite_each_other(tmp_path: Path):
+    first = _advertiser(tmp_path, 11111)
+    second = _advertiser(tmp_path, 22222)
+    first._refresh_advertisement()
+    second._refresh_advertisement()
+
+    first._refresh_advertisement()
+
+    assert _port_in(tmp_path) == 22222
+    workspace = live_session.workspace_for_port_file(tmp_path / PORT_FILE)
+    assert workspace == tmp_path / "workspace 22222"
+
+
+def test_a_server_that_closes_leaves_another_servers_files(tmp_path: Path):
+    first = _advertiser(tmp_path, 11111)
+    second = _advertiser(tmp_path, 22222, label="Conveyor")
+    first._refresh_advertisement()
+    second._refresh_advertisement()
+
+    first.stop()
+
+    assert _port_in(tmp_path) == 22222
+    assert live_session.label_for_dir(tmp_path) == "Conveyor"
+    second.stop()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_error_in_the_file_check_does_not_end_the_loop(tmp_path: Path, monkeypatch):
+    server = _advertiser(tmp_path)
+    server._refresh_advertisement()
+
+    def fail(path):
+        raise PermissionError(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr("clicknick.live.server.read_port_file", fail)
+        server._refresh_advertisement()
+    (tmp_path / PORT_FILE).unlink()
+    assert len(server._root.pending) == 2
+
+    server._root.pending[-1][1]()
+
+    assert _port_in(tmp_path) == 12345
+
+
+def test_a_folder_that_click_removed_is_not_created(tmp_path: Path):
+    folder = tmp_path / "CLICK (00000001)"
+    folder.mkdir()
+    server = _advertiser(folder)
+    server._refresh_advertisement()
+    shutil.rmtree(folder)
+
+    server._refresh_advertisement()
+
+    assert not folder.exists()
+    folder.mkdir()
+    server._refresh_advertisement()
+    assert _port_in(folder) == 12345
+
+
+def test_the_fallback_folder_is_created():
+    folder = live_session.fallback_dir()
+    server = _advertiser(folder)
+    server._refresh_advertisement()
+    shutil.rmtree(folder)
+
+    server._refresh_advertisement()
+
+    assert _port_in(folder) == 12345
+
+
+def test_clients_can_connect_while_a_command_runs(tmp_path: Path):
+    server = LiveServer(FakeRoot(), lambda: None, lambda: tmp_path)
+    server.start()
+    clients = []
+    try:
+        clients.append(Client(("localhost", server.port), family="AF_INET"))
+        clients[0].send_bytes(b"ping")
+        request = server._queue.get(timeout=5)
+        for _ in range(8):
+            clients.append(Client(("localhost", server.port), family="AF_INET"))
+        request.result = "done"
+        request.done.set()
+        assert clients[0].recv_bytes() == b"done"
+    finally:
+        for client in clients:
+            client.close()
+        server.stop()
+
+
+def test_a_failed_accept_does_not_stop_the_server(tmp_path: Path):
+    server = LiveServer(FakeRoot(), lambda: None, lambda: tmp_path)
+    accepts = []
+
+    class ResetListener:
+        def accept(self):
+            accepts.append(None)
+            if len(accepts) > 1:
+                server._stop.set()
+            raise ConnectionResetError
+
+    server._listener = ResetListener()
+
+    server._accept_loop()
+
+    assert len(accepts) == 2
+
+
+def test_a_label_that_cannot_be_written_does_not_hide_the_app(tmp_path: Path):
+    (tmp_path / "clicknick-live.label").mkdir()  # Neither a write nor an unlink works on a folder
+    server = LiveServer(FakeRoot(), lambda: None, lambda: tmp_path)
+    server._port = 12345
+
+    server._refresh_advertisement()
+
+    assert (tmp_path / "clicknick-live.port").is_file()
