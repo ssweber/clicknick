@@ -154,9 +154,16 @@ The copy is a pyrung project, like the workspace, with a `csv/` folder. ClickNic
 | Text in instructions, where each character becomes x | Numbers in instructions |
 | IP addresses, which become 0.0.0.0 | Ports |
 
-If ClickNick cannot copy some rungs from CLICK, a message gives their number and lists the first 10. An `undecoded(...)` call or an empty rung stands in place of each one. The message does the same for rungs that CLICK stores in an older form, because CLICK may run them differently from how the copy reads.
+Some rungs may be missing from the copy. A message then counts them and names each one, with one of these reasons:
 
-Some instructions, such as Home, Position and Velocity, may hold text that ClickNick cannot find. If the program has one, ClickNick writes nothing, and the message names the rung. To export the rest, save the project under another name in CLICK, delete that instruction there, save, and export again. If a subroutine's name is the problem, the message names the subroutine. Change its name in that new project.
+- **ClickNick could not read** the rung in CLICK.
+- The rung **may hold private text that ClickNick cannot find**. Home, Position and Velocity are examples. ClickNick leaves out the whole rung.
+
+An `undecoded(...)` marker stands in place of a missing rung. If you run the copy, a marker acts as an End in the main program and as a Return in a subroutine. The rungs after it in that program are in the copy, but they do not run. In a For loop, and in place of a Next, the copy has an empty rung instead. The rungs after an empty rung still run. If a Next is missing, the loop goes on to the next Next or to the end of the program.
+
+The message also lists rungs that CLICK stores in an older form, because CLICK may run them differently from how the copy reads. It gives the first 10 of them.
+
+If ClickNick cannot export the program, it writes nothing. For example, the main program may call a subroutine that is not in the project, or a subroutine may have a name that ClickNick cannot write. The message says what to change. To keep your own project as it is, save it under another name in CLICK and make the change there.
 
 ## Where ClickNick writes { #where-clicknick-writes }
 

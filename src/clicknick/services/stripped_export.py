@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from ..ladder.program import MissingRung, StrippedSave
     from ..models.address_row import AddressRow
 
-# Each list in the notice holds at most this many lines
+# Each list in the notice, except the one of missing rungs, holds at most this many lines
 _LISTED = 10
 _NUMBER_RE = re.compile(r"[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)(E[-+]?[0-9]+)?", re.IGNORECASE)
 _HEX_RE = re.compile(r"[0-9A-F]{1,4}h?", re.IGNORECASE)
@@ -31,6 +31,36 @@ def _listed(items: Sequence[object]) -> str:
     if len(items) > _LISTED:
         lines.append(f"  and {len(items) - _LISTED} more")
     return "\n".join(lines)
+
+
+def _by_program(missing: Iterable[MissingRung]) -> list[str]:
+    """Return a line for each program that names every one of its rungs in *missing*.
+
+    Three or more numbers in a row become a range, so that a long list fits in a message.
+    """
+    programs: dict[str, list[MissingRung]] = {}
+    for item in missing:
+        programs.setdefault(item.program, []).append(item)
+    lines = []
+    for program, items in programs.items():
+        names: list[str] = []
+        run: list[str] = []
+        for item in items:
+            name = str(item)
+            if run and name == str(int(run[-1]) + 1):
+                run.append(name)
+                continue
+            names += _run_names(run)
+            run = [name] if name.isdecimal() else []
+            names += [] if run else [name]
+        names += _run_names(run)
+        noun = "rung" if len(items) == 1 else "rungs"
+        lines.append(f"  {program}, {noun}: {', '.join(names)}")
+    return lines
+
+
+def _run_names(run: list[str]) -> list[str]:
+    return [f"{run[0]}-{run[-1]}"] if len(run) > 2 else run
 
 
 @dataclass(frozen=True)
@@ -64,26 +94,26 @@ class StrippedExport:
             )
         if self.doubts:
             text = f"The copy may be incomplete:\n{_listed(self.doubts)}\n\n{text}"
-        if not self.missing:
-            return text
+        return f"{self._missing_notice()}\n\n{text}" if self.missing else text
+
+    def _missing_notice(self) -> str:
         count = len(self.missing)
         at_least = "At least " if any(item.to_the_end for item in self.missing) else ""
-        if count == 1:
-            head, them = f"{at_least}1 rung is", "it"
-            place = "its place"
-        else:
-            head, them = f"{at_least}{count} rungs are", "them"
-            place = "place of each one"
-        lines = _listed(self.missing)
-        stands = ""
+        noun = "1 rung is" if count == 1 else f"{count} rungs are"
+        lines = [f"{at_least}{noun} missing from the copy."]
+        unread = [item for item in self.missing if not item.private]
+        private = [item for item in self.missing if item.private]
+        if unread:
+            lines += ["ClickNick could not read:", *_by_program(unread)]
+        if private:
+            lines += ["May hold private text that ClickNick cannot find:", *_by_program(private)]
         if any(item.replaced for item in self.missing):
-            if not all(item.replaced for item in self.missing):
-                place = "place of each of the others"
-            stands = f"An undecoded() marker or an empty rung stands in {place}.\n"
-        return (
-            f"{head} missing from the copy, because ClickNick cannot copy {them} from CLICK:\n"
-            f"{lines}\n{stands}\n{text}"
-        )
+            each = "each one" if all(item.replaced for item in self.missing) else "each other one"
+            lines.append(
+                f"An undecoded() marker or an empty rung stands in place of {each}. If you run "
+                "the copy, the rungs after a marker in the same program do not run."
+            )
+        return "\n".join(lines)
 
 
 def _stripped_row(row: AddressRow) -> AddressRow:
@@ -162,7 +192,17 @@ def _generate(
     except ValueError as exc:
         # The temporary folder is gone by the time that the user reads this
         message = str(exc).replace(str(project_dir), "the copy")
-        raise ValueError(_with_click_names(message, saved)) from exc
+        message = _with_click_names(message, saved)
+        if saved.missing:
+            # A Next whose For was left out inside another loop is such an error
+            lines = "\n".join(_by_program(saved.missing))
+            message += (
+                "\n\nThe cause may be a rung that ClickNick left out of the copy:\n"
+                f"{lines}\nIn CLICK, save the project under another name. In that new project, "
+                "delete or replace the rungs in this list and any For or Next that belongs to "
+                "them. Then save in CLICK and export again."
+            )
+        raise ValueError(message) from exc
     return saved
 
 

@@ -16,6 +16,7 @@ from laddercodec import (
     Contact,
     Copy,
     Email,
+    End,
     Fill,
     ForLoop,
     Home,
@@ -26,6 +27,7 @@ from laddercodec import (
     PositionMove,
     Program,
     RawInstruction,
+    Return,
     Rung,
     Search,
     Send,
@@ -74,6 +76,7 @@ COMPARED = "Zqcomparetext"
 SUBJECT = "Zqsubject"
 BODY = "Zqbody"
 IP = "203.0.113.77"
+TARGET = "Zqtarget"
 PRIVATE = [
     NICKNAME,
     COMMENT,
@@ -96,6 +99,7 @@ PRIVATE = [
     SUBJECT,
     BODY,
     IP,
+    TARGET,
 ]
 
 
@@ -116,8 +120,7 @@ def _unknown() -> UnknownCondition:
 
 
 def _target(ip: str) -> ModbusTcpTarget:
-    # CLICK does not store the name of a target, so it is not a private place
-    return ModbusTcpTarget(name="target", ip=ip, port=502, device_id=7)
+    return ModbusTcpTarget(name=TARGET, ip=ip, port=502, device_id=7)
 
 
 def _programs() -> dict[int, Program]:
@@ -257,11 +260,11 @@ def test_no_private_word_is_in_any_path_or_file(source: _Source, tmp_path: Path)
     assert not (copy / "csv" / "unread_comments.json").exists()
     assert not (copy / "csv" / "legacy_encodings.json").exists()
     assert result.file_count == sum(path.is_file() for path in copy.rglob("*"))
-    assert [str(item) for item in result.missing] == [
-        "rung 5 of Main Program",
-        "rung 8 of Main Program",
-        "rung 10 of Main Program",
-        f"rung 2 of {SUB_A}",
+    assert [(item.program, item.rung, item.private) for item in result.missing] == [
+        ("Main Program", 5, False),
+        ("Main Program", 8, False),
+        ("Main Program", 10, False),
+        (SUB_A, 2, False),
     ]
 
 
@@ -292,6 +295,7 @@ def test_the_copy_keeps_the_calls_the_rungs_and_the_numbers(
     assert "port=502" in text
     assert "400001" in text
     assert "0.0.0.0" in text
+    assert main[16].instructions[0].target.name == "x"
 
 
 def test_a_character_code_stays(source: _Source, tmp_path: Path) -> None:
@@ -432,8 +436,8 @@ def test_a_marker_to_the_end_says_that_later_rungs_are_missing(
     marker = read_bundle(tmp_path / "copy" / "csv").main.rungs[1].instructions[0]
     assert marker.to_the_end
     assert result.notice().startswith(
-        "At least 1 rung is missing from the copy, because ClickNick cannot copy it from CLICK:\n"
-        "  rung 2 of Main Program, and every rung after it\n"
+        "At least 1 rung is missing from the copy.\nClickNick could not read:\n"
+        "  Main Program, rung: 2 and every rung after it\n"
     )
 
 
@@ -461,7 +465,7 @@ def test_a_marker_to_the_end_in_a_loop_says_that_later_rungs_are_missing(
     notice = source.export(tmp_path / "copy").notice()
 
     assert notice.startswith("At least 4 rungs are missing")
-    assert f"  rung 3 of {SUB_A}, and every rung after it\n" in notice
+    assert f"  {SUB_A}, rung: 3 and every rung after it\n" in notice
 
 
 def test_a_warning_about_a_rung_that_is_not_there_counts_as_missing(
@@ -477,10 +481,9 @@ def test_a_warning_about_a_rung_that_is_not_there_counts_as_missing(
     result = source.export(tmp_path / "copy")
 
     assert result.notice().startswith(
-        "At least 2 rungs are missing from the copy, because ClickNick cannot copy them from "
-        "CLICK:\n"
-        "  rung 9 of Main Program, with nothing in its place, and every rung after it\n"
-        f"  rung 5 of {SUB_A}, with nothing in its place\n\n"
+        "At least 2 rungs are missing from the copy.\nClickNick could not read:\n"
+        "  Main Program, rung: 9 (nothing is in its place) and every rung after it\n"
+        f"  {SUB_A}, rung: 5 (nothing is in its place)\n\n"
     )
     assert not result.exact
     assert _leaks(tmp_path / "copy", PRIVATE) == []
@@ -621,29 +624,206 @@ def _refused() -> list[Rung]:
     ],
     ids=["raw call", "raw", "home", "position", "velocity", "copy", "compare", "send", "email"],
 )
-def test_a_rung_that_cannot_be_stripped_stops_the_export(
+def test_a_rung_that_cannot_be_stripped_is_left_out(
     source: _Source, tmp_path: Path, capfd, rung: Rung
 ) -> None:
+    source.use_main(_rung(Coil("C1")))
     source.programs[2] = Program(SUB_A, 2, [_rung(Coil("C1")), _marker(1, "return"), rung])
+
+    result = source.export(tmp_path / "copy")
+
+    assert result.notice().startswith(
+        "2 rungs are missing from the copy.\n"
+        f"ClickNick could not read:\n  {SUB_A}, rung: 2\n"
+        f"May hold private text that ClickNick cannot find:\n  {SUB_A}, rung: 3\n"
+        "An undecoded() marker or an empty rung stands in place of each one. If you run the "
+        "copy, the rungs after a marker in the same program do not run.\n\n"
+    )
+    assert not result.exact
+    sub = read_bundle(tmp_path / "copy" / "csv").subroutines[0]
+    assert sub.rungs[0].instructions == (Coil("C1"),)
+    marker = sub.rungs[2].instructions[0]
+    assert (marker.rung, marker.stop) == (2, "return")
+    assert marker.error.endswith("may hold project text.")
+    assert _leaks(tmp_path / "copy", [*PRIVATE, "Zqhost", "XYZ9"]) == []
+    assert sorted(path.name for path in (tmp_path / "copy" / "csv").iterdir()) == [
+        "analog_inputs.json",
+        "main.csv",
+        "nicknames.csv",
+        "subroutines",
+    ]
+    captured = capfd.readouterr()
+    assert SUB_A not in captured.out + captured.err
+
+
+def _raw(af) -> RawInstruction:
+    return RawInstruction(type(af).__name__, af.build_blob())
+
+
+def _if_odd(af) -> Rung:
+    """Return a rung with *af* and a condition that cannot be stripped."""
+    with unchecked():
+        return _rung(af, CompareContact("==", "DS1", REASON))
+
+
+LOOP = [_rung(Coil("C1")), _rung(ForLoop("3")), _rung(Coil("C2")), _rung(Next())]
+END = [_rung(Coil("C9"))]
+
+
+@pytest.mark.parametrize("kind", ["main", "subroutine"])
+@pytest.mark.parametrize(
+    ("rungs", "missing", "empty"),
+    [
+        ([LOOP[0], LOOP[1], _rung(Home()), LOOP[3], *END], [3], [3]),
+        ([LOOP[0], _if_odd(ForLoop("3")), LOOP[2], LOOP[3], *END], [2], []),
+        ([LOOP[0], _rung(_raw(ForLoop("3"))), LOOP[2], LOOP[3], *END], [2], []),
+        ([*LOOP[:3], _rung(_raw(Next())), *END], [4], [4]),
+        # The loop goes on past the lost next(), so the later rung is in it too
+        ([*LOOP[:3], _rung(_raw(Next())), _rung(Home()), *END], [4, 5], [4, 5]),
+        ([*LOOP[:3], _rung(_raw(Next())), _rung(Coil("C5"), _unknown()), *END], [4, 5], [4, 5]),
+        (
+            [LOOP[0], _if_odd(ForLoop("3")), _rung(Home()), _rung(_raw(Next())), *END],
+            [2, 3, 4],
+            [],
+        ),
+        ([LOOP[0], _if_odd(Call(SUB_B)), *END], [2], []),
+        ([LOOP[0], _if_odd(End()), *END], [2], []),
+        ([LOOP[0], _if_odd(Return()), *END], [2], []),
+        ([LOOP[0], *END, _rung(Home())], [3], []),
+        ([_rung(Home())], [1], []),
+    ],
+    ids=[
+        "in a loop",
+        "for",
+        "raw for",
+        "next",
+        "next, then refused",
+        "next, then unreadable",
+        "whole loop",
+        "call",
+        "end",
+        "return",
+        "last",
+        "only",
+    ],
+)
+def test_a_rung_is_left_out_wherever_it_is(
+    source: _Source, tmp_path: Path, kind: str, rungs: list[Rung], missing, empty
+) -> None:
+    """The copy imports, and an empty rung stands where pyrung takes no marker."""
+    from pyrung.click import ladder_to_pyrung
+
+    name = "Main Program" if kind == "main" else SUB_A
+    if kind == "main":
+        source.use_main(*rungs)
+        source.programs[2] = Program(SUB_A, 2, [_rung(Coil("C1"))])
+    else:
+        source.use_main(_rung(Call(SUB_A)))
+        source.programs[2] = Program(SUB_A, 2, rungs)
+
+    result = source.export(tmp_path / "copy")
+
+    assert [(item.program, item.rung) for item in result.missing] == [(name, n) for n in missing]
+    csv = tmp_path / "copy" / "csv"
+    project = read_bundle(csv)
+    copied = project.main if kind == "main" else project.subroutines[0]
+    assert len(copied.rungs) == len(rungs)
+    markers = [n for n, rung in enumerate(copied.rungs, 1) if program.is_marker(rung)]
+    assert markers == [n for n in missing if n not in empty]
+    for number in empty:
+        assert program.is_empty_rung(copied.rungs[number - 1])
+    assert _leaks(tmp_path / "copy", PRIVATE) == []
+    code = ladder_to_pyrung(csv, nickname_csv=tmp_path / "copy" / "nicknames.csv")
+    namespace: dict = {}
+    exec(compile(code, "<copy>", "exec"), namespace)  # noqa: S102
+    assert namespace["logic"].rungs
+
+
+def test_a_lost_for_inside_a_loop_stops_the_export_and_is_named(
+    source: _Source, tmp_path: Path
+) -> None:
+    """The Next of the lost For closes the outer loop, so pyrung refuses the last Next."""
+    source.use_main(LOOP[1], _if_odd(ForLoop("2")), LOOP[2], LOOP[3], LOOP[3], *END)
+    source.programs[2] = Program(SUB_A, 2, [_rung(Coil("C1"))])
 
     with pytest.raises(ValueError) as caught:
         source.export(tmp_path / "copy")
 
     message = str(caught.value)
-    assert SUB_A in message.splitlines()[0]
-    assert "rung 3" in message.splitlines()[0]
-    assert "delete the instruction that the message names, or correct its value" in message
+    assert "rung 5: this next() has no for() above it" in message
+    assert "left out of the copy:\n  Main Program, rung: 2\nIn CLICK, save" in message
+    assert [path.name for path in tmp_path.iterdir()] == [source.folder.name]
+
+
+@pytest.mark.parametrize("sub", [False, True])
+def test_a_rung_that_the_csv_cannot_hold_stops_the_export(
+    source: _Source, tmp_path: Path, monkeypatch, sub: bool
+) -> None:
+    """The message names the program, also when the trial write finds the rung."""
+    source.use_main(_rung(Coil("C1")))
+    source.programs[2] = Program(SUB_A, 2, [_rung(Coil("C1"))])
+    bad = Rung(conditions=[["-"] * 30], instructions=[Coil("C1")], comment=None)
+    # _rung_problems would make the rung a marker
+    monkeypatch.setattr(program, "_rung_problems", lambda _rung, **_kwargs: [])
+    if sub:
+        source.programs[3] = Program(SUB_B, 3, [bad])
+    else:
+        source.use_main(bad)
+
+    with pytest.raises(ValueError) as caught:
+        source.export(tmp_path / "copy")
+
+    message = str(caught.value)
+    assert message.startswith(f"Subroutine '{SUB_B}'" if sub else "Main program")
+    assert "delete the rung that it gives" in message
+    assert [path.name for path in tmp_path.iterdir()] == [source.folder.name]
+
+
+def test_a_rung_that_is_left_out_may_call_a_missing_subroutine(
+    source: _Source, tmp_path: Path
+) -> None:
+    source.use_main(_if_odd(Call("Zqgone")))
+    source.programs[2] = Program(SUB_A, 2, [_rung(Coil("C1"))])
+
+    result = source.export(tmp_path / "copy")
+
+    assert [(item.rung, item.private) for item in result.missing] == [(1, True)]
+    assert _leaks(tmp_path / "copy", ["Zqgone"]) == []
+
+
+def test_the_rungs_that_are_left_out_are_all_named_once(source: _Source, tmp_path: Path) -> None:
+    source.use_main(
+        *[rung for _ in range(12) for rung in (_rung(Home()), _rung(Coil("C1")))],
+        *[_rung(Home())] * 3,
+    )
+    source.programs[2] = Program(SUB_A, 2, [_rung(Home())])
+    source.programs[3] = Program(SUB_B, 3, [_rung(Home(), _unknown()), _rung(Home())])
+
+    notice = source.export(tmp_path / "copy").notice()
+
+    assert notice.startswith(
+        "18 rungs are missing from the copy.\n"
+        "ClickNick could not read:\n"
+        f"  {SUB_B}, rung: 1\n"
+        "May hold private text that ClickNick cannot find:\n"
+        "  Main Program, rungs: 1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25-27\n"
+        f"  {SUB_A}, rung: 1\n"
+        f"  {SUB_B}, rung: 2\n"
+    )
+
+
+def test_a_bad_subroutine_name_stops_the_export(source: _Source, tmp_path: Path) -> None:
+    source.programs[2] = Program("Zq\x01name", 2, [_rung(Coil("C1"))])
+    source.use_main(_rung(Coil("C1")))
+
+    with pytest.raises(ValueError) as caught:
+        source.export(tmp_path / "copy")
+
+    message = str(caught.value)
+    assert "name" in message.splitlines()[0]
+    assert "change the subroutine name that the message gives" in message
     assert message.endswith("Then save in CLICK and export again.")
     assert [path.name for path in tmp_path.iterdir()] == [source.folder.name]
-    captured = capfd.readouterr()
-    assert SUB_A not in captured.out + captured.err
-
-
-def test_a_rung_of_the_main_program_is_named(source: _Source, tmp_path: Path) -> None:
-    source.use_main(_rung(Coil("C1")), _rung(Home()))
-
-    with pytest.raises(ValueError, match="(?i)main program, rung 2"):
-        source.export(tmp_path / "copy")
 
 
 @pytest.mark.parametrize("existing", [False, True])
@@ -663,7 +843,8 @@ def test_a_failed_export_leaves_nothing_behind(
         source.export(copy)
 
     # The user knows the subroutine by its name in CLICK
-    assert str(caught.value) == f'Subroutine "Sub2", rung 1: no In the copy, Sub2 is {SUB_B}.'
+    first = str(caught.value).split("\n\n")[0]
+    assert first == f'Subroutine "Sub2", rung 1: no In the copy, Sub2 is {SUB_B}.'
     assert not copy.exists() or list(copy.iterdir()) == []
     assert copy.exists() is existing
     assert len(list(tmp_path.iterdir())) == 1 + existing
@@ -777,7 +958,7 @@ def test_the_command_warns_about_missing_rungs(boxes) -> None:
 
     (call,) = boxes.showwarning.call_args_list
     assert "12 rungs are missing from the copy" in call.args[1]
-    assert "  rung 10 of Main Program\n  and 2 more\n" in call.args[1]
+    assert "  Main Program, rungs: 1-12\n" in call.args[1]
 
 
 def test_the_command_shows_why_an_export_failed(boxes) -> None:
