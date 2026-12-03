@@ -753,3 +753,36 @@ def test_a_difference_in_comment_spacing_is_no_change_but_opens_the_window(
             assert "(no changes)\nNOTE: Some comments differ from CLICK's only in spacing." in reply
             assert staged[-1] == 0
             assert ctx.show_proposal.call_args.args[-1] is True
+
+
+def test_the_spacing_note_is_about_the_program_that_the_command_names(
+    project, tmp_path: Path
+) -> None:
+    ctx, propose, _staged = project
+    propose(CLICK)
+    rungs = _rungs(CLICK["main.csv"])
+    write_csv(
+        tmp_path / "csv" / "main.csv", [replace(r, comment=f" {i}") for i, r in enumerate(rungs)]
+    )
+    subroutine = next(Path(name).stem for name in CLICK if name != "main.csv")
+    real = rung_diff.load_bundle
+
+    def load(folder: Path):
+        return [
+            replace(
+                program,
+                rungs=tuple(replace(r, comment=f"{i}") for i, r in enumerate(rungs)),
+            )
+            if program.name == "main.csv"
+            else program
+            for program in real(folder)
+        ]
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(rung_diff, "load_bundle", load)
+
+        reply = dispatch(ctx, f"rung apply {subroutine}")
+        assert "(no changes)" in reply
+        assert "only in spacing" not in reply
+        assert ctx.show_proposal.call_args.args[-1] is False
+        assert "only in spacing" in dispatch(ctx, "rung apply main --select 1")

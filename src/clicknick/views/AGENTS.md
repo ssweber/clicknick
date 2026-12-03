@@ -56,8 +56,8 @@ stages them in the store instead.
   calls the same function wherever it asks whether two rungs are the same. The diff text shows the rungs
   that differ as pyrung source. Pyrung source plays no part in the comparison.
 - `compare_key` compares the fields that laddercodec's `Rung ==` compares, except a Math formula, some hex
-  constants and, if the option is on, comment spacing. A Math formula compares as pyrung's parse of it (`parse_click_formula`) and as its tokens without brackets. The
-  parse groups the formula so that it gives the value that CLICK stores. So `DS1 + DS2 * 3` and
+  constants and, if the option is on, comment spacing. A Math formula compares as pyrung's parse of it
+  (`parse_click_formula`) and as its tokens without brackets. The parse groups the formula so that it gives the value that CLICK stores. So `DS1 + DS2 * 3` and
   `DS1 + ( DS2 * 3 )` are the same rung, and `DS1 - DS2 + DS3` and `DS1 - ( DS2 + DS3 )` are not. Brackets
   are the only difference in a formula that the comparison ignores. Each constant compares as the
   formula holds it, so `DS1 / 2` and `DS1 / 2.0` differ.
@@ -71,24 +71,27 @@ stages them in the store instead.
   `==` Compare and in a Copy into a direct DH address. The other operators and the pointer are assumed.
 - **Ignore comment spacing** (`ignore_spacing`) is on when the window opens (`IGNORE_COMMENT_SPACING`) and is not
   saved. `_comment_without_spacing` says what spacing is. `rung apply` always uses the setting that the window
-  opens with. If only spacing differs, `rung apply` replies "(no changes)" with a note. It still opens the
-  window, because the user can turn the option off only there. The window checks a CLICK save under its own
-  setting.
-- A flip compares the same rungs again (`recompare`) and reads no file. The two settings can group the rungs into
-  different differences. `flip_skipped` skips each difference that shares a rung with a skipped one, and a flip
-  back restores the earlier choices (`FlippedChoices`). A program loses its done mark if the flip shows more to
-  do, and a flip back returns the mark (`_reopened`).
-- ClickNick refuses a flip that cannot carry what is in CLICK (`_on_ignore_spacing`, `_flip_refusal`). These are
-  the cases:
-  - An unsaved paste has no difference with exactly the same rungs under the other setting.
-  - A step is half done.
-  - Rungs are copied, "Next" is not clicked, and the other setting would copy something else.
-  - The folder was read again, and the comment spacing of a pasted program changed (`_spacing_changed`).
+  opens with. If only spacing differs in what the command names, `rung apply` replies "(no changes)" with a
+  note. It still opens the window, because the user can turn the option off only there. The window checks a
+  CLICK save under its own setting.
+- Comment spacing always counts in a program that ClickNick cannot fully read in CLICK (`compare_rungs`). The
+  whole paste of that program writes every comment as the folder has it. So each comment whose spacing it
+  changes must be a difference.
+- A flip starts the review over (`_on_ignore_spacing`). It compares the same rungs again (`recompare`) and reads
+  no file. It clears the skips, the other choices, the reviewed marks and the done marks, and moves nothing from
+  one setting to the other. Rungs that were asked for by number count as skips of the rest, so a flip clears
+  them too. If there are skips, other choices or done marks, the window asks first.
+- A flip is refused, with a message, while CLICK may hold unsaved pastes or a step or copy is under way
+  (`_flip_refusal`). The option keeps its old setting until the flip happens, because a CLICK save can be
+  compared while the question is open.
 - pyrung source does not show all spacing. Below a difference, `render_diff` adds a line that starts with a
-  backslash for each proposed rung that changes the spacing of CLICK's comment.
+  backslash for each proposed rung that changes the spacing of CLICK's comment. `_respaced` matches the comments
+  one to one, so two comments with the same text do not hide each other. When it cannot tell which of CLICK's
+  comments a rung replaces, it adds the line.
 - `ProgramChange.merged` returns CLICK's rungs for each run of equal rungs. A whole paste then writes CLICK's
   own text there: its formulas, hex constants and comments. A step pastes the folder's rungs of a
-  difference. If such a rung also holds a formula that the parse calls equal to CLICK's, the step writes the folder's text of that formula.
+  difference. If such a rung also holds a formula that the parse calls equal to CLICK's, the step writes the
+  folder's text of that formula.
 - ClickNick reads the folder once (`load_bundle`) and compares and copies from memory. A CLICK save generates
   the workspace again and deletes `csv_output/`, and the window must still know whether what it pasted landed.
 - Given the workspace source (`source_dir`), the diff shows that source through the exporter's

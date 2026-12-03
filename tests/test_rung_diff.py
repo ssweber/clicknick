@@ -36,20 +36,17 @@ from clicknick.services import rung_diff
 from clicknick.services.rung_diff import (
     BundleComparison,
     BundleSources,
-    FlippedChoices,
     Gap,
     PasteStep,
     RenderedDiff,
     carry_skipped,
     compare_bundle,
     compare_rungs,
-    flip_skipped,
     format_group,
     load_bundle,
     paste_groups,
     recompare,
     render_diff,
-    same_differences,
 )
 
 
@@ -1012,14 +1009,14 @@ def test_comment_spacing_counts_only_when_it_is_not_ignored(
 
     ignored = compare_rungs(before, after, ignore_spacing=True)
     assert not ignored.differs
-    assert ignored.ignores_spacing
+    assert ignored.spacing_only == (1,)
     assert ignored.merged() == tuple(before)
     assert ignored.steps() == ()
 
     counted = recompare(ignored, ignore_spacing=False)
     assert counted == compare_rungs(before, after)
     assert counted.differs
-    assert not counted.ignores_spacing
+    assert counted.spacing_only == ()
 
 
 @pytest.mark.parametrize(
@@ -1051,37 +1048,73 @@ def test_a_rung_shown_for_another_reason_notes_its_comment_spacing() -> None:
     assert diff.changed[0][1] == len(diff.lines)
 
 
-def _spaced(coil: str, comment: str) -> Rung:
+def _spaced(coil: str, comment: str | None) -> Rung:
     return replace(_rungs(coil)[0], comment=comment)
 
 
-def test_a_flip_keeps_a_skip_and_a_flip_back_restores_every_choice() -> None:
-    # Rung 2 differs only in spacing. Without the option, rungs 1 to 3 are one difference.
-    before = [_spaced("Y001", "a"), _spaced("Y002", " b"), _spaced("Y003", "c")]
-    after = [_spaced("Y011", "a"), _spaced("Y002", "b"), _spaced("Y013", "c")]
-    on = compare_rungs(before, after, ignore_spacing=True)
-    off = recompare(on, ignore_spacing=False)
-    assert (len(on.differences), len(off.differences)) == (2, 1)
-    skipped = frozenset(on.differences[:1])
-
-    flipped = flip_skipped(skipped, on, off)
-
-    assert flipped == frozenset(off.differences)
-    earlier = FlippedChoices(on, skipped, off, flipped)
-    assert flip_skipped(flipped, off, on, earlier=earlier) == skipped
-    assert flip_skipped(frozenset(), off, on, earlier=earlier) == frozenset()
-    assert same_differences(on, off) == {}
+def _spacing_notes(change) -> list[str]:
+    diff = render_diff(change, "main.csv", before=BundleSources(), after=BundleSources())
+    return [line.split()[1] for line in diff.lines if line.startswith("\\")]
 
 
-def test_a_flip_takes_a_difference_only_it_shows_unless_rungs_were_asked_for() -> None:
-    before = [_spaced("Y001", " a"), _spaced("Y002", "b"), _spaced("Y003", "c")]
-    after = [_spaced("Y001", "a"), _spaced("Y002", "b"), _spaced("Y013", "c")]
-    on = compare_rungs(before, after, ignore_spacing=True)
-    off = recompare(on, ignore_spacing=False)
+def test_a_whole_paste_of_an_unread_program_shows_each_comment_it_respaces() -> None:
+    """The paste writes every proposed comment, so no spacing is ignored."""
+    before = [_rungs("Y001")[0], _spaced("Y002", "  indented\n\n"), _rungs("Y003")[0]]
+    after = [_rungs("Y001")[0], _spaced("Y002", "indented"), _rungs("Y003")[0]]
+    unread = LegacyEncoding("main.csv", "Main Program", 1, "", "", "x", unreadable=True)
 
-    assert flip_skipped((), on, off) == frozenset()
-    assert flip_skipped((), on, off, asked=[3]) == frozenset(off.differences[:1])
-    assert same_differences(on, off) == {on.differences[0]: off.differences[1]}
+    change = compare_rungs(before, after, [unread], ignore_spacing=True)
+
+    assert change.merged() == tuple(after)
+    assert change.changed == (1, 2)
+    assert change.spacing_only == ()
+    assert _spacing_notes(change) == ["R2"]
+    assert recompare(change, ignore_spacing=False) == change
+
+
+@pytest.mark.parametrize(
+    ("click", "proposed", "noted"),
+    [
+        # Two comments of one difference have the same text
+        (
+            [("Y001", " a"), ("Y002", "a")],
+            [("Y011", "a"), ("Y012", "a")],
+            ["R1"],
+        ),
+        # The rung that keeps its logic is matched first
+        ([("Y001", "a"), ("Y002", " a")], [("Y012", "a"), ("Y002", "a")], ["R2"]),
+        # CLICK has more of them, and either one can be the one that stays
+        ([("Y001", "a"), ("Y002", " a")], [("Y012", "a")], ["R1"]),
+        # The rung moved
+        (
+            [("Y001", " a"), ("Y002", None), ("Y003", None)],
+            [("Y002", None), ("Y003", None), ("Y001", "a")],
+            ["R3"],
+        ),
+        # The rung moved and its logic changed
+        (
+            [("Y001", " a"), ("Y002", None), ("Y003", None)],
+            [("Y002", None), ("Y003", None), ("Y004", "a")],
+            ["R3"],
+        ),
+        # An added rung has no comment in CLICK
+        ([("Y001", "b")], [("Y011", "b"), ("Y012", " c")], []),
+    ],
+)
+def test_each_comment_that_a_paste_respaces_is_noted(click, proposed, noted) -> None:
+    before = [_spaced(coil, comment) for coil, comment in click]
+    after = [_spaced(coil, comment) for coil, comment in proposed]
+
+    assert _spacing_notes(compare_rungs(before, after)) == noted
+
+
+def test_a_spacing_change_that_the_source_does_not_show_still_has_a_diff() -> None:
+    before, after = [_spaced("Y001", "a\n\n")], [_spaced("Y001", "a")]
+    diff = render_diff(
+        compare_rungs(before, after), "main.csv", before=BundleSources(), after=BundleSources()
+    )
+
+    assert diff.lines[-1] == "\\ R1 changes the spacing of CLICK's comment\n"
 
 
 def test_a_whole_paste_keeps_clicks_formula_for_an_equal_rung() -> None:

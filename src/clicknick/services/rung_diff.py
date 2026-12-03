@@ -297,16 +297,19 @@ class ProgramChange:
         return self.unreadable or any(tag != "equal" for tag, *_ in self.opcodes)
 
     @property
-    def ignores_spacing(self) -> bool:
-        """Return whether two rungs that count as equal have comments with different text.
+    def spacing_only(self) -> tuple[int, ...]:
+        """Return the proposed rung numbers whose comment differs from CLICK's only in spacing.
 
-        Only their spacing differs, because the comparison ignored it.
+        These rungs count as equal, because the comparison ignored the spacing.
         """
-        return any(
-            before.comment != after.comment
+        return tuple(
+            number
             for tag, i1, i2, j1, j2 in self.opcodes
             if tag == "equal"
-            for before, after in zip(self.before[i1:i2], self.after[j1:j2], strict=True)
+            for number, before, after in zip(
+                range(j1 + 1, j2 + 1), self.before[i1:i2], self.after[j1:j2], strict=True
+            )
+            if before.comment != after.comment
         )
 
     @property
@@ -498,13 +501,16 @@ def compare_rungs(
     that ClickNick cannot read, and a rung that it names equals no proposed rung. A *legacy*
     item with no rung number makes every rung of the program unequal. A *legacy* item
     numbered past CLICK's last rung is ignored. If *ignore_spacing* is set, comments that
-    differ only in their spacing are equal (``compare_key``).
+    differ only in their spacing are equal (``compare_key``). The exception is a program that
+    ClickNick cannot fully read in CLICK. Its whole paste writes every proposed comment
+    (``ProgramChange.merged``), so its comment spacing always counts.
     """
+    legacy = [item for item in legacy if item.rung is None or 1 <= item.rung <= len(before)]
+    ignore_spacing = ignore_spacing and not any(item.unreadable for item in legacy)
     before_compared = [compare_key(rung, ignore_spacing=ignore_spacing) for rung in before]
     after_compared = [compare_key(rung, ignore_spacing=ignore_spacing) for rung in after]
     before_keys: list[object] = list(before_compared)
     after_keys: list[object] = list(after_compared)
-    legacy = [item for item in legacy if item.rung is None or 1 <= item.rung <= len(before)]
     stale = {item.rung - 1 for item in legacy if item.rung is not None}
     if any(item.rung is None for item in legacy):
         stale = set(range(len(before_keys)))
@@ -578,87 +584,6 @@ def recompare(change: ProgramChange, *, ignore_spacing: bool) -> ProgramChange:
     )
 
 
-def _share_a_rung(one: Opcode, other: Opcode) -> bool:
-    _tag, i1, i2, j1, j2 = one
-    _tag, k1, k2, m1, m2 = other
-    return max(i1, k1) < min(i2, k2) or max(j1, m1) < min(j2, m2)
-
-
-def _located(change: ProgramChange) -> list[tuple[DifferenceKey, Opcode]]:
-    """Return each difference of *change* with its opcode."""
-    differences = (opcode for opcode in change.opcodes if opcode[0] != "equal")
-    return list(zip(change.differences, differences, strict=True))
-
-
-def same_differences(old: ProgramChange, new: ProgramChange) -> dict[DifferenceKey, DifferenceKey]:
-    """Map each difference of *old* to the difference of *new* that has the same rungs.
-
-    *old* and *new* compare the same rungs under different settings. A difference that has no
-    such partner in *new* is not in the result.
-    """
-    by_opcode = {opcode: key for key, opcode in _located(new)}
-    return {key: by_opcode[opcode] for key, opcode in _located(old) if opcode in by_opcode}
-
-
-def overlapping_block(old: ProgramChange, block: int, new: ProgramChange) -> int | None:
-    """Return the first difference of *new* that shares a rung with *old*'s difference *block*."""
-    here = _located(old)
-    if block >= len(here):
-        return None
-    for index, (_key, opcode) in enumerate(_located(new)):
-        if _share_a_rung(here[block][1], opcode):
-            return index
-    return None
-
-
-@dataclass(frozen=True)
-class FlippedChoices:
-    """The skips of one program on both sides of a flip of the comment spacing option."""
-
-    old: ProgramChange
-    old_skipped: frozenset[DifferenceKey]
-    new: ProgramChange
-    new_skipped: frozenset[DifferenceKey]
-
-
-def flip_skipped(
-    skipped: Collection[DifferenceKey],
-    old: ProgramChange,
-    new: ProgramChange,
-    *,
-    earlier: FlippedChoices | None = None,
-    asked: Collection[int] | None = None,
-) -> frozenset[DifferenceKey]:
-    """Return the skipped differences of *new*, the same rungs under the other setting.
-
-    A difference is skipped if it shares a rung with a skipped difference of *old*. So a
-    flip never pastes a rung that the user skipped. If *earlier* is the flip that led from
-    *new* to *old*, a difference gets back its earlier choice. The exception is a difference
-    whose choice the user has changed since. *asked* lists the proposed rungs that the user
-    asked for by number, if any. A difference that only *new* shows is then skipped, unless
-    it holds one of those rungs.
-    """
-    if new.unreadable:
-        return frozenset()
-    if earlier is not None and (earlier.old != new or earlier.new != old):
-        earlier = None
-    before = _located(old)
-    wanted = None if asked is None else new.blocks_holding(asked)
-    result: set[DifferenceKey] = set()
-    for key, opcode in _located(new):
-        shared = {other for other, place in before if _share_a_rung(opcode, place)}
-        chosen = shared.intersection(skipped)
-        if earlier is not None and chosen == shared & earlier.new_skipped:
-            skip = key in earlier.old_skipped
-        elif shared:
-            skip = bool(chosen)
-        else:
-            skip = wanted is not None and key not in wanted
-        if skip:
-            result.add(key)
-    return frozenset(result)
-
-
 @dataclass(frozen=True)
 class BundleComparison:
     """How a bundle differs from the program that CLICK has."""
@@ -730,8 +655,7 @@ def compare_bundle(
     Each change also lists the rungs whose comment ``program_save`` left out. It reads
     them from *current_dir*, and from the bundle's folder (where its ``main.csv`` is) if
     ``program_save`` wrote that folder too. A bundle without ``main.csv`` still gets
-    CLICK's record (``unread_comments``). If *ignore_spacing* is set, comments that differ
-    only in their spacing are equal (``compare_key``).
+    CLICK's record (``unread_comments``). ``compare_rungs`` says what *ignore_spacing* does.
     """
     programs = list(programs)
     proposed_names = {program.name.casefold() for program in programs}
@@ -1262,22 +1186,49 @@ def _diff_lines(old: list[str], new: list[str]) -> list[tuple[str, str, Spans]]:
     return rows
 
 
-def _spacing_notes(before: Sequence[Rung], after: Sequence[Rung], first: int) -> list[str]:
-    """Return a line for each proposed rung that changes only the spacing of CLICK's comment.
+def _respaced(change: ProgramChange) -> set[int]:
+    """Return the proposed rungs whose paste changes the spacing of one of CLICK's comments.
 
-    *before* and *after* are the rungs of one difference, and *first* is the number of the
-    first proposed one. pyrung source does not show all spacing, such as a blank line at the
-    end of a comment. These lines tell the user that the paste changes it.
+    A comment in CLICK is matched to a proposed comment that has the same text without its
+    spacing. The rungs that differ are matched by the rest of the rung first, then by place.
+    If several rungs match and CLICK has more or fewer of them, a proposed rung is included
+    when any of CLICK's comments has other spacing. pyrung source does not show all spacing,
+    such as a blank line at the end of a comment.
     """
-    in_click: dict[str, set[str]] = {}
-    for rung in before:
-        in_click.setdefault(_comment_without_spacing(rung.comment), set()).add(rung.comment or "")
-    notes: list[str] = []
-    for number, rung in enumerate(after, first):
-        comments = in_click.get(_comment_without_spacing(rung.comment))
-        if comments is not None and (rung.comment or "") not in comments:
-            notes.append(f"\\ R{number} changes the spacing of CLICK's comment\n")
-    return notes
+    before: list[tuple[int, Rung]] = []
+    after: list[tuple[int, int, Rung]] = []
+    for block, (tag, i1, i2, j1, j2) in enumerate(change.opcodes):
+        if tag != "equal":
+            before.extend((block, rung) for rung in change.before[i1:i2])
+            after.extend((block, j + 1, change.after[j]) for j in range(j1, j2))
+
+    def _same_rung(_block: int, rung: Rung) -> Hashable:
+        return compare_key(rung, ignore_spacing=True)
+
+    def _same_place(block: int, rung: Rung) -> Hashable:
+        return block, _comment_without_spacing(rung.comment)
+
+    def _same_text(_block: int, rung: Rung) -> Hashable:
+        return _comment_without_spacing(rung.comment) or None
+
+    found: set[int] = set()
+    for key_of in (_same_rung, _same_place, _same_text):
+        in_click: dict[Hashable, list[str]] = {}
+        proposed: dict[Hashable, list[tuple[int, str]]] = {}
+        for block, rung in before:
+            in_click.setdefault(key_of(block, rung), []).append(rung.comment or "")
+        for block, number, rung in after:
+            proposed.setdefault(key_of(block, rung), []).append((number, rung.comment or ""))
+        matched = {key for key in in_click.keys() & proposed.keys() if key is not None}
+        for key in matched:
+            old, new = in_click[key], proposed[key]
+            for place, (number, comment) in enumerate(new):
+                replaced = [old[place]] if len(old) == len(new) else old
+                if any(other != comment for other in replaced):
+                    found.add(number)
+        before = [item for item in before if key_of(*item) not in matched]
+        after = [item for item in after if key_of(item[0], item[2]) not in matched]
+    return found
 
 
 def _rung_range(first: int, count: int) -> str:
@@ -1377,6 +1328,7 @@ def render_diff(
     after_chunks = _chunks_by_rung(after_text, after.lines(name))
     selected_set = None if selected is None else set(selected)
     shown = shown or {}
+    respaced = _respaced(change)
 
     body: list[str] = []
     starts: dict[int, int] = {}
@@ -1430,12 +1382,17 @@ def render_diff(
                 # Shift the columns past the prefix
                 words[len(body)] = tuple((begin + 1, end + 1) for begin, end in spans)
             body.append(f"{prefix}{line}\n")
-        body.extend(_spacing_notes(change.before[i1:i2], change.after[j1:j2], j1 + 1))
+        # A backslash line shows a change that the pyrung source may not show
+        body.extend(
+            f"\\ R{number} changes the spacing of CLICK's comment\n"
+            for number in after_range
+            if number in respaced
+        )
         changed.append((first, len(body)))
         if tag != "delete":
             starts.update(dict.fromkeys(after_range, start))
 
-    if not any(line.startswith(("+", "-")) for line in body):
+    if not any(line.startswith(("+", "-", "\\")) for line in body):
         return RenderedDiff()
     header = (f"--- CLICK/{name}\n", f"+++ {source}/{name}\n")
     return RenderedDiff(

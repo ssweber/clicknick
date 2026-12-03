@@ -109,10 +109,6 @@ def _bare_window(folder_names: list[str] = NAMES):
     window._pasted = {}
     window._partial = {}
     window._unplaced = set()
-    window._spacing_changed = set()
-    window._reopened = set()
-    window._flips = {}
-    window._asked = {}
     window._ignore_spacing_var = _Var(True)
     window._save_count = None
     window._done_unchecked = False
@@ -3766,6 +3762,27 @@ def _flip(window, *, ignore: bool) -> None:
     window._on_ignore_spacing()
 
 
+def _review_state(window) -> tuple:
+    """Return a copy of what a flip could change, and what the window shows."""
+    return (
+        dict(window._changes),
+        dict(window._skipped),
+        dict(window._pasted),
+        dict(window._partial),
+        dict(window._basis),
+        set(window._unplaced),
+        set(window._done),
+        set(window._viewed),
+        set(window._flipped_in_click),
+        set(window._step_through),
+        window._nicknames_skipped,
+        window._copied,
+        window._current_idx,
+        (window._view_name, window._view_block),
+        window._status_var.set.call_count,
+    )
+
+
 def _spacing_window(monkeypatch, *, spaced: tuple[int, ...], changed: tuple[int, ...]):
     """Return a window whose main.csv differs in the spacing and in the logic of some rungs."""
     return _exported(monkeypatch, _recoiled(_spaced(*spaced), *changed), RUNGS)
@@ -3790,114 +3807,146 @@ def test_a_program_that_differs_only_in_spacing_is_up_to_date_until_the_option_i
     assert window._click_label("main.csv") == "Up to date"
 
 
-def test_flipping_keeps_skips_and_what_was_pasted(monkeypatch, copies) -> None:
+def test_a_flip_starts_the_review_over(monkeypatch, copies) -> None:
     window = _spacing_window(monkeypatch, spaced=(3,), changed=(1, 4))
-    # Rung 3 and rung 4 touch, so they are one difference with the option off
     window._toggle("main.csv", 1)
-    window._on_action()  # Copy r1
-    window._on_action()  # Next: r1 is in CLICK, and r4 is skipped
+    window._flipped_in_click = {"subroutines/z.csv"}
+    window._viewed = {"main.csv", "subroutines/a.csv"}
+    ask = Mock(return_value=True)
+    monkeypatch.setattr(f"{MODULE}.messagebox.askokcancel", ask)
+    window.winfo_exists = lambda: True
 
     _flip(window, ignore=False)
-    assert len(window._changes["main.csv"].differences) == 2
-    assert window._skipped_in("main.csv") == 1
-    assert window._pasted_already("main.csv", 0)
 
-    _flip(window, ignore=True)
-    assert window._skipped_in("main.csv") == 1
-    assert window._pasted_already("main.csv", 0)
-    assert window._changes["main.csv"].differences[1] in window._skipped["main.csv"]
+    ask.assert_called_once()
+    assert "starts the review over" in ask.call_args.args[1]
+    assert window._ignore_spacing_var.get() is False
+    assert window._skipped_count() == 0
+    assert window._flipped_in_click == set()
+    assert window._viewed == {"main.csv"}  # The pane shows its first step
+    assert _action(window) == "Copy r1"
+
+    _flip(window, ignore=True)  # There is nothing to lose, so there is no question
+
+    ask.assert_called_once()
+    assert window._skipped_count() == 0
 
 
-def test_flipping_takes_back_a_done_mark_and_returns_it(monkeypatch, copies) -> None:
+def test_a_flip_clears_the_done_marks_of_saved_programs(monkeypatch, copies) -> None:
     window = _spacing_window(monkeypatch, spaced=(3,), changed=(1,))
-    window._on_action()  # Copy r1
-    window._on_action()  # Next
-    assert window._done == {"main.csv"}
+    window._done = {"subroutines/a.csv"}
+    monkeypatch.setattr(f"{MODULE}.messagebox.askokcancel", Mock(return_value=True))
+    window.winfo_exists = lambda: True
 
     _flip(window, ignore=False)
+
     assert window._done == set()
-    assert _action(window) == "Copy r3"
-
-    _flip(window, ignore=True)
-    assert window._done == {"main.csv"}
 
 
-def test_a_paste_that_the_other_setting_cannot_show_refuses_the_flip(monkeypatch, copies) -> None:
+@pytest.mark.parametrize("lose", ["skip", "done", "nicknames", "kept"])
+def test_cancel_puts_the_option_back_and_changes_nothing(monkeypatch, copies, lose: str) -> None:
     window = _spacing_window(monkeypatch, spaced=(3,), changed=(1, 4))
-    window._toggle("main.csv", 0)
-    window._on_action()  # Copy r4
-    window._on_action()  # Next
-    pasted = dict(window._pasted)
-    assert pasted["main.csv"]
+    if lose == "skip":
+        window._toggle("main.csv", 1)
+    elif lose == "done":
+        window._done.add("subroutines/a.csv")
+    elif lose == "nicknames":
+        window._nicknames_skipped = True
+    else:
+        window._flipped_in_click.add("subroutines/z.csv")
+    before = _review_state(window)
+    asked: list[bool] = []
+
+    def cancel(*_args, **_kwargs) -> bool:
+        # The option has its old setting while the question is open
+        asked.append(window._ignore_spacing_var.get())
+        return False
+
+    monkeypatch.setattr(f"{MODULE}.messagebox.askokcancel", cancel)
 
     _flip(window, ignore=False)
 
+    assert asked == [True]
     assert window._ignore_spacing_var.get() is True
-    assert window._pasted == pasted
-    assert "Save in CLICK first" in _status(window)
+    assert _review_state(window) == before
 
 
-def test_a_flip_is_refused_while_a_step_is_half_done(monkeypatch, copies) -> None:
+def test_a_save_that_closes_the_window_under_the_question_ends_the_flip(
+    monkeypatch, copies
+) -> None:
+    window = _spacing_window(monkeypatch, spaced=(3,), changed=(1, 4))
+    window._toggle("main.csv", 1)
+    before = _review_state(window)
+    monkeypatch.setattr(f"{MODULE}.messagebox.askokcancel", Mock(return_value=True))
+    window.winfo_exists = lambda: False
+
+    _flip(window, ignore=False)
+
+    assert _review_state(window) == before
+
+
+@pytest.mark.parametrize("case", ["pasted", "half done", "copied", "unplaced", "new subroutine"])
+def test_a_flip_is_refused_while_click_may_hold_unsaved_rungs(
+    monkeypatch, copies, case: str
+) -> None:
     click = _coils("Y001", "Y007", "Y008", "Y005")
     window = _exported(monkeypatch, click, _coils("Y001", "Y002", "Y005"))
-    window._on_action()  # Copy r2
-    window._on_action()  # Next: one of CLICK's rungs is left to delete
-    assert window._partial
+    if case == "unplaced":
+        window._unplaced.add("main.csv")
+    elif case == "new subroutine":
+        window._adding_subroutine = True
+    else:
+        window._on_action()  # Copy r2
+    if case in ("half done", "pasted"):
+        window._on_action()  # Next: one of CLICK's rungs is left to delete
+        assert window._partial
+    if case == "pasted":
+        window._on_action()  # Next: the rung is deleted
+        assert window._pasted and not window._partial
+    before = _review_state(window)
+    show, ask = Mock(), Mock()
+    monkeypatch.setattr(f"{MODULE}.messagebox.showinfo", show)
+    monkeypatch.setattr(f"{MODULE}.messagebox.askokcancel", ask)
 
     _flip(window, ignore=False)
 
+    ask.assert_not_called()
+    show.assert_called_once()
+    step = case in ("copied", "new subroutine")
+    assert ("Finish it" if step else "Save in CLICK first") in show.call_args.args[1]
     assert window._ignore_spacing_var.get() is True
-    assert "is under way in CLICK" in _status(window)
+    assert _review_state(window) == before
+
+    if case == "pasted":
+        _save(window, _coils("Y001", "Y002", "Y005", "Y006"))
+        monkeypatch.setattr(f"{MODULE}.messagebox.askokcancel", Mock(return_value=True))
+        window.winfo_exists = lambda: True
+        _flip(window, ignore=False)
+        assert window._ignore_spacing_var.get() is False
 
 
-def test_a_copy_that_may_be_pasted_refuses_a_flip_that_changes_the_step(
-    monkeypatch, copies
-) -> None:
-    window = _spacing_window(monkeypatch, spaced=(1,), changed=(3,))
-    window._on_action()  # Copy r3
-    before = dict(window._changes)
-
-    _flip(window, ignore=False)  # The first step would be r1
-
-    assert window._ignore_spacing_var.get() is True
-    assert window._copied is True
-    assert window._changes == before
-    assert 'click "Next" first' in _status(window)
-
-
-def test_a_copy_of_the_same_step_outlives_a_flip(monkeypatch, copies) -> None:
-    window = _spacing_window(monkeypatch, spaced=(3,), changed=(1,))
+def test_a_new_export_that_changes_only_spacing_keeps_the_done_mark(monkeypatch, copies) -> None:
+    window = _spacing_window(monkeypatch, spaced=(), changed=(1,))
     window._on_action()  # Copy r1
+    window._on_action()  # Next
 
-    _flip(window, ignore=False)
-
-    assert window._copied is True
-    assert _action(window) == "Next →"
-
-
-def test_a_new_export_that_changes_the_spacing_of_a_paste_refuses_the_flip(
-    monkeypatch, copies
-) -> None:
-    window = _spacing_window(monkeypatch, spaced=(), changed=(1, 3))
-    window._on_action()  # Copy r1
-    window._on_action()  # Next: r1 is in CLICK
     _export(window, _spaced(1))
-    assert window._pasted_already("main.csv", 0)
 
-    _flip(window, ignore=False)
-
-    assert window._ignore_spacing_var.get() is True
-    assert window._pasted_already("main.csv", 0)
+    assert window._done == {"main.csv"}
 
 
-def test_rungs_asked_for_stay_the_only_ones_taken_after_a_flip(monkeypatch, copies) -> None:
-    window = _spacing_window(monkeypatch, spaced=(1,), changed=(3,))
-    window.reload(window._source, select=("main.csv", [3]))
+def test_new_spacing_in_a_program_pasted_whole_unread_takes_its_done_mark(
+    monkeypatch, copies
+) -> None:
+    """ClickNick pasted all of that program's comments, so a spacing change is left to paste."""
+    window = _spacing_window(monkeypatch, spaced=(), changed=(1,))
+    unread = LegacyEncoding("main.csv", "Main Program", 1, "", "", "x", unreadable=True)
+    window._changes["main.csv"] = compare_rungs(RUNGS, RUNGS, (unread,), ignore_spacing=True)
+    window._done = {"main.csv"}
 
-    _flip(window, ignore=False)
+    _export(window, _spaced(3))
 
-    assert window._skipped_in("main.csv") == 1
-    assert _action(window) == "Copy r3"
+    assert window._done == set()
 
 
 def test_a_save_is_checked_under_the_option(monkeypatch, copies) -> None:

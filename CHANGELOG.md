@@ -12,7 +12,7 @@
 
 - **Help > Export Stripped Project** saves a copy of the open project that you can share. The copy is a pyrung project built from CLICK's last save, with its addresses, rungs, settings and startup values. It has no nicknames, comments, PLC name or project name, and its subroutines are Sub1, Sub2 and so on. Each character of text in an instruction or a TXT startup value is x, and each IP address is 0.0.0.0. Numbers, addresses, ports and `$hh` character codes are unchanged. ClickNick leaves out each rung that it cannot read or copy. It also leaves out each rung that may hold text that it cannot find, such as a rung with a Home. A message names every missing rung and says why it is missing. The message also lists the first 10 rungs that CLICK may run differently from how the copy reads.
 
-- Review Changes has an option, **Ignore comment spacing**, that is on each time the window opens. Rungs whose comments differ only in spaces or tabs at the start or end of a line, or in blank lines at the start or end of the comment, are no longer listed. Turn the option off to see them. `clicknick-cli rung apply` also ignores comment spacing.
+- Review Changes has an option, **Ignore comment spacing**, that is on each time the window opens. Rungs whose comments differ only in spaces or tabs at the start or end of a line, or in blank lines at the start or end of the comment, are no longer listed. Turn the option off to see them. Changing the option starts the review over. Comment spacing still counts in a program that ClickNick cannot fully read in CLICK. `clicknick-cli rung apply` also ignores comment spacing.
 
 ### Behaviour changes
 

@@ -325,6 +325,14 @@ def _describe_change(change: ProgramChange, *, new: bool) -> str:
     return "; ".join(parts)
 
 
+def _no_changes(spacing: bool) -> str:
+    """Return the reply when nothing that counts differs.
+
+    *spacing* says whether comments that the command covers differ in spacing.
+    """
+    return f"(no changes)\n{_SPACING_NOTE}" if spacing else "(no changes)"
+
+
 def _open_proposal(ctx: DispatchContext, parts: list[str]) -> tuple[str, int]:
     """Compare the exported proposal with CLICK's program and show it in Review Changes.
 
@@ -367,9 +375,6 @@ def _open_proposal(ctx: DispatchContext, parts: list[str]) -> tuple[str, int]:
     if not comparison.compared:
         raise ValueError("project_to_csv.py wrote no main.csv to csv_output")
 
-    spacing = any(change.ignores_spacing for change in comparison.changes.values())
-    no_changes = f"(no changes)\n{_SPACING_NOTE}" if spacing else "(no changes)"
-
     if file_stem is None and selection is None:
         stems = {
             _program_name(project_dir, stem).casefold(): stem
@@ -401,9 +406,10 @@ def _open_proposal(ctx: DispatchContext, parts: list[str]) -> tuple[str, int]:
                 f"only in CLICK: {only}. To delete a subroutine that you no longer use, "
                 f"{lead}{delete_subroutine('the subroutine')}."
             )
+        spacing = any(change.spacing_only for change in comparison.changes.values())
         if ctx.show_proposal is not None:
             ctx.show_proposal(proposal_dir, source_dir, None, None, bool(lines) or spacing)
-        return "\n".join(lines) or no_changes, staged_rungs
+        return "\n".join(lines) or _no_changes(spacing), staged_rungs
 
     label = file_stem or "main"
     _resolve_file(project_dir, label)
@@ -419,9 +425,10 @@ def _open_proposal(ctx: DispatchContext, parts: list[str]) -> tuple[str, int]:
 
     rungs = _parse_rung_selection(selection) if selection else None
     if not (change.touches(rungs) if rungs else change.differs):
+        spacing = bool(set(rungs or change.spacing_only).intersection(change.spacing_only))
         if ctx.show_proposal is not None:
             ctx.show_proposal(proposal_dir, source_dir, None, None, spacing)
-        return no_changes, 0
+        return _no_changes(spacing), 0
     if change.unreadable:
         # A program that ClickNick cannot fully read in CLICK is pasted whole.
         rungs = None

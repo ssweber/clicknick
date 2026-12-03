@@ -119,7 +119,13 @@ To leave a difference out, untick **Take this difference** above the diff, or cl
 
 When many rungs changed, switch **Copy** from **Changed rungs** to **Whole program**. This clears a program in CLICK and pastes it in one piece, which is quicker. The switch stays as you left it. The step tells you to select every rung from rung 1's number, delete them, and paste.
 
-**Ignore comment spacing** is on each time the window opens. Two rungs whose comments differ only in spacing then count as the same rung. Spacing means spaces and tabs at the start or end of a line, and blank lines at the start or end of the comment. A changed word, a moved line break or a blank line added in the middle still counts. Turn the option off to see and paste spacing changes too. Your skips and what you pasted stay. If ClickNick cannot match an unsaved paste to the other setting, the option does not change, and the instructions say what to do first. If a rung differs in some other way, pasting it also replaces its comment, spacing included. A line that starts with `\` below the difference names each rung whose comment spacing the paste changes.
+**Ignore comment spacing** is on each time the window opens. Two rungs whose comments differ only in spacing then count as the same rung. Turn the option off to see and paste spacing changes too.
+
+- These do not count: spaces and tabs at the start or end of a line, and blank lines at the start or end of the comment. A changed word, a moved line break or a blank line added in the middle still counts.
+- Changing the option starts the review over, and your skips and done marks are cleared. If there are any, the window asks first.
+- You cannot change the option while CLICK holds unsaved rungs that you pasted, or while a step is under way. Finish the step and save in CLICK first.
+- If a rung differs in some other way, pasting it also replaces its comment, spacing included. A line that starts with `\` below the difference names each rung whose comment spacing the paste changes.
+- If ClickNick cannot read all of CLICK's copy of a program, comment spacing always counts there, because the program is pasted whole.
 
 Leading zeros of a hex constant, such as `000Fh` and `Fh`, never count in a Compare contact or in a Copy into DH. Everywhere else they count.
 
