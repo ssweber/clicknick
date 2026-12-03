@@ -1873,7 +1873,23 @@ def test_no_diff_when_nothing_differs() -> None:
 
 
 def _pane(rungs: Sequence[ShownRung]) -> list[tuple[int | None, str, str]]:
-    return [(rung.number, rung.state, rung.text) for rung in rungs]
+    """Return the rungs of a pane, without the rows that show more rungs."""
+    return [(rung.number, rung.state, rung.text) for rung in _real(rungs)]
+
+
+def _real(rungs: Sequence[ShownRung]) -> list[ShownRung]:
+    return [rung for rung in rungs if rung.more is None]
+
+
+def _rows(rungs: Sequence[ShownRung]) -> list[str]:
+    """Return a pane's numbers, and the texts of its rows that show more rungs."""
+    return [rung.text if rung.more else str(rung.number) for rung in rungs]
+
+
+def _press(extra, rungs: Sequence[ShownRung], text: str) -> dict:
+    """Return *extra* after a click on the first row with *text*."""
+    more = next(rung.more for rung in rungs if rung.more and rung.text == text)
+    return {**extra, more.place: extra.get(more.place, 0) + more.count}
 
 
 def _difference(change: ProgramChange, block: int, **kwargs):
@@ -1917,8 +1933,8 @@ def test_a_skipped_difference_above_does_not_move_the_panes_numbers() -> None:
 
     panes = _difference(change, 1, skipped=skipped)
 
-    assert [rung.number for rung in panes.now] == [2, 3]
-    assert [rung.number for rung in panes.after] == [3]
+    assert [rung.number for rung in _real(panes.now)] == [2, 3]
+    assert [rung.number for rung in _real(panes.after)] == [3]
 
 
 def test_the_panes_of_every_step_agree_with_its_rung_numbers() -> None:
@@ -1934,7 +1950,7 @@ def test_the_panes_of_every_step_agree_with_its_rung_numbers() -> None:
             panes = _difference(change, step.block, skipped=skipped)
             goes = tuple(rung.number for rung in panes.now if rung.state == "goes")
             assert goes == step.over + step.delete
-            assert len(panes.after) == len(step.rungs)
+            assert sum(rung.state == "new" for rung in panes.after) == len(step.rungs)
             if step.above is not None:
                 assert [rung.number for rung in panes.now if rung.rung][-1] == step.above
 
@@ -2077,9 +2093,105 @@ def test_the_panes_of_a_whole_copy_agree_with_the_merged_program() -> None:
         change = compare_rungs(_rungs(*coils), _rungs(*other))
         skipped = {key for key in change.differences if dealer.random() < 0.3}
         merged = change.merged(skipped)
-        panes = _whole(change, skipped=skipped)
-        assert all(merged[rung.number - 1] == rung.rung for rung in panes.after)
-        assert all(change.before[rung.number - 1] == rung.rung for rung in panes.now)
+        extra = {}
+        while True:
+            panes = _whole(change, skipped=skipped, extra=extra)
+            assert all(merged[rung.number - 1] == rung.rung for rung in _real(panes.after))
+            assert all(change.before[rung.number - 1] == rung.rung for rung in _real(panes.now))
+            rows = [rung.text for rung in (*panes.now, *panes.after) if rung.more]
+            if not rows:
+                break
+            extra = _press(extra, (*panes.now, *panes.after), dealer.choice(rows))
+        if change.differs:
+            assert [rung.rung for rung in panes.now] == list(change.before)
+            assert [rung.rung for rung in panes.after] == list(merged)
+
+
+def _numbered(first: int, last: int) -> list[Rung]:
+    return _rungs(*(f"C{n}" for n in range(first, last + 1)))
+
+
+def test_each_click_shows_five_more_rungs_with_clicks_numbers() -> None:
+    """The first difference adds two rungs, so CLICK's rung 11 is rung 13 at the second one."""
+    before = _numbered(1, 20)
+    after = [*_rungs("Y001", "Y002"), *before[:10], *_rungs("Y003", "Y004"), *before[11:]]
+    change = compare_rungs(before, after)
+
+    panes = _difference(change, 1)
+    assert _rows(panes.now) == [
+        "▲ Show 5 more rungs", "12", "13", "14", "▼ Show 5 more rungs",
+    ]  # fmt: skip
+    assert _rows(panes.after) == [
+        "▲ Show 5 more rungs", "13", "14", "▼ Show 5 more rungs",
+    ]  # fmt: skip
+
+    extra = _press({}, panes.now, "▲ Show 5 more rungs")
+    panes = _difference(change, 1, extra=extra)
+    assert _rows(panes.now) == [
+        "▲ Show 4 more rungs", "7", "8", "9", "10", "11", "12", "13", "14", "▼ Show 5 more rungs",
+    ]  # fmt: skip
+    # The other pane stays as it was
+    assert _rows(panes.after)[:2] == ["▲ Show 5 more rungs", "13"]
+    merged = change.merged()
+
+    while any(rung.more for rung in (*panes.now, *panes.after)):
+        rungs = [rung for rung in (*panes.now, *panes.after) if rung.more]
+        extra = _press(extra, rungs, rungs[0].text)
+        panes = _difference(change, 1, extra=extra)
+    assert _rows(panes.now) == [str(n) for n in range(3, 23)]
+    assert _rows(panes.after) == [str(n) for n in range(3, 24)]
+    assert [rung.rung for rung in panes.after] == list(merged[2:])
+    assert [rung.rung for rung in panes.now] == list(before)
+
+
+def test_a_difference_at_the_start_or_end_has_rows_on_one_side_only() -> None:
+    rungs = _numbered(1, 3)
+    first = _difference(compare_rungs(rungs, [*_rungs("Y001"), *rungs]), 0)
+    last = _difference(compare_rungs(rungs, [*rungs, *_rungs("Y001")]), 0)
+
+    assert _rows(first.now) == ["None", "1", "▼ Show 2 more rungs"]
+    assert _rows(first.after) == ["1", "▼ Show 3 more rungs"]
+    assert _rows(last.now) == ["▲ Show 2 more rungs", "3", "None"]
+    assert _rows(last.after) == ["▲ Show 3 more rungs", "4"]
+
+
+def test_one_hidden_rung_is_named_as_one() -> None:
+    rungs = _numbered(1, 2)
+
+    panes = _difference(compare_rungs(rungs, [*rungs, *_rungs("Y001")]), 0)
+
+    assert _rows(panes.now)[0] == "▲ Show 1 more rung"
+
+
+def test_a_delete_and_a_skipped_difference_have_no_rows_under_the_second_heading() -> None:
+    rungs = _numbered(1, 9)
+    assert _difference(compare_rungs(rungs, [*rungs[:4], *rungs[5:]]), 0).after == ()
+
+    change = compare_rungs(rungs, [*rungs[:4], *_rungs("Y001"), *rungs[5:]])
+    panes = _difference(change, 0, skipped=set(change.differences))
+    assert not any(rung.more for rung in panes.after)
+    assert any(rung.more for rung in panes.now)
+
+
+def test_a_whole_copy_has_one_row_for_a_short_run_and_two_for_a_long_one() -> None:
+    rungs = _numbered(1, 30)
+    after = [*rungs[:9], *_rungs("Y001"), *rungs[10:17], *_rungs("Y002"), *rungs[18:]]
+    panes = _whole(compare_rungs(rungs, after))
+
+    assert _rows(panes.now) == [
+        "▲ Show 5 more rungs", "9", "10", "11",
+        "↕ Show 5 more rungs", "17", "18", "19",
+        "▼ Show 5 more rungs",
+    ]  # fmt: skip
+
+    after = [*rungs[:9], *_rungs("Y001"), *rungs[10:18], *_rungs("Y002"), *rungs[19:]]
+    change = compare_rungs(rungs, after)
+    panes = _whole(change)
+    assert _rows(panes.now)[3:7] == ["11", "▼ Show 5 more rungs", "▲ Show 5 more rungs", "18"]
+    below = _press({}, panes.now, "▼ Show 5 more rungs")
+    assert _rows(_whole(change, extra=below).now)[3:10] == [
+        "11", "12", "13", "14", "15", "16", "↕ Show 1 more rung",
+    ]  # fmt: skip
 
 
 def test_an_end_or_return_that_the_paste_does_not_have_is_lost() -> None:

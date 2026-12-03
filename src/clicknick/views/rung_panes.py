@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from tkinter import font as tkfont
 from tkinter import ttk
 
-from ..services.rung_diff import RungPanes, ShownRung
+from ..services.rung_diff import MoreRungs, RungPanes, ShownRung
 from .review_notice import LayoutTimer, bind_scroll_keys
 
 # GitHub Desktop's light diff colours
@@ -21,6 +21,8 @@ _FOCUS = "#0067b8"
 _MARGIN = 5  # Pixels left of the numbers, where the current difference's bar goes
 _PREFIX = 8  # Characters before a rung's text: its number and its mark
 _MARKS = {"goes": "-", "new": "+", "same": " "}
+_LINK, _LINK_BACKGROUND = "#0366d6", "#f1f8ff"
+_LEFT_OUT = "(click to show more rungs)"
 _NO_ROOM = "(hidden: click to show)"
 
 
@@ -41,6 +43,11 @@ class PanesContent:
     trim: bool = False
     # The difference to scroll to and mark. None if the panes show one difference.
     block: int | None = None
+    # Which program and difference the panes show
+    about: object = None
+
+
+_PRESS = ("<Button-1>", "<Return>", "<KP_Enter>", "<space>")
 
 
 class _Pane(tk.Frame):
@@ -51,7 +58,8 @@ class _Pane(tk.Frame):
         parent: tk.Misc,
         on_gutter: Callable[[int], None],
         on_scroll: Callable[[], None],
-        on_heading: Callable[[], None] | None = None,
+        on_heading: Callable[[], None],
+        on_more: Callable[[MoreRungs], None],
     ):
         super().__init__(parent)
         self._heading_font = tkfont.nametofont("TkDefaultFont", root=self).copy()
@@ -59,10 +67,9 @@ class _Pane(tk.Frame):
         self.heading = tk.Label(
             self, anchor="w", justify=tk.LEFT, font=self._heading_font, padx=0, pady=1
         )
-        if on_heading is not None:
-            self.heading.configure(cursor="hand2", highlightthickness=1)
-            for sequence in ("<Button-1>", "<Return>", "<KP_Enter>", "<space>"):
-                self.heading.bind(sequence, lambda _event: on_heading())
+        self.heading.configure(highlightthickness=1)
+        for sequence in _PRESS:
+            self.heading.bind(sequence, lambda _event: on_heading())
         self.heading.pack(fill=tk.X)
         # The body has the height that the panes' view gives it
         self.body = tk.Frame(self, highlightthickness=1, highlightbackground=_EDGE)
@@ -113,6 +120,9 @@ class _Pane(tk.Frame):
         self.text.tag_configure("margin", lmargin1=_MARGIN, lmargin2=_MARGIN)
         self.text.tag_configure("current", lmargincolor="#0969da")
         self._on_gutter = on_gutter
+        self._on_more = on_more
+        # The rows that show more rungs
+        self._more: dict[MoreRungs, tk.Label] = {}
         # The line range (first, last) of each rung drawn, by its place in the list
         self._lines: list[tuple[int, int]] = []
         self._rungs: Sequence[ShownRung] = ()
@@ -128,6 +138,9 @@ class _Pane(tk.Frame):
         """Draw *rungs*, and *note* above them. If *short* is set, draw one line per rung."""
         text = self.text
         text.configure(state=tk.NORMAL)
+        for label in self._more.values():
+            label.destroy()
+        self._more = {}
         text.delete("1.0", tk.END)
         for tag in text.tag_names():
             if tag.startswith(("block", "indent")):
@@ -149,7 +162,51 @@ class _Pane(tk.Frame):
         text.tag_add("margin", "1.0", tk.END)
         text.configure(state=tk.DISABLED)
 
+    def _draw_more(self, more: MoreRungs, shown: str) -> None:
+        """Draw a row that shows more rungs. Tab reaches it, and Enter or Space presses it."""
+        text = self.text
+        text.insert(tk.END, " " * _PREFIX)
+        label = tk.Label(
+            text,
+            text=shown,
+            font=self._font,
+            foreground=_LINK,
+            background=_LINK_BACKGROUND,
+            cursor="hand2",
+            takefocus=True,
+            borderwidth=0,
+            highlightthickness=0,
+            padx=4,
+            pady=0,
+        )
+        for sequence, fore, back in (
+            ("<FocusIn>", _LINK_BACKGROUND, _LINK),
+            ("<FocusOut>", _LINK, _LINK_BACKGROUND),
+        ):
+            label.bind(
+                sequence,
+                lambda _event, fore=fore, back=back: label.configure(
+                    foreground=fore, background=back
+                ),
+            )
+
+        def _press(_event: tk.Event) -> str:
+            self._on_more(more)
+            return "break"  # The label is gone
+
+        for sequence in _PRESS:
+            label.bind(sequence, _press)
+        label.bind(
+            "<MouseWheel>",
+            lambda event: text.event_generate("<MouseWheel>", delta=event.delta),
+        )
+        text.window_create(tk.END, window=label)
+        self._more[more] = label
+
     def _draw_rung(self, rung: ShownRung, shown: str, *, marked: bool) -> None:
+        if rung.more is not None:
+            self._draw_more(rung.more, shown)
+            return
         text = self.text
         if rung.state != "same":
             tag = rung.state
@@ -228,6 +285,51 @@ class _Pane(tk.Frame):
                 self.text.yview(f"{min(first + line, last)}.{column}")
                 return
 
+    def focused(self) -> MoreRungs | None:
+        """Return the row that shows more rungs and has the keyboard focus."""
+        # focus_get raises KeyError while a Combobox's list has the focus
+        focus = str(self.tk.call("focus"))
+        return next((more for more, label in self._more.items() if str(label) == focus), None)
+
+    def focus_again(self, more: MoreRungs | None) -> None:
+        """Focus the row *more* after the pane is drawn again, or the pane if it is not in view."""
+        if more is None:
+            return
+        for again, label in self._more.items():
+            if again.place == more.place and self.text.dlineinfo(str(label)):
+                label.focus_set()
+                return
+        self.text.focus_set()
+
+    def anchor(self, more: MoreRungs) -> tuple[ShownRung | None, str, int] | None:
+        """Return what must stay where it is when the row *more* shows its rungs.
+
+        That is the rung below an upward row, and where it is. For another row, or if that rung
+        is not in view, it is the line at the top. None if the pane does not have the row.
+        """
+        if more not in self._more:
+            return None
+        if more.place[2] == "above":
+            place = next(i for i, rung in enumerate(self._rungs) if rung.more == more)
+            if place + 1 < len(self._rungs):
+                info = self.text.dlineinfo(f"{self._lines[place + 1][0]}.0")
+                if info is not None:
+                    return self._rungs[place + 1], "", info[1]
+        top = self.text.index("@0,0")
+        info = self.text.dlineinfo(top)
+        return None, top, info[1] if info is not None else 0
+
+    def scroll_to_anchor(self, anchor: tuple[ShownRung | None, str, int]) -> None:
+        """Scroll so that what ``anchor`` returned is where it was."""
+        wanted, index, pixels = anchor
+        if wanted is not None:
+            for rung, (first, _last) in zip(self._rungs, self._lines, strict=True):
+                if rung == wanted:
+                    index = f"{first}.0"
+                    break
+        self.text.yview(index or "1.0")
+        self.text.yview_scroll(-pixels, "pixels")
+
     def out_of_view(self) -> tuple[list[int], int]:
         """Return the rungs that go away and are not fully in view, and how many go away.
 
@@ -261,19 +363,27 @@ class _Pane(tk.Frame):
 class RungPanesView(tk.Frame):
     """Draws the two panes in the height that it has.
 
-    The rungs that the user must check come first. With too little room, the view closes the
-    second pane, then leaves out the unchanged rungs, then draws one line per rung, and then
-    scrolls. A yellow strip then says how many rungs are out of view.
+    The rungs that the user must check come first. With too little room, the view leaves out
+    the rows that show more rungs, closes the second pane, leaves out the unchanged rungs,
+    draws one line per rung, and then scrolls. A yellow strip then says how many rungs are out
+    of view. Once the user asks for more rungs, the view leaves out nothing and scrolls.
     """
 
-    def __init__(self, parent: tk.Misc, on_toggle: Callable[[int], None]):
+    def __init__(
+        self,
+        parent: tk.Misc,
+        on_toggle: Callable[[int], None],
+        on_more: Callable[[MoreRungs], None],
+    ):
         super().__init__(parent)
         self._content = PanesContent()
         self._opened = False  # The user opened the second pane although it has no room
         self._closed = False
+        self._asked = False  # The user asked for more rungs
+        self._left_out = False
         self._fit_timer = LayoutTimer(self, self.fit)
         self._strip_shown = False
-        self.now = _Pane(self, on_toggle, self._update_strip)
+        self.now = _Pane(self, on_toggle, self._update_strip, self._on_heading, on_more)
         self.strip = tk.Label(
             self,
             anchor="w",
@@ -284,7 +394,7 @@ class RungPanesView(tk.Frame):
             padx=6,
             pady=1,
         )
-        self.after_pane = _Pane(self, on_toggle, lambda: None, self._flip_after)
+        self.after_pane = _Pane(self, on_toggle, lambda: None, self._flip_after, on_more)
         self.now.pack(fill=tk.X)
         self.after_pane.pack(fill=tk.X)
         self.bind("<Configure>", lambda _event: self._fit_timer.start())
@@ -293,12 +403,37 @@ class RungPanesView(tk.Frame):
         """Draw *content*. Scroll to its difference unless *keep_scroll* is set."""
         if content != self._content:
             self._opened = False
+            self._asked = False
         self._content = content
         self.fit()
         if not keep_scroll:
             self.now.scroll_to(content.block)
             self.after_pane.scroll_to(content.block)
         self._update_strip()
+
+    def show_more(self, content: PanesContent, more: MoreRungs) -> None:
+        """Draw *content*, which shows the rungs of the row *more* that the user pressed."""
+        pane = self.now if more.place[0] == "now" else self.after_pane
+        anchor = pane.anchor(more)
+        focused = pane.focused()
+        self._content = content
+        self._ask()
+        if anchor is not None:
+            pane.scroll_to_anchor(anchor)
+            self.update_idletasks()
+        pane.focus_again(focused)
+        self._update_strip()
+
+    def _ask(self) -> None:
+        """Leave out nothing from here on, and scroll if there is too little room."""
+        self._asked = True
+        # More rungs in the first pane do not close the second one
+        self._opened = self._opened or not self._closed
+        self.fit()
+
+    def _on_heading(self) -> None:
+        if self._left_out:
+            self._ask()
 
     def _flip_after(self) -> None:
         if self._closed or self._opened:
@@ -312,13 +447,18 @@ class RungPanesView(tk.Frame):
     def _heading_height(self, pane: _Pane) -> int:
         return pane.heading.winfo_reqheight() if pane.heading.cget("text") else 0
 
-    def _draw_now(self, *, trim: bool, short: bool) -> int:
-        """Draw the first pane and return how high it must be."""
+    def _draw_now(self, *, rows: bool, trim: bool = False, short: bool = False) -> int:
+        """Draw the first pane and return how high it must be.
+
+        If *rows* is False, leave out the rows that show more rungs. If *trim* is set, leave out
+        the unchanged rungs too.
+        """
         content = self._content
         rungs = [
             rung
             for rung in content.panes.now
-            if not trim or rung.state != "same" or rung.block is not None
+            if (rows or rung.more is None)
+            and (not trim or rung.state != "same" or rung.block is not None)
         ]
         if not rungs and not content.note:
             self.now.draw(())
@@ -326,15 +466,27 @@ class RungPanesView(tk.Frame):
         self.now.draw(rungs, short=short, block=content.block, note=content.note)
         return self.now.needed()
 
+    def _draw_after(self, *, rows: bool) -> int:
+        """Draw the second pane and return how high it must be.
+
+        If *rows* is False, leave out the rows that show more rungs.
+        """
+        content = self._content
+        rungs = [rung for rung in content.panes.after if rows or rung.more is None]
+        self.after_pane.draw(rungs, block=content.block)
+        return self.after_pane.needed() if rungs else 0
+
     def fit(self) -> None:
         """Choose how much to draw for the height and width that the view has.
 
         The panes keep their scroll positions.
         """
-        tops = [(pane, pane.top()) for pane in (self.now, self.after_pane)]
+        tops = [(pane, pane.top(), pane.focused()) for pane in (self.now, self.after_pane)]
         self._draw()
-        for pane, top in tops:
+        self.update_idletasks()
+        for pane, top, focused in tops:
             pane.scroll_back(top)
+            pane.focus_again(focused)
         self.update_idletasks()
         self._update_strip()
 
@@ -361,11 +513,13 @@ class RungPanesView(tk.Frame):
         content = self._content
         width = self.winfo_width()
         self._closed = False
+        self._left_out = False
         self._strip_shown = False
         self.strip.pack_forget()
         self.now.pack(fill=tk.X)
         self.after_pane.pack(fill=tk.X, after=self.now)
-        self.after_pane.heading.configure(takefocus=False)
+        self.now.heading.configure(takefocus=False, cursor="")
+        self.after_pane.heading.configure(takefocus=False, cursor="")
         for pane, heading in (
             (self.now, content.now_heading),
             (self.after_pane, content.after_heading),
@@ -377,38 +531,56 @@ class RungPanesView(tk.Frame):
                 )
             else:
                 pane.heading.pack_forget()
-        self.after_pane.draw(content.panes.after, block=content.block)
         # The bodies must be packed for the text to have its width when it is measured
         for pane in (self.now, self.after_pane):
             pane.set_height(20)
         self.update_idletasks()
         room = self.winfo_height() - 2
         room -= self._heading_height(self.now) + self._heading_height(self.after_pane)
-        after = self.after_pane.needed() if content.panes.after else 0
+        after = self._draw_after(rows=True)
+        now = self._draw_now(rows=True)
         if not content.check or not any(rung.state != "same" for rung in content.panes.now):
-            self._share(room, self._draw_now(trim=False, short=False), after)
+            self._share(room, now, after)
             return
-        # Each entry is (leave out the unchanged rungs, one line per rung)
-        now = 0
+        if now + after <= room:
+            self._place(now, after)
+            return
         goes = any(rung.state == "goes" for rung in content.panes.now)
-        levels = [(False, False)]
-        if content.trim and goes:
-            levels += [(True, False), (True, True)]
-        for trim, short in levels:
-            now = self._draw_now(trim=trim, short=short)
-            if now + after <= room and not (trim or short):
+        if content.trim and not self._asked:
+            all_rows = now
+            whole, room = room, room - self._show_left_out()
+            after = self._draw_after(rows=False)
+            if now + after <= room:
                 self._place(now, after)
                 return
-            if now <= room and content.trim and not self._opened:
-                self._place(now, 0)
-                self._close_after(after)
-                return
+            # Each entry is (leave out the unchanged rungs, one line per rung)
+            levels = [(False, False)]
+            if goes:
+                levels += [(True, False), (True, True)]
+            for trim, short in levels:
+                now = self._draw_now(rows=False, trim=trim, short=short)
+                if now + after <= room and not (trim or short):
+                    self._place(now, after)
+                    return
+                if self._opened:
+                    continue
+                if all_rows <= whole and not (trim or short):
+                    self._hide_left_out()
+                    now, room = self._draw_now(rows=True), whole
+                if now <= room:
+                    self._place(now, 0)
+                    self._close_after(after)
+                    return
+        elif content.trim and now <= room and not self._opened:
+            self._place(now, 0)
+            self._close_after(after)
+            return
         # The strip keeps its place while the user scrolls, so the rows do not jump
         left = room - self._strip_height()
         two_rows = 2 * self.now.row_height() + 2
         lower = 0
         if after and (self._opened or not content.trim):
-            lower = max(min(after, room // 2, left - two_rows), 0)
+            lower = max(min(after, max(room // 2, left - now), left - two_rows), 0)
         if not lower:
             self._close_after(after)
         left -= lower
@@ -425,10 +597,31 @@ class RungPanesView(tk.Frame):
             left = 0
         self._place(min(now, left), lower)
 
+    def _show_left_out(self) -> int:
+        """Say on the first heading that the panes leave something out.
+
+        Return how many pixels the heading grows.
+        """
+        content = self._content
+        if not content.now_heading or not any(
+            rung.block is None for rung in (*content.panes.now, *content.panes.after)
+        ):
+            return 0
+        before = self._heading_height(self.now)
+        self._left_out = True
+        self.now.heading.configure(
+            text=f"{content.now_heading} {_LEFT_OUT}", takefocus=True, cursor="hand2"
+        )
+        return self._heading_height(self.now) - before
+
+    def _hide_left_out(self) -> None:
+        self._left_out = False
+        self.now.heading.configure(text=self._content.now_heading, takefocus=False, cursor="")
+
     def _close_after(self, after: int) -> None:
         if after:
             self._closed = True
-            self.after_pane.heading.configure(takefocus=True)
+            self.after_pane.heading.configure(takefocus=True, cursor="hand2")
             self.after_pane.heading.configure(text=f"{self._content.after_heading} {_NO_ROOM}")
 
     def _place(self, now: int, after: int) -> None:

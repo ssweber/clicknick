@@ -52,6 +52,8 @@ from ..services.rung_diff import (
     BundleComparison,
     BundleSources,
     DifferenceKey,
+    Extra,
+    MoreRungs,
     Opcode,
     PasteStep,
     ProgramChange,
@@ -1798,6 +1800,34 @@ class ReviewChangesWindow(tk.Toplevel):
             return self._program_content(name, change, note)
         return self._difference_content(name, change, note)
 
+    def _extra_rungs(self, name: str, change: ProgramChange, block: int | None) -> Extra:
+        """Return how many more unchanged rungs the user asked to see beside the differences.
+
+        *block* is the difference that the panes show. None if they show the whole program.
+        Another difference, step, choice or comparison with CLICK starts with none.
+        """
+        shown = (
+            name,
+            block,
+            self._saved_program.generation,
+            self._current_idx,
+            self._current_step(),
+            self._skipped_of(name),
+            self._pasted.get(name, frozenset()),
+            name in self._done,
+            name in self._only_in_click and self._kept(name),
+        )
+        if change is not self._extra_change or shown != self._extra_shown:
+            self._extra, self._extra_change, self._extra_shown = {}, change, shown
+        return self._extra
+
+    def _on_more(self, more: MoreRungs) -> None:
+        """Show more unchanged rungs, after a click on a row such as "Show 5 more rungs"."""
+        before = self._extra
+        self._extra = {**before, more.place: before.get(more.place, 0) + more.count}
+        content = self._describe_view()
+        self._panes.show_more(content, more)
+
     def _difference_content(self, name: str, change: ProgramChange, note: str) -> PanesContent:
         """Return the panes of the viewed difference, of a program that is stepped through."""
         block = min(self._view_block, len(change.differences) - 1)
@@ -1810,9 +1840,10 @@ class ReviewChangesWindow(tk.Toplevel):
             after=self._proposed_sources(),
             skipped=skipped,
             nicknames=self._nicknames(),
+            extra=self._extra_rungs(name, change, block),
         )
         goes = sum(rung.state == "goes" for rung in panes.now)
-        adds = len(panes.after)
+        adds = sum(rung.block is not None for rung in panes.after)
         check = ""
         red = "rung" if goes == 1 else f"{goes} rungs"
         step = self._current_step()
@@ -1850,7 +1881,13 @@ class ReviewChangesWindow(tk.Toplevel):
             if here:
                 check = "paste" if adds else "delete"
         return PanesContent(
-            now, then if panes.after or check == "delete" else "", panes, note, check, trim=True
+            now,
+            then if panes.after or check == "delete" else "",
+            panes,
+            note,
+            check,
+            trim=True,
+            about=(name, block),
         )
 
     def _program_content(self, name: str, change: ProgramChange, note: str) -> PanesContent:
@@ -1869,6 +1906,7 @@ class ReviewChangesWindow(tk.Toplevel):
             pasted=pasted,
             numbered=numbered,
             nicknames=self._nicknames(),
+            extra=self._extra_rungs(name, change, None),
         )
         saved = done or not numbered
         now = "In CLICK's last save" if saved else "In CLICK now"
@@ -1891,6 +1929,7 @@ class ReviewChangesWindow(tk.Toplevel):
             note,
             check,
             block=self._view_block,
+            about=name,
         )
 
     def _update_difference_bar(self) -> None:
@@ -3901,7 +3940,7 @@ class ReviewChangesWindow(tk.Toplevel):
             },
         )
         self._card_view.pack(fill=tk.X, pady=(0, 3))
-        self._panes = RungPanesView(lower, self._on_gutter)
+        self._panes = RungPanesView(lower, self._on_gutter, self._on_more)
         self._panes.pack(fill=tk.BOTH, expand=True)
         # The panes take what is left, so their own content must not set their height
         self._panes.pack_propagate(False)
@@ -4112,6 +4151,10 @@ class ReviewChangesWindow(tk.Toplevel):
         self._changes: dict[str, ProgramChange] = {}
         # Programs that CLICK has and the folder lacks. Each change shows all of the
         # program's rungs as removed.
+        # The unchanged rungs that the user asked to see, and what the panes showed when they did
+        self._extra: Extra = {}
+        self._extra_change: ProgramChange | None = None
+        self._extra_shown: tuple[object, ...] = ()
         self._only_in_click: dict[str, ProgramChange] = {}
         # Folder items that CLICK's last save lacks. A subroutine among them must be created
         # in CLICK first.

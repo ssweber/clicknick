@@ -486,7 +486,7 @@ def _shown(number: int, text: str, state="goes") -> ShownRung:
 
 def _panes(hidden, size: str, content: PanesContent) -> RungPanesView:
     window = hidden(size)
-    view = RungPanesView(window, lambda _block: None)
+    view = RungPanesView(window, lambda _block: None, lambda _more: None)
     view.pack(fill=tk.BOTH, expand=True)
     view.pack_propagate(False)
     _settle(window)

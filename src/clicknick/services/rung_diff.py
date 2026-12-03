@@ -18,7 +18,7 @@ import os
 import re
 import textwrap
 from collections import Counter
-from collections.abc import Collection, Hashable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Literal
@@ -1503,14 +1503,36 @@ def ignored_differences(change: ProgramChange) -> dict[str, tuple[int, ...]]:
 RungState = Literal["goes", "new", "same"]
 
 
+# One click on a row such as "Show 5 more rungs" shows this many more unchanged rungs
+MORE_RUNGS = 5
+
+
+# Which unchanged rungs are shown: the pane, the index of their run in ``ProgramChange.opcodes``,
+# and whether they are the ones "above" a difference or "below" one
+MorePlace = tuple[Literal["now", "after"], int, Literal["above", "below"]]
+# How many more unchanged rungs than usual are shown at each place
+Extra = Mapping[MorePlace, int]
+
+
+@dataclass(frozen=True)
+class MoreRungs:
+    """What a click on a row such as "Show 5 more rungs" does."""
+
+    place: MorePlace
+    # How many rungs the click shows
+    count: int
+    # Whether the click shows every rung between two differences
+    between: bool = False
+
+
 @dataclass(frozen=True)
 class ShownRung:
-    """One rung of a pane in Review Changes."""
+    """One rung of a pane in Review Changes, or a row that shows more rungs."""
 
     # The number that CLICK shows. None if CLICK has no number for it, or ClickNick does not
     # know the number.
     number: int | None
-    # None for the place where the user inserts an empty rung
+    # None for the place where the user inserts an empty rung, and for a row that shows more
     rung: Rung | None
     state: RungState
     # The rung as pyrung source. If there is no source, its comment and then its logic on one
@@ -1520,8 +1542,10 @@ class ShownRung:
     summary: str
     # Line of *text*, counting from 0 -> column ranges of the words that changed on it
     words: Mapping[int, Spans] = field(default_factory=dict)
-    # Which difference the rung belongs to, counting from 0. None for a rung next to one.
+    # Which difference the rung belongs to, counting from 0. None for a rung outside one.
     block: int | None = None
+    # Set if this is not a rung but a row that shows more rungs
+    more: MoreRungs | None = None
 
 
 @dataclass(frozen=True)
@@ -1566,6 +1590,52 @@ class _Side:
             comment = [f"# {line}" for line in (rung.comment or "").splitlines()]
             text = "\n".join([*comment, _rung_logic(rung, self.nicknames)])
         return ShownRung(number, rung, state, text, summary, block=block)
+
+
+def _more_row(more: MoreRungs) -> ShownRung:
+    arrow = "↕" if more.between else "▲" if more.place[2] == "above" else "▼"
+    text = f"{arrow} Show {more.count} more rung{'s' if more.count != 1 else ''}"
+    return ShownRung(None, None, "same", text, text, more=more)
+
+
+def _unchanged(
+    pane: Literal["now", "after"],
+    opcode: int,
+    count: int,
+    extra: Extra,
+    shown: Callable[[int], ShownRung],
+    *,
+    below: int = 0,
+    above: int = 0,
+    follows: bool = True,
+    precedes: bool = True,
+) -> list[ShownRung]:
+    """Return what a pane shows of a run of *count* unchanged rungs.
+
+    *shown* returns the rung at a place in the run, counting from 0. The pane shows the first
+    *below* rungs of the run and the last *above* rungs, and *extra* adds to both. *follows*
+    says that the pane shows a difference before the run, and *precedes* that it shows one
+    after the run.
+    """
+    down: MorePlace = (pane, opcode, "below")
+    up: MorePlace = (pane, opcode, "above")
+    top = min(below + extra.get(down, 0), count) if follows else 0
+    bottom = min(above + extra.get(up, 0), count - top) if precedes else 0
+    hidden = count - top - bottom
+    more = min(hidden, MORE_RUNGS)
+    rows = []
+    if hidden and follows and precedes and hidden <= MORE_RUNGS:
+        rows = [MoreRungs(down, more, between=True)]
+    elif hidden:
+        if follows:
+            rows.append(MoreRungs(down, more))
+        if precedes:
+            rows.append(MoreRungs(up, more))
+    return [
+        *(shown(place) for place in range(top)),
+        *(_more_row(row) for row in rows),
+        *(shown(place) for place in range(count - bottom, count)),
+    ]
 
 
 def _mark_words(
@@ -1638,12 +1708,14 @@ def difference_panes(
     after: BundleSources,
     skipped: Collection[DifferenceKey] = (),
     nicknames: Mapping[str, str] | None = None,
+    extra: Extra | None = None,
 ) -> RungPanes:
     """Return the panes of the difference *block* (``PasteStep.block``).
 
     The numbers are the ones that CLICK shows once every difference above this one is pasted
     or skipped. A skipped difference removes no rungs, and its proposed rungs have no number.
-    One unchanged rung is shown on each side.
+    The first pane shows one unchanged rung on each side of the difference. *extra* adds more
+    unchanged rungs to either pane.
     """
     old = _Side.of(change.before, before, name, nicknames or {})
     new = _Side.of(change.after, after, name, nicknames or {})
@@ -1660,11 +1732,44 @@ def difference_panes(
     if not goes and not skip:
         place = "insert an empty rung here"
         now = [ShownRung(None, None, "new", place, place, block=block)]
-    # Differences and unchanged runs alternate, so the rungs beside the difference are unchanged
-    if index > 0:
-        now = [old.shown(i1 - 1, at, "same"), *now]
-    if index + 1 < len(change.opcodes):
-        now = [*now, old.shown(i2, at + 1 + i2 - i1, "same")]
+    # Differences and unchanged runs alternate, so the runs beside the difference are unchanged
+    panes: dict[Literal["now", "after"], list[ShownRung]] = {"now": now, "after": arrives}
+    for pane, rows in panes.items():
+        # A pane with no rungs is not drawn, and a skipped difference's rungs have no place in CLICK
+        if pane == "after" and (skip or not arrives):
+            continue
+        beside = 1 if pane == "now" else 0
+        under = at + 1 + (i2 - i1 if pane == "now" else j2 - j1)
+
+        def _above(place: int) -> ShownRung:
+            count = i1 - change.opcodes[index - 1][1]
+            return old.shown(i1 - count + place, at + 1 - count + place, "same")
+
+        def _below(place: int, under: int = under) -> ShownRung:
+            return old.shown(i2 + place, under + place, "same")
+
+        if index > 0:
+            _t, first, last, *_ = change.opcodes[index - 1]
+            rows[:0] = _unchanged(
+                pane,
+                index - 1,
+                last - first,
+                extra or {},
+                _above,
+                above=beside,
+                follows=False,
+            )
+        if index + 1 < len(change.opcodes):
+            _t, first, last, *_ = change.opcodes[index + 1]
+            rows += _unchanged(
+                pane,
+                index + 1,
+                last - first,
+                extra or {},
+                _below,
+                below=beside,
+                precedes=False,
+            )
     return RungPanes(tuple(now), tuple(arrives))
 
 
@@ -1678,13 +1783,14 @@ def program_panes(
     pasted: Collection[DifferenceKey] = (),
     numbered: bool = True,
     nicknames: Mapping[str, str] | None = None,
+    extra: Extra | None = None,
 ) -> RungPanes:
     """Return the panes of every difference of a program that is pasted or deleted whole.
 
     The first pane's numbers are the ones that CLICK shows while it holds the *pasted*
     differences. If *numbered* is False, ClickNick does not know them, and the pane has none.
     The second pane's numbers are the ones after the paste. One unchanged rung is shown on each
-    side of a difference.
+    side of a difference. *extra* adds more unchanged rungs to either pane.
     """
     old = _Side.of(change.before, before, name, nicknames or {})
     new = _Side.of(change.after, after, name, nicknames or {})
@@ -1700,14 +1806,28 @@ def program_panes(
     last = len(change.opcodes) - 1
     for opcode, (tag, i1, i2, j1, j2) in enumerate(change.opcodes):
         if tag == "equal":
-            beside = set()
-            if opcode > 0:
-                beside.add(i1)
-            if opcode < last:
-                beside.add(i2 - 1)
-            for i in sorted(beside):
-                now.append(old.shown(i, _number(here + 1 + i - i1), "same"))
-                then.append(old.shown(i, there + 1 + i - i1, "same"))
+
+            def _now(place: int, i1: int = i1, here: int = here) -> ShownRung:
+                return old.shown(i1 + place, _number(here + 1 + place), "same")
+
+            def _then(place: int, i1: int = i1, there: int = there) -> ShownRung:
+                return old.shown(i1 + place, there + 1 + place, "same")
+
+            sides: tuple[
+                tuple[Literal["now", "after"], list[ShownRung], Callable[[int], ShownRung]], ...
+            ] = (("now", now, _now), ("after", then, _then))
+            for pane, rows, shown in sides:
+                rows += _unchanged(
+                    pane,
+                    opcode,
+                    i2 - i1,
+                    extra or {},
+                    shown,
+                    below=1,
+                    above=1,
+                    follows=opcode > 0,
+                    precedes=opcode < last,
+                )
             here += i2 - i1
             there += i2 - i1
             continue
