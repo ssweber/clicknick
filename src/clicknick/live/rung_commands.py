@@ -803,9 +803,10 @@ def _cmd_apply(ctx: DispatchContext, parts: list[str]) -> str:
     modified = _source_is_modified(project_dir)
     pending_dir = _run_export(project_dir)
     proposal_status, staged_rungs, (programs, comparison) = _open_proposal(ctx, parts)
-    staged = StagedExport.of(programs, comparison, save_count=save_count, staged_at=_now())
-    if session is not None and modified and staged.has_changes:
-        session.staged_export = staged
+    if session is not None and modified:
+        staged = StagedExport.of(programs, comparison, save_count=save_count, staged_at=_now())
+        if staged.has_changes:
+            session.staged_export = staged
     ctx.staged_rungs = staged_rungs
     if ctx.record_staged_rungs is not None:
         ctx.record_staged_rungs(staged_rungs)
