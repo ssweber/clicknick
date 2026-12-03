@@ -688,36 +688,56 @@ class ConnectionSession:
         """Build program analysis in the background and watch CLICK's saves.
 
         If a build is already running, start no other, because that build answers this
-        request. The session makes the
-        ScrWatcher once, because it counts what was synced since CLICK last saved. Nothing
-        starts before ClickNick has read CLICK's database (``has_database``).
+        request. The first call is an exception, because the running build may have read
+        CLICK's files before the ScrWatcher existed. The session makes the ScrWatcher once,
+        because it counts what was synced since CLICK last saved. Nothing starts before
+        ClickNick has read CLICK's database (``has_database``).
         """
         from .services.analysis_service import AnalysisStatus
-        from .services.scr_watcher import ScrWatcher
-        from .utils.click_temp import click_temp_dir
 
         if not self.has_database:
             return
         paths = None
-        if self.analysis is None or self.analysis.status is not AnalysisStatus.BUILDING:
+        if (
+            self.scr_watcher is None
+            or self.analysis is None
+            or self.analysis.status is not AnalysisStatus.BUILDING
+        ):
             paths = self._analysis_paths()
-            if paths is not None:
-                self._start_analysis_thread(*paths)
+        # The ScrWatcher looks at CLICK's files before the build reads them. If CLICK saves
+        # after that look, the ScrWatcher counts the save and starts another build.
+        try:
+            self._watch_saves(root, paths[0] if paths is not None else None)
+        except Exception as exc:
+            assert self.analysis is not None
+            self.analysis.mark_failed(
+                f"ClickNick could not watch the CLICK project's folder: {exc}",
+                traceback.format_exc(),
+            )
+            raise
+        if paths is not None:
+            self._start_analysis_thread(*paths)
+
+    def _watch_saves(self, root: tk.Tk, folder: Path | None) -> None:
+        """Watch CLICK's saves in *folder*, or in CLICK's temp folder if *folder* is None."""
+        from .services.scr_watcher import ScrWatcher
+        from .utils.click_temp import click_temp_dir
 
         if self.scr_watcher is not None:
             # A ScrWatcher made before CLICK's database was found may watch another folder.
             # Point it at the database's folder.
-            if paths is not None:
-                self.scr_watcher.watch(paths[0])
+            if folder is not None:
+                self.scr_watcher.watch(folder)
             return
         # Watch even with nothing to build yet. CLICK may still be writing the project it is
         # opening, and the build must follow once it has finished.
-        self.scr_watcher = ScrWatcher(
-            paths[0] if paths is not None else click_temp_dir(self.click.hwnd),
+        watcher = ScrWatcher(
+            folder if folder is not None else click_temp_dir(self.click.hwnd),
             self._on_scr_changed,
             on_sync_status_changed=self._on_sync_status_changed,
         )
-        self.scr_watcher.start(root)
+        watcher.start(root)
+        self.scr_watcher = watcher
 
     def _stop_watchers(self) -> None:
         if self.scr_watcher is not None:

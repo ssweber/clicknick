@@ -13,7 +13,11 @@ and the nicknames from its database, and generates the workspace again.
 
 - One build worker runs per connection. Requests made while it runs collapse into one follow-up build.
   `ConnectionSession.start_analysis` queues no build while one runs, because that build serves the request.
-  It makes the ScrWatcher once per session. The ScrWatcher counts the addresses synced into CLICK's database
+  The first call is an exception, because the running build may have read CLICK's files before the ScrWatcher
+  existed.
+- `start_analysis` makes the ScrWatcher, or points it at another folder, before it starts a build. If CLICK saves
+  after that, the ScrWatcher starts another build. If that step fails, no build starts and the analysis is marked
+  failed. The session makes the ScrWatcher once. The ScrWatcher counts the addresses synced into CLICK's database
   since CLICK last saved. It also holds the count of staged rungs.
 - When a build finishes, it replaces `csv/` and `src/plc` as a pair and records the generation last. So a
   workspace never holds `csv/` from one save and `src/plc` from another.

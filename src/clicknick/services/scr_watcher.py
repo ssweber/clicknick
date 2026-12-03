@@ -88,8 +88,14 @@ class ScrWatcher:
         still counts.
         """
         if _resolved(scr_folder) != _resolved(self._folder):
+            previous = self._folder
             self._folder = scr_folder
-            self._last_snapshot = self._snapshot()
+            try:
+                self._last_snapshot = self._snapshot()
+            except OSError:
+                # The caller can then try the same folder again
+                self._folder = previous
+                raise
             self._settling = None
 
     def record_sync(self, addr_keys: Iterable[int]) -> None:
