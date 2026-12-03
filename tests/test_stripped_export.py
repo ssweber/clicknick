@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tkinter as tk
 import tkinter.font
 import warnings
 from pathlib import Path
@@ -1030,6 +1031,34 @@ def test_a_long_result_keeps_its_summary_and_button_on_the_screen(
         assert shown.text.yview() != (0.0, 1.0)
         assert shown.text.get("1.0", "end-1c") == result.details()
         window.destroy()
+    finally:
+        font.configure(size=before)
+
+
+def test_a_long_result_fits_a_window_that_tk_limits(tk_root, monkeypatch) -> None:
+    made = tk.Toplevel.__init__
+
+    def limited(self, *args, **kwargs) -> None:
+        made(self, *args, **kwargs)
+        # About what Tk allows on one screen of 640x480
+        self.maxsize(644, 461)
+
+    monkeypatch.setattr(tk.Toplevel, "__init__", limited)
+    # A path with no spaces, as long as Windows allows
+    summary = f"Exported to C:/{'p' * 250}."
+    font = tkinter.font.nametofont("TkDefaultFont", tk_root)
+    before = font.actual("size")
+    font.configure(size=-24)
+    try:
+        shown = LongMessageWindow(
+            tk_root, "Export", summary, _many(100).details(), (0, 0, 1920, 1040)
+        )
+        shown.window.update()
+        assert shown.window.winfo_width() <= 644
+        assert shown.summary.winfo_reqwidth() <= shown.window.winfo_width()
+        for widget in (shown.summary, shown.button):
+            assert widget.winfo_height() >= widget.winfo_reqheight()
+        shown.window.destroy()
     finally:
         font.configure(size=before)
 

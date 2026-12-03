@@ -62,10 +62,12 @@ class LongMessageWindow:
 
         # The title bar and the borders are outside this size
         self.window.update_idletasks()
-        width = min(frame.winfo_reqwidth() + 20, (right - left) * 9 // 10)
+        # Tk also limits a window to about the size of all screens together
+        most_wide, most_high = self.window.maxsize()
+        width = min(frame.winfo_reqwidth() + 20, (right - left) * 9 // 10, most_wide)
         self.summary.configure(wraplength=width - 40)
         self.window.update_idletasks()
-        height = min(self.window.winfo_reqheight(), (bottom - top) * 8 // 10)
+        height = min(self.window.winfo_reqheight(), (bottom - top) * 8 // 10, most_high)
         x = left + (right - left - width) // 2
         y = top + (bottom - top - height) // 3
         self.window.geometry(f"{width}x{height}+{x}+{y}")
