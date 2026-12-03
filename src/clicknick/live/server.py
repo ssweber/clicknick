@@ -11,8 +11,10 @@ until the Tk thread has produced a result, then ships it back.
 The TCP listener lives for the whole app lifetime (one port), but the *port
 file* that advertises it follows the connection: a second, slower ``after``
 loop republishes it into the current session directory (the connected CLICK
-instance's folder, else the ClickNick fallback) whenever that changes or the
-file is missing.
+instance's folder, else the ClickNick fallback) whenever that changes. The loop
+also writes the file again if it is missing or unreadable, or if the process that
+wrote it is no longer running. If two running ClickNicks share a folder, clients
+see the one that published there last.
 """
 
 from __future__ import annotations
@@ -26,7 +28,15 @@ from typing import TYPE_CHECKING, Any
 
 from ..utils.click_temp import scr_files
 from .dispatch import DispatchContext, dispatch
-from .session import LABEL_FILENAME, PORT_FILENAME, WORKSPACE_FILENAME
+from .session import (
+    LABEL_FILENAME,
+    PORT_FILENAME,
+    WORKSPACE_FILENAME,
+    PortFile,
+    fallback_dir,
+    own_port_file,
+    read_port_file,
+)
 
 if TYPE_CHECKING:
     import tkinter as tk
@@ -41,6 +51,10 @@ _DRAIN_INTERVAL_MS = 50
 _ADVERTISE_INTERVAL_MS = 1000
 # Max time the socket thread waits for the Tk thread to run a command (s).
 _REQUEST_TIMEOUT_S = 60.0
+# How many clients can wait to connect while a command runs.
+_BACKLOG = 16
+# How long the socket thread waits after a failed accept (s).
+_ACCEPT_RETRY_S = 0.1
 
 
 class _Request:
@@ -108,6 +122,7 @@ class LiveServer:
         self._port: int | None = None
         self._drain_after_id: str | None = None
         self._advertise_after_id: str | None = None
+        self._own_file: PortFile | None = None
         self._published_dir: Path | None = None
         self._save_prompt_shown = False
 
@@ -136,7 +151,9 @@ class LiveServer:
             try:
                 conn = listener.accept()
             except OSError:
-                break
+                # stop() closed the listener, or a client reset its connection.
+                self._stop.wait(_ACCEPT_RETRY_S)
+                continue
             try:
                 self._handle(conn)
             except Exception:
@@ -230,54 +247,80 @@ class LiveServer:
         if not self._stop.is_set():
             self._drain_after_id = self._root.after(_DRAIN_INTERVAL_MS, self._drain)
 
+    def _owns_port_file(self) -> bool:
+        """Return True if the port file in the published directory is this server's."""
+        return (
+            self._published_dir is not None
+            and self._own_file is not None
+            and read_port_file(self._published_dir / PORT_FILENAME) == self._own_file
+        )
+
     def _unpublish(self) -> None:
-        """Remove the port and label files from the directory they were last published to."""
-        if self._published_dir is not None:
+        """Remove this server's files from the directory they were last published to.
+
+        If another ClickNick wrote the port file there, leave all the files in place.
+        """
+        if self._published_dir is not None and self._owns_port_file():
             for fname in (PORT_FILENAME, LABEL_FILENAME, WORKSPACE_FILENAME):
                 try:
                     (self._published_dir / fname).unlink(missing_ok=True)
                 except OSError:
                     pass
-            self._published_dir = None
+        self._published_dir = None
 
     def _refresh_workspace_metadata(self) -> None:
         """Advertise the active path without coupling it to port discovery."""
-        directory = self._published_dir
-        if directory is None:
+        if self._published_dir is None or not self._owns_port_file():
             return
-        workspace_file = directory / WORKSPACE_FILENAME
-        try:
-            workspace = self._get_workspace_dir() if self._get_workspace_dir else None
-            if workspace is None:
-                workspace_file.unlink(missing_ok=True)
-            else:
-                workspace_file.write_text(str(workspace), encoding="utf-8")
-        except OSError:
-            pass
+        workspace_file = self._published_dir / WORKSPACE_FILENAME
+        workspace = self._get_workspace_dir() if self._get_workspace_dir else None
+        if workspace is None:
+            workspace_file.unlink(missing_ok=True)
+        else:
+            workspace_file.write_text(str(workspace), encoding="utf-8")
 
-    def _refresh_advertisement(self) -> None:
-        """Republish the port file if the session dir changed or the file is missing."""
+    def _publish(self, target: Path) -> None:
+        """Write the label and port files into *target*."""
+        if self._port is None:
+            return
+        if self._own_file is None:
+            self._own_file = own_port_file(self._port)
+        # CLICK deletes its folder when its window closes. Only the fallback may be created.
+        if target == fallback_dir():
+            target.mkdir(parents=True, exist_ok=True)
+        # The port file comes last, so the label is in place when a client finds the port.
+        label = self._get_session_label() if self._get_session_label else None
+        if label:
+            (target / LABEL_FILENAME).write_text(label, encoding="utf-8")
+        else:
+            (target / LABEL_FILENAME).unlink(missing_ok=True)
+        (target / PORT_FILENAME).write_text(self._own_file.to_text(), encoding="utf-8")
+
+    def _advertise(self) -> None:
+        """Publish if the session dir changed or no running process owns the port file."""
         try:
             target = self._get_session_dir()
         except Exception:
             target = None
-        if target != self._published_dir or (
-            target is not None and not (target / PORT_FILENAME).is_file()
-        ):
+        moved = target != self._published_dir
+        if moved:
             self._unpublish()
-            if target is not None and self._port is not None:
-                try:
-                    target.mkdir(parents=True, exist_ok=True)
-                    (target / PORT_FILENAME).write_text(str(self._port), encoding="utf-8")
-                    label = self._get_session_label() if self._get_session_label else None
-                    if label:
-                        (target / LABEL_FILENAME).write_text(label, encoding="utf-8")
-                    else:
-                        (target / LABEL_FILENAME).unlink(missing_ok=True)
-                    self._published_dir = target
-                except OSError:
-                    self._published_dir = None
+            self._published_dir = target
+        if target is None:
+            return
+        # Leave another running ClickNick's file alone. Otherwise the two would overwrite each
+        # other on every tick.
+        current = read_port_file(target / PORT_FILENAME)
+        if moved or current is None or not current.owner_is_running:
+            self._publish(target)
         self._refresh_workspace_metadata()
+
+    def _refresh_advertisement(self) -> None:
+        """Check the port file, then reschedule. After an error, the next tick tries again."""
+        try:
+            self._advertise()
+        except Exception:
+            pass
         if not self._stop.is_set():
             self._advertise_after_id = self._root.after(
                 _ADVERTISE_INTERVAL_MS, self._refresh_advertisement
@@ -292,7 +335,7 @@ class LiveServer:
         """
         if self._listener is not None:
             return
-        self._listener = Listener(("localhost", 0), family="AF_INET")
+        self._listener = Listener(("localhost", 0), family="AF_INET", backlog=_BACKLOG)
         self._port = int(self._listener.address[1])
 
         self._accept_thread = threading.Thread(

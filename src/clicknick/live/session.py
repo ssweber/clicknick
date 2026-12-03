@@ -8,17 +8,18 @@ A running ClickNick advertises its live TCP port by writing
 - a ClickNick-owned fallback (``%LOCALAPPDATA%\\ClickNick\\live``) when no
   CLICK window is connected (e.g. a standalone CSV loaded from disk).
 
-Clients scan these locations for live port files. They skip one that does not answer and never
-delete it, because a busy app can miss the timeout.
-Pure ``os``/``pathlib`` only, so the lightweight CLI need not import pyodbc.
+The file also identifies the process that wrote it. A client skips a port file if that process is
+not running, or if the file cannot be read. Clients never delete a port file, because a running
+ClickNick could take the file over just before the deletion.
+Only ``os``, ``pathlib`` and ``ctypes``, so the lightweight CLI need not import pyodbc.
 The ``CLICK (hwnd)`` folders are found by ``utils.click_temp``.
 """
 
 from __future__ import annotations
 
 import os
-import socket
 from pathlib import Path
+from typing import NamedTuple
 
 from ..utils.click_temp import temp_root
 
@@ -76,41 +77,101 @@ def iter_session_dirs() -> list[Path]:
     return dirs
 
 
-def _is_port_alive(port: int) -> bool:
-    """Return True if something is listening on localhost:*port*."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.settimeout(0.5)
+def process_start_time(pid: int) -> int | None:
+    """Return the start time of process *pid*, as a Windows FILETIME number.
+
+    Return None if the process is not running, or if Windows does not let ClickNick open it.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    process_query_limited_information = 0x1000
+    still_active = 259
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    filetime_pointer = ctypes.POINTER(wintypes.FILETIME)
+    kernel32.GetProcessTimes.argtypes = (wintypes.HANDLE, *(filetime_pointer,) * 4)
+
+    handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+    if not handle:
+        return None
     try:
-        sock.connect(("localhost", port))
-        return True
-    except OSError:
-        return False
+        # A process that ended can still be opened while another process has a handle to it.
+        exit_code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+            return None
+        if exit_code.value != still_active:
+            return None
+        created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
+        if not kernel32.GetProcessTimes(
+            handle,
+            ctypes.byref(created),
+            ctypes.byref(exited),
+            ctypes.byref(kernel),
+            ctypes.byref(user),
+        ):
+            return None
+        return (created.dwHighDateTime << 32) | created.dwLowDateTime
     finally:
-        sock.close()
+        kernel32.CloseHandle(handle)
+
+
+class PortFile(NamedTuple):
+    """The contents of a port file: the live port and the process that listens on it.
+
+    Windows reuses process ids, so the file also stores when the process started.
+    """
+
+    port: int
+    pid: int
+    started: int
+
+    @property
+    def owner_is_running(self) -> bool:
+        return process_start_time(self.pid) == self.started
+
+    def to_text(self) -> str:
+        return f"{self.port} {self.pid} {self.started}"
+
+
+def own_port_file(port: int) -> PortFile:
+    """Return the port file contents for this process, listening on *port*."""
+    pid = os.getpid()
+    started = process_start_time(pid)
+    if started is None:
+        raise OSError("Could not read when this process started.")
+    return PortFile(port, pid, started)
+
+
+def read_port_file(path: Path) -> PortFile | None:
+    """Read the port file at *path*. Return None if it is missing or cannot be read."""
+    try:
+        port, pid, started = (int(word) for word in path.read_text(encoding="utf-8").split())
+    except (ValueError, OSError):
+        return None
+    return PortFile(port, pid, started)
 
 
 def find_sessions() -> list[tuple[str, int, Path]]:
-    """Return ``(label, port, port_file)`` for each reachable live session.
+    """Return ``(label, port, port_file)`` for each running live session.
 
-    A port file that cannot be read, or whose port does not answer, is skipped and stays. On
-    Windows a closed port and a slow app both time out, so a client cannot tell them apart.
+    Skip a port file that cannot be read or whose owner is not running, and leave the file in
+    place.
     """
     found: list[tuple[str, int, Path]] = []
     for directory in iter_session_dirs():
-        pf = directory / PORT_FILENAME
-        if not pf.is_file():
-            continue
-        try:
-            port = int(pf.read_text(encoding="utf-8").strip())
-        except (ValueError, OSError):
-            continue
-        if _is_port_alive(port):
-            found.append((label_for_dir(directory), port, pf))
+        path = directory / PORT_FILENAME
+        contents = read_port_file(path)
+        if contents is not None and contents.owner_is_running:
+            found.append((label_for_dir(directory), contents.port, path))
     return found
 
 
 def list_sessions() -> list[str]:
-    """Labels of all reachable live sessions."""
+    """Labels of all running live sessions."""
     return sorted(label for label, _, _ in find_sessions())
 
 

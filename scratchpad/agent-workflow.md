@@ -22,7 +22,7 @@ This document describes the Click-first workflow. The agent works through ClickN
 
 **ClickNick Live** (IPC bridge — fully implemented):
 - TCP server embedded in the GUI, drains commands on Tk main thread
-- Session discovery by `.ckp` filename (label file), stale port pruning
+- Session discovery by `.ckp` filename (label file). A port file whose ClickNick is not running is skipped
 - `DispatchContext` rebuilt each drain cycle (store, analysis, tag resolver, annotation service)
 - `get`/`set` commands with pyrung tag name resolution (falls back to Click display address)
 - **Tag commands** (13 subcommands): flags, choices, range, UOM, physical devices, queries

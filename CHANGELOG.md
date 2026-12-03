@@ -31,7 +31,7 @@
 - The install instructions now use `uv tool install clicknick --python 3.14`. On a Python that ClickNick does not support yet, uv can install an old ClickNick, such as 0.22.1, with no error. `uv tool upgrade clicknick` does not fix this. If you are stuck on an old version, run `uv tool install clicknick --python 3.14 --reinstall`.
 - The workspace and the Simulator keep each address's Retentive setting, and its initial value if it is not retentive (0.28.0 could change either on an address). System memory is not included.
 - Review Changes no longer lists a rung when only the leading zeros of a hex constant differ, such as `0000h` and `0h`, in a Compare contact or in a Copy into DH.
-- `clicknick-cli` could say "Found no running ClickNick" while ClickNick was open, and keep saying it until you restarted ClickNick.
+- `clicknick-cli` no longer loses a running ClickNick that answers slowly. In 0.28.0 it could keep saying "Found no running ClickNick" until you connected to a different CLICK window or restarted ClickNick. It also no longer sends a command to another program that uses the port of a ClickNick that crashed.
 - The workspace keeps the comments of `:udt` and `:named_array` addresses that have no nickname.
 - A workspace with a `:named_array` no longer stops with a `NameError` when no other tag has its type.
 
