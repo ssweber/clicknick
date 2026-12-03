@@ -12,6 +12,8 @@
 
 - **Help > Export Stripped Project** saves a copy of the open project that you can share. The copy is a pyrung project built from CLICK's last save, with its addresses, rungs, settings and startup values. It has no nicknames, comments, PLC name or project name, and its subroutines are Sub1, Sub2 and so on. Each character of text in an instruction or a TXT startup value is x, and each IP address is 0.0.0.0. Numbers, addresses, ports and `$hh` character codes are unchanged. ClickNick leaves out each rung that it cannot read or copy. It also leaves out each rung that may hold text that it cannot find, such as a rung with a Home. A message names every missing rung and says why it is missing. The message also lists the first 10 rungs that CLICK may run differently from how the copy reads.
 
+- Review Changes has an option, **Ignore comment spacing**, that is on each time the window opens. Rungs whose comments differ only in spaces or tabs at the start or end of a line, or in blank lines at the start or end of the comment, are no longer listed. Turn the option off to see them. Changing the option starts the review over. Comment spacing still counts in a program that ClickNick cannot fully read in CLICK. `clicknick-cli rung apply` also ignores comment spacing.
+
 ### Behaviour changes
 
 - In some `:named_array` blocks, an empty address comes before a nickname inside each instance. The workspace now writes such a block as separate tags. 0.28.0 could put the nickname on the wrong address.
@@ -24,6 +26,7 @@
 - ClickNick now runs on Python 3.15. 0.28.0 did not support it, so uv could install an old ClickNick, such as 0.22.1, with no error.
 - The install instructions now use `uv tool install clicknick --python 3.14`. On a Python that ClickNick does not support yet, uv can install an old ClickNick, such as 0.22.1, with no error. `uv tool upgrade clicknick` does not fix this. If you are stuck on an old version, run `uv tool install clicknick --python 3.14 --reinstall`.
 - The workspace and the Simulator keep each address's Retentive setting, and its initial value if it is not retentive (0.28.0 could change either on an address). System memory is not included.
+- Review Changes no longer lists a rung when only the leading zeros of a hex constant differ, such as `0000h` and `0h`, in a Compare contact or in a Copy into DH.
 - The workspace keeps the comments of `:udt` and `:named_array` addresses that have no nickname.
 - A workspace with a `:named_array` no longer stops with a `NameError` when no other tag has its type.
 

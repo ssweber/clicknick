@@ -1768,8 +1768,8 @@ def test_the_rung_apply_check_fails_when_review_changes_finds_no_main_program(
     project = rung_project(tmp_path, monkeypatch)
     compare = rung_diff.compare_bundle
 
-    def compare_without_main_after_the_save(programs, click_dir):
-        comparison = compare(programs, click_dir)
+    def compare_without_main_after_the_save(programs, click_dir, **options):
+        comparison = compare(programs, click_dir, **options)
         if project.run.pasted is None:
             return comparison
         return dataclasses.replace(comparison, changes={})
@@ -2858,8 +2858,8 @@ def test_the_rung_apply_check_fails_when_clicknick_cannot_read_clicks_copy_after
     project = rung_project(tmp_path, monkeypatch)
     compare = rung_diff.compare_bundle
 
-    def compare_unreadable_after_the_save(programs, click_dir):
-        comparison = compare(programs, click_dir)
+    def compare_unreadable_after_the_save(programs, click_dir, **options):
+        comparison = compare(programs, click_dir, **options)
         if project.run.pasted is None:
             return comparison
         # No opcodes, so no rung to paste or to delete. ClickNick cannot read the program

@@ -40,6 +40,7 @@ from ..ladder.program import (
 from ..models.address_row import AddressRow
 from ..services.nickname_staging import NicknamePlan, plan_nicknames, stage_nicknames
 from ..services.rung_diff import (
+    IGNORE_COMMENT_SPACING,
     WORKSPACE_SOURCE,
     BundleComparison,
     BundleSources,
@@ -55,6 +56,7 @@ from ..services.rung_diff import (
     format_group,
     load_bundle,
     paste_groups,
+    recompare,
     render_diff,
 )
 from ..utils.win32_utils import WIN32
@@ -123,6 +125,12 @@ _COPY_CHANGED = "Changed rungs"
 _COPY_WHOLE = "Whole program"
 # The button that steps through a program that is copied whole because it has many steps
 _STEP_THROUGH = "Step Through"
+# The option that leaves comment spacing out of the comparison
+_IGNORE_SPACING = "Ignore comment spacing"
+_IGNORE_SPACING_TIP = (
+    "Do not count spaces and tabs at the start or end of a comment line,\n"
+    "or blank lines at the start or end of a comment, as a difference"
+)
 # The title of the question before a paste or a delete loses a comment that ClickNick
 # could not read
 _COMMENT_TITLE = "Unreadable rung comment"
@@ -193,9 +201,13 @@ def _save_copy_whole(whole: bool) -> None:
         pass  # The choice still holds for this window
 
 
-def _compared(rungs: Sequence[Rung] | None) -> list[Hashable] | None:
+def _compared(
+    rungs: Sequence[Rung] | None, *, ignore_spacing: bool = False
+) -> list[Hashable] | None:
     """Return the ``compare_key`` of each of *rungs*, or None if *rungs* is None."""
-    return None if rungs is None else [compare_key(rung) for rung in rungs]
+    if rungs is None:
+        return None
+    return [compare_key(rung, ignore_spacing=ignore_spacing) for rung in rungs]
 
 
 def _rungs_in_click(numbers: Sequence[int]) -> str:
@@ -652,8 +664,10 @@ class ReviewChangesWindow(tk.Toplevel):
             return
         carried = pasted & frozenset(change.differences)
         held = basis.merged(frozenset(basis.differences) - pasted)
-        placed = not change.unreadable and _compared(held) == _compared(
-            change.merged(frozenset(change.differences) - carried)
+        holds = change.merged(frozenset(change.differences) - carried)
+        ignore = self._ignore_spacing_var.get()
+        placed = not change.unreadable and _compared(held, ignore_spacing=ignore) == _compared(
+            holds, ignore_spacing=ignore
         )
         if placed and partial:
             begun = basis.steps(old_skipped, pasted)[: partial + 1]
@@ -791,7 +805,11 @@ class ReviewChangesWindow(tk.Toplevel):
             comparison = BundleComparison()
             self._compare_note = program.note
         else:
-            comparison = compare_bundle(self._programs.values(), program.csv_dir)
+            comparison = compare_bundle(
+                self._programs.values(),
+                program.csv_dir,
+                ignore_spacing=self._ignore_spacing_var.get(),
+            )
             compared = comparison.changes or comparison.only_in_click
             self._compare_note = "Compared with CLICK's last save" if compared else ""
         self._changes = comparison.changes
@@ -1400,7 +1418,8 @@ class ReviewChangesWindow(tk.Toplevel):
                     )
                 return f"{name} could not be compared with CLICK's program.", RenderedDiff()
             if not change.differs:
-                return f"{name} matches CLICK's last save.", RenderedDiff()
+                apart = ", apart from comment spacing" if change.spacing_only else ""
+                return f"{name} matches CLICK's last save{apart}.", RenderedDiff()
 
         before, after = self._click_sources(), self._proposed_sources()
         instead = ""
@@ -2423,6 +2442,18 @@ class ReviewChangesWindow(tk.Toplevel):
         else:
             self._copy_rungs(idx, self._current_step())
 
+    def _same_rungs(self, name: str, earlier: Sequence[Rung] | None) -> bool:
+        """Return whether the folder has the program as it was when its rungs were *earlier*.
+
+        The comment spacing counts if the option is off, or if ClickNick pasted the program
+        whole because it cannot read all of CLICK's copy (``compare_rungs``).
+        """
+        change = self._changes.get(name)
+        ignore = self._ignore_spacing_var.get() and not (change is not None and change.unreadable)
+        return _compared(earlier, ignore_spacing=ignore) == _compared(
+            self._programs[name].rungs, ignore_spacing=ignore
+        )
+
     def _start(self, select: str | None = None, *, keep_done: bool = False) -> None:
         """Read the folder, compare it with CLICK, and begin at *select* or the first step.
 
@@ -2441,7 +2472,7 @@ class ReviewChangesWindow(tk.Toplevel):
                 if (
                     name in previous
                     and name in self._programs
-                    and _compared(previous[name].rungs) == _compared(self._programs[name].rungs)
+                    and self._same_rungs(name, previous[name].rungs)
                 )
                 # A deletion marked done stays done while the folder still lacks it
                 or (name in previous_only_in_click and name not in self._programs)
@@ -2678,6 +2709,70 @@ class ReviewChangesWindow(tk.Toplevel):
         if idx is not None:
             self._select_row(idx)
 
+    def _flip_refusal(self) -> str:
+        """Return why the comment spacing option may not be flipped now, or an empty string.
+
+        A flip forgets what was pasted, so CLICK must not hold pastes that it has not saved.
+        """
+        if self._unsaved_pastes():
+            return (
+                "CLICK may hold rungs that you pasted from this window and have not saved. "
+                f"Save in CLICK first, then change {_IGNORE_SPACING}."
+            )
+        if self._copied or self._adding_subroutine:
+            return (
+                'A step is under way. Finish it and click "Next" first. If you copied rungs '
+                "but have not pasted them, click their row again instead."
+            )
+        return ""
+
+    def _has_choices(self) -> bool:
+        """Return whether the user would lose skips, other choices or done marks in a flip."""
+        return (
+            bool(self._done)
+            or any(self._skipped.values())
+            or bool(self._step_through)
+            or bool(self._flipped_in_click)
+            or self._nicknames_skipped == self._source.takes_nicknames
+        )
+
+    def _on_ignore_spacing(self) -> None:
+        """Start the review over under the comment spacing option's setting.
+
+        The same rungs are compared again, and no file is read. If the flip is refused, or
+        the user cancels it, nothing changes.
+        """
+        ignore = self._ignore_spacing_var.get()
+        # A CLICK save can be compared while the question is open, so the option keeps its
+        # setting until the answer.
+        self._ignore_spacing_var.set(not ignore)
+        if refusal := self._flip_refusal():
+            # The status line keeps the step that the user is on
+            messagebox.showinfo(_IGNORE_SPACING, refusal, parent=self)
+            return
+        if self._has_choices():
+            agreed = messagebox.askokcancel(
+                _IGNORE_SPACING,
+                "Changing this option starts the review over. It clears your skips, other "
+                "choices and done marks. Nothing changes in CLICK.",
+                default=messagebox.CANCEL,
+                parent=self,
+            )
+            # The save that settles everything closes the window, also under the question
+            if not agreed or not self.winfo_exists():
+                return
+        self._ignore_spacing_var.set(ignore)
+        for changes in (self._changes, self._only_in_click):
+            for name, change in changes.items():
+                changes[name] = recompare(change, ignore_spacing=ignore)
+        self._done.clear()
+        self._forget_choices()
+        self._viewed.clear()
+        self._view_name, self._view_block = None, 0
+        self._current_idx = None
+        self._populate_sheet()
+        self._advance_to_first_pending()
+
     def _on_step_through(self) -> None:
         """Step through the current program's changed rungs, though it has many steps."""
         idx = self._current_idx
@@ -2779,6 +2874,17 @@ class ReviewChangesWindow(tk.Toplevel):
             text="Show nicknames in math instructions",
             variable=self._show_nicks_var,
         ).pack(side=tk.RIGHT)
+
+        # The option is on each time that the window opens
+        self._ignore_spacing_var = tk.BooleanVar(value=IGNORE_COMMENT_SPACING)
+        self._ignore_spacing_chk = ttk.Checkbutton(
+            opts,
+            text=_IGNORE_SPACING,
+            variable=self._ignore_spacing_var,
+            command=self._on_ignore_spacing,
+        )
+        self._ignore_spacing_chk.pack(side=tk.RIGHT, padx=(0, 10))
+        bind_tooltip(self._ignore_spacing_chk, _IGNORE_SPACING_TIP)
 
         # Pack the buttons and the status against the bottom *before* the panes. The sheet
         # and the diff ask for more height than the window has, and pack gives too little
@@ -3004,7 +3110,7 @@ class ReviewChangesWindow(tk.Toplevel):
         """
         super().__init__(parent)
         self.geometry("900x720")
-        self.minsize(660, 480)
+        self.minsize(760, 480)
 
         self._folder = folder
         self._source_dir = source_dir

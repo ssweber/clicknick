@@ -109,6 +109,7 @@ def _bare_window(folder_names: list[str] = NAMES):
     window._pasted = {}
     window._partial = {}
     window._unplaced = set()
+    window._ignore_spacing_var = _Var(True)
     window._save_count = None
     window._done_unchecked = False
     window._step_through = set()
@@ -184,7 +185,7 @@ def _window(
     """
     monkeypatch.setattr(
         f"{MODULE}.compare_bundle",
-        lambda _programs, csv_dir: BundleComparison(
+        lambda _programs, csv_dir, **_options: BundleComparison(
             compared=True,
             changes=changes_by_dir[csv_dir],
             only_in_click=(only_in_click_by_dir or {}).get(csv_dir, only_in_click or {}),
@@ -1765,7 +1766,7 @@ def test_window_closes_once_click_has_the_programs_and_the_nicknames(
 ) -> None:
     monkeypatch.setattr(
         f"{MODULE}.compare_bundle",
-        lambda _programs, _csv_dir: BundleComparison(
+        lambda _programs, _csv_dir, **_options: BundleComparison(
             compared=True, changes={"main.csv": ProgramChange()}
         ),
     )
@@ -2777,10 +2778,12 @@ def _exported(monkeypatch, click: list[Rung], proposed: list[Rung], *, compared:
     """
     saves: dict[str, list[Rung]] = {"1": list(click)}
 
-    def _compare(programs, csv_dir):
+    def _compare(programs, csv_dir, *, ignore_spacing=False):
         changes = {
             program.name: compare_rungs(
-                saves[csv_dir.name] if program.name == "main.csv" else RUNGS, program.rungs
+                saves[csv_dir.name] if program.name == "main.csv" else RUNGS,
+                program.rungs,
+                ignore_spacing=ignore_spacing,
             )
             for program in programs
             if program.rungs is not None
@@ -2880,7 +2883,7 @@ def test_a_new_export_keeps_a_step_half_done(monkeypatch, copies) -> None:
 def _compare_without_comments(monkeypatch) -> None:
     """Make the diff and the window compare rungs by a ``compare_key`` that ignores comments."""
 
-    def key(rung: Rung) -> object:
+    def key(rung: Rung, *, ignore_spacing: bool = False) -> object:
         return (rung.conditions, rung.instructions)
 
     monkeypatch.setattr("clicknick.services.rung_diff.compare_key", key)
@@ -3661,7 +3664,9 @@ def test_an_empty_subroutine_from_a_folder_without_main_asks_before_the_delete(
     """Nothing is compared, but CLICK's record shows that CLICK has the subroutine."""
     monkeypatch.setattr(
         f"{MODULE}.compare_bundle",
-        lambda _programs, _csv_dir: BundleComparison(unread_comments={"subroutines/a.csv": (2,)}),
+        lambda _programs, _csv_dir, **_options: BundleComparison(
+            unread_comments={"subroutines/a.csv": (2,)}
+        ),
     )
     window = _bare_window(["subroutines/a.csv"])
     window._programs["subroutines/a.csv"] = ProposedProgram(
@@ -3712,7 +3717,9 @@ def test_a_whole_copy_from_a_folder_without_main_asks_first(monkeypatch, copies,
     """Nothing is compared without main.csv, but CLICK's record still names the rung."""
     monkeypatch.setattr(
         f"{MODULE}.compare_bundle",
-        lambda _programs, _csv_dir: BundleComparison(unread_comments={"subroutines/a.csv": (2,)}),
+        lambda _programs, _csv_dir, **_options: BundleComparison(
+            unread_comments={"subroutines/a.csv": (2,)}
+        ),
     )
     window = _bare_window(["subroutines/a.csv"])
     window._get_saved_program = lambda: SavedProgram(
@@ -3728,3 +3735,230 @@ def test_a_whole_copy_from_a_folder_without_main_asks_first(monkeypatch, copies,
         "paste, CLICK loses that comment.\n\nClick Cancel to leave CLICK as it is. Click OK to "
         "copy anyway."
     )
+
+
+# ---------------------------------------------------------------------------
+# Ignore comment spacing
+# ---------------------------------------------------------------------------
+
+
+def _spaced(*numbers: int) -> list[Rung]:
+    """Return RUNGS with spaces before the comments of the rungs *numbers*."""
+    return [
+        dataclasses.replace(rung, comment=f"  {rung.comment}") if number in numbers else rung
+        for number, rung in enumerate(RUNGS, start=1)
+    ]
+
+
+def _recoiled(rungs: Sequence[Rung], *numbers: int) -> list[Rung]:
+    return [
+        dataclasses.replace(rung, instructions=(Coil(f"C{number}"),)) if number in numbers else rung
+        for number, rung in enumerate(rungs, start=1)
+    ]
+
+
+def _flip(window, *, ignore: bool) -> None:
+    window._ignore_spacing_var.set(ignore)
+    window._on_ignore_spacing()
+
+
+def _review_state(window) -> tuple:
+    """Return a copy of what a flip could change, and what the window shows."""
+    return (
+        dict(window._changes),
+        dict(window._skipped),
+        dict(window._pasted),
+        dict(window._partial),
+        dict(window._basis),
+        set(window._unplaced),
+        set(window._done),
+        set(window._viewed),
+        set(window._flipped_in_click),
+        set(window._step_through),
+        window._nicknames_skipped,
+        window._copied,
+        window._current_idx,
+        (window._view_name, window._view_block),
+        window._status_var.set.call_count,
+    )
+
+
+def _spacing_window(monkeypatch, *, spaced: tuple[int, ...], changed: tuple[int, ...]):
+    """Return a window whose main.csv differs in the spacing and in the logic of some rungs."""
+    return _exported(monkeypatch, _recoiled(_spaced(*spaced), *changed), RUNGS)
+
+
+def test_a_program_that_differs_only_in_spacing_is_up_to_date_until_the_option_is_off(
+    monkeypatch, copies
+) -> None:
+    window = _spacing_window(monkeypatch, spaced=(1, 3), changed=())
+    assert not window._needs_paste("main.csv")
+    assert window._settled()
+
+    _flip(window, ignore=False)
+    assert window._click_label("main.csv") == "2 rungs changed"
+    assert _action(window) == "Copy r1"
+    window._on_action()
+    assert copies[-1][0] == (RUNGS[0],)
+    window._copied = False
+
+    _flip(window, ignore=True)
+    assert window._settled()
+    assert window._click_label("main.csv") == "Up to date"
+
+
+def test_a_flip_starts_the_review_over(monkeypatch, copies) -> None:
+    window = _spacing_window(monkeypatch, spaced=(3,), changed=(1, 4))
+    window._toggle("main.csv", 1)
+    window._flipped_in_click = {"subroutines/z.csv"}
+    window._viewed = {"main.csv", "subroutines/a.csv"}
+    ask = Mock(return_value=True)
+    monkeypatch.setattr(f"{MODULE}.messagebox.askokcancel", ask)
+    window.winfo_exists = lambda: True
+
+    _flip(window, ignore=False)
+
+    ask.assert_called_once()
+    assert "starts the review over" in ask.call_args.args[1]
+    assert window._ignore_spacing_var.get() is False
+    assert window._skipped_count() == 0
+    assert window._flipped_in_click == set()
+    assert window._viewed == {"main.csv"}  # The pane shows its first step
+    assert _action(window) == "Copy r1"
+
+    _flip(window, ignore=True)  # There is nothing to lose, so there is no question
+
+    ask.assert_called_once()
+    assert window._skipped_count() == 0
+
+
+def test_a_flip_clears_the_done_marks_of_saved_programs(monkeypatch, copies) -> None:
+    window = _spacing_window(monkeypatch, spaced=(3,), changed=(1,))
+    window._done = {"subroutines/a.csv"}
+    monkeypatch.setattr(f"{MODULE}.messagebox.askokcancel", Mock(return_value=True))
+    window.winfo_exists = lambda: True
+
+    _flip(window, ignore=False)
+
+    assert window._done == set()
+
+
+@pytest.mark.parametrize("lose", ["skip", "done", "nicknames", "kept", "step"])
+def test_cancel_puts_the_option_back_and_changes_nothing(monkeypatch, copies, lose: str) -> None:
+    window = _spacing_window(monkeypatch, spaced=(3,), changed=(1, 4))
+    if lose == "skip":
+        window._toggle("main.csv", 1)
+    elif lose == "done":
+        window._done.add("subroutines/a.csv")
+    elif lose == "step":
+        window._step_through.add("main.csv")
+    elif lose == "nicknames":
+        window._nicknames_skipped = True
+    else:
+        window._flipped_in_click.add("subroutines/z.csv")
+    before = _review_state(window)
+    asked: list[bool] = []
+
+    def cancel(*_args, **_kwargs) -> bool:
+        # The option has its old setting while the question is open
+        asked.append(window._ignore_spacing_var.get())
+        return False
+
+    monkeypatch.setattr(f"{MODULE}.messagebox.askokcancel", cancel)
+
+    _flip(window, ignore=False)
+
+    assert asked == [True]
+    assert window._ignore_spacing_var.get() is True
+    assert _review_state(window) == before
+
+
+def test_a_save_that_closes_the_window_under_the_question_ends_the_flip(
+    monkeypatch, copies
+) -> None:
+    window = _spacing_window(monkeypatch, spaced=(3,), changed=(1, 4))
+    window._toggle("main.csv", 1)
+    before = _review_state(window)
+    monkeypatch.setattr(f"{MODULE}.messagebox.askokcancel", Mock(return_value=True))
+    window.winfo_exists = lambda: False
+
+    _flip(window, ignore=False)
+
+    assert _review_state(window) == before
+
+
+@pytest.mark.parametrize("case", ["pasted", "half done", "copied", "unplaced", "new subroutine"])
+def test_a_flip_is_refused_while_click_may_hold_unsaved_rungs(
+    monkeypatch, copies, case: str
+) -> None:
+    click = _coils("Y001", "Y007", "Y008", "Y005")
+    window = _exported(monkeypatch, click, _coils("Y001", "Y002", "Y005"))
+    if case == "unplaced":
+        window._unplaced.add("main.csv")
+    elif case == "new subroutine":
+        window._adding_subroutine = True
+    else:
+        window._on_action()  # Copy r2
+    if case in ("half done", "pasted"):
+        window._on_action()  # Next: one of CLICK's rungs is left to delete
+        assert window._partial
+    if case == "pasted":
+        window._on_action()  # Next: the rung is deleted
+        assert window._pasted and not window._partial
+    before = _review_state(window)
+    show, ask = Mock(), Mock()
+    monkeypatch.setattr(f"{MODULE}.messagebox.showinfo", show)
+    monkeypatch.setattr(f"{MODULE}.messagebox.askokcancel", ask)
+
+    _flip(window, ignore=False)
+
+    ask.assert_not_called()
+    show.assert_called_once()
+    step = case in ("copied", "new subroutine")
+    assert ("Finish it" if step else "Save in CLICK first") in show.call_args.args[1]
+    assert window._ignore_spacing_var.get() is True
+    assert _review_state(window) == before
+
+    if case == "pasted":
+        _save(window, _coils("Y001", "Y002", "Y005", "Y006"))
+        monkeypatch.setattr(f"{MODULE}.messagebox.askokcancel", Mock(return_value=True))
+        window.winfo_exists = lambda: True
+        _flip(window, ignore=False)
+        assert window._ignore_spacing_var.get() is False
+
+
+def test_a_new_export_that_changes_only_spacing_keeps_the_done_mark(monkeypatch, copies) -> None:
+    window = _spacing_window(monkeypatch, spaced=(), changed=(1,))
+    window._on_action()  # Copy r1
+    window._on_action()  # Next
+
+    _export(window, _spaced(1))
+
+    assert window._done == {"main.csv"}
+
+
+def test_new_spacing_in_a_program_pasted_whole_unread_takes_its_done_mark(
+    monkeypatch, copies
+) -> None:
+    """ClickNick pasted all of that program's comments, so a spacing change is left to paste."""
+    window = _spacing_window(monkeypatch, spaced=(), changed=(1,))
+    unread = LegacyEncoding("main.csv", "Main Program", 1, "", "", "x", unreadable=True)
+    window._changes["main.csv"] = compare_rungs(RUNGS, RUNGS, (unread,), ignore_spacing=True)
+    window._done = {"main.csv"}
+
+    _export(window, _spaced(3))
+
+    assert window._done == set()
+
+
+def test_a_save_is_checked_under_the_option(monkeypatch, copies) -> None:
+    """CLICK's save holds the paste, and the spacing that it still lacks keeps nothing open."""
+    window = _spacing_window(monkeypatch, spaced=(3,), changed=(1,))
+    window.saves["2"] = _spaced(3)
+
+    _change(
+        window,
+        SavedProgram(window.session, generation=2, save_count=1, csv_dir=Path("2"), note=""),
+    )
+
+    window.destroy.assert_called_once_with()

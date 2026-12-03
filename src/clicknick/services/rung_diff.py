@@ -17,10 +17,10 @@ import json
 import os
 import re
 from collections.abc import Collection, Hashable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
-from laddercodec import Math, Rung, csv_rows, read_csv
+from laddercodec import CompareContact, Copy, Math, Rung, Tee, csv_rows, read_csv
 from pyrung.click import parse_click_formula
 
 from ..ladder.codec_warnings import pass_on, recording
@@ -56,6 +56,13 @@ Opcode = tuple[str, int, int, int, int]
 # lenient read of CLICK's copy of a program fails, each of its rungs gets one of these, so the
 # diff still shows how many rungs CLICK has.
 _UNREAD_RUNG_COMMENT = "ClickNick cannot read this rung."
+# Whether Review Changes ignores comment spacing when its window opens. ``rung apply`` reports
+# differences by the same setting.
+IGNORE_COMMENT_SPACING = True
+# A hex constant, and its digits without leading zeros
+_HEX_CONSTANT_RE = re.compile(r"0*([0-9A-F]+h)", re.IGNORECASE)
+# A DH register, or a pointer into DH such as DH[DS1]
+_DH_RE = re.compile(r"DH(\d+|\[.*\])", re.IGNORECASE)
 
 
 # ---------------------------------------------------------------------------
@@ -113,6 +120,46 @@ class _ParsedMath:
     oneshot: bool
 
 
+@dataclass(frozen=True)
+class _HexToken:
+    """What Review Changes compares for an instruction whose leading hex zeros do not count."""
+
+    kind: type
+    # Each compared field, with its hex constants written without leading zeros
+    fields: tuple[tuple[str, Hashable], ...]
+
+
+def _without_hex_zeros(token: CompareContact | Copy, *operands: str) -> Hashable:
+    """Return the key of *token* with no leading zeros in its hex constants.
+
+    Only the fields named in *operands* are changed. If none of them is a hex constant,
+    return *token* itself.
+    """
+    values: dict[str, Hashable] = {
+        item.name: getattr(token, item.name) for item in fields(token) if item.compare
+    }
+    found = False
+    for name in operands:
+        constant = _HEX_CONSTANT_RE.fullmatch(str(values[name]))
+        if constant is not None:
+            found = True
+            values[name] = constant[1]
+    return _HexToken(type(token), tuple(values.items())) if found else token
+
+
+def _condition_key(token: object) -> Hashable:
+    """Return what Review Changes compares for one condition token of a rung.
+
+    Leading zeros of a hex constant do not count in a Compare contact. A PLC was observed to
+    treat ``0h`` and ``0000h`` as equal there.
+    """
+    if isinstance(token, Tee):
+        return (Tee, _condition_key(token.contact))
+    if isinstance(token, CompareContact):
+        return _without_hex_zeros(token, "left", "right")
+    return token
+
+
 def _instruction_key(token: object) -> Hashable:
     """Return what Review Changes compares for one instruction token of a rung.
 
@@ -120,8 +167,14 @@ def _instruction_key(token: object) -> Hashable:
     two formulas that differ only in their brackets are the same, and every other difference
     counts. If pyrung returns None or raises ValueError, the formula compares as its text.
     pyrung returns None when the value that CLICK stores could depend on an order of two
-    operators that no test on a real CLICK has settled. Every other token compares as it is.
+    operators that no test on a real CLICK has settled.
+
+    Leading zeros of a hex constant do not count in a Copy into DH. A PLC was observed to
+    store the same value for ``0h`` and ``0000h`` there. They do count in a Copy into any
+    other destination. Every other token compares as it is.
     """
+    if isinstance(token, Copy) and _DH_RE.fullmatch(token.dest):
+        return _without_hex_zeros(token, "source")
     if not isinstance(token, Math):
         return token
     try:
@@ -135,18 +188,35 @@ def _instruction_key(token: object) -> Hashable:
     return _ParsedMath(formula, tokens, token.dest, token.mode, token.oneshot)
 
 
-def compare_key(rung: Rung) -> Hashable:
+def _comment_without_spacing(comment: str | None) -> str:
+    """Return *comment* without its spacing.
+
+    Spacing is the spaces and tabs at the start and end of each line, and the blank lines at
+    the start and end of the comment. A blank line between two lines of text stays.
+    """
+    lines = [line.strip(" \t") for line in (comment or "").split("\n")]
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    return "\n".join(lines)
+
+
+def compare_key(rung: Rung, *, ignore_spacing: bool = False) -> Hashable:
     """Return what Review Changes compares for *rung*.
 
     Two rungs are the same rung when their keys are equal. The key holds the fields that
     laddercodec's ``Rung ==`` compares: the conditions, the instructions and the comment
-    text. It leaves out the comment's RTF bytes. Two Math formulas that differ only in their
-    brackets are the same, if pyrung can parse both (``_instruction_key``).
+    text. It leaves out the comment's RTF bytes. Two differences never count. One is the
+    brackets of a Math formula that pyrung can parse (``_instruction_key``). The other is the
+    leading zeros of a hex constant in a Compare contact or in a Copy into DH. If
+    *ignore_spacing* is set, the spacing of the comment does not count either
+    (``_comment_without_spacing``).
     """
     return (
-        rung.conditions,
+        tuple(tuple(_condition_key(token) for token in row) for row in rung.conditions),
         tuple(_instruction_key(token) for token in rung.instructions),
-        rung.comment,
+        _comment_without_spacing(rung.comment) if ignore_spacing else rung.comment,
     )
 
 
@@ -225,6 +295,22 @@ class ProgramChange:
     @property
     def differs(self) -> bool:
         return self.unreadable or any(tag != "equal" for tag, *_ in self.opcodes)
+
+    @property
+    def spacing_only(self) -> tuple[int, ...]:
+        """Return the proposed rung numbers whose comment differs from CLICK's only in spacing.
+
+        These rungs count as equal, because the comparison ignored the spacing.
+        """
+        return tuple(
+            number
+            for tag, i1, i2, j1, j2 in self.opcodes
+            if tag == "equal"
+            for number, before, after in zip(
+                range(j1 + 1, j2 + 1), self.before[i1:i2], self.after[j1:j2], strict=True
+            )
+            if before.comment != after.comment
+        )
 
     @property
     def empty_rungs(self) -> tuple[int, ...]:
@@ -324,9 +410,9 @@ class ProgramChange:
 
         These are the proposed rungs of each difference that is not *skipped*. Everywhere
         else, in each skipped difference and in each run of equal rungs, they are CLICK's own
-        rungs. Two rungs are equal when their ``compare_key`` values are equal. Their Math
-        formulas can still differ in brackets, so a whole paste keeps CLICK's text of each
-        formula there.
+        rungs. Two rungs are equal when their ``compare_key`` values are equal. They can
+        still differ in something that the key ignores, such as comment spacing. A whole paste
+        keeps CLICK's text there.
 
         If ClickNick cannot read all of CLICK's copy of the program, this returns the
         proposed rungs and ignores *skipped*. Skipping could keep the UNDECODED marker or the
@@ -402,7 +488,11 @@ class ProgramChange:
 
 
 def compare_rungs(
-    before: Sequence[Rung], after: Sequence[Rung], legacy: Sequence[LegacyEncoding] = ()
+    before: Sequence[Rung],
+    after: Sequence[Rung],
+    legacy: Sequence[LegacyEncoding] = (),
+    *,
+    ignore_spacing: bool = False,
 ) -> ProgramChange:
     """Align CLICK's rungs with the proposed ones.
 
@@ -410,13 +500,17 @@ def compare_rungs(
     Its number is not compared. *legacy* lists CLICK's rungs that are in a legacy encoding or
     that ClickNick cannot read, and a rung that it names equals no proposed rung. A *legacy*
     item with no rung number makes every rung of the program unequal. A *legacy* item
-    numbered past CLICK's last rung is ignored.
+    numbered past CLICK's last rung is ignored. If *ignore_spacing* is set, comments that
+    differ only in their spacing are equal (``compare_key``). The exception is a program that
+    ClickNick cannot fully read in CLICK. Its whole paste writes every proposed comment
+    (``ProgramChange.merged``), so its comment spacing always counts.
     """
-    before_compared = [compare_key(rung) for rung in before]
-    after_compared = [compare_key(rung) for rung in after]
+    legacy = [item for item in legacy if item.rung is None or 1 <= item.rung <= len(before)]
+    ignore_spacing = ignore_spacing and not any(item.unreadable for item in legacy)
+    before_compared = [compare_key(rung, ignore_spacing=ignore_spacing) for rung in before]
+    after_compared = [compare_key(rung, ignore_spacing=ignore_spacing) for rung in after]
     before_keys: list[object] = list(before_compared)
     after_keys: list[object] = list(after_compared)
-    legacy = [item for item in legacy if item.rung is None or 1 <= item.rung <= len(before)]
     stale = {item.rung - 1 for item in legacy if item.rung is not None}
     if any(item.rung is None for item in legacy):
         stale = set(range(len(before_keys)))
@@ -481,6 +575,15 @@ def carry_skipped(
     return frozenset(carried)
 
 
+def recompare(change: ProgramChange, *, ignore_spacing: bool) -> ProgramChange:
+    """Return *change* with the same rungs compared again under *ignore_spacing*."""
+    return replace(
+        compare_rungs(change.before, change.after, change.legacy, ignore_spacing=ignore_spacing),
+        unread_comments_before=change.unread_comments_before,
+        unread_comments_after=change.unread_comments_after,
+    )
+
+
 @dataclass(frozen=True)
 class BundleComparison:
     """How a bundle differs from the program that CLICK has."""
@@ -538,7 +641,9 @@ def _in_range(rungs: Sequence[int | None], count: int) -> tuple[int | None, ...]
     return tuple(dict.fromkeys(rung for rung in rungs if rung is None or 1 <= rung <= count))
 
 
-def compare_bundle(programs: Iterable[ProposedProgram], current_dir: Path) -> BundleComparison:
+def compare_bundle(
+    programs: Iterable[ProposedProgram], current_dir: Path, *, ignore_spacing: bool = False
+) -> BundleComparison:
     """Compare a loaded bundle with the program in CLICK.
 
     *current_dir* holds CLICK's program, laid out like the bundle. Names are matched
@@ -550,7 +655,7 @@ def compare_bundle(programs: Iterable[ProposedProgram], current_dir: Path) -> Bu
     Each change also lists the rungs whose comment ``program_save`` left out. It reads
     them from *current_dir*, and from the bundle's folder (where its ``main.csv`` is) if
     ``program_save`` wrote that folder too. A bundle without ``main.csv`` still gets
-    CLICK's record (``unread_comments``).
+    CLICK's record (``unread_comments``). ``compare_rungs`` says what *ignore_spacing* does.
     """
     programs = list(programs)
     proposed_names = {program.name.casefold() for program in programs}
@@ -576,7 +681,7 @@ def compare_bundle(programs: Iterable[ProposedProgram], current_dir: Path) -> Bu
         if name.casefold() not in proposed_names:
             rungs, found = _read_click_copy(name, path, legacy)
             only_in_click[name] = replace(
-                compare_rungs(rungs, [], found),
+                compare_rungs(rungs, [], found, ignore_spacing=ignore_spacing),
                 unread_comments_before=_in_range(
                     unread_before.get(name.casefold(), ()), len(rungs)
                 ),
@@ -590,10 +695,10 @@ def compare_bundle(programs: Iterable[ProposedProgram], current_dir: Path) -> Bu
         current_path = current.get(key)
         if current_path is None:
             before: Sequence[Rung] = []
-            change = compare_rungs([], program.rungs)
+            change = compare_rungs([], program.rungs, ignore_spacing=ignore_spacing)
         else:
             before, found = _read_click_copy(program.name, current_path, legacy)
-            change = compare_rungs(before, program.rungs, found)
+            change = compare_rungs(before, program.rungs, found, ignore_spacing=ignore_spacing)
         changes[program.name] = replace(
             change,
             unread_comments_before=_in_range(unread_before.get(key, ()), len(before)),
@@ -1081,6 +1186,51 @@ def _diff_lines(old: list[str], new: list[str]) -> list[tuple[str, str, Spans]]:
     return rows
 
 
+def _respaced(change: ProgramChange) -> set[int]:
+    """Return the proposed rungs whose paste changes the spacing of one of CLICK's comments.
+
+    A comment in CLICK is matched to a proposed comment that has the same text without its
+    spacing. The rungs that differ are matched by the rest of the rung first, then by place.
+    If several rungs match and CLICK has more or fewer of them, a proposed rung is included
+    when any of CLICK's comments has other spacing. pyrung source does not show all spacing,
+    such as a blank line at the end of a comment.
+    """
+    before: list[tuple[int, Rung]] = []
+    after: list[tuple[int, int, Rung]] = []
+    for block, (tag, i1, i2, j1, j2) in enumerate(change.opcodes):
+        if tag != "equal":
+            before.extend((block, rung) for rung in change.before[i1:i2])
+            after.extend((block, j + 1, change.after[j]) for j in range(j1, j2))
+
+    def _same_rung(_block: int, rung: Rung) -> Hashable:
+        return compare_key(rung, ignore_spacing=True)
+
+    def _same_place(block: int, rung: Rung) -> Hashable:
+        return block, _comment_without_spacing(rung.comment)
+
+    def _same_text(_block: int, rung: Rung) -> Hashable:
+        return _comment_without_spacing(rung.comment) or None
+
+    found: set[int] = set()
+    for key_of in (_same_rung, _same_place, _same_text):
+        in_click: dict[Hashable, list[str]] = {}
+        proposed: dict[Hashable, list[tuple[int, str]]] = {}
+        for block, rung in before:
+            in_click.setdefault(key_of(block, rung), []).append(rung.comment or "")
+        for block, number, rung in after:
+            proposed.setdefault(key_of(block, rung), []).append((number, rung.comment or ""))
+        matched = {key for key in in_click.keys() & proposed.keys() if key is not None}
+        for key in matched:
+            old, new = in_click[key], proposed[key]
+            for place, (number, comment) in enumerate(new):
+                replaced = [old[place]] if len(old) == len(new) else old
+                if any(other != comment for other in replaced):
+                    found.add(number)
+        before = [item for item in before if key_of(*item) not in matched]
+        after = [item for item in after if key_of(item[0], item[2]) not in matched]
+    return found
+
+
 def _rung_range(first: int, count: int) -> str:
     return f"R{first}" if count == 1 else f"R{first}..{first + count - 1}"
 
@@ -1126,7 +1276,8 @@ class RenderedDiff:
     A line that starts with ``-`` belongs to one of CLICK's rungs. A line that starts with
     ``+`` belongs to a proposed rung. A line that starts with a space (`` ``) is unchanged,
     either in a changed rung or in the unchanged rungs shown around it. ``@@`` stands for
-    unchanged rungs that are not shown.
+    unchanged rungs that are not shown. A line that starts with a backslash is a note about the
+    spacing of a rung's comment.
     """
 
     lines: tuple[str, ...] = ()
@@ -1177,6 +1328,7 @@ def render_diff(
     after_chunks = _chunks_by_rung(after_text, after.lines(name))
     selected_set = None if selected is None else set(selected)
     shown = shown or {}
+    respaced = _respaced(change)
 
     body: list[str] = []
     starts: dict[int, int] = {}
@@ -1230,11 +1382,17 @@ def render_diff(
                 # Shift the columns past the prefix
                 words[len(body)] = tuple((begin + 1, end + 1) for begin, end in spans)
             body.append(f"{prefix}{line}\n")
+        # A backslash line shows a change that the pyrung source may not show
+        body.extend(
+            f"\\ R{number} changes the spacing of CLICK's comment\n"
+            for number in after_range
+            if number in respaced
+        )
         changed.append((first, len(body)))
         if tag != "delete":
             starts.update(dict.fromkeys(after_range, start))
 
-    if not any(line.startswith(("+", "-")) for line in body):
+    if not any(line.startswith(("+", "-", "\\")) for line in body):
         return RenderedDiff()
     header = (f"--- CLICK/{name}\n", f"+++ {source}/{name}\n")
     return RenderedDiff(

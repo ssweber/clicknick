@@ -1630,7 +1630,11 @@ def check_rung_apply(project: Project, details: dict[str, Any]) -> str:
 
     from clicknick.live.dispatch import DispatchContext, dispatch
     from clicknick.services.analysis_service import AnalysisStatus
-    from clicknick.services.rung_diff import compare_bundle, load_bundle
+    from clicknick.services.rung_diff import (
+        IGNORE_COMMENT_SPACING,
+        compare_bundle,
+        load_bundle,
+    )
 
     session = project.session
     analysis = session.analysis
@@ -1647,7 +1651,9 @@ def check_rung_apply(project: Project, details: dict[str, Any]) -> str:
     )
     details["rung_apply"] = applied
     programs = load_bundle(project_dir / "csv_output")
-    change = compare_bundle(programs, project_dir / "csv").changes.get(MAIN_CSV)
+    change = compare_bundle(
+        programs, project_dir / "csv", ignore_spacing=IGNORE_COMMENT_SPACING
+    ).changes.get(MAIN_CSV)
     if change is None or not change.differs:
         raise CheckFailed(
             f"rung apply proposes no change to the main program. It answered: {applied}"
@@ -1730,7 +1736,9 @@ def check_rung_apply(project: Project, details: dict[str, Any]) -> str:
         raise CheckFailed(
             "CLICK's save does not hold the contact on X001 and the Out coil on C1 at rung 1."
         )
-    after = compare_bundle(programs, saved.csv_dir).changes.get(MAIN_CSV)
+    after = compare_bundle(
+        programs, saved.csv_dir, ignore_spacing=IGNORE_COMMENT_SPACING
+    ).changes.get(MAIN_CSV)
     if after is None:
         raise CheckFailed(
             "After CLICK's save and the build, Review Changes finds no main program to compare."
