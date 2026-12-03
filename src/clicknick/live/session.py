@@ -8,7 +8,8 @@ A running ClickNick advertises its live TCP port by writing
 - a ClickNick-owned fallback (``%LOCALAPPDATA%\\ClickNick\\live``) when no
   CLICK window is connected (e.g. a standalone CSV loaded from disk).
 
-Clients scan these locations for live port files; stale ones are pruned.
+Clients scan these locations for live port files. They skip one that does not answer and never
+delete it, because a busy app can miss the timeout.
 Pure ``os``/``pathlib`` only, so the lightweight CLI need not import pyodbc.
 The ``CLICK (hwnd)`` folders are found by ``utils.click_temp``.
 """
@@ -78,7 +79,7 @@ def iter_session_dirs() -> list[Path]:
 def _is_port_alive(port: int) -> bool:
     """Return True if something is listening on localhost:*port*."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.settimeout(0.1)
+    sock.settimeout(0.5)
     try:
         sock.connect(("localhost", port))
         return True
@@ -91,7 +92,8 @@ def _is_port_alive(port: int) -> bool:
 def find_sessions() -> list[tuple[str, int, Path]]:
     """Return ``(label, port, port_file)`` for each reachable live session.
 
-    Stale port files (unparseable, or whose port no longer answers) are removed.
+    A port file that cannot be read, or whose port does not answer, is skipped and stays. On
+    Windows a closed port and a slow app both time out, so a client cannot tell them apart.
     """
     found: list[tuple[str, int, Path]] = []
     for directory in iter_session_dirs():
@@ -101,17 +103,14 @@ def find_sessions() -> list[tuple[str, int, Path]]:
         try:
             port = int(pf.read_text(encoding="utf-8").strip())
         except (ValueError, OSError):
-            pf.unlink(missing_ok=True)
             continue
         if _is_port_alive(port):
             found.append((label_for_dir(directory), port, pf))
-        else:
-            pf.unlink(missing_ok=True)
     return found
 
 
 def list_sessions() -> list[str]:
-    """Labels of all reachable live sessions (stale files pruned)."""
+    """Labels of all reachable live sessions."""
     return sorted(label for label, _, _ in find_sessions())
 
 

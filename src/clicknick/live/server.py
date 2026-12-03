@@ -11,7 +11,8 @@ until the Tk thread has produced a result, then ships it back.
 The TCP listener lives for the whole app lifetime (one port), but the *port
 file* that advertises it follows the connection: a second, slower ``after``
 loop republishes it into the current session directory (the connected CLICK
-instance's folder, else the ClickNick fallback) whenever that changes.
+instance's folder, else the ClickNick fallback) whenever that changes or the
+file is missing.
 """
 
 from __future__ import annotations
@@ -255,12 +256,14 @@ class LiveServer:
             pass
 
     def _refresh_advertisement(self) -> None:
-        """Republish the port file if the target session dir changed."""
+        """Republish the port file if the session dir changed or the file is missing."""
         try:
             target = self._get_session_dir()
         except Exception:
             target = None
-        if target != self._published_dir:
+        if target != self._published_dir or (
+            target is not None and not (target / PORT_FILENAME).is_file()
+        ):
             self._unpublish()
             if target is not None and self._port is not None:
                 try:

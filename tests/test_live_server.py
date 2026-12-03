@@ -316,3 +316,15 @@ def test_the_reason_follows_the_connected_session():
     with pytest.raises(ValueError) as caught:
         server.dispatch_now("get DS1")
     assert str(caught.value) == f"ClickNick has no addresses loaded. {_READING}."
+
+
+def test_a_missing_port_file_is_written_again(tmp_path: Path):
+    server = LiveServer(FakeRoot(), lambda: None, lambda: tmp_path)
+    server._port = 12345
+    server._refresh_advertisement()
+    port_file = tmp_path / "clicknick-live.port"
+    port_file.unlink()
+
+    server._refresh_advertisement()
+
+    assert port_file.read_text(encoding="utf-8") == "12345"
