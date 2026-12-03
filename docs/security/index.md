@@ -135,7 +135,7 @@ If a script piped into PowerShell is against policy, install uv with
 `winget install --id astral-sh.uv`. If your policy prefers pip, install ClickNick into a
 virtual environment using Python 3.13 or 3.14. See [Install](../install.md).
 
-To update: `uv tool upgrade clicknick`.
+To update: `uv tool upgrade clicknick`. If that leaves you on an old version, see [Install](../install.md).
 
 ClickNick pins its whole dependency tree to exact versions, so installing a given ClickNick
 version installs exactly the dependency versions in that release's report. Dependency
@@ -172,7 +172,7 @@ behavior, while the checks provide the specific evidence listed below:
 
 ## Verify it yourself
 
-To install a specific ClickNick release: `uv tool install clicknick==<version>`.
+To install a specific ClickNick release: `uv tool install clicknick==<version> --python 3.14`.
 
 The report can be regenerated from the tagged source:
 

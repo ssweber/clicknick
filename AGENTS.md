@@ -14,6 +14,10 @@ Prose in this repo follows the `writing` skill in the bob plugin (`/bob:writing`
 - Run the tests with `make test`. Never run `uv run pytest` directly.
 - Everything that looks for SC_.mdb, Address.csv, Project.ini, Scr*.tmp or the DataView folder goes through
   `utils/click_temp.py` (`click_temp_dir`), from the connected window's hwnd.
+- Every command that tells a user to install ClickNick with uv names a supported Python version (`--python 3.14`).
+  On a Python that ClickNick does not support yet, uv can install an old ClickNick with no error. When a release
+  supports a newer Python, change the version in the commands. Do not remove it. A command that installs an older
+  release names a Python version that the release supports.
 - Views never own a `DapService`.
 - Never call `ClickNickApp._refresh_ui()` by hand. `src/clicknick/CONNECTION.md` says what refreshes the main
   window.
