@@ -13,12 +13,14 @@ from pathlib import Path
 import pytest
 from laddercodec import (
     CSV_HEADER,
+    Call,
     Coil,
     CompareContact,
     Copy,
     CsvWriteError,
     Fill,
     Math,
+    RawInstruction,
     Rung,
     Tee,
     Undecoded,
@@ -46,6 +48,7 @@ from clicknick.services.rung_diff import (
     ProgramChange,
     RenderedDiff,
     carry_skipped,
+    click_nicknames,
     compare_bundle,
     compare_rungs,
     format_group,
@@ -1819,12 +1822,112 @@ def test_rung_text_names_the_conditions_the_instructions_and_the_comment(tmp_pat
     assert rung_text(_laddered(tmp_path, "")) == "out(Y001)"
 
 
-def test_rung_text_is_short(tmp_path: Path) -> None:
+def test_rung_text_cuts_the_conditions_and_the_comment_but_shows_the_output(
+    tmp_path: Path,
+) -> None:
     long = rung_text(_laddered(tmp_path, "word " * 40, *(f"C{n}" for n in range(1, 31))))
 
     logic, comment = long.split("  # ")
-    assert logic.startswith("C1, C2, C3") and logic.endswith("...") and len(logic) <= 60
+    assert logic.startswith("C1, C2, C3") and logic.endswith(", ..., out(Y001)")
+    assert len(logic) <= 85
     assert comment.endswith("...") and len(comment) <= 60
+
+
+def test_rung_text_of_long_rungs_that_differ_only_in_the_output_is_different(
+    tmp_path: Path,
+) -> None:
+    long = _laddered(tmp_path, "", *(f"C{n}" for n in range(1, 31)))
+    other = dataclasses.replace(long, instructions=[Coil("Y002")])
+
+    assert rung_text(long) != rung_text(other)
+
+
+def test_rung_text_never_cuts_an_instruction() -> None:
+    formula = " + ".join(f"DS{n}" for n in range(1, 41))
+    rung = dataclasses.replace(_rungs("Y001")[0], instructions=[Math(formula, "DS100")])
+
+    assert rung_text(rung) == f"math({formula},DS100,mode=decimal)"
+
+
+# ---------------------------------------------------------------------------
+# Nicknames in the list of rungs
+# ---------------------------------------------------------------------------
+
+
+def _instructed(instruction: object, *conditions: str, comment: str | None = None) -> Rung:
+    cells = [*conditions, *["-"] * (31 - len(conditions))]
+    return Rung(conditions=[cells], instructions=[instruction], comment=comment)
+
+
+@pytest.mark.parametrize(
+    ("nicknames", "text"),
+    [
+        ({"X001": "Start", "Y001": "Motor"}, "Start (X001), ~X002, out(Motor (Y001))"),
+        ({"X002": "Stop"}, "X001, ~Stop (X002), out(Y001)"),
+        ({}, "X001, ~X002, out(Y001)"),
+        ({"X0010": "Other", "C1": "Other"}, "X001, ~X002, out(Y001)"),
+    ],
+)
+def test_rung_text_shows_each_nickname_with_its_address(
+    tmp_path: Path, nicknames: dict[str, str], text: str
+) -> None:
+    assert rung_text(_laddered(tmp_path, "", "X001", "~X002"), nicknames) == text
+
+
+def test_rung_text_names_both_ends_of_a_range_and_a_pointers_index() -> None:
+    names = {"DS1": "First", "DS4": "Last"}
+
+    assert rung_text(_instructed(Fill("0", "DS1", "DS4")), names) == (
+        "fill(0,First (DS1)..Last (DS4))"
+    )
+    assert rung_text(_instructed(Copy("DS[DS1]", "DS9")), names) == "copy(DS[First (DS1)],DS9)"
+    out = _instructed(Coil("C1", range_end="C4"))
+    assert rung_text(out, {"C1": "First"}) == "out(First (C1)..C4)"
+
+
+@pytest.mark.parametrize("text", ['"X001"', '"a,""b"" X001"', '"\\"X001"', '"it\'s X001"'])
+def test_rung_text_leaves_a_quoted_text_as_it_is(text: str) -> None:
+    rung = _instructed(Copy(text, "TXT1"))
+
+    assert rung_text(rung, {"X001": "Start", "TXT1": "Line"}) == rung_text(rung).replace(
+        "TXT1", "Line (TXT1)"
+    )
+
+
+def test_rung_text_leaves_a_comment_a_hex_constant_a_raw_cell_and_a_name_as_they_are() -> None:
+    names = {"X001": "Start", "C1": "Pump", "DH1": "Word", "AB12": "No"}
+
+    assert rung_text(_instructed(Coil("Y001"), comment="Uses X001 and C1"), names) == (
+        "out(Y001)  # Uses X001 and C1"
+    )
+    assert rung_text(_instructed(Copy("0C1h", "DH1")), names) == "copy(0C1h,Word (DH1))"
+    assert rung_text(_instructed(Call("X001")), names) == 'call("X001")'
+    raw = _instructed(RawInstruction("C1", bytes.fromhex("c1")))
+    assert rung_text(raw, names) == rung_text(raw)
+
+
+def test_rung_text_with_long_nicknames_still_shows_the_output(tmp_path: Path) -> None:
+    conditions = [f"C{n}" for n in range(1, 9)]
+    names = {f"C{n}": f"A long nickname {n:08d}" for n in range(1, 9)}
+    names["Y001"] = "Another long nickname 01"
+
+    assert rung_text(_laddered(tmp_path, "", *conditions), names) == (
+        "A long nickname 00000001 (C1), ..., out(Another long nickname 01 (Y001))"
+    )
+
+
+def test_click_nicknames_reads_the_saves_nickname_file(tmp_path: Path) -> None:
+    assert click_nicknames(tmp_path) == {}
+    path = tmp_path / "nicknames.csv"
+    path.write_text(
+        "Address,Data Type,Nickname,Initial Value,Retentive,Address Comment\n"
+        'X001,BIT,"Start",0,No,""\nY001,BIT,"",0,No,"A comment"\nXD0u,HEX,"Inputs",0,No,""\n',
+        encoding="utf-8",
+    )
+    assert click_nicknames(tmp_path) == {"X001": "Start", "XD0u": "Inputs"}
+
+    path.write_text("Address\nNot an address\n", encoding="utf-8")
+    assert click_nicknames(tmp_path) == {}
 
 
 def test_rung_text_of_a_rung_with_nothing_in_it() -> None:

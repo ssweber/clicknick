@@ -30,6 +30,8 @@ from laddercodec import (
     csv_rows,
     read_csv,
 )
+from pyclickplc.addresses import format_address_display
+from pyclickplc.nicknames import read_csv as read_nicknames
 from pyrung.click import parse_click_formula
 
 from ..ladder.codec_warnings import pass_on, recording
@@ -50,8 +52,12 @@ _MAIN = "main.csv"
 _SUBROUTINE_NAME_RE = re.compile(r'@subroutine\("([^"]+)"\)')
 _RUNG_MARKER_RE = re.compile(r"#\s*R(\d+)\s*$")
 _COMMENT_SUMMARY_LIMIT = 88
-# rung_text cuts the rung's logic and its comment to this many characters each
-_RUNG_TEXT_LIMIT = 60
+# rung_text cuts the rung's conditions and its comment to make them fit in this many
+# characters. The instructions count with the conditions and are never cut.
+_RUNG_LOGIC_LIMIT = 80
+_RUNG_COMMENT_LIMIT = 60
+# A quoted text in a ladder CSV's cell, or a word that may be an address
+_QUOTED_OR_WORD_RE = re.compile(r'"(?:\\.|""|[^"\\])*"|\w+')
 # What a condition cell of a ladder CSV holds when it has no condition: nothing, or a wire
 _WIRES = frozenset({"", "-", "|", "T"})
 # A line splits into words, runs of spaces, and single punctuation marks
@@ -259,9 +265,7 @@ class PasteStep:
     as CLICK has it. The step's rung numbers are therefore the ones CLICK shows.
 
     A step that replaces CLICK's rungs pastes over all of them at once, so no delete follows.
-    A user of CLICK has pasted over several selected rungs. Two things are assumed, and no one
-    has checked them in CLICK. A paste of more or fewer rungs than are selected replaces all
-    the selected rungs. So does a paste when the program's last rung is selected.
+    Part of that is assumed. The section "Steps" in ``views/AGENTS.md`` lists what is assumed.
     """
 
     # Proposed rung numbers to copy. Empty when the step only deletes.
@@ -398,9 +402,10 @@ class ProgramChange:
         """Return the rungs whose unread comment *step* erases, or pastes without.
 
         The first tuple holds CLICK's rungs that the step pastes over or deletes, numbered as
-        the step numbers them. A paste erases the comment of every rung that it replaces. The
-        second holds the proposed rungs that the step pastes. A record with no rung number is
-        in neither, because no step can tell where it is.
+        the step numbers them. CLICK 4.00 was observed to erase the comment of one selected
+        rung. It is assumed that a paste over several rungs erases the comment of each one. The
+        second tuple holds the proposed rungs that the step pastes. A record with no rung
+        number is in neither, because no step can tell where it is.
         """
         before = set(self.unread_comments_before)
         after = set(self.unread_comments_after)
@@ -1096,20 +1101,59 @@ def _instructions_in(rows: Iterable[Sequence[str]]) -> list[str]:
     return [row[-1] for row in rows if row[-1] and not row[-1].startswith(".")]
 
 
-def _shortened(text: str) -> str:
-    """Return *text*, cut to ``_RUNG_TEXT_LIMIT`` characters and ending in "..." if it is longer."""
-    if len(text) <= _RUNG_TEXT_LIMIT:
+def click_nicknames(csv_dir: Path) -> dict[str, str]:
+    """Return the nickname of each address in the ``nicknames.csv`` of CLICK's last save.
+
+    The keys are addresses as a ladder CSV shows them (``X001``). pyrung reads the same file
+    for the diff. Return no nicknames if the file is missing or cannot be read.
+    """
+    try:
+        records = read_nicknames(csv_dir / "nicknames.csv")
+    except (OSError, ValueError):
+        return {}
+    return {
+        format_address_display(record.memory_type, record.address): record.nickname
+        for record in records.values()
+        if record.nickname
+    }
+
+
+def _named(text: str, nicknames: Mapping[str, str]) -> str:
+    """Return a CSV cell with ``nickname (address)`` in place of each address in *nicknames*.
+
+    The two ends of a range are named, and an address inside brackets is too. Quoted text
+    stays as it is. So does a raw instruction, because its fields hold bytes and text.
+    """
+    if text.startswith("raw("):
         return text
-    return text[: _RUNG_TEXT_LIMIT - 3].rstrip(" ,") + "..."
+
+    def _name(match: re.Match[str]) -> str:
+        nickname = nicknames.get(match[0])
+        return f"{nickname} ({match[0]})" if nickname else match[0]
+
+    return _QUOTED_OR_WORD_RE.sub(_name, text)
 
 
-def rung_text(rung: Rung) -> str:
+def _cut_conditions(conditions: Sequence[str], room: int) -> list[str]:
+    """Return the first *conditions* that fit in *room* characters, then "..." if some do not."""
+    shown = list(conditions)
+    while shown and len(", ".join(shown)) > room:
+        shown.pop()
+    return shown if len(shown) == len(conditions) else [*shown, "..."]
+
+
+def rung_text(rung: Rung, nicknames: Mapping[str, str] | None = None) -> str:
     """Return one line that a user can recognise the rung by.
 
     The line holds the rung's conditions and instructions, and then the first line of its
-    comment: ``X001, ~X002, out(Y001)  # Start the pump``. The conditions are listed row by
-    row. The line does not say which of them are in series or in parallel.
+    comment: ``Start (X001), ~X002, out(Motor (Y001))  # Start the pump``. *nicknames* holds
+    the nickname of each address. An address without one is shown alone.
+
+    The conditions are listed row by row. The line does not say which of them are in series
+    or in parallel. If the rung is long, the line leaves out its last conditions. It always
+    shows every instruction.
     """
+    names = nicknames or {}
     if is_empty_rung(rung):
         logic = "an empty rung"
     else:
@@ -1118,11 +1162,18 @@ def rung_text(rung: Rung) -> str:
         except CsvWriteError:
             rows = []
         conditions = [
-            cell.removeprefix("T:") for row in rows for cell in row[1:-1] if cell not in _WIRES
+            _named(cell.removeprefix("T:"), names)
+            for row in rows
+            for cell in row[1:-1]
+            if cell not in _WIRES
         ]
-        logic = _shortened(", ".join([*conditions, *_instructions_in(rows)]))
+        instructions = [_named(text, names) for text in _instructions_in(rows)]
+        room = _RUNG_LOGIC_LIMIT - len(", ".join(["", *instructions]))
+        logic = ", ".join([*_cut_conditions(conditions, room), *instructions])
         logic = logic or "a rung that ClickNick cannot show"
-    label = _shortened(comment_summary(rung.comment or ""))
+    label = comment_summary(rung.comment or "")
+    if len(label) > _RUNG_COMMENT_LIMIT:
+        label = label[: _RUNG_COMMENT_LIMIT - 3].rstrip() + "..."
     return f"{logic}  # {label}" if label else logic
 
 

@@ -444,7 +444,7 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
   Review Changes assumes this when it asks about comments that ClickNick could not read.
 - In CLICK, select the main program's last rungs, including an End rung if there is one, and paste over them. Do
   the same with a subroutine's last rungs and its Return. All the selected rungs are replaced. Review Changes
-  assumes this.
+  assumes this. Also see what CLICK does if the paste holds no End or Return.
 - In CLICK, select every rung of a program and paste over all of them. Only the pasted rungs are left. Review
   Changes assumes this when one difference covers the whole program.
 

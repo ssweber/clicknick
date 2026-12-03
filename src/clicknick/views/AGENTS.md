@@ -107,18 +107,29 @@ stages them in the store instead.
 
 ## Steps
 
-- A paste in CLICK replaces the selected rungs. Each difference is one step (`ProgramChange.steps`). A step does
+- A paste in CLICK replaces the selected rungs. That is assumed if the paste has more or fewer rungs than are
+  selected. Each difference is one step (`ProgramChange.steps`). A step does
   one of three things. It pastes over all the CLICK rungs that the difference replaces, it pastes over a new
   empty rung, or it deletes rungs. No delete follows a paste. The steps run from the top, so each step's rung
   numbers are the ones that CLICK shows.
 - Sam pasted over several selected rungs in CLICK by hand: "you can Shift + Down to select multiple rungs, and
   then paste over them." These are assumed, and the roadmap's "Open user checks" asks Sam to try them:
   - A paste of more or fewer rungs than are selected replaces all the selected rungs.
-  - A paste over several rungs erases the comment of each one. CLICK 4.00 was observed to erase the comment of
-    one selected rung.
-  - A selection can include the main program's last rung, or a subroutine's return.
-- A step that deletes rungs lists them (`_rungs_to_delete`), each with its number and its text (`rung_text`). The
-  user can then see that the wrong rungs are selected. `_DELETED_LISTED` limits the list.
+  - A paste over several rungs erases the comment of each one. Comments were read for one selected rung only, in
+    CLICK 4.00, and the paste erased that rung's comment.
+  - A selection can include the main program's last rung, such as its End, or a subroutine's Return. A paste then
+    replaces that rung like any other. No one has checked what CLICK does if the paste holds no End or Return.
+  - A paste over every rung of a program leaves only the pasted rungs.
+- A step that deletes rungs, or pastes over several, lists them (`_rungs_in_step`). Each line shows the rung's
+  number and its text (`rung_text`), with the nicknames in the `nicknames.csv` of CLICK's last save
+  (`click_nicknames`). pyrung reads the same file for the diff. The user can then see that the wrong rungs are
+  selected. `_RUNGS_LISTED` limits the list.
+- If the user repeats a paste or a delete of several rungs, CLICK can lose good rungs. So the window does not
+  forget that a step was copied (`_maybe_pasted`):
+  - If the user leaves the step without **Next**, ask whether its work is in CLICK (`_settle_copy`).
+  - If a choice or a new comparison leaves the step the same, it stays copied.
+  - If the folder is read again and the step changes, copy the program whole until CLICK saves
+    (`_note_unplaced`).
 - A click on a rung's number selects the rung, and CLICK shades it. If the user only clicks into the rung's
   logic, CLICK inserts the paste above that rung and keeps the rung. Insert Rung After Cursor leaves the cursor
   on the new empty rung without selecting it, so a paste there also goes above the empty rung. CLICK 4.00 was
