@@ -55,20 +55,40 @@ stages them in the store instead.
   programs differ, which rungs differ, and the diff text. It compares rungs by `compare_key`. The window
   calls the same function wherever it asks whether two rungs are the same. The diff text shows the rungs
   that differ as pyrung source. Pyrung source plays no part in the comparison.
-- `compare_key` compares the fields that laddercodec's `Rung ==` compares, except a Math formula. A Math
-  formula compares as pyrung's parse of it (`parse_click_formula`) and as its tokens without brackets. The
+- `compare_key` compares the fields that laddercodec's `Rung ==` compares, except a Math formula, some hex
+  constants and, if the option is on, comment spacing. A Math formula compares as pyrung's parse of it (`parse_click_formula`) and as its tokens without brackets. The
   parse groups the formula so that it gives the value that CLICK stores. So `DS1 + DS2 * 3` and
   `DS1 + ( DS2 * 3 )` are the same rung, and `DS1 - DS2 + DS3` and `DS1 - ( DS2 + DS3 )` are not. Brackets
-  are the only difference that the comparison ignores. Each constant compares as the formula holds it, so
-  `DS1 / 2` and `DS1 / 2.0` differ.
+  are the only difference in a formula that the comparison ignores. Each constant compares as the
+  formula holds it, so `DS1 / 2` and `DS1 / 2.0` differ.
 - The parse returns None when the value that CLICK stores could depend on an order of two operators that no
   test on a real CLICK has settled. ClickNick then compares the formula as its text. It does the same when
   the parse raises ValueError. pyrung owns the lists that decide when the parse returns None, in
   `pyrung/click/codegen/formula.py`. Do not widen them from ClickNick, and do not call
   `parse_with_unconfirmed_pairs`.
+- Leading zeros of a hex constant do not count in a Compare contact or in a Copy into DH, including a pointer
+  such as `DH[DS1]`. They count everywhere else. A PLC was observed to treat `0h` and `0000h` the same in an
+  `==` Compare and in a Copy into a direct DH address. The other operators and the pointer are assumed.
+- **Ignore comment spacing** (`ignore_spacing`) is on when the window opens (`IGNORE_COMMENT_SPACING`) and is not
+  saved. `_comment_without_spacing` says what spacing is. `rung apply` always uses the setting that the window
+  opens with. If only spacing differs, `rung apply` replies "(no changes)" with a note. It still opens the
+  window, because the user can turn the option off only there. The window checks a CLICK save under its own
+  setting.
+- A flip compares the same rungs again (`recompare`) and reads no file. The two settings can group the rungs into
+  different differences. `flip_skipped` skips each difference that shares a rung with a skipped one, and a flip
+  back restores the earlier choices (`FlippedChoices`). A program loses its done mark if the flip shows more to
+  do, and a flip back returns the mark (`_reopened`).
+- ClickNick refuses a flip that cannot carry what is in CLICK (`_on_ignore_spacing`, `_flip_refusal`). These are
+  the cases:
+  - An unsaved paste has no difference with exactly the same rungs under the other setting.
+  - A step is half done.
+  - Rungs are copied, "Next" is not clicked, and the other setting would copy something else.
+  - The folder was read again, and the comment spacing of a pasted program changed (`_spacing_changed`).
+- pyrung source does not show all spacing. Below a difference, `render_diff` adds a line that starts with a
+  backslash for each proposed rung that changes the spacing of CLICK's comment.
 - `ProgramChange.merged` returns CLICK's rungs for each run of equal rungs. A whole paste then writes CLICK's
-  own text of each formula there. A step pastes the folder's rungs of a difference. If such a rung also holds
-  a formula that the parse calls equal to CLICK's, the step writes the folder's text of that formula.
+  own text there: its formulas, hex constants and comments. A step pastes the folder's rungs of a
+  difference. If such a rung also holds a formula that the parse calls equal to CLICK's, the step writes the folder's text of that formula.
 - ClickNick reads the folder once (`load_bundle`) and compares and copies from memory. A CLICK save generates
   the workspace again and deletes `csv_output/`, and the window must still know whether what it pasted landed.
 - Given the workspace source (`source_dir`), the diff shows that source through the exporter's

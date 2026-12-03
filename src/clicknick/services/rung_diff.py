@@ -590,9 +590,7 @@ def _located(change: ProgramChange) -> list[tuple[DifferenceKey, Opcode]]:
     return list(zip(change.differences, differences, strict=True))
 
 
-def same_differences(
-    old: ProgramChange, new: ProgramChange
-) -> dict[DifferenceKey, DifferenceKey]:
+def same_differences(old: ProgramChange, new: ProgramChange) -> dict[DifferenceKey, DifferenceKey]:
     """Map each difference of *old* to the difference of *new* that has the same rungs.
 
     *old* and *new* compare the same rungs under different settings. A difference that has no
@@ -776,9 +774,7 @@ def compare_bundle(
             change = compare_rungs([], program.rungs, ignore_spacing=ignore_spacing)
         else:
             before, found = _read_click_copy(program.name, current_path, legacy)
-            change = compare_rungs(
-                before, program.rungs, found, ignore_spacing=ignore_spacing
-            )
+            change = compare_rungs(before, program.rungs, found, ignore_spacing=ignore_spacing)
         changes[program.name] = replace(
             change,
             unread_comments_before=_in_range(unread_before.get(key, ()), len(before)),

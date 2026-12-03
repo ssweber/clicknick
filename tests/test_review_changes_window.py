@@ -3668,7 +3668,9 @@ def test_an_empty_subroutine_from_a_folder_without_main_asks_before_the_delete(
     """Nothing is compared, but CLICK's record shows that CLICK has the subroutine."""
     monkeypatch.setattr(
         f"{MODULE}.compare_bundle",
-        lambda _programs, _csv_dir, **_options: BundleComparison(unread_comments={"subroutines/a.csv": (2,)}),
+        lambda _programs, _csv_dir, **_options: BundleComparison(
+            unread_comments={"subroutines/a.csv": (2,)}
+        ),
     )
     window = _bare_window(["subroutines/a.csv"])
     window._programs["subroutines/a.csv"] = ProposedProgram(
@@ -3719,7 +3721,9 @@ def test_a_whole_copy_from_a_folder_without_main_asks_first(monkeypatch, copies,
     """Nothing is compared without main.csv, but CLICK's record still names the rung."""
     monkeypatch.setattr(
         f"{MODULE}.compare_bundle",
-        lambda _programs, _csv_dir, **_options: BundleComparison(unread_comments={"subroutines/a.csv": (2,)}),
+        lambda _programs, _csv_dir, **_options: BundleComparison(
+            unread_comments={"subroutines/a.csv": (2,)}
+        ),
     )
     window = _bare_window(["subroutines/a.csv"])
     window._get_saved_program = lambda: SavedProgram(

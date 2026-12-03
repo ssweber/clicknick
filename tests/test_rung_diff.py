@@ -36,10 +36,10 @@ from clicknick.services import rung_diff
 from clicknick.services.rung_diff import (
     BundleComparison,
     BundleSources,
+    FlippedChoices,
     Gap,
     PasteStep,
     RenderedDiff,
-    FlippedChoices,
     carry_skipped,
     compare_bundle,
     compare_rungs,
@@ -985,12 +985,9 @@ def test_leading_hex_zeros_do_not_count_in_a_copy_into_dh(dest: str) -> None:
             _af(Copy("0h", "TXT1", convert="to_text")),
         ),
         (_af(Fill("000Fh", "DH1", "DH2")), _af(Fill("Fh", "DH1", "DH2"))),
-        (_af(Math("DH1 + 000Fh", "DH2", mode="hex")), _af(Math("DH1 + Fh", "DH2", mode="hex"))),
     ],
 )
 def test_other_zeros_still_count(click: Rung, proposed: Rung) -> None:
-    if click == proposed:
-        pytest.skip("laddercodec writes both the same")
     assert _differs(click, proposed)
 
 

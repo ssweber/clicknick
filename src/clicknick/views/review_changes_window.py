@@ -2755,9 +2755,7 @@ class ReviewChangesWindow(tk.Toplevel):
             return save.format(name=min(self._spacing_changed))
         return ""
 
-    def _flip_choices(
-        self, name: str, old: ProgramChange, new: ProgramChange
-    ) -> None:
+    def _flip_choices(self, name: str, old: ProgramChange, new: ProgramChange) -> None:
         """Carry the program's choices and progress over a flip of the comment spacing option."""
         same = same_differences(old, new)
         skipped = self._skipped_of(name)
