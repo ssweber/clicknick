@@ -92,6 +92,9 @@ Do each when a branch next touches its file.
 - Export Stripped Project: if the user minimises ClickNick as the long message opens, other windows take input
   until ClickNick is restored. If that window is then destroyed, `wait()` in `widgets/long_message.py` raises
   `TclError`.
+- The ScrWatcher's retry for files that vanish and come back unchanged: it can queue one build too many, and it
+  covers neither SC_.mdb missing at a lookup nor a locked Scr file. The analysis then stays failed until a save or
+  retry (`_on_files_returned`, `_analysis_paths` in `connection_session.py`).
 - Export Stripped Project does not notice a change to SC_.mdb during the export.
 - `silenced()` in `ladder/codec_warnings.py` changes the warning filters of the whole process. If another thread
   overlaps it, warnings can stay hidden on stderr for the rest of the session.

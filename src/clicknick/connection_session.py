@@ -715,9 +715,9 @@ class ConnectionSession:
         request. The first call queues a build even if one is running. The running build may
         have read CLICK's files before the ScrWatcher existed. If the ScrWatcher cannot be
         made or moved, mark the analysis failed and build nothing. The next call tries again.
-        The session makes the ScrWatcher once,
-        because it counts what was synced since CLICK last saved. Nothing starts before
-        ClickNick has read CLICK's database (``has_database``).
+        The session makes the ScrWatcher once, because it counts what was synced since CLICK
+        last saved. Nothing starts before ClickNick has read CLICK's database
+        (``has_database``).
         """
         from .services.analysis_service import AnalysisStatus
 
