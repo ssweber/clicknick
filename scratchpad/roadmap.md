@@ -102,6 +102,8 @@ Do each when a branch next touches its file.
 - The Simulator has no way to clear the PLC data file once you pick one.
 - A bad PLC data file picked while the Simulator is off shows no message until Start.
 - A failed program write shows no banner while a build runs.
+- Open question: should closing Review Changes ask, when a copied step has not had **Next**? It does not ask. The
+  next window does not know about the copy, so it can offer the same paste again.
 - Stale text: the docstring at `tests/test_analysis_service.py:126` says that pyrung refuses the row (pyclickplc's
   `read_csv` does). The `EXPORT_SAVE` comment in `devtools/click_runner.py` names a live run and its job. A
   docstring line near `devtools/click_runner.py:2398` is 137 columns.
@@ -351,8 +353,8 @@ and no question to Sam. The shelf is reviewed once the current roadmap is covere
   `../clicknick-wt/buildbot/jobs/save-cases/RESULTS.md`.
 - Write a non-cp1252 nickname or comment (`Ω`, `中`) into SC_.mdb, open the project in CLICK, and see what CLICK
   shows and exports. The runner has no step for this, because an import goes through CSV and converts.
-- Does Shift+Down extend CLICK's rung selection, and does Delete remove every selected rung? Review Changes' delete
-  texts depend on it.
+- Does Delete in CLICK remove every selected rung? Review Changes' delete texts depend on it. Sam confirmed on
+  2026-12-03 that Shift+Down selects several rungs.
 - `--resume` of the runner restarts at a case that crashed CLICK, so a case that always crashes uses all 5 tries.
   Run `risky_counter` cases 3 and 4 or `risky_fill` case 13. See `../clicknick-wt/buildbot/jobs/dialog-grids/`.
 - The runner's `try` picks each list once, before the fields. A case that picks FC16, sets Word Swap, fills the
@@ -436,6 +438,17 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
 - Unsaved paste then a re-export taking it back: delete all rungs + paste whole -> CLICK holds the new export.
 - Paste a step, Sync in ClickNick, back to Review Changes -> goes on from the paste.
 - Next without pasting, then save in CLICK -> that program is a step again.
+- In CLICK, paste fewer rungs than are selected (1 over 3), and then more (3 over 2). All the selected rungs are
+  replaced, and the rungs above and below stay. Review Changes assumes this.
+- In CLICK, paste 2 rungs over 1 selected rung. The first replaces it and the second goes in below it. Review
+  Changes assumes this.
+- In CLICK, paste rungs with no comment over several selected rungs that have comments. All the old comments go.
+  Review Changes assumes this when it asks about comments that ClickNick could not read.
+- In CLICK, select the main program's last rungs, including an End rung if there is one, and paste over them. Do
+  the same with a subroutine's last rungs and its Return. All the selected rungs are replaced. Review Changes
+  assumes this. Also see what CLICK does if the paste holds no End or Return.
+- In CLICK, select every rung of a program and paste over all of them. Only the pasted rungs are left. Review
+  Changes assumes this when one difference covers the whole program.
 
 ### Simulator (all 4b, a "save in CLICK" being a regenerated mock project)
 - Save in CLICK while the simulation runs -> notice; nothing changes until you choose.

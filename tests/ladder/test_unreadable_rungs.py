@@ -1273,7 +1273,7 @@ def test_save_names_a_program_whose_csv_laddercodec_cannot_read_back(
     assert (
         "Paste these programs into CLICK again from your own copy, or fix them in CLICK:\n"
         f"  Main Program: {found.detail}\n"
-        # A paste replaces at most the selected rung, so CLICK's old rungs must go first
+        # A paste replaces only the selected rungs, so CLICK's old rungs must go first
         "To paste a program again, first delete all its rungs. In CLICK, click rung 1's "
         "number and press Shift+Down until the last rung is shaded too. Press Delete. Then "
         "paste the program.\n"

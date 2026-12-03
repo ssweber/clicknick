@@ -16,6 +16,10 @@
 
 ### Behaviour changes
 
+- In Review Changes, a difference that replaces several CLICK rungs is now one step. Select all the rungs that the step names and paste over them. 0.28.0 told you to paste over the first rung and then to delete the others.
+- Under **Changed rungs**, Review Changes copies a program whole when it would need too many steps. That now takes six or more differences to paste or delete. 0.28.0 also counted the delete after each paste.
+- A Review Changes step that deletes rungs, or pastes over several, now lists them so that you can check your selection first. Each line shows the rung's number, conditions, instructions and comment, with nicknames. A long line leaves out some conditions, or the middle of a very long instruction. If there are more than five rungs, the list leaves out some before the last one.
+- If you copied rungs in Review Changes and go to another step without **Next**, ClickNick now asks whether you pasted them. Answer **Yes** if CLICK has them. A second paste can replace good rungs. **Restart** also asks. Closing the window does not ask. If the copied step changes before you click **Next**, ClickNick checks CLICK's last save. If the paste is not in it, ClickNick copies that program whole until you save in CLICK.
 - In some `:named_array` blocks, an empty address comes before a nickname inside each instance. The workspace now writes such a block as separate tags. 0.28.0 could put the nickname on the wrong address.
   To keep the array, move the empty address to the end of each instance.
 - If `src/plc` holds files that 0.28.0 or earlier generated, for example after a restore, do not run `clicknick-cli tag apply`. That `tags.py` can hold wrong Retentive settings, initial values, comments and nicknames, and `tag apply` stages each one as your edit.

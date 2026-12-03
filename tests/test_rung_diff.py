@@ -5,20 +5,27 @@ from __future__ import annotations
 import copy
 import dataclasses
 import json
+import random
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from laddercodec import (
+    CSV_HEADER,
+    Call,
     Coil,
     CompareContact,
     Copy,
+    CsvWriteError,
     Fill,
     Math,
+    RawInstruction,
     Rung,
     Tee,
     Undecoded,
     marker_rung,
+    read_csv,
     write_csv,
 )
 
@@ -38,8 +45,10 @@ from clicknick.services.rung_diff import (
     BundleSources,
     Gap,
     PasteStep,
+    ProgramChange,
     RenderedDiff,
     carry_skipped,
+    click_nicknames,
     compare_bundle,
     compare_rungs,
     format_group,
@@ -47,6 +56,7 @@ from clicknick.services.rung_diff import (
     paste_groups,
     recompare,
     render_diff,
+    rung_text,
 )
 
 
@@ -300,16 +310,26 @@ def test_a_step_that_deletes_a_moved_rung_erases_its_unread_comment(tmp_path: Pa
     assert change.unread_comments_in(insert) == ((), ())
 
 
-def test_each_step_of_a_difference_names_the_unread_comments_that_it_erases() -> None:
+def test_a_paste_names_the_unread_comment_of_every_rung_that_it_replaces() -> None:
     click = _rungs("Y001", "Y002", "Y003", "Y004")
     change = replace(compare_rungs(click, _rungs("Y001", "Y009")), unread_comments_before=(1, 2, 4))
 
-    paste, delete = change.steps()
+    [paste] = change.steps()
 
-    assert paste == PasteStep((2,), over=2)
-    assert change.unread_comments_in(paste) == ((2,), ())
-    assert delete == PasteStep(delete=(3, 4))
-    assert change.unread_comments_in(delete) == ((4,), ())
+    assert paste == PasteStep((2,), over=(2, 3, 4))
+    assert change.unread_comments_in(paste) == ((2, 4), ())
+
+
+def test_unread_comments_are_numbered_as_click_shows_the_rungs_at_the_step() -> None:
+    """Two rungs go in above, so CLICK's rungs 2 to 4 are rungs 4 to 6 at the paste."""
+    click = _rungs("Y001", "Y002", "Y003", "Y004")
+    proposed = _rungs("Y101", "Y102", "Y001", "Y009", "Y010")
+    change = replace(compare_rungs(click, proposed), unread_comments_before=(3, 4))
+
+    _insert, paste = change.steps()
+
+    assert paste == PasteStep((4, 5), over=(4, 5, 6), block=1)
+    assert change.unread_comments_in(paste) == ((5, 6), ())
 
 
 def test_a_program_only_in_click_keeps_its_record(tmp_path: Path) -> None:
@@ -372,7 +392,7 @@ def test_rung_click_holds_in_a_legacy_encoding_differs_though_its_text_matches(
     assert main.differs
     assert main.changed == (2,)
     assert main.removed == ()
-    assert main.steps() == (PasteStep((2,), over=2),)
+    assert main.steps() == (PasteStep((2,), over=(2,)),)
     assert main.legacy == (_legacy("main.csv", 2),)
     assert comparison.changes["subroutines/Fill.csv"].changed == (1,)
 
@@ -387,8 +407,7 @@ def test_legacy_encoding_without_a_rung_number_stands_for_the_whole_program() ->
     change = compare_rungs(rungs, rungs, [_legacy("main.csv", None)])
 
     assert change.changed == (1, 2)
-    # After both are pasted over rung 1, CLICK's old rung 2 is still below them.
-    assert change.steps() == (PasteStep((1, 2), over=1), PasteStep(delete=(3,)))
+    assert change.steps() == (PasteStep((1, 2), over=(1, 2)),)
 
 
 def test_legacy_rung_past_the_end_is_ignored() -> None:
@@ -685,7 +704,7 @@ def test_a_legacy_encoding_alone_still_steps_rung_by_rung() -> None:
     change = compare_rungs(before, before, [legacy])
 
     assert not change.unreadable
-    assert change.steps() == (PasteStep((2,), over=2),)
+    assert change.steps() == (PasteStep((2,), over=(2,)),)
 
 
 def test_click_only_copy_that_cannot_be_read_is_flagged(tmp_path: Path) -> None:
@@ -1154,9 +1173,8 @@ def test_steps_number_rungs_as_click_shows_them_working_down() -> None:
     assert change.steps() == (
         # New rungs 2 to 3 go in above CLICK's rung 2 (B).
         PasteStep(rungs=(2, 3), above=2, block=0),
-        # With those in, C is rung 5. Pasting over rung 5 leaves D at rung 6.
-        PasteStep(rungs=(5,), over=5, block=1),
-        PasteStep(delete=(6,), block=1),
+        # With those in, C and D are rungs 5 and 6. The paste replaces both.
+        PasteStep(rungs=(5,), over=(5, 6), block=1),
         # With D gone, F is rung 7.
         PasteStep(delete=(7,), block=2),
     )
@@ -1169,6 +1187,93 @@ def test_new_rungs_at_the_bottom_have_no_rung_to_go_above() -> None:
     assert compare_rungs([], _commented("A")).steps() == (
         PasteStep(rungs=(1,), above=None, block=0),
     )
+
+
+@pytest.mark.parametrize(
+    ("click", "proposed", "step"),
+    [
+        ("A X Y D", "A P Q D", PasteStep((2, 3), over=(2, 3))),
+        ("A X Y Z D", "A P D", PasteStep((2,), over=(2, 3, 4))),
+        ("A X D", "A P Q D", PasteStep((2, 3), over=(2,))),
+        ("A X Y D", "A P Q R D", PasteStep((2, 3, 4), over=(2, 3))),
+        # The last rungs of the program
+        ("A X Y", "A P Q", PasteStep((2, 3), over=(2, 3))),
+        ("A X Y", "A P", PasteStep((2,), over=(2, 3))),
+        # Every rung of the program
+        ("X Y Z", "P Q", PasteStep((1, 2), over=(1, 2, 3))),
+    ],
+)
+def test_a_paste_goes_over_every_rung_that_it_replaces(
+    click: str, proposed: str, step: PasteStep
+) -> None:
+    change = compare_rungs(_commented(*click.split()), _commented(*proposed.split()))
+
+    assert change.steps() == (step,)
+
+
+def _do_in_click(
+    held: Sequence[Rung], change: ProgramChange, steps: Sequence[PasteStep]
+) -> list[Rung]:
+    """Return what CLICK holds after the user does *steps*, in a model of CLICK.
+
+    In the model, a paste or a delete removes every selected rung, and the pasted rungs take
+    their place. No one has checked in CLICK that a paste of fewer or more rungs than are
+    selected does this.
+    """
+    rungs = list(held)
+    for step in steps:
+        pasted = [change.after[number - 1] for number in step.rungs]
+        selected = step.over or step.delete
+        assert not (step.delete and (pasted or step.over))
+        if not selected:
+            place = len(rungs) + 1 if step.above is None else step.above
+            assert 1 <= place <= len(rungs) + 1
+            rungs.insert(place - 1, empty_rung(""))
+            selected = (place,)
+        assert selected == tuple(range(selected[0], selected[-1] + 1))
+        assert selected[0] >= 1 and selected[-1] <= len(rungs)
+        rungs[selected[0] - 1 : selected[-1]] = pasted
+    return rungs
+
+
+@pytest.mark.parametrize("seed", range(300))
+def test_the_steps_turn_clicks_program_into_the_chosen_one(seed: int) -> None:
+    """Choices and pastes at random. Any number of steps may be done before the rest."""
+    rng = random.Random(seed)
+    click = _commented(*rng.choices("ABCDEFGH", k=rng.randrange(0, 12)))
+    proposed = [rung for rung in click if rng.random() < 0.6]
+    for _ in range(rng.randrange(0, 6)):
+        proposed[rng.randrange(0, len(proposed) + 1) : 0] = _commented(rng.choice("ABPQRS"))
+    legacy = [_legacy("main.csv", number + 1) for number in range(len(click)) if not number % 5]
+    change = compare_rungs(click, proposed, legacy if seed % 3 == 0 else ())
+    keys = list(change.differences)
+    skipped = frozenset(key for key in keys if rng.random() < 0.25)
+    pasted = frozenset(key for key in keys if key not in skipped and rng.random() < 0.25)
+    steps = change.steps(skipped, pasted)
+
+    # A difference is one step, so no delete follows a paste
+    assert [step.block for step in steps] == [
+        block for block, key in enumerate(keys) if key not in skipped | pasted
+    ]
+    held: list[Rung] = list(change.merged(frozenset(keys) - pasted))
+    if seed % 2:
+        assert _do_in_click(held, change, steps) == list(change.merged(skipped))
+        return
+    # After each step, the steps are worked out again from what is pasted
+    while steps:
+        held = _do_in_click(held, change, steps[:1])
+        pasted |= {keys[steps[0].block]}
+        assert change.steps(skipped, pasted) == steps[1:]
+        steps = change.steps(skipped, pasted)
+    assert held == list(change.merged(skipped))
+
+
+def test_the_model_of_click_fails_a_delete_after_the_paste() -> None:
+    """The steps of 0.28.0 leave out a rung if the user pastes over every replaced rung."""
+    change = compare_rungs(_commented("X", "Y", "D"), _commented("P", "Q", "D"))
+    old = (PasteStep((1, 2), over=(1, 2)), PasteStep(delete=(3,)))
+
+    assert _do_in_click(change.before, change, old) != list(change.after)
 
 
 def test_same_rungs_need_no_steps() -> None:
@@ -1195,11 +1300,24 @@ def test_skipped_difference_is_left_as_click_has_it_and_rungs_below_count_it() -
 
     assert change.steps(skipped={new_rungs}) == (
         # Without N1 and N2, C is still rung 3.
-        PasteStep(rungs=(5,), over=3, block=1),
-        PasteStep(delete=(4,), block=1),
+        PasteStep(rungs=(5,), over=(3, 4), block=1),
         # With A B X E F, F is rung 5.
         PasteStep(delete=(5,), block=2),
     )
+
+
+def test_a_paste_after_a_paste_of_another_size_counts_the_rungs_that_click_holds() -> None:
+    change = compare_rungs(
+        _commented("X", "Y", "Z", "B", "C", "D"), _commented("P", "B", "Q", "R", "S")
+    )
+    first, _second = change.differences
+
+    assert change.steps() == (
+        PasteStep((1,), over=(1, 2, 3), block=0),
+        PasteStep((3, 4, 5), over=(3, 4), block=1),
+    )
+    assert change.steps(pasted={first}) == change.steps()[1:]
+    assert change.steps(skipped={first}) == (PasteStep((3, 4, 5), over=(5, 6), block=1),)
 
 
 def test_skipping_a_difference_leaves_the_ones_above_it_alone() -> None:
@@ -1247,7 +1365,7 @@ def test_same_change_in_two_places_is_two_differences() -> None:
 
     assert first != second
     assert (first.occurrence, second.occurrence) == (0, 1)
-    assert change.steps(skipped={first}) == (PasteStep(rungs=(4,), over=4, block=1),)
+    assert change.steps(skipped={first}) == (PasteStep(rungs=(4,), over=(4,), block=1),)
 
 
 def test_differences_holding_rungs_asked_for_by_number() -> None:
@@ -1681,6 +1799,174 @@ def test_diff_without_source_names_each_rungs_instructions() -> None:
     diff = render_diff(change, "main.csv", before=BundleSources(), after=BundleSources())
 
     assert diff.lines[2:] == (" R1  out(Y001)\n", "+R2  out(Y002)\n")
+
+
+def _laddered(tmp_path: Path, comment: str, *conditions: str) -> Rung:
+    """Return a rung with *conditions* in series before ``out(Y001)``."""
+    cells = [*conditions, *["-"] * (31 - len(conditions))]
+    path = tmp_path / "rung.csv"
+    lines = [
+        ",".join(CSV_HEADER),
+        f"#,{comment}" if comment else "",
+        f"R,{','.join(cells)},out(Y001)",
+    ]
+    path.write_text("\n".join(line for line in lines if line) + "\n", encoding="utf-8")
+    [rung] = read_csv(path)
+    return rung
+
+
+def test_rung_text_names_the_conditions_the_instructions_and_the_comment(tmp_path: Path) -> None:
+    assert rung_text(_laddered(tmp_path, "Start the pump", "X001", "~X002")) == (
+        "X001, ~X002, out(Y001)  # Start the pump"
+    )
+    assert rung_text(_laddered(tmp_path, "")) == "out(Y001)"
+
+
+def test_rung_text_cuts_the_conditions_and_the_comment_but_shows_the_output(
+    tmp_path: Path,
+) -> None:
+    long = rung_text(_laddered(tmp_path, "word " * 40, *(f"C{n}" for n in range(1, 31))))
+
+    logic, comment = long.split("  # ")
+    assert logic.startswith("C1, C2, C3") and logic.endswith(", ..., out(Y001)")
+    assert len(logic) <= 85
+    assert comment.endswith("...") and len(comment) <= 60
+
+
+def test_rung_text_of_long_rungs_that_differ_only_in_the_output_is_different(
+    tmp_path: Path,
+) -> None:
+    long = _laddered(tmp_path, "", *(f"C{n}" for n in range(1, 31)))
+    other = dataclasses.replace(long, instructions=[Coil("Y002")])
+
+    assert rung_text(long) != rung_text(other)
+
+
+def test_rung_text_cuts_the_middle_of_a_very_long_instruction() -> None:
+    formula = " + ".join(f"DS{n}" for n in range(1, 41))
+    rung = dataclasses.replace(_rungs("Y001")[0], instructions=[Math(formula, "DS100")])
+
+    text = rung_text(rung)
+
+    assert text.startswith("math(DS1 + DS2 + ") and "..." in text
+    assert text.endswith(",DS100,mode=decimal)")
+    assert len(text) == 120
+
+
+def test_rung_text_shows_an_instruction_of_120_characters_whole() -> None:
+    formula = "DS1 + " * 15 + "DS100"
+    rung = dataclasses.replace(_rungs("Y001")[0], instructions=[Math(formula, "DS100")])
+
+    text = rung_text(rung)
+
+    assert text == f"math({formula},DS100,mode=decimal)"
+    assert len(text) == 120
+
+
+# ---------------------------------------------------------------------------
+# Nicknames in the list of rungs
+# ---------------------------------------------------------------------------
+
+
+def _instructed(instruction: object, *conditions: str, comment: str | None = None) -> Rung:
+    cells = [*conditions, *["-"] * (31 - len(conditions))]
+    return Rung(conditions=[cells], instructions=[instruction], comment=comment)
+
+
+@pytest.mark.parametrize(
+    ("nicknames", "text"),
+    [
+        ({"X001": "Start", "Y001": "Motor"}, "Start (X001), ~X002, out(Motor (Y001))"),
+        ({"X002": "Stop"}, "X001, ~Stop (X002), out(Y001)"),
+        ({}, "X001, ~X002, out(Y001)"),
+        ({"X0010": "Other", "C1": "Other"}, "X001, ~X002, out(Y001)"),
+    ],
+)
+def test_rung_text_shows_each_nickname_with_its_address(
+    tmp_path: Path, nicknames: dict[str, str], text: str
+) -> None:
+    assert rung_text(_laddered(tmp_path, "", "X001", "~X002"), nicknames) == text
+
+
+def test_rung_text_names_both_ends_of_a_range_and_a_pointers_index() -> None:
+    names = {"DS1": "First", "DS4": "Last"}
+
+    assert rung_text(_instructed(Fill("0", "DS1", "DS4")), names) == (
+        "fill(0,First (DS1)..Last (DS4))"
+    )
+    assert rung_text(_instructed(Copy("DS[DS1]", "DS9")), names) == "copy(DS[First (DS1)],DS9)"
+    out = _instructed(Coil("C1", range_end="C4"))
+    assert rung_text(out, {"C1": "First"}) == "out(First (C1)..C4)"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '"X001"',
+        '"X001\\"',
+        '"\\"X001"',
+        '"a,""b"" X001"',
+        '"A" X001 "B"',
+        '"A"X001"',
+        '"it\'s X001"',
+    ],
+)
+def test_rung_text_leaves_a_quoted_text_as_it_is(text: str) -> None:
+    rung = _instructed(Copy(text, "TXT1"))
+
+    assert rung_text(rung, {"X001": "Start", "TXT1": "Line"}) == rung_text(rung).replace(
+        "TXT1", "Line (TXT1)"
+    )
+
+
+def test_rung_text_leaves_a_comment_a_hex_constant_a_raw_cell_and_a_name_as_they_are() -> None:
+    names = {"X001": "Start", "C1": "Pump", "DH1": "Word", "AB12": "No"}
+
+    assert rung_text(_instructed(Coil("Y001"), comment="Uses X001 and C1"), names) == (
+        "out(Y001)  # Uses X001 and C1"
+    )
+    assert rung_text(_instructed(Copy("0C1h", "DH1")), names) == "copy(0C1h,Word (DH1))"
+    assert rung_text(_instructed(Call("X001")), names) == 'call("X001")'
+    raw = _instructed(RawInstruction("C1", bytes.fromhex("c1")))
+    assert rung_text(raw, names) == rung_text(raw)
+
+
+def test_rung_text_with_long_nicknames_still_shows_the_output(tmp_path: Path) -> None:
+    conditions = [f"C{n}" for n in range(1, 9)]
+    names = {f"C{n}": f"A long nickname {n:08d}" for n in range(1, 9)}
+    names["Y001"] = "Another long nickname 01"
+
+    assert rung_text(_laddered(tmp_path, "", *conditions), names) == (
+        "A long nickname 00000001 (C1), ..., out(Another long nickname 01 (Y001))"
+    )
+
+
+def test_click_nicknames_reads_the_saves_nickname_file(tmp_path: Path) -> None:
+    assert click_nicknames(tmp_path) == {}
+    path = tmp_path / "nicknames.csv"
+    path.write_text(
+        "Address,Data Type,Nickname,Initial Value,Retentive,Address Comment\n"
+        'X001,BIT,"Start",0,No,""\nY001,BIT,"",0,No,"A comment"\nXD0u,HEX,"Inputs",0,No,""\n',
+        encoding="utf-8",
+    )
+    assert click_nicknames(tmp_path) == {"X001": "Start", "XD0u": "Inputs"}
+
+    path.write_text("Address\nNot an address\n", encoding="utf-8")
+    assert click_nicknames(tmp_path) == {}
+
+
+def test_rung_text_of_a_rung_with_nothing_in_it() -> None:
+    assert rung_text(empty_rung("")) == "an empty rung"
+    assert rung_text(empty_rung("Spare")) == "an empty rung  # Spare"
+
+
+def test_rung_text_of_a_rung_that_laddercodec_cannot_write(monkeypatch) -> None:
+    def _refuse(_rungs: object) -> None:
+        raise CsvWriteError("too tall")
+
+    monkeypatch.setattr(rung_diff, "csv_rows", _refuse)
+
+    assert rung_text(_rungs("Y001")[0]) == "a rung that ClickNick cannot show"
 
 
 def test_diff_of_a_new_program_is_all_added_and_of_a_dropped_one_all_removed() -> None:

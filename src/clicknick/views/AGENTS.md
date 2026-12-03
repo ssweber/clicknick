@@ -107,10 +107,35 @@ stages them in the store instead.
 
 ## Steps
 
-- CLICK pastes over the selected rung. The first pasted rung replaces that rung, and the rest go in below it.
-  `ProgramChange.steps` turns a program's differences into steps on that basis. It works from the top, so each
-  step's rung numbers are the ones that CLICK shows. A step pastes over one rung, pastes over a new empty rung,
-  or deletes rungs.
+- A paste in CLICK replaces the selected rungs. That is assumed if the paste has more or fewer rungs than are
+  selected. Each difference is one step (`ProgramChange.steps`). A step does
+  one of three things. It pastes over all the CLICK rungs that the difference replaces, it pastes over a new
+  empty rung, or it deletes rungs. No delete follows a paste. The steps run from the top, so each step's rung
+  numbers are the ones that CLICK shows.
+- Sam pasted over several selected rungs in CLICK by hand: "you can Shift + Down to select multiple rungs, and
+  then paste over them." These are assumed, and the roadmap's "Open user checks" asks Sam to try them:
+  - A paste of more or fewer rungs than are selected replaces all the selected rungs.
+  - A paste over several rungs erases the comment of each one. Comments were read for one selected rung only, in
+    CLICK 4.00, and the paste erased that rung's comment.
+  - A selection can include the main program's last rung, such as its End, or a subroutine's Return. A paste then
+    replaces that rung like any other. No one has checked what CLICK does if the paste holds no End or Return.
+  - A paste over every rung of a program leaves only the pasted rungs.
+- A step that deletes rungs, or pastes over several, lists them (`_rungs_in_step`). Each line shows the rung's
+  number and its text (`rung_text`), with the nicknames in the `nicknames.csv` of CLICK's last save
+  (`click_nicknames`). pyrung reads the same file for the diff. The user can then see that the wrong rungs are
+  selected. `_RUNGS_LISTED` limits the list. The list comes last, so a window that is too small cuts the list
+  first. `rung_text` cuts the middle of a very long instruction.
+- If the user repeats a paste or a delete of several rungs, CLICK can lose good rungs. So the window does not
+  forget that a step was copied (`_maybe_pasted`):
+  - If the user leaves the step without **Next**, ask whether its work is in CLICK (`_settle_copy`).
+  - If a choice or a new comparison leaves the step the same, it stays copied.
+  - If the step changes, copy the program whole until CLICK saves (`_note_unplaced`). That happens when the
+    folder is read again, when CLICK saves before the paste, when the workspace build fails, or when nothing is
+    connected for a moment. If CLICK's save clearly holds a paste (`_save_holds`), go on with what is left.
+  - If `rung apply` asks for other rungs and the copied step is still there, stay on the step and say why
+    (`_say_why_kept`).
+  - Closing the window does not ask. The window then forgets the copy.
+- A plain delete step has no copy, so only its list warns the user.
 - A click on a rung's number selects the rung, and CLICK shades it. If the user only clicks into the rung's
   logic, CLICK inserts the paste above that rung and keeps the rung. Insert Rung After Cursor leaves the cursor
   on the new empty rung without selecting it, so a paste there also goes above the empty rung. CLICK 4.00 was
@@ -125,7 +150,8 @@ stages them in the store instead.
   there keeps the empty rungs above it. CLICK 4.00 was observed to do all of this, with keys and clicks that the
   runner sent.
 - Each step that deletes rungs says to click the first rung's number and press Shift+Down until the last rung is
-  shaded too (`delete_rungs` in `ladder/program.py`). For one rung, the text says to click its number and press
+  shaded too (`delete_rungs` in `ladder/program.py`). A step that pastes over several rungs says the same
+  (`select_rungs`). For one rung, the text says to click its number and press
   Delete. A delete of every rung does not name CLICK's last rung. ClickNick counts only CLICK's last save, and
   CLICK can hold pastes that ClickNick has no record of. A paste into a program with no rungs says to click rung
   1's number first (`_whole_placement`).
@@ -158,8 +184,7 @@ stages them in the store instead.
   (`steps(skipped, pasted)`). **Whole program** copies `merged(skipped)`. There are two exceptions. One is a
   program whose skipped difference keeps CLICK's legacy-encoded rungs. The other is a program with a comment
   that ClickNick could not read (see "Comments that ClickNick could not read"). The window steps through both.
-- A difference locks once its step is done ("Next"), not when it is copied. Every difference of a program
-  locks while one of its steps is half done.
+- A difference locks once its step is done ("Next"), not when it is copied.
 - Choices last only as long as the window. `carry_skipped` moves them onto the comparison after a CLICK save.
 - Under "Changed rungs", the window still copies a program whole when its steps number `_MANY_STEPS` (6) or
   more. These are the exceptions (`_copied_whole_for_steps`):
@@ -194,8 +219,8 @@ stages them in the store instead.
   of a folder without `main.csv` (`BundleComparison.unread_comments`). Nothing is compared for that folder,
   but each of its programs is copied whole.
 - A paste or a delete in Review Changes loses such a comment in these cases:
-  - A step pastes over or deletes CLICK's rung (`unread_comments_in`). A pure delete counts, because the
-    rung may have moved.
+  - A step pastes over or deletes CLICK's rung (`unread_comments_in`). Every rung that the paste replaces
+    counts. A pure delete counts, because the rung may have moved.
   - A step pastes the proposed rung.
   - A whole copy writes the program. A record with no rung number counts only here and in the next two.
   - The user deletes CLICK's rungs, because the program is copied whole and has no rungs (`_empty_whole`).
@@ -214,7 +239,7 @@ stages them in the store instead.
 
 ## What was pasted
 
-- What was pasted (`_pasted`, `_partial`) is in CLICK until CLICK saves. A whole copy counts every difference
+- What was pasted (`_pasted`) is in CLICK until CLICK saves. A whole copy counts every difference
   as taken. `SavedProgram.save_count` tells ClickNick when CLICK saves (`_note_saves`).
 - A Sync rebuild, a Reload or a failed build keeps what was pasted, and so does the Copy switch.
 - Suppose the folder is read again before a save. If CLICK would hold the same rungs, the window places the
