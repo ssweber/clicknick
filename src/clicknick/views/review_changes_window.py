@@ -1412,9 +1412,11 @@ class ReviewChangesWindow(tk.Toplevel):
         if self._deleted_unread(name, step):
             if step is not None:
                 what = f"{_rungs_in_click(step.delete)} of {name}"
+                them = "them" if len(step.delete) > 1 else "it"
+            elif name in self._only_in_click:
+                what, them = name, "it"
             else:
-                what = name if name in self._only_in_click else f"every rung of {name}"
-            them = "them" if step is not None and len(step.delete) > 1 else "it"
+                what, them = f"every rung of {name}", "them"
             asked = f"This step deletes {what}. Have you deleted {them} in CLICK?"
             undone = "the delete"
         else:
@@ -1484,8 +1486,8 @@ class ReviewChangesWindow(tk.Toplevel):
     def _save_holds(self, work: tuple[object, ...] | None) -> bool:
         """Return whether CLICK's last save clearly holds *work*, the _work of an earlier step.
 
-        It does if the rungs that the step pastes match the save. For a step that deletes, no
-        rung that it deletes may be left among the differences. A whole program never counts,
+        It does if the rungs that the step pastes match the save. A step that deletes never
+        counts, because an edited rung looks like a deleted one. A whole program never counts,
         because a save that holds it leaves the row nothing to do.
         """
         if work is None or not isinstance(step := work[1], PasteStep):
@@ -1493,10 +1495,7 @@ class ReviewChangesWindow(tk.Toplevel):
         change = self._changes.get(str(work[0]))
         if change is None or change.unreadable:
             return False
-        if step.rungs:
-            return not change.touches(step.rungs)
-        deleted = set(work[3])
-        return all(deleted.isdisjoint(key.before) for key in change.differences)
+        return bool(step.rungs) and not change.touches(step.rungs)
 
     def _say_why_kept(self, wanted: str) -> None:
         """Say why the copied step stays current although a rung apply asked for *wanted*."""

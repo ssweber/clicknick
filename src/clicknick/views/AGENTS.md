@@ -123,15 +123,15 @@ stages them in the store instead.
 - A step that deletes rungs, or pastes over several, lists them (`_rungs_in_step`). Each line shows the rung's
   number and its text (`rung_text`), with the nicknames in the `nicknames.csv` of CLICK's last save
   (`click_nicknames`). pyrung reads the same file for the diff. The user can then see that the wrong rungs are
-  selected. `_RUNGS_LISTED` limits the list. The list comes last, so a window that is too small never cuts the
-  instruction. `rung_text` cuts the middle of a very long instruction.
+  selected. `_RUNGS_LISTED` limits the list. The list comes last, so a window that is too small cuts the list
+  first. `rung_text` cuts the middle of a very long instruction.
 - If the user repeats a paste or a delete of several rungs, CLICK can lose good rungs. So the window does not
   forget that a step was copied (`_maybe_pasted`):
   - If the user leaves the step without **Next**, ask whether its work is in CLICK (`_settle_copy`).
   - If a choice or a new comparison leaves the step the same, it stays copied.
   - If the step changes, copy the program whole until CLICK saves (`_note_unplaced`). That happens when the
     folder is read again, when CLICK saves before the paste, when the workspace build fails, or when nothing is
-    connected for a moment. If CLICK's save clearly holds the step (`_save_holds`), go on with what is left.
+    connected for a moment. If CLICK's save clearly holds a paste (`_save_holds`), go on with what is left.
   - If `rung apply` asks for other rungs and the copied step is still there, stay on the step and say why
     (`_say_why_kept`).
   - Closing the window does not ask. The window then forgets the copy.

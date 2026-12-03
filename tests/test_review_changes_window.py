@@ -3747,12 +3747,15 @@ def test_a_save_that_holds_the_copied_rungs_and_another_edit_steps_on(monkeypatc
 
 
 @pytest.mark.parametrize(
-    ("saved", "held"),
-    [(["Y001", "Y003", "Y011"], True), (["Y001", "Y007", "Y003", "Y011"], False)],
+    "saved",
+    [
+        ["Y001", "Y003", "Y011"],  # Deleted
+        ["Y001", "Y007", "Y003", "Y011"],  # One of two deleted
+        ["Y001", "Y012", "Y013", "Y003"],  # Edited, not deleted
+    ],
 )
-def test_a_save_mid_delete_goes_on_only_if_it_lacks_the_rungs(
-    monkeypatch, copies, ask, saved, held
-) -> None:
+def test_a_save_mid_delete_copies_the_program_whole(monkeypatch, copies, ask, saved) -> None:
+    """An edited rung looks like a deleted one, so the save cannot show that the delete is done."""
     ask.return_value = True
     window = _exported(monkeypatch, _coils("Y001", "Y007", "Y008", "Y003"), _coils("Y001", "Y003"))
     window._changes["main.csv"] = _unread(window._changes["main.csv"], before=(2,))
@@ -3762,7 +3765,7 @@ def test_a_save_mid_delete_goes_on_only_if_it_lacks_the_rungs(
     _save(window, _coils(*saved))
 
     assert not window._copied
-    assert window._unplaced == (set() if held else {"main.csv"})
+    assert window._unplaced == {"main.csv"}
 
 
 def test_a_program_deleted_in_click_leaves_nothing_copied(monkeypatch, copies, ask) -> None:
