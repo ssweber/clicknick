@@ -179,11 +179,21 @@ class AddressPanel(ttk.Frame):
             return svc.get_role_keys(prefix)
 
         if prefix in ("upstream", "downstream"):
-            if not arg or arg not in svc.known_tag_names():
+            if not arg:
+                return set()
+            tag = svc.known_tag(arg)
+            if tag is None:
+                # The program names a system point by its system tag, not by its nickname.
+                point = next(
+                    (r for r in self.rows if r.memory_type in ("SC", "SD") and r.nickname == arg),
+                    None,
+                )
+                tag = svc.known_tag(point.display_address) if point is not None else None
+            if tag is None:
                 return set()
             if prefix == "upstream":
-                return svc.get_upstream_keys(arg)
-            return svc.get_downstream_keys(arg)
+                return svc.get_upstream_keys(tag)
+            return svc.get_downstream_keys(tag)
 
         return None
 

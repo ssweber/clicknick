@@ -9,9 +9,17 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from pyclickplc import AUTOMATIONDIRECT_SYSTEM_NICKNAMES
+from pyclickplc.addresses import format_address_display, get_addr_key, parse_addr_key
+from pyclickplc.banks import MEMORY_TYPE_TO_DATA_TYPE
+from pyrung.click import TagMap
+from pyrung.live import send_command
 
+from clicknick.models.address_row import AddressRow
 from clicknick.services import dap_service
+from clicknick.services.analysis_service import _regenerate_persisted_project, _write_nicknames_csv
 from clicknick.services.dap_service import DapRequestError, DapService, DapUnavailableError
+from clicknick.services.tag_names import tag_names
 
 
 class _Scripted(DapService):
@@ -249,5 +257,110 @@ def test_a_stop_while_the_program_runs_leaves_the_mode_stop(tmp_path):
         dap.list_forces()  # pyrung answers this after every frame that it sent before
 
         assert (dap.mode, dap.running) == ("stop", False)
+    finally:
+        dap.terminate()
+
+
+# ----------------------------------------------------------------------
+# CLICK's system points, in a workspace that pyrung generates
+# ----------------------------------------------------------------------
+
+_SYSTEM_ROWS = (
+    ("SC4", "out(C1)"),
+    ("", '"copy(SD21,DS1)"'),
+    ("", '"copy(SD31,DS2)"'),
+    ("SC51", "out(C2)"),
+    ("", "end()"),
+)
+
+
+def _system_workspace(folder: Path) -> tuple[Path, Path]:
+    """Generate the workspace of ``_SYSTEM_ROWS``, with a nickname on every system point.
+
+    Return the workspace and its nickname CSV.
+    """
+    header = ["marker", *"ABCDEFGHIJKLMNOPQRSTUVWXYZ", "AA", "AB", "AC", "AD", "AE", "AF"]
+    lines = [",".join(header)]
+    for contact, af in _SYSTEM_ROWS:
+        lines.append(",".join(["R", contact or "-", *["-"] * 30, af]))
+    csv_dir = folder / "csv"
+    csv_dir.mkdir(parents=True)
+    (csv_dir / "main.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    rows = {}
+    for (bank, number), guidance in AUTOMATIONDIRECT_SYSTEM_NICKNAMES.items():
+        if bank in ("SC", "SD"):
+            rows[get_addr_key(bank, number)] = AddressRow(
+                memory_type=bank,
+                address=number,
+                nickname=guidance.nickname,
+                data_type=MEMORY_TYPE_TO_DATA_TYPE[bank],
+            )
+    nicknames = _write_nicknames_csv(csv_dir, rows)
+    workspace = folder / "workspace"
+    _regenerate_persisted_project(csv_dir, nicknames, workspace, analog_inputs=frozenset())
+    return workspace, nicknames
+
+
+def test_a_force_or_patch_on_a_system_point_takes_effect_or_is_refused(tmp_path):
+    """Each SC and SD address is forced and patched by address, by tag name and by CLICK nickname.
+
+    pyrung never accepts a write and ignores it. It reads an address and the tag name that
+    ClickNick gives that address as the same slot. It does not know CLICK's nicknames.
+    """
+    workspace, nicknames = _system_workspace(tmp_path)
+    slots = [s for s in TagMap.from_nickname_file(nicknames).mapped_slots() if s.source == "system"]
+    keys = [get_addr_key(slot.memory_type, slot.address) for slot in slots]
+    names = tag_names(nicknames, keys)
+    session = f"clicknick-test-{uuid.uuid4().hex}"
+
+    def live(command: str) -> str:
+        return send_command(session, command)[1]
+
+    dap = DapService()
+    try:
+        dap.launch(workspace, session_name=session, start_mode="run")
+        assert len(slots) > 50
+        for slot, key in zip(slots, keys, strict=True):
+            address = format_address_display(*parse_addr_key(key))
+            tag = names[key]
+            assert tag == slot.logical_name
+            nickname = AUTOMATIONDIRECT_SYSTEM_NICKNAMES[parse_addr_key(key)].nickname
+            # False for a bit: a True on SC50 would stop the PLC, and SC65 ejects the card
+            value = False if slot.memory_type == "SC" else 5
+            for target in (address, tag):
+                if slot.read_only:
+                    with pytest.raises(DapRequestError, match="read-only system point"):
+                        dap.force(target, value)
+                    with pytest.raises(DapRequestError, match="read-only system point"):
+                        dap.patch({target: value})
+                    continue
+                dap.force(target, value)
+                assert dap.list_forces() == {tag: value}
+                dap.unforce(target)
+                assert dap.list_forces() == {}
+                dap.patch({target: value})
+            for refused in (
+                lambda name=nickname: dap.force(name, True),
+                lambda name=nickname: dap.patch({name: True}),
+            ):
+                with pytest.raises(DapRequestError, match="Unknown tag"):
+                    refused()
+
+        # The program reads what was written, by address and by name.
+        dap.force("SD31", 7)
+        dap.force("SC51", True)
+        live("step 1")
+        assert "DS2 = 7" in live("get DS2")
+        assert "C2 = True" in live("get C2")
+        dap.clear_forces()
+        for target, value in (("SD31", 8), (names[get_addr_key("SD", 31)], 9)):
+            dap.patch({target: value})
+            live("step 1")
+            assert f"DS2 = {value}" in live("get DS2")
+        for address in ("SC12", "SC20", "SD100"):  # no system tag, and no rung names it
+            with pytest.raises(DapRequestError, match="Unknown tag"):
+                dap.force(address, 1)
+            with pytest.raises(DapRequestError, match="Unknown tag"):
+                dap.patch({address: 1})
     finally:
         dap.terminate()

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from pyclickplc.addresses import get_addr_key
+from pyclickplc.banks import DataType
 
 from clicknick.connection_session import ClickConnection, ConnectionSession
 from clicknick.data.address_store import AddressStore
@@ -153,6 +154,19 @@ def test_commands_find_tags_by_the_workspaces_names():
     server = LiveServer(FakeRoot(), _edited_store, lambda: None, get_analysis=lambda: analysis)
 
     assert dispatch(server._build_context(), "get Tank_Level").startswith("Tank_Level (staged):")
+    with pytest.raises(ValueError):
+        dispatch(server._build_context(), "get Level")
+
+
+def test_commands_find_a_system_point_by_its_nickname():
+    sd21 = get_addr_key("SD", 21)
+    row = AddressRow(memory_type="SD", address=21, nickname="RinseMonth", data_type=DataType.INT)
+    store = _edited_store(MockDataSource({sd21: row}))
+    analysis = _analysis(analysis_tags={}, workspace_tags={"rtc.month": sd21})
+    server = LiveServer(FakeRoot(), lambda: store, lambda: None, get_analysis=lambda: analysis)
+
+    for name in ("RinseMonth", "rtc.month", "SD21"):
+        assert "RinseMonth" in dispatch(server._build_context(), f"get {name}")
     with pytest.raises(ValueError):
         dispatch(server._build_context(), "get Level")
 

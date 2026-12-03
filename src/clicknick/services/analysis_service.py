@@ -19,7 +19,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from pyclickplc.addresses import get_addr_key, iter_address_slots
+from pyclickplc.addresses import (
+    get_addr_key,
+    iter_address_slots,
+    normalize_address,
+    parse_address,
+)
 from pyrung.click import OldCommentFormError, SystemNicknameRepair, SystemNicknameRepairRequired
 
 from ..utils.click_temp import scr_files
@@ -345,21 +350,19 @@ def read_analog_inputs(csv_dir: Path) -> frozenset[str]:
 _TagMaps = tuple[dict[str, int], dict[int, str]]
 
 
-def _build_tag_addr_key_map(
-    nickname_csv: Path | None,
-    nickname_rows: Mapping[int, AddressRow],
-) -> _TagMaps:
+def _build_tag_addr_key_map(nickname_csv: Path | None) -> _TagMaps:
     """Return the tag_name -> addr_key map and the addr_key -> tag_name map of every address.
 
     ``tag_names`` gets the names by asking pyrung to read *nickname_csv*. That file is the
     nicknames.csv of the snapshot that the code was generated from. The names therefore match
-    the code, whichever version of pyrung is installed. An address with no nickname is named
-    by its display address (e.g. "X001").
+    the code, whichever version of pyrung is installed. An SC or SD address with a system tag
+    has that tag's name, such as ``rtc.month`` for SD21. Any other address with no nickname is
+    named by its display address (e.g. "X001").
     """
+    keys = (get_addr_key(memory_type, address) for memory_type, address in iter_address_slots())
     from .tag_names import tag_names
 
-    keys = (get_addr_key(memory_type, address) for memory_type, address in iter_address_slots())
-    key_to_tag = tag_names(nickname_csv, nickname_rows, keys)
+    key_to_tag = tag_names(nickname_csv, keys)
     tag_to_key = {tag: addr_key for addr_key, tag in key_to_tag.items()}
     return tag_to_key, key_to_tag
 
@@ -639,7 +642,7 @@ def _build_graph(
             nickname_csv = _write_nicknames_csv(csv_dir, nickname_rows)
 
         code = ladder_to_pyrung(csv_dir, nickname_csv=nickname_csv, analog_inputs=analog_inputs)
-        tag_maps = _build_tag_addr_key_map(nickname_csv, nickname_rows or {})
+        tag_maps = _build_tag_addr_key_map(nickname_csv)
 
         # Write the generated source to the workspace before running it. The user can inspect
         # and repair the source even if running it does not produce a Program.
@@ -1091,6 +1094,20 @@ class AnalysisService:
         if self._result is None:
             return frozenset()
         return frozenset(self._result.dataview.tags) & frozenset(self._result.tag_to_addr_key)
+
+    def known_tag(self, text: str) -> str | None:
+        """Return the name in ``known_tag_names()`` that *text* stands for, or None.
+
+        *text* is a tag name or the address of an SC or SD point.
+        """
+        known = self.known_tag_names()
+        if text in known:
+            return text
+        address = normalize_address(text)
+        if address is None or not address.startswith(("SC", "SD")):
+            return None
+        tag = self.addr_key_to_tag.get(get_addr_key(*parse_address(address)))
+        return tag if tag in known else None
 
     def get_role_keys(self, role: str) -> set[int]:
         """Return addr_keys for tags with the given role.

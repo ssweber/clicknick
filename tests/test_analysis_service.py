@@ -9,6 +9,7 @@ from __future__ import annotations
 import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -54,7 +55,7 @@ class TestBuildTagAddrKeyMap:
             y1: AddressRow(memory_type="Y", address=1, nickname="MotorOut"),
             y2: AddressRow(memory_type="Y", address=2, nickname="PumpRun"),
         }
-        tag_to_key, key_to_tag = _build_tag_addr_key_map(_write_nicknames_csv(tmp_path, rows), rows)
+        tag_to_key, key_to_tag = _build_tag_addr_key_map(_write_nicknames_csv(tmp_path, rows))
         assert tag_to_key["MotorOut"] == y1
         assert tag_to_key["PumpRun"] == y2
         assert key_to_tag[y1] == "MotorOut"
@@ -68,14 +69,12 @@ class TestBuildTagAddrKeyMap:
             )
         }
 
-        _tag_to_key, key_to_tag = _build_tag_addr_key_map(
-            _write_nicknames_csv(tmp_path, rows), rows
-        )
+        _tag_to_key, key_to_tag = _build_tag_addr_key_map(_write_nicknames_csv(tmp_path, rows))
 
         assert key_to_tag[sd132] == "SD132"
 
     def test_unnamed_addresses_fall_back_to_display_address(self):
-        tag_to_key, key_to_tag = _build_tag_addr_key_map(None, {})
+        tag_to_key, key_to_tag = _build_tag_addr_key_map(None)
         x1 = get_addr_key("X", 1)
         assert tag_to_key["X001"] == x1
         assert key_to_tag[x1] == "X001"
@@ -96,7 +95,7 @@ class TestBuildTagAddrKeyMap:
             for entry in TagMap.from_nickname_file(nickname_csv).tags()
         }
 
-        _tag_to_key, key_to_tag = _build_tag_addr_key_map(nickname_csv, rows)
+        _tag_to_key, key_to_tag = _build_tag_addr_key_map(nickname_csv)
 
         # If pyrung gives an address no tag, the map names it by its address. The generated code
         # does the same.
@@ -104,21 +103,29 @@ class TestBuildTagAddrKeyMap:
             key: pyrung_names.get(key, row.display_address) for key, row in rows.items()
         }
 
-    def test_clicks_system_points_keep_their_nicknames(self, tmp_path):
-        sc1, sd9 = get_addr_key("SC", 1), get_addr_key("SD", 9)
+    @pytest.mark.parametrize("named", [True, False])
+    def test_a_system_point_has_the_name_of_its_system_tag(self, tmp_path, named):
+        """The program names SC1 ``sys.always_on``, whatever CLICK calls it."""
+        sc1, sd21 = get_addr_key("SC", 1), get_addr_key("SD", 21)
+        sc20 = get_addr_key("SC", 20)
         rows = {
             sc1: AddressRow(memory_type="SC", address=1, nickname="_Always_ON"),
-            sd9: AddressRow(
-                memory_type="SD", address=9, nickname="_Scan_Counter", data_type=DataType.INT
+            sd21: AddressRow(
+                memory_type="SD", address=21, nickname="_RTC_Month", data_type=DataType.INT
             ),
+            sc20: AddressRow(memory_type="SC", address=20, nickname="_I/O Module Error"),
         }
 
-        _tag_to_key, key_to_tag = _build_tag_addr_key_map(
-            _write_nicknames_csv(tmp_path, rows), rows
+        tag_to_key, key_to_tag = _build_tag_addr_key_map(
+            _write_nicknames_csv(tmp_path, rows) if named else None
         )
 
-        assert (key_to_tag[sc1], key_to_tag[sd9]) == ("_Always_ON", "_Scan_Counter")
-        assert key_to_tag[get_addr_key("SC", 2)] == "SC2"
+        assert (key_to_tag[sc1], key_to_tag[sd21]) == ("sys.always_on", "rtc.month")
+        assert (tag_to_key["sys.always_on"], tag_to_key["rtc.month"]) == (sc1, sd21)
+        assert "_RTC_Month" not in tag_to_key
+        # pyrung has no system tag for SC20 or SC12
+        assert key_to_tag[sc20] == ("_I/O Module Error" if named else "SC20")
+        assert key_to_tag[get_addr_key("SC", 12)] == "SC12"
 
     def test_an_unnamed_slot_of_a_block_has_the_name_the_program_gives_it(self, tmp_path):
         """pyrung names the slots of a ``:block`` range after the block.
@@ -133,7 +140,7 @@ class TestBuildTagAddrKeyMap:
             ),
         }
 
-        tag_to_key, key_to_tag = _build_tag_addr_key_map(_write_nicknames_csv(tmp_path, rows), rows)
+        tag_to_key, key_to_tag = _build_tag_addr_key_map(_write_nicknames_csv(tmp_path, rows))
 
         names = [key_to_tag[get_addr_key("C", n)] for n in range(1, 6)]
         assert names == ["Fill_A", "Fill2", "Fill3", "Fill4", "C5"]
@@ -142,7 +149,7 @@ class TestBuildTagAddrKeyMap:
         assert "C3" not in tag_to_key
 
     def test_covers_every_address_slot(self):
-        tag_to_key, key_to_tag = _build_tag_addr_key_map(None, {})
+        tag_to_key, key_to_tag = _build_tag_addr_key_map(None)
         assert len(key_to_tag) == sum(1 for _ in iter_address_slots())
         assert len(tag_to_key) == len(key_to_tag)
 
@@ -561,6 +568,23 @@ class TestAnalysisServiceLifecycle:
         assert svc.is_available
         svc.invalidate()
         assert not svc.is_available
+
+    def test_a_system_point_is_found_by_tag_name_or_address(self):
+        sd21, sc4 = get_addr_key("SD", 21), get_addr_key("SC", 4)
+        svc = AnalysisService()
+        maps = {"rtc.month": sd21, "sys.clock_10ms": sc4, "Rinse": get_addr_key("C", 1)}
+        svc._result = AnalysisResult(
+            dataview=SimpleNamespace(tags={"rtc.month", "Rinse"}),
+            program=MagicMock(),
+            tag_to_addr_key=maps,
+            addr_key_to_tag={key: tag for tag, key in maps.items()},
+        )
+
+        for text in ("rtc.month", "SD21", "sd21"):
+            assert svc.known_tag(text) == "rtc.month", text
+        assert svc.known_tag("Rinse") == "Rinse"
+        for text in ("SC4", "C1", "Drain"):
+            assert svc.known_tag(text) is None, text
 
     def test_known_tag_names(self):
         svc = _make_service_with_mock_graph(

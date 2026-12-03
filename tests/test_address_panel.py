@@ -231,7 +231,7 @@ def test_a_filter_that_reads_the_program_says_where_it_stops(panel, typed, shown
         undecoded_rungs=(UndecodedRung("Main Program", 3),),
         **{
             "get_role_keys.return_value": {1},
-            "known_tag_names.return_value": frozenset({"Pump"}),
+            "known_tag.side_effect": {"Pump": "Pump"}.get,
             "get_upstream_keys.return_value": {1},
             "get_downstream_keys.return_value": {1},
         },
@@ -246,6 +246,21 @@ def test_a_filter_that_reads_the_program_says_where_it_stops(panel, typed, shown
     panel.filter_var.set("")
     assert panel.program_notice.cget("text") == ""
     assert panel.program_notice.winfo_manager() == ""
+
+
+@pytest.mark.parametrize("typed", ["rtc.month", "SD21", "RinseMonth"])
+def test_upstream_finds_a_system_point_by_tag_address_or_nickname(panel, store, typed):
+    _edit(store, "SD", 21, nickname="RinseMonth")
+    analysis = Mock(
+        is_available=True,
+        **{
+            "known_tag.side_effect": {"rtc.month": "rtc.month", "SD21": "rtc.month"}.get,
+            "get_upstream_keys.side_effect": {"rtc.month": {1}}.get,
+        },
+    )
+    panel._get_analysis = lambda: analysis
+
+    assert panel._resolve_analysis_prefix("upstream", typed) == {1}
 
 
 def test_a_filter_on_a_program_that_clicknick_read_whole_shows_no_notice(panel) -> None:
