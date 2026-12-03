@@ -3843,13 +3843,15 @@ def test_a_flip_clears_the_done_marks_of_saved_programs(monkeypatch, copies) -> 
     assert window._done == set()
 
 
-@pytest.mark.parametrize("lose", ["skip", "done", "nicknames", "kept"])
+@pytest.mark.parametrize("lose", ["skip", "done", "nicknames", "kept", "step"])
 def test_cancel_puts_the_option_back_and_changes_nothing(monkeypatch, copies, lose: str) -> None:
     window = _spacing_window(monkeypatch, spaced=(3,), changed=(1, 4))
     if lose == "skip":
         window._toggle("main.csv", 1)
     elif lose == "done":
         window._done.add("subroutines/a.csv")
+    elif lose == "step":
+        window._step_through.add("main.csv")
     elif lose == "nicknames":
         window._nicknames_skipped = True
     else:

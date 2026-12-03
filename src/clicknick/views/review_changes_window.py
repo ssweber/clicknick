@@ -2731,6 +2731,7 @@ class ReviewChangesWindow(tk.Toplevel):
         return (
             bool(self._done)
             or any(self._skipped.values())
+            or bool(self._step_through)
             or bool(self._flipped_in_click)
             or self._nicknames_skipped == self._source.takes_nicknames
         )

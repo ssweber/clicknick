@@ -57,7 +57,8 @@ stages them in the store instead.
   that differ as pyrung source. Pyrung source plays no part in the comparison.
 - `compare_key` compares the fields that laddercodec's `Rung ==` compares, except a Math formula, some hex
   constants and, if the option is on, comment spacing. A Math formula compares as pyrung's parse of it
-  (`parse_click_formula`) and as its tokens without brackets. The parse groups the formula so that it gives the value that CLICK stores. So `DS1 + DS2 * 3` and
+  (`parse_click_formula`) and as its tokens without brackets. The parse groups the formula so that it gives
+  the value that CLICK stores. So `DS1 + DS2 * 3` and
   `DS1 + ( DS2 * 3 )` are the same rung, and `DS1 - DS2 + DS3` and `DS1 - ( DS2 + DS3 )` are not. Brackets
   are the only difference in a formula that the comparison ignores. Each constant compares as the
   formula holds it, so `DS1 / 2` and `DS1 / 2.0` differ.
@@ -80,7 +81,8 @@ stages them in the store instead.
 - A flip starts the review over (`_on_ignore_spacing`). It compares the same rungs again (`recompare`) and reads
   no file. It clears the skips, the other choices, the reviewed marks and the done marks, and moves nothing from
   one setting to the other. Rungs that were asked for by number count as skips of the rest, so a flip clears
-  them too. If there are skips, other choices or done marks, the window asks first.
+  them too. A request for rungs that still waits for a comparison stays (`_selection`). If there are skips,
+  other choices or done marks, the window asks first.
 - A flip is refused, with a message, while CLICK may hold unsaved pastes or a step or copy is under way
   (`_flip_refusal`). The option keeps its old setting until the flip happens, because a CLICK save can be
   compared while the question is open.
@@ -89,7 +91,8 @@ stages them in the store instead.
   one to one, so two comments with the same text do not hide each other. When it cannot tell which of CLICK's
   comments a rung replaces, it adds the line.
 - `ProgramChange.merged` returns CLICK's rungs for each run of equal rungs. A whole paste then writes CLICK's
-  own text there: its formulas, hex constants and comments. A step pastes the folder's rungs of a
+  own text there: its formulas, hex constants and comments. The exception is a program that ClickNick cannot
+  fully read in CLICK, which is pasted as the folder has it. A step pastes the folder's rungs of a
   difference. If such a rung also holds a formula that the parse calls equal to CLICK's, the step writes the
   folder's text of that formula.
 - ClickNick reads the folder once (`load_bundle`) and compares and copies from memory. A CLICK save generates
