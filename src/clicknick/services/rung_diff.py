@@ -20,7 +20,16 @@ from collections.abc import Collection, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
-from laddercodec import CompareContact, Copy, Math, Rung, Tee, csv_rows, read_csv
+from laddercodec import (
+    CompareContact,
+    Copy,
+    CsvWriteError,
+    Math,
+    Rung,
+    Tee,
+    csv_rows,
+    read_csv,
+)
 from pyrung.click import parse_click_formula
 
 from ..ladder.codec_warnings import pass_on, recording
@@ -41,6 +50,10 @@ _MAIN = "main.csv"
 _SUBROUTINE_NAME_RE = re.compile(r'@subroutine\("([^"]+)"\)')
 _RUNG_MARKER_RE = re.compile(r"#\s*R(\d+)\s*$")
 _COMMENT_SUMMARY_LIMIT = 88
+# rung_text cuts the rung's logic and its comment to this many characters each
+_RUNG_TEXT_LIMIT = 60
+# What a condition cell of a ladder CSV holds when it has no condition: nothing, or a wire
+_WIRES = frozenset({"", "-", "|", "T"})
 # A line splits into words, runs of spaces, and single punctuation marks
 _WORD_RE = re.compile(r"\w+|\s+|[^\w\s]")
 # Paired lines whose similarity ratio is below this are shown as changed whole, not word by word
@@ -241,19 +254,22 @@ class DifferenceKey:
 class PasteStep:
     """One thing to do in CLICK to turn its program into the proposed one.
 
-    Steps run from the top of the program. When you reach a step, everything above it is
-    already as it will end up, either pasted or skipped and left as CLICK has it. The
-    step's rung numbers are therefore the ones CLICK shows. CLICK pastes over the selected
-    rung.
-    The first pasted rung replaces it and the rest go in below it.
+    Each difference is one step. Steps run from the top of the program. When you reach a
+    step, everything above it is already as it will end up, either pasted or skipped and left
+    as CLICK has it. The step's rung numbers are therefore the ones CLICK shows.
+
+    A step that replaces CLICK's rungs pastes over all of them at once, so no delete follows.
+    A user of CLICK has pasted over several selected rungs. Two things are assumed, and no one
+    has checked them in CLICK. A paste of more or fewer rungs than are selected replaces all
+    the selected rungs. So does a paste when the program's last rung is selected.
     """
 
     # Proposed rung numbers to copy. Empty when the step only deletes.
     rungs: tuple[int, ...] = ()
-    # CLICK's rung to select and paste over
-    over: int | None = None
+    # CLICK's rungs to select and paste over, from the first to the last
+    over: tuple[int, ...] = ()
     # New rungs have nothing to paste over, so this is the CLICK rung they go in above.
-    # If this and *over* are both None, the rungs go after the last rung.
+    # If this is None and *over* is empty, the rungs go after the last rung.
     above: int | None = None
     # CLICK's rungs to delete, when nothing is copied
     delete: tuple[int, ...] = ()
@@ -366,28 +382,30 @@ class ProgramChange:
             if number in unread
         )
 
+    def numbers_at(self, step: PasteStep) -> dict[int, int]:
+        """Return the numbers of CLICK's rungs that *step* pastes over or deletes.
+
+        Each key is the rung's number in CLICK's last save. Its value is the number that
+        CLICK shows when the user reaches the step.
+        """
+        differences = [opcode for opcode in self.opcodes if opcode[0] != "equal"]
+        if step.block >= len(differences):
+            return {}
+        _tag, i1, i2, _j1, _j2 = differences[step.block]
+        return dict(zip(range(i1 + 1, i2 + 1), step.over or step.delete, strict=True))
+
     def unread_comments_in(self, step: PasteStep) -> tuple[tuple[int, ...], tuple[int, ...]]:
         """Return the rungs whose unread comment *step* erases, or pastes without.
 
         The first tuple holds CLICK's rungs that the step pastes over or deletes, numbered as
-        the step numbers them. The second holds the proposed rungs that the step pastes. A
-        record with no rung number is in neither, because no step can tell where it is.
+        the step numbers them. A paste erases the comment of every rung that it replaces. The
+        second holds the proposed rungs that the step pastes. A record with no rung number is
+        in neither, because no step can tell where it is.
         """
-        differences = [opcode for opcode in self.opcodes if opcode[0] != "equal"]
-        if step.block >= len(differences):
-            return (), ()
-        tag, i1, i2, _j1, _j2 = differences[step.block]
-        if step.rungs:
-            # A paste replaces CLICK's first rung of the difference, if there is one
-            shown = [(i1 + 1, step.over)] if step.over is not None else []
-        else:
-            # A delete removes the rungs that the paste before it did not replace
-            first = i1 + 2 if tag == "replace" else i1 + 1
-            shown = list(zip(range(first, i2 + 1), step.delete, strict=True))
         before = set(self.unread_comments_before)
         after = set(self.unread_comments_after)
         return (
-            tuple(number for saved, number in shown if saved in before),
+            tuple(shown for saved, shown in self.numbers_at(step).items() if saved in before),
             tuple(number for number in step.rungs if number in after),
         )
 
@@ -473,16 +491,12 @@ class ProgramChange:
                 below = sum(_size(opcode, later) for opcode, later in plan[index + 1 :])
                 steps.append(PasteStep(rungs, above=at + 1 if below else None, block=block))
             else:
-                leftover = i2 - i1
-                if tag == "replace":
-                    steps.append(PasteStep(rungs, over=at + 1, block=block))
-                    leftover -= 1  # The paste replaces the first of CLICK's rungs
-                if leftover:
-                    # After the paste, the leftover rungs sit right below the pasted ones
-                    first = at + len(rungs) + 1
-                    steps.append(
-                        PasteStep(delete=tuple(range(first, first + leftover)), block=block)
-                    )
+                held = tuple(range(at + 1, at + 1 + i2 - i1))
+                steps.append(
+                    PasteStep(rungs, over=held, block=block)
+                    if rungs
+                    else PasteStep(delete=held, block=block)
+                )
             at += j2 - j1
         return tuple(steps)
 
@@ -1068,18 +1082,53 @@ def rung_start_lines(source: str, rung_lines: Mapping[int, Sequence[int]]) -> di
     }
 
 
-def _rung_summary(rung: Rung) -> str:
-    """Return a summary of a rung that has no source: its instructions, then its comment."""
+def _shown_rows(rung: Rung) -> list[list[str]]:
+    """Return the rung's CSV rows without its comment rows, to show to the user."""
     # The rows are only shown, so each warning from laddercodec is passed on
     with recording() as found:
         rows = csv_rows([rung])
     pass_on(found)
-    instructions = "; ".join(
-        row[-1]
-        for row in rows
-        # Skip comment rows, blank outputs, and pins (".reset()") of the instruction above
-        if row[0] != "#" and row[-1] and not row[-1].startswith(".")
-    )
+    return [row for row in rows if row[0] != "#"]
+
+
+def _instructions_in(rows: Iterable[Sequence[str]]) -> list[str]:
+    """Return the instructions in *rows*, without blanks and pins such as ``.reset()``."""
+    return [row[-1] for row in rows if row[-1] and not row[-1].startswith(".")]
+
+
+def _shortened(text: str) -> str:
+    """Return *text*, cut to ``_RUNG_TEXT_LIMIT`` characters and ending in "..." if it is longer."""
+    if len(text) <= _RUNG_TEXT_LIMIT:
+        return text
+    return text[: _RUNG_TEXT_LIMIT - 3].rstrip(" ,") + "..."
+
+
+def rung_text(rung: Rung) -> str:
+    """Return one line that a user can recognise the rung by.
+
+    The line holds the rung's conditions and instructions, and then the first line of its
+    comment: ``X001, ~X002, out(Y001)  # Start the pump``. The conditions are listed row by
+    row. The line does not say which of them are in series or in parallel.
+    """
+    if is_empty_rung(rung):
+        logic = "an empty rung"
+    else:
+        try:
+            rows = _shown_rows(rung)
+        except CsvWriteError:
+            rows = []
+        conditions = [
+            cell.removeprefix("T:") for row in rows for cell in row[1:-1] if cell not in _WIRES
+        ]
+        logic = _shortened(", ".join([*conditions, *_instructions_in(rows)]))
+        logic = logic or "a rung that ClickNick cannot show"
+    label = _shortened(comment_summary(rung.comment or ""))
+    return f"{logic}  # {label}" if label else logic
+
+
+def _rung_summary(rung: Rung) -> str:
+    """Return a summary of a rung that has no source: its instructions, then its comment."""
+    instructions = "; ".join(_instructions_in(_shown_rows(rung)))
     label = comment_summary(rung.comment or "")
     return "".join(f"  {part}" for part in (instructions, f"# {label}" if label else "") if part)
 

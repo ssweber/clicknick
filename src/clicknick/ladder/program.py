@@ -1037,21 +1037,28 @@ def paste_again(
     return text[0].upper() + text[1:]
 
 
+def select_rungs(first: int, last: int | None = None) -> str:
+    """Say how to select CLICK's rungs *first* to *last*, when that is more than one rung.
+
+    The text follows "In CLICK, ". *last* is None for every rung down to the end of the
+    program. A click on a rung's number selects the rung, and each Shift+Down adds the next
+    rung. If the user only clicks into the rung's logic, the first Shift+Down selects only
+    that rung.
+    """
+    until = "the last rung" if last is None else f"rung {last}"
+    return f"click rung {first}'s number and press Shift+Down until {until} is shaded too"
+
+
 def delete_rungs(first: int, last: int | None = None) -> str:
     """Say how to select and delete CLICK's rungs *first* to *last*.
 
     The text follows "In CLICK, ". *last* is None for every rung down to the end of the
-    program. Delete in CLICK acts on the selection. A click on a rung's number selects the
-    rung. With only the cursor in the rung's logic, Delete removes one instruction. The
-    first Shift+Down from there selects only the cursor's rung.
+    program. Delete in CLICK acts on the selection. With only the cursor in a rung's logic,
+    Delete removes one instruction.
     """
     if last == first:
         return f"click rung {first}'s number and press Delete"
-    until = "the last rung" if last is None else f"rung {last}"
-    return (
-        f"click rung {first}'s number and press Shift+Down until {until} is shaded too. "
-        "Press Delete"
-    )
+    return f"{select_rungs(first, last)}. Press Delete"
 
 
 def delete_subroutine(which: str) -> str:
@@ -1073,7 +1080,7 @@ def delete_subroutine(which: str) -> str:
 def clear_before_paste() -> str:
     """Return the sentences that say how to delete a program's rungs before a paste of all of it.
 
-    A paste in CLICK replaces at most the one selected rung. CLICK keeps the program's other
+    A paste in CLICK replaces only the selected rungs. CLICK keeps the program's other
     rungs. After a delete of every rung, a paste adds exactly the pasted rungs. CLICK 4.00
     was observed to do this.
     """

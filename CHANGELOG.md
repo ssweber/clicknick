@@ -16,6 +16,8 @@
 
 ### Behaviour changes
 
+- In Review Changes, a difference that replaces several CLICK rungs is now one step. Select all the rungs that the step names and paste over them. 0.28.0 told you to paste over the first rung and then to delete the others.
+- A Review Changes step that deletes rungs now lists each rung's number, instructions and comment, so that you can check your selection first. If a step deletes more than five rungs, the list leaves out some in the middle.
 - In some `:named_array` blocks, an empty address comes before a nickname inside each instance. The workspace now writes such a block as separate tags. 0.28.0 could put the nickname on the wrong address.
   To keep the array, move the empty address to the end of each instance.
 - If `src/plc` holds files that 0.28.0 or earlier generated, for example after a restore, do not run `clicknick-cli tag apply`. That `tags.py` can hold wrong Retentive settings, initial values, comments and nicknames, and `tag apply` stages each one as your edit.
