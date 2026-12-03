@@ -16,7 +16,7 @@
 
 ### Behaviour changes
 
-- Building the workspace takes less time after a save in CLICK, after you connect and after Reload from CLICK. A made-up project with 1,200 rungs built in about 8 seconds, and in about 14 seconds before this change.
+- Building the workspace takes less time after a save in CLICK, after you connect and after Reload from CLICK.
 - In Review Changes, a difference that replaces several CLICK rungs is now one step. Select all the rungs that the step names and paste over them. 0.28.0 told you to paste over the first rung and then to delete the others.
 - Under **Changed rungs**, Review Changes copies a program whole when it would need too many steps. That now takes six or more differences to paste or delete. 0.28.0 also counted the delete after each paste.
 - A Review Changes step that deletes rungs, or pastes over several, now lists them so that you can check your selection first. Each line shows the rung's number, conditions, instructions and comment, with nicknames. A long line leaves out some conditions, or the middle of a very long instruction. If there are more than five rungs, the list leaves out some before the last one.
