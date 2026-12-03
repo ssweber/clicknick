@@ -386,6 +386,22 @@ def test_a_long_title_does_not_cut_refresh(review) -> None:
         assert label.winfo_rootx() + label.winfo_width() <= window.winfo_rootx() + 760
 
 
+def test_a_long_compare_note_pushes_nothing_out_of_the_window(review) -> None:
+    window = review("760x480", _coils(1, 3), _coils(1, 2))
+    window._source = ProposalSource("Plant North Filling Line 2 Backup")
+    window._refresh_source = lambda: None
+    window._show_source()
+    window._nick_lbl.configure(text="nicknames.csv found")
+    window._show_compare_note(
+        "Could not build the workspace. Help > About CLICK Project shows why."
+    )
+    _settle(window)
+
+    for part in (window._refresh_btn, window._progress_lbl, window._compare_lbl):
+        assert part.winfo_width() >= part.winfo_reqwidth()
+        assert part.winfo_rootx() + part.winfo_width() <= window.winfo_rootx() + 760
+
+
 @pytest.mark.parametrize("height", [120, 180])
 def test_a_resize_keeps_the_scroll_position(hidden, height: int) -> None:
     view = _panes(hidden, f"600x{height}", _content(30, 3))
@@ -603,7 +619,7 @@ def test_a_card_with_too_little_room_shrinks_only_its_notes(hidden) -> None:
 
 def test_the_focus_stays_on_the_button_when_the_card_is_drawn_again(hidden) -> None:
     view = _draw_card(hidden, StepCard("Step 1", lines=_LINES))
-    view._buttons["action"].focus_force()
+    view._buttons["action"].focus_set()
     _settle(view)
     if view.focus_get() is None:
         pytest.skip("another program has the keyboard focus")

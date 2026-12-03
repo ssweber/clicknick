@@ -986,8 +986,8 @@ def test_new_rungs_go_over_an_empty_rung(monkeypatch, copies) -> None:
 
     assert _status(window).startswith("Add 1 rung above rung 1 in CLICK\nmain.csv, step 1 of 2")
     where = (
-        "In CLICK, click rung 1's number and press Insert. Choose Rung, Before Cursor and 1, then "
-        "click OK. Click the new empty rung's number, then paste over it (Ctrl+V)."
+        "In CLICK, click rung 1's number and press the Insert key. Choose Rung and Before Cursor, "
+        "set How Many to 1, then click OK. Click the new empty rung's number, then paste over it (Ctrl+V)."
     )
     assert _told(window) == where
 
@@ -997,8 +997,8 @@ def test_new_rungs_go_over_an_empty_rung(monkeypatch, copies) -> None:
 
     assert _status(window).startswith("Add 2 rungs after the last rung in CLICK\n")
     assert (
-        "In CLICK, click rung 2's number and press Insert. Choose Rung, After Cursor and 1, then "
-        "click OK. Click the new empty rung's number, then paste over it (Ctrl+V)."
+        "In CLICK, click rung 2's number and press the Insert key. Choose Rung and After Cursor, "
+        "set How Many to 1, then click OK. Click the new empty rung's number, then paste over it (Ctrl+V)."
     ) == _told(window)
 
 
@@ -2286,7 +2286,7 @@ def test_unticking_a_difference_skips_it_and_renumbers_the_steps(monkeypatch, co
     assert _status(window).startswith(
         "Add 2 rungs after the last rung in CLICK\nmain.csv, step 1 of 1"
     )
-    assert "Choose Rung, After Cursor and 1" in _status(window)
+    assert "Choose Rung and After Cursor, set How Many to 1" in _status(window)
 
     window._on_action()
     assert copies == [(RUNGS[2:], 3)]

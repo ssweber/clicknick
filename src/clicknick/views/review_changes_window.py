@@ -175,6 +175,7 @@ _KEEP_DIFFERENCE = (
 _NICKNAMES_NAME = "nicknames.csv"
 _DESC_NICKNAMES = "Nicknames, staged in the Address Editor for you to Sync"
 _STAGE = "Stage nicknames"
+_COMPARED = "Compared with CLICK's last save"
 _OPEN_EDITOR = "Open Address Editor"
 # The pane lists this many of the nickname changes and counts the rest
 _NICKNAMES_LISTED = 200
@@ -274,8 +275,9 @@ def _where_to_paste(step: PasteStep) -> str:
         return f"In CLICK, {_PASTE_INTO_NO_RUNGS}"
     rung, where = (step.last, "After") if step.above is None else (step.above, "Before")
     return (
-        f"In CLICK, click rung {rung}'s number and press Insert. Choose Rung, {where} Cursor "
-        "and 1, then click OK. Click the new empty rung's number, then paste over it (Ctrl+V)"
+        f"In CLICK, click rung {rung}'s number and press the Insert key. Choose Rung and {where} "
+        "Cursor, set How Many to 1, then click OK. Click the new empty rung's number, then paste "
+        "over it (Ctrl+V)"
     )
 
 
@@ -902,7 +904,7 @@ class ReviewChangesWindow(tk.Toplevel):
                 ignore_spacing=self._ignore_spacing_var.get(),
             )
             compared = comparison.changes or comparison.only_in_click
-            self._compare_note = "Compared with CLICK's last save" if compared else ""
+            self._compare_note = _COMPARED if compared else ""
         self._changes = comparison.changes
         self._only_in_click = comparison.only_in_click
         self._missing_in_click = comparison.missing_in_click
@@ -2833,7 +2835,7 @@ class ReviewChangesWindow(tk.Toplevel):
         self._sheet.set_sheet_data(data)
         self._sheet.set_column_widths([30, 250, 45, 150, 350])
         self._nick_lbl.configure(text="nicknames.csv found" if self._nickname_path else "")
-        self._compare_lbl.configure(text=self._compare_note)
+        self._show_compare_note(self._compare_note)
         self._update_notice()
         self._update_highlights()
         self._update_card()
@@ -3139,7 +3141,7 @@ class ReviewChangesWindow(tk.Toplevel):
         elif program.building and self._changes:
             # CLICK saved: keep the rows until the new CSVs are ready.
             self._saved_program = program
-            self._compare_lbl.configure(text=program.note)
+            self._show_compare_note(program.note)
             return
 
         old_steps = self._current_steps()
@@ -3402,6 +3404,19 @@ class ReviewChangesWindow(tk.Toplevel):
         self._go_to_difference(offset)
         return "break"
 
+    def _show_compare_note(self, note: str) -> None:
+        """Show what CLICK's program was compared with, or why there is nothing to compare.
+
+        The reason can be long. It gets its own row, so that it pushes no button and no
+        progress text out of the window.
+        """
+        if note and note != _COMPARED:
+            self._compare_lbl.grid(row=1, column=0, columnspan=6, padx=0, sticky="w")
+        else:
+            self._compare_lbl.grid(row=0, column=1, columnspan=1, padx=(10, 0), sticky="")
+        self._compare_lbl.configure(text=note)
+        self._fit_timer.start()
+
     def _show_first_time_tips(self) -> None:
         """Show how to paste, once per user."""
         seen = _tips_seen_path()
@@ -3470,7 +3485,6 @@ class ReviewChangesWindow(tk.Toplevel):
         # _show_source shows this button when the folder is a copy that can be made again
         self._refresh_btn = ttk.Button(header, command=self._on_refresh_source)
         self._compare_lbl = ttk.Label(header, text="", foreground="gray")
-        self._compare_lbl.grid(row=0, column=1, padx=(10, 0))
         self._nick_lbl = ttk.Label(header, text="", foreground="gray")
         self._nick_lbl.grid(row=0, column=2, padx=(10, 0))
         self._progress_lbl = ttk.Label(header, text="")
@@ -3631,6 +3645,8 @@ class ReviewChangesWindow(tk.Toplevel):
         self._fit_timer.cancel()
         if self._watch:
             self.after_cancel(self._watch)
+        if self._tips:
+            self.after_cancel(self._tips)
         super().destroy()
 
     def _fit(self) -> None:
@@ -3762,6 +3778,7 @@ class ReviewChangesWindow(tk.Toplevel):
         self._list_height: int | None = None
         self._fit_timer = LayoutTimer(self, self._fit)
         self._watch = ""  # The timer of _watch_saved_program
+        self._tips = ""  # The timer of _show_first_time_tips
         # Program name -> the rung numbers asked for. After the comparison, the differences
         # that hold those rungs are taken and the others are skipped.
         self._selection: dict[str, list[int]] = {}
@@ -3833,7 +3850,8 @@ class ReviewChangesWindow(tk.Toplevel):
         # disconnect.
         self._project_session = self._saved_program.session
         self._watch = self.after(_WATCH_INTERVAL_MS, self._watch_saved_program)
-        self.after_idle(self._show_first_time_tips)
+        # A box that opened from an idle callback could open inside a layout (LayoutTimer)
+        self._tips = self.after(1, self._show_first_time_tips)
 
     def reload(
         self,
