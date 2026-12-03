@@ -28,9 +28,12 @@ Usage::
     # Rung commands
     clicknick-cli rung list                         # list available files
     clicknick-cli rung list main                    # rungs in main program
+    clicknick-cli rung diff                         # show your changes and why they differ
+    clicknick-cli rung diff main                    # show your changes to main
     clicknick-cli rung apply                        # stage all changes and open Review Changes
     clicknick-cli rung apply main                   # stage main and open Review Changes on it
     clicknick-cli rung apply main --select r3       # stage and show rung 3
+    clicknick-cli rung verify                       # after a save, check the staged rungs
 
     # Program analysis
     clicknick-cli check                             # lint the editable pyrung proposal

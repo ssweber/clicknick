@@ -119,6 +119,17 @@ class ScrWatcher:
         """Record how many proposed rungs differ from the saved CLICK project."""
         self._staged_rungs = max(0, count)
 
+    def has_unseen_change(self) -> bool:
+        """Return whether CLICK's files differ from the last save that was counted.
+
+        If they cannot be listed or are gone, raise OSError. An empty folder never counts as
+        a save, so waiting for one to be counted would not end.
+        """
+        snapshot = self._snapshot()
+        if self._last_snapshot and not snapshot:
+            raise FileNotFoundError(f"No Scr*.tmp files found in {self._folder}")
+        return snapshot != self._last_snapshot
+
     def _schedule(self) -> None:
         if self._active and self._tk_root:
             delay = SCR_WATCH_INTERVAL_MS if self._settling is None else SCR_SETTLE_MS

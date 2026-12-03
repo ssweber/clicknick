@@ -14,6 +14,10 @@
 
 - Review Changes has an option, **Ignore comment spacing**, that is on each time the window opens. Rungs whose comments differ only in spaces or tabs at the start or end of a line, or in blank lines at the start or end of the comment, are no longer listed. Turn the option off to see them. Changing the option starts the review over. Comment spacing still counts in a program that ClickNick cannot fully read in CLICK. `clicknick-cli rung apply` also ignores comment spacing.
 
+- `clicknick-cli rung diff` shows the rungs that your edits to `src/plc` change, before and after, and says why each one differs: logic, comment, an old encoding in CLICK or unreadable in CLICK. It also names rungs that differ only in comment spacing, brackets or leading hex zeros. It opens no window.
+
+- `clicknick-cli rung verify` says, after you save in CLICK, how many of the rungs that `rung apply`, or the Workspace's **Review Changes** button, staged are in CLICK. It lists the missing rungs and the rungs that CLICK still has. It exits with code 1 if a rung is missing, if CLICK has extra rungs in a program that you exported, or if ClickNick cannot tell. A program that only CLICK has does not change the exit code.
+
 ### Behaviour changes
 
 - Building the workspace takes less time after a save in CLICK, after you connect and after Reload from CLICK.
