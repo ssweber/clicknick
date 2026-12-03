@@ -199,6 +199,8 @@ class ConnectionSession:
         self.pending_workspace: ProjectWorkspaceConfig | None = None
         self.analysis: AnalysisService | None = None
         self.scr_watcher: ScrWatcher | None = None
+        # The folder of CLICK's database when ClickNick last looked it up
+        self._scr_folder: Path | None = None
         self.simulator: Any | None = None
         self.simulation: SimulationSession | None = None
 
@@ -362,7 +364,7 @@ class ConnectionSession:
             self.scr_watcher.record_rung_stage(count)
 
     def _run_build(self, request: _BuildRequest) -> None:
-        from .services.analysis_service import AnalysisStatus
+        from .services.analysis_service import AnalysisStatus, ScrFilesMissingError
 
         analysis = self.analysis
         assert analysis is not None
@@ -408,6 +410,8 @@ class ConnectionSession:
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
             traceback.print_exc()
+            if isinstance(exc, ScrFilesMissingError) and self.scr_watcher is not None:
+                self.scr_watcher.retry_when_files_return()
             # The build failed before build() ran, so nothing else ends the "building" status.
             # The only exception is a build that was queued after this one.
             if analysis.status is AnalysisStatus.BUILDING:
@@ -538,7 +542,10 @@ class ConnectionSession:
 
         db_path = Path(db_value)
         scr_folder = db_path.parent
+        self._scr_folder = scr_folder
         if not scr_files(scr_folder):
+            if self.scr_watcher is not None and self.scr_watcher.folder == scr_folder:
+                self.scr_watcher.retry_when_files_return()
             self.analysis.mark_failed(
                 "The project folder has no Scr*.tmp ladder files. Save the project in CLICK first."
             )
@@ -570,6 +577,23 @@ class ConnectionSession:
     def _on_scr_changed(self) -> None:
         """Count a CLICK save and rebuild analysis from it."""
         self._save_count += 1
+        paths = self._analysis_paths()
+        if paths is not None:
+            self._start_analysis_thread(*paths)
+
+    def _on_files_returned(self) -> None:
+        """Build again after a lookup or a build that found CLICK's files missing.
+
+        CLICK has not saved again, so the save count stays as it is.
+        """
+        from .services.analysis_service import AnalysisStatus
+
+        if self.analysis is None or self.analysis.status not in (
+            AnalysisStatus.FAILED,
+            # The lookup that failed may be waiting for this build to end
+            AnalysisStatus.BUILDING,
+        ):
+            return
         paths = self._analysis_paths()
         if paths is not None:
             self._start_analysis_thread(*paths)
@@ -688,8 +712,10 @@ class ConnectionSession:
         """Build program analysis in the background and watch CLICK's saves.
 
         If a build is already running, start no other, because that build answers this
-        request. The first call is an exception, because the running build may have read
-        CLICK's files before the ScrWatcher existed. The session makes the ScrWatcher once,
+        request. The first call queues a build even if one is running. The running build may
+        have read CLICK's files before the ScrWatcher existed. If the ScrWatcher cannot be
+        made or moved, mark the analysis failed and build nothing. The next call tries again.
+        The session makes the ScrWatcher once,
         because it counts what was synced since CLICK last saved. Nothing starts before
         ClickNick has read CLICK's database (``has_database``).
         """
@@ -707,14 +733,17 @@ class ConnectionSession:
         # The ScrWatcher looks at CLICK's files before the build reads them. If CLICK saves
         # after that look, the ScrWatcher counts the save and starts another build.
         try:
-            self._watch_saves(root, paths[0] if paths is not None else None)
+            self._watch_saves(root, self._scr_folder)
         except Exception as exc:
             assert self.analysis is not None
             self.analysis.mark_failed(
                 f"ClickNick could not watch the CLICK project's folder: {exc}",
                 traceback.format_exc(),
             )
-            raise
+            return
+        if paths is None and self.analysis.status is not AnalysisStatus.BUILDING:
+            # CLICK may have finished its save between the lookup and the ScrWatcher's look
+            paths = self._analysis_paths()
         if paths is not None:
             self._start_analysis_thread(*paths)
 
@@ -735,6 +764,7 @@ class ConnectionSession:
             folder if folder is not None else click_temp_dir(self.click.hwnd),
             self._on_scr_changed,
             on_sync_status_changed=self._on_sync_status_changed,
+            on_files_returned=self._on_files_returned,
         )
         watcher.start(root)
         self.scr_watcher = watcher

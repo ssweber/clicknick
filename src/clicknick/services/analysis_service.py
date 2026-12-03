@@ -520,21 +520,47 @@ def _publish_generated_project(staged_dir: Path, persist_dir: Path) -> None:
         record_generated_plc_source(persist_dir)
 
 
-def _refuse_missing_files(scr_folder: Path, listed: Sequence[Path]) -> None:
-    """Raise FileNotFoundError if a file in *listed* is no longer in *scr_folder*.
+class ScrFilesMissingError(FileNotFoundError):
+    """Raised when a Scr*.tmp file disappears before the build has read it."""
 
-    The program read from the folder may then lack a subroutine.
+
+def _missing_files_error(scr_folder: Path, missing: Iterable[str]) -> ScrFilesMissingError:
+    """Return the error for a read of *scr_folder* that lacks the files in *missing*."""
+    first, *others = sorted(missing, key=str.casefold)
+    if others:
+        first += f" and {len(others)} more file{'' if len(others) == 1 else 's'}"
+    return ScrFilesMissingError(
+        f"{first} disappeared from {scr_folder} while ClickNick was reading CLICK's program, "
+        "so ClickNick did not update the workspace. ClickNick builds again after CLICK's next "
+        "save."
+    )
+
+
+def _read_program(scr_folder: Path, csv_dir: Path) -> None:
+    """Write the program in *scr_folder* to *csv_dir* as CSVs.
+
+    Raise ScrFilesMissingError if a Scr*.tmp file disappears before it is read. Without its
+    subroutine, the program could still convert.
     """
-    missing = sorted({path.name for path in listed} - {path.name for path in scr_files(scr_folder)})
-    if missing:
-        what = (
-            missing[0] if len(missing) == 1 else f"{missing[0]} and {len(missing) - 1} more files"
-        )
-        raise FileNotFoundError(
-            f"{what} disappeared from {scr_folder} while ClickNick was reading CLICK's "
-            "program, so ClickNick did not update the workspace. If CLICK is still open, save "
-            "the project in CLICK."
-        )
+    from ..ladder.program import program_save
+
+    listed = {path.name for path in scr_files(scr_folder)}
+    try:
+        result = program_save(scr_folder, csv_dir, index=True)
+    except FileNotFoundError as exc:
+        if exc.filename is None:
+            # program_save found no Scr*.tmp file at all
+            if not listed:
+                raise ScrFilesMissingError(*exc.args) from exc
+            raise _missing_files_error(scr_folder, listed) from exc
+        lost = Path(exc.filename)
+        if lost.parent == scr_folder:
+            raise _missing_files_error(scr_folder, {lost.name}) from exc
+        raise
+    if listed:
+        missing = listed - {program.source for program in result.programs}
+        if missing:
+            raise _missing_files_error(scr_folder, missing)
 
 
 def _regenerate_persisted_project(
@@ -544,14 +570,13 @@ def _regenerate_persisted_project(
     *,
     analog_inputs: frozenset[str],
     workspace_kind: WorkspaceKind = "temporary",
-    before_publish: Callable[[], None] | None = None,
 ) -> Path:
     """Generate the pyrung project in a temporary folder beside *persist_dir*, then copy it in.
 
     Return *persist_dir*. *csv_dir* holds the CSVs that ``program_save`` wrote, and
     *nickname_csv* if there is one. The workspace receives the project only after the whole
-    project has been generated and *before_publish* has returned. The function records
-    *analog_inputs* in csv/, because `tag apply` regenerates the code from csv/.
+    project has been generated. The function records *analog_inputs* in csv/, because
+    `tag apply` regenerates the code from csv/.
     """
     from pyrung.click import ladder_to_pyrung_project
 
@@ -574,8 +599,6 @@ def _regenerate_persisted_project(
             index=True,
             workspace_kind=workspace_kind,
         )
-        if before_publish is not None:
-            before_publish()
         _publish_generated_project(staged_dir, persist_dir)
     return persist_dir
 
@@ -603,17 +626,13 @@ def _build_graph(
     """
     from pyrung.click import ladder_to_pyrung
 
-    from ..ladder.program import program_save
-
     nickname_rows = _read_nickname_rows(db_path) if db_path is not None else None
     # Read Project.ini once, like the nicknames, and use it for both the code and the workspace.
     analog_inputs = _read_channel_inputs(scr_folder, on_warning)
 
     with tempfile.TemporaryDirectory(prefix="clicknick_analysis_") as tmp:
         csv_dir = Path(tmp)
-        listed = scr_files(scr_folder)
-        program_save(scr_folder, csv_dir, index=True)
-        _refuse_missing_files(scr_folder, listed)
+        _read_program(scr_folder, csv_dir)
 
         nickname_csv = None
         if nickname_rows is not None:
@@ -632,7 +651,6 @@ def _build_graph(
                 persist_dir,
                 analog_inputs=analog_inputs,
                 workspace_kind=workspace_kind,
-                before_publish=lambda: _refuse_missing_files(scr_folder, listed),
             )
             if on_project_generated is not None:
                 on_project_generated(project_dir, tag_maps)

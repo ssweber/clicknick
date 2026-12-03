@@ -1484,9 +1484,12 @@ def test_build_with_a_rung_laddercodec_cannot_read_publishes_the_rest(tmp_path, 
 def _two_programs(tmp_path, monkeypatch):
     """Return a CLICK folder with a main program and an uncalled subroutine, and its nicknames.
 
-    Rung 2 of the main program cannot be read, so the build also writes a record file.
+    Rung 2 of the main program cannot be read, and neither can the comment of rung 3. So the
+    build also writes both record files.
     """
-    from laddercodec import Coil, Program, Rung, UnknownCondition
+    import warnings
+
+    from laddercodec import Coil, Program, Rung, UndecodedCommentWarning, UnknownCondition
 
     def rung(output: str, first: object = "-", comment: str | None = None) -> Rung:
         return Rung([[first, *["-"] * 30]], [Coil(output)], comment)
@@ -1495,11 +1498,21 @@ def _two_programs(tmp_path, monkeypatch):
         b"Scr1.tmp": Program(
             "Main Program",
             1,
-            [rung("C1", comment="Start"), rung("C2", UnknownCondition(raw=b"Compare"))],
+            [
+                rung("C1", comment="Start"),
+                rung("C2", UnknownCondition(raw=b"Compare")),
+                rung("C3", comment="UNDECODED comment: bad RTF"),
+            ],
         ),
         b"Scr2.tmp": Program("Fill Tank", 2, [rung("C10")]),
     }
-    monkeypatch.setattr("clicknick.ladder.program.decode_program", programs.__getitem__)
+
+    def decode_program(data):
+        if data == b"Scr1.tmp":
+            warnings.warn(UndecodedCommentWarning(2, "bad RTF", "Main Program"), stacklevel=2)
+        return programs[data]
+
+    monkeypatch.setattr("clicknick.ladder.program.decode_program", decode_program)
     scr = tmp_path / "scr"
     scr.mkdir()
     for name in programs:
@@ -1544,47 +1557,87 @@ def test_a_build_reads_clicks_files_once_and_publishes_every_file(tmp_path, monk
     published.pop(generated_source_state_path(workspace).relative_to(workspace).as_posix())
     assert published == _files(expected)
     assert program.read_legacy_encodings(workspace / "csv")
+    assert program.read_unread_comments(workspace / "csv")
 
 
-@pytest.mark.parametrize("when", ["while reading", "before publishing"])
-def test_files_that_disappear_during_a_build_leave_the_workspace_alone(
-    tmp_path, monkeypatch, when
-) -> None:
-    """Nothing calls the subroutine, so pyrung would accept the program without it."""
+def _lose_scr2(monkeypatch, scr, when: str) -> None:
+    """Make Scr2.tmp disappear at *when*. It comes back unless *when* ends in "for good"."""
     from clicknick.ladder import program
 
+    lost = scr / "Scr2.tmp"
+    list_files, decode, save = program.scr_files, program._decode_scr, program.program_save
+
+    if when.startswith("the listing"):
+
+        def list_without(folder):
+            return [path for path in list_files(folder) if path.name != lost.name]
+
+        monkeypatch.setattr(program, "scr_files", list_without)
+    elif when.startswith("between"):
+
+        def list_then_lose(folder):
+            found = list_files(folder)
+            lost.unlink()
+            return found
+
+        monkeypatch.setattr(program, "scr_files", list_then_lose)
+    elif when.startswith("all"):
+
+        def lose_all(*args, **kwargs):
+            for path in list_files(scr):
+                path.unlink()
+            return save(*args, **kwargs)
+
+        monkeypatch.setattr(program, "program_save", lose_all)
+    else:
+
+        def decode_then_lose(data):
+            if data == b"Scr2.tmp":
+                lost.unlink()
+            return decode(data)
+
+        monkeypatch.setattr(program, "_decode_scr", decode_then_lose)
+
+
+@pytest.mark.parametrize(
+    ("when", "named"),
+    [
+        ("the listing only", "Scr2.tmp"),
+        ("between the list and the read, for good", "Scr2.tmp"),
+        ("all files, for good", "Scr1.tmp and 1 more file"),
+    ],
+)
+def test_a_partial_read_leaves_the_workspace_alone(tmp_path, monkeypatch, when, named) -> None:
+    """Nothing calls the subroutine, so pyrung would accept the program without it."""
     scr, _rows = _two_programs(tmp_path, monkeypatch)
     workspace = tmp_path / "workspace"
     svc = AnalysisService()
     assert svc.build(scr, scr / "made_up.mdb", persist_dir=workspace)
     before = _files(workspace)
+    _lose_scr2(monkeypatch, scr, when)
 
-    def lose_file(real):
-        def run(*args, **kwargs):
-            (scr / "Scr2.tmp").unlink()
-            return real(*args, **kwargs)
-
-        return run
-
-    if when == "while reading":
-        monkeypatch.setattr(
-            "clicknick.ladder.program.program_save", lose_file(program.program_save)
-        )
-    else:
-        monkeypatch.setattr(
-            "pyrung.click.ladder_to_pyrung_project", lose_file(ladder_to_pyrung_project)
-        )
     with pytest.raises(FileNotFoundError):
         svc.build(scr, scr / "made_up.mdb", persist_dir=workspace)
 
     assert svc.status is AnalysisStatus.FAILED
-    assert svc.error == (
-        f"FileNotFoundError: Scr2.tmp disappeared from {scr} while ClickNick was reading "
-        "CLICK's program, so ClickNick did not update the workspace. If CLICK is still open, "
-        "save the project in CLICK."
+    assert svc.error.partition(": ")[2] == (
+        f"{named} disappeared from {scr} while ClickNick was reading CLICK's program, so "
+        "ClickNick did not update the workspace. ClickNick builds again after CLICK's next save."
     )
     assert not svc.project_is_current
     assert _files(workspace) == before
+
+
+def test_a_file_that_disappears_after_it_was_read_does_not_fail_the_build(
+    tmp_path, monkeypatch
+) -> None:
+    scr, _rows = _two_programs(tmp_path, monkeypatch)
+    _lose_scr2(monkeypatch, scr, "after the read, for good")
+
+    assert AnalysisService().build(scr, scr / "made_up.mdb", persist_dir=tmp_path / "workspace")
+
+    assert not (scr / "Scr2.tmp").exists()
+    assert list((tmp_path / "workspace" / "csv" / "subroutines").glob("*.csv"))
 
 
 @pytest.mark.parametrize(

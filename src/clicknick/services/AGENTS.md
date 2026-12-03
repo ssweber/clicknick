@@ -13,14 +13,15 @@ and the nicknames from its database, and generates the workspace again.
 
 - One build worker runs per connection. Requests made while it runs collapse into one follow-up build.
   `ConnectionSession.start_analysis` queues no build while one runs, because that build serves the request.
-  The first call is an exception, because the running build may have read CLICK's files before the ScrWatcher
-  existed.
+  The first call queues a build even if one is running. The running build may have read CLICK's files before the
+  ScrWatcher existed.
 - `start_analysis` makes the ScrWatcher, or points it at another folder, before it starts a build. If CLICK saves
-  after that, the ScrWatcher starts another build. If that step fails, no build starts and the analysis is marked
-  failed. The session makes the ScrWatcher once. The ScrWatcher counts the addresses synced into CLICK's database
+  after that, the ScrWatcher starts another build. If the ScrWatcher cannot be made or moved, no build starts and
+  the analysis is marked failed. The next call tries again. The session makes the ScrWatcher once. The ScrWatcher counts the addresses synced into CLICK's database
   since CLICK last saved. It also holds the count of staged rungs.
 - A build reads CLICK's program once, for both the analysis and the workspace. If a Scr*.tmp file disappears
-  before the build replaces the workspace, the build fails and the workspace stays as it was.
+  before it is read, the build fails and the workspace stays as it was. If the files come back as they were, the
+  ScrWatcher starts one more build and does not count a save. It does the same if a lookup found no Scr*.tmp file.
 - When a build finishes, it replaces `csv/` and `src/plc` as a pair and records the generation last. So a
   workspace never holds `csv/` from one save and `src/plc` from another.
 - If a build fails before it replaces them, `project_dir` stays at an earlier save (`project_is_current` is

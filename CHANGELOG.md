@@ -16,6 +16,7 @@
 
 ### Behaviour changes
 
+- Building the workspace takes less time after a save in CLICK, after you connect and after Reload from CLICK. A made-up project with 1,200 rungs built in about 8 seconds, and in about 14 seconds before this change.
 - In Review Changes, a difference that replaces several CLICK rungs is now one step. Select all the rungs that the step names and paste over them. 0.28.0 told you to paste over the first rung and then to delete the others.
 - Under **Changed rungs**, Review Changes copies a program whole when it would need too many steps. That now takes six or more differences to paste or delete. 0.28.0 also counted the delete after each paste.
 - A Review Changes step that deletes rungs, or pastes over several, now lists them so that you can check your selection first. Each line shows the rung's number, conditions, instructions and comment, with nicknames. A long line leaves out some conditions, or the middle of a very long instruction. If there are more than five rungs, the list leaves out some before the last one.
@@ -27,8 +28,8 @@
 
 ### Fixes
 
-- After you save in CLICK, the workspace is ready sooner, because ClickNick reads the saved program once. 0.28.0 read it twice. If some of CLICK's program files disappear during that read, ClickNick leaves the workspace as it was and says which file is missing.
-- If you save in CLICK just as ClickNick starts its first build, ClickNick now builds again from that save. 0.28.0 could miss the save, and the address filters and Check Program then used the program from before it.
+- If you save in CLICK just as ClickNick starts its first build, ClickNick now builds again from that save. 0.28.0 could miss the save. The address filters, Check Program, Review Changes and the Simulator could then use the program from before it.
+- If one of CLICK's program files disappears while ClickNick reads the program, ClickNick leaves the workspace as it was. The error names the file, and the number of others if there are more. 0.28.0 could build the program without that subroutine.
 - ClickNick now runs on Python 3.15. 0.28.0 did not support it, so uv could install an old ClickNick, such as 0.22.1, with no error.
 - The install instructions now use `uv tool install clicknick --python 3.14`. On a Python that ClickNick does not support yet, uv can install an old ClickNick, such as 0.22.1, with no error. `uv tool upgrade clicknick` does not fix this. If you are stuck on an old version, run `uv tool install clicknick --python 3.14 --reinstall`.
 - The workspace and the Simulator keep each address's Retentive setting, and its initial value if it is not retentive (0.28.0 could change either on an address). System memory is not included.
