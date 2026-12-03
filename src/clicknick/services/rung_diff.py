@@ -1096,13 +1096,27 @@ def rung_start_lines(source: str, rung_lines: Mapping[int, Sequence[int]]) -> di
     }
 
 
+# id(rung) -> the rung and its CSV rows. The panes ask for the same rungs at each click, and
+# laddercodec takes about a millisecond for each rung. The rung in the value keeps its id in use.
+_ROWS_OF: dict[int, tuple[Rung, list[list[str]]]] = {}
+_ROWS_KEPT = 10_000
+
+
 def _shown_rows(rung: Rung) -> list[list[str]]:
     """Return the rung's CSV rows without its comment rows, to show to the user."""
+    kept = _ROWS_OF.get(id(rung))
+    if kept is not None:
+        return kept[1]
     # The rows are only shown, so each warning from laddercodec is passed on
     with recording() as found:
         rows = csv_rows([rung])
     pass_on(found)
-    return [row for row in rows if row[0] != "#"]
+    rows = [row for row in rows if row[0] != "#"]
+    if not found:
+        if len(_ROWS_OF) >= _ROWS_KEPT:
+            _ROWS_OF.clear()
+        _ROWS_OF[id(rung)] = (rung, rows)
+    return rows
 
 
 def _instructions_in(rows: Iterable[Sequence[str]]) -> list[str]:
