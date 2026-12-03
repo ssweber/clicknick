@@ -12,6 +12,10 @@
 
 - **Help > Export Stripped Project** saves a copy of the open project that you can share. The copy is a pyrung project built from CLICK's last save, with its addresses, rungs, settings and startup values. It has no nicknames, comments, PLC name or project name, and its subroutines are Sub1, Sub2 and so on. Each character of text in an instruction or a TXT startup value is x, and each IP address is 0.0.0.0. Numbers, addresses, ports and `$hh` character codes are unchanged. ClickNick leaves out each rung that it cannot read or copy. It also leaves out each rung that may hold text that it cannot find, such as a rung with a Home. A message names every missing rung and says why it is missing. The message also lists the first 10 rungs that CLICK may run differently from how the copy reads.
 
+### Updated libraries
+
+- laddercodec 0.6.1 to 0.7.0: the workspace now holds an Email with several recipients. ClickNick 0.28.0 could not copy such an Email. [Changelog](https://github.com/ssweber/laddercodec/blob/v0.7.0/CHANGELOG.md)
+
 ## v0.28.0 (2026-11-29)
 
 Upgrade if you edit Data Views, paste with Review Changes or run the Simulator. A Data View that you save in ClickNick is no longer lost when CLICK closes, Review Changes says how to select each rung that it pastes over or deletes, and the Simulator computes Math in CLICK's order.
