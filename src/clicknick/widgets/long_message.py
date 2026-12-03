@@ -27,7 +27,7 @@ def fits_message_box(text: str) -> bool:
     return lines <= _BOX_LINES
 
 
-def _work_area(parent: tk.Misc) -> Area:
+def work_area(parent: tk.Misc) -> Area:
     """Return the edges of the screen that *parent* is on, without the taskbar."""
     monitor = win32api.MonitorFromWindow(parent.winfo_id(), _NEAREST_MONITOR)
     return win32api.GetMonitorInfo(monitor)["Work"]
@@ -39,7 +39,7 @@ class LongMessageWindow:
     def __init__(
         self, parent: tk.Misc, title: str, summary: str, details: str, area: Area | None = None
     ) -> None:
-        left, top, right, bottom = area or _work_area(parent)
+        left, top, right, bottom = area or work_area(parent)
         self.window = tk.Toplevel(parent)
         self.window.title(title)
         if parent.winfo_viewable():

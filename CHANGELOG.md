@@ -21,9 +21,10 @@
 ### Behaviour changes
 
 - Building the workspace takes less time after a save in CLICK, after you connect and after Reload from CLICK.
+- Review Changes says what to do on a card at the top, as numbered lines. Under it, **In CLICK now** and **After the paste** show the rungs, with the numbers that CLICK shows at that step. Before you paste over several rungs or delete any, check the rungs you selected against the red ones. A long rung wraps, so no condition is left out. If the window is not tall enough, a yellow line counts the rungs out of view. The arrows that showed more unchanged rungs are gone.
+- Review Changes warns you if a paste or delete leaves CLICK with fewer End or Return instructions. It counts those with a condition and those without one separately.
 - In Review Changes, a difference that replaces several CLICK rungs is now one step. Select all the rungs that the step names and paste over them. 0.28.0 told you to paste over the first rung and then to delete the others.
 - Under **Changed rungs**, Review Changes copies a program whole when it would need too many steps. That now takes six or more differences to paste or delete. 0.28.0 also counted the delete after each paste.
-- A Review Changes step that deletes rungs, or pastes over several, now lists them so that you can check your selection first. Each line shows the rung's number, conditions, instructions and comment, with nicknames. A long line leaves out some conditions, or the middle of a very long instruction. If there are more than five rungs, the list leaves out some before the last one.
 - If you copied rungs in Review Changes and go to another step without **Next**, ClickNick now asks whether you pasted them. Answer **Yes** if CLICK has them. A second paste can replace good rungs. **Restart** also asks. Closing the window does not ask. If the copied step changes before you click **Next**, ClickNick checks CLICK's last save. If the paste is not in it, ClickNick copies that program whole until you save in CLICK.
 - In some `:named_array` blocks, an empty address comes before a nickname inside each instance. The workspace now writes such a block as separate tags. 0.28.0 could put the nickname on the wrong address.
   To keep the array, move the empty address to the end of each instance.

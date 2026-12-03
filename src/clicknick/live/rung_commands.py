@@ -472,7 +472,7 @@ def _open_proposal(
             selected=rungs,
             source=WORKSPACE_SOURCE,
         )
-        return diff.text, staged_rungs, proposal
+        return diff, staged_rungs, proposal
 
     ctx.show_proposal(proposal_dir, source_dir, program.name, rungs, True)
     if rungs:
@@ -649,8 +649,8 @@ def _describe_program_diff(
         diff = render_diff(
             change, program.name, before=before, after=after, source=WORKSPACE_SOURCE
         )
-        if diff.text:
-            lines.append(diff.text.rstrip("\n"))
+        if diff:
+            lines.append(diff.rstrip("\n"))
         if new:
             lines.append(f"{stem} is not in CLICK yet.")
         reasons = difference_reasons(change)

@@ -16,15 +16,20 @@ import difflib
 import json
 import os
 import re
+import textwrap
+from collections import Counter
 from collections.abc import Collection, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
+from typing import Literal
 
 from laddercodec import (
     CompareContact,
     Copy,
     CsvWriteError,
+    End,
     Math,
+    Return,
     Rung,
     Tee,
     csv_rows,
@@ -52,13 +57,10 @@ _MAIN = "main.csv"
 _SUBROUTINE_NAME_RE = re.compile(r'@subroutine\("([^"]+)"\)')
 _RUNG_MARKER_RE = re.compile(r"#\s*R(\d+)\s*$")
 _COMMENT_SUMMARY_LIMIT = 88
-# rung_text leaves out conditions and cuts the comment to make them fit in this many
-# characters. The instructions count with the conditions, and each one is shown.
-_RUNG_LOGIC_LIMIT = 80
+# rung_text cuts a comment that is longer than this
 _RUNG_COMMENT_LIMIT = 60
-# rung_text cuts the middle of a longer instruction. It keeps this many characters of the end.
-_RUNG_INSTRUCTION_LIMIT = 120
-_RUNG_INSTRUCTION_END = 50
+# How many unchanged rungs are shown above and below each difference, like a diff's context
+CONTEXT_RUNGS = 1
 # A quoted text in a ladder CSV's cell, or a word that may be an address. A backslash in the
 # text is an ordinary character. laddercodec doubles each quote inside the text.
 _QUOTED_OR_WORD_RE = re.compile(r'"(?:""|[^"])*"|\w+')
@@ -72,10 +74,6 @@ _WIRES = frozenset({"", "-", "|", "T"})
 _WORD_RE = re.compile(r"\w+|\s+|[^\w\s]")
 # Paired lines whose similarity ratio is below this are shown as changed whole, not word by word
 _PAIRED_LINE_MIN_RATIO = 0.5
-# How many unchanged rungs are shown above and below each difference, like a diff's context
-CONTEXT_RUNGS = 1
-# One click on a separator's arrow shows this many more unchanged rungs
-EXPAND_RUNGS = 3
 
 # One SequenceMatcher step: (tag, CLICK start, CLICK end, proposed start, proposed end)
 Opcode = tuple[str, int, int, int, int]
@@ -273,7 +271,6 @@ class PasteStep:
     as CLICK has it. The step's rung numbers are therefore the ones CLICK shows.
 
     A step that replaces CLICK's rungs pastes over all of them at once, so no delete follows.
-    Part of that is assumed. The section "Steps" in ``views/AGENTS.md`` lists what is assumed.
     """
 
     # Proposed rung numbers to copy. Empty when the step only deletes.
@@ -287,6 +284,9 @@ class PasteStep:
     delete: tuple[int, ...] = ()
     # Which difference of the program the step belongs to, counting from 0
     block: int = 0
+    # The number of CLICK's last rung, for rungs that go after it. It follows from the rungs
+    # above, so it does not make two steps different.
+    last: int = field(default=0, compare=False)
 
 
 @dataclass(frozen=True)
@@ -410,10 +410,9 @@ class ProgramChange:
         """Return the rungs whose unread comment *step* erases, or pastes without.
 
         The first tuple holds CLICK's rungs that the step pastes over or deletes, numbered as
-        the step numbers them. CLICK 4.00 was observed to erase the comment of one selected
-        rung. It is assumed that a paste over several rungs erases the comment of each one. The
-        second tuple holds the proposed rungs that the step pastes. A record with no rung
-        number is in neither, because no step can tell where it is.
+        the step numbers them. CLICK was observed to erase the comment of each rung that a
+        paste replaces. The second tuple holds the proposed rungs that the step pastes. A
+        record with no rung number is in neither, because no step can tell where it is.
         """
         before = set(self.unread_comments_before)
         after = set(self.unread_comments_after)
@@ -502,7 +501,9 @@ class ProgramChange:
             rungs = tuple(range(j1 + 1, j2 + 1))
             if tag == "insert":
                 below = sum(_size(opcode, later) for opcode, later in plan[index + 1 :])
-                steps.append(PasteStep(rungs, above=at + 1 if below else None, block=block))
+                steps.append(
+                    PasteStep(rungs, above=at + 1 if below else None, block=block, last=at)
+                )
             else:
                 held = tuple(range(at + 1, at + 1 + i2 - i1))
                 steps.append(
@@ -1143,51 +1144,34 @@ def _named(text: str, nicknames: Mapping[str, str]) -> str:
     return (_TYPED_QUOTES_RE if typed else _QUOTED_OR_WORD_RE).sub(_name, text)
 
 
-def _cut_instruction(text: str) -> str:
-    """Return an instruction with "..." in place of its middle if it is very long."""
-    if len(text) <= _RUNG_INSTRUCTION_LIMIT:
-        return text
-    start = _RUNG_INSTRUCTION_LIMIT - _RUNG_INSTRUCTION_END - len("...")
-    return f"{text[:start]}...{text[-_RUNG_INSTRUCTION_END:]}"
-
-
-def _cut_conditions(conditions: Sequence[str], room: int) -> list[str]:
-    """Return the first *conditions* that fit in *room* characters, then "..." if some do not."""
-    shown = list(conditions)
-    while shown and len(", ".join(shown)) > room:
-        shown.pop()
-    return shown if len(shown) == len(conditions) else [*shown, "..."]
+def _rung_logic(rung: Rung, nicknames: Mapping[str, str]) -> str:
+    """Return the rung's conditions and instructions on one line, as ``rung_text`` shows them."""
+    if is_empty_rung(rung):
+        return "an empty rung"
+    try:
+        rows = _shown_rows(rung)
+    except CsvWriteError:
+        rows = []
+    conditions = [
+        _named(cell.removeprefix("T:"), nicknames)
+        for row in rows
+        for cell in row[1:-1]
+        if cell not in _WIRES
+    ]
+    outputs = [_named(row[-1], nicknames) for row in rows if row[-1]]
+    return ", ".join([*conditions, *outputs]) or "a rung that ClickNick cannot show"
 
 
 def rung_text(rung: Rung, nicknames: Mapping[str, str] | None = None) -> str:
-    """Return one line that a user can recognise the rung by.
+    """Return one line with all of the rung's logic and the first line of its comment.
 
-    The line holds the rung's conditions and instructions, and then the first line of its
-    comment: ``Start (X001), ~X002, out(Motor (Y001))  # Start the pump``. *nicknames* holds
-    the nickname of each address. An address without one is shown alone.
+    The line looks like ``Start (X001), ~X002, out(Motor (Y001))  # Start the pump``.
+    *nicknames* holds the nickname of each address. An address without one is shown alone.
 
     The conditions are listed row by row. The line does not say which of them are in series
-    or in parallel. If the rung is long, the line leaves out its last conditions. It shows every
-    instruction, and it cuts the middle of a very long one.
+    or in parallel. No condition, instruction or pin is left out. A long comment is cut.
     """
-    names = nicknames or {}
-    if is_empty_rung(rung):
-        logic = "an empty rung"
-    else:
-        try:
-            rows = _shown_rows(rung)
-        except CsvWriteError:
-            rows = []
-        conditions = [
-            _named(cell.removeprefix("T:"), names)
-            for row in rows
-            for cell in row[1:-1]
-            if cell not in _WIRES
-        ]
-        instructions = [_cut_instruction(_named(text, names)) for text in _instructions_in(rows)]
-        room = _RUNG_LOGIC_LIMIT - len(", ".join(["", *instructions]))
-        logic = ", ".join([*_cut_conditions(conditions, room), *instructions])
-        logic = logic or "a rung that ClickNick cannot show"
+    logic = _rung_logic(rung, nicknames or {})
     label = comment_summary(rung.comment or "")
     if len(label) > _RUNG_COMMENT_LIMIT:
         label = label[: _RUNG_COMMENT_LIMIT - 3].rstrip() + "..."
@@ -1230,9 +1214,9 @@ Spans = tuple[tuple[int, int], ...]
 
 
 def _line_key(line: str) -> str:
-    """Return a source line without its ``# Rn`` marker or trailing spaces, for comparison.
+    """Return a source line without its ``# Rn`` marker or trailing spaces.
 
-    The marker only numbers the rung, so a rung that moved still compares equal.
+    The marker can be stale, and it does not count the rungs as CLICK does.
     """
     return _RUNG_MARKER_RE.sub("", line).rstrip()
 
@@ -1268,12 +1252,32 @@ def _changed_words(old: str, new: str) -> tuple[Spans, Spans]:
     return tuple(old_spans), tuple(new_spans)
 
 
-def _diff_lines(old: list[str], new: list[str]) -> list[tuple[str, str, Spans]]:
-    """Return one difference line by line, as (prefix, line, changed words) rows.
+def _word_spans(old: list[str], new: list[str]) -> tuple[dict[int, Spans], dict[int, Spans]]:
+    """Return the changed words of each old line and of each new line, by line index.
 
-    Lines that both sides share are context (`` ``), shown as proposed. When a run of
-    removed lines meets a run of added lines of the same length, the lines are paired and
-    their changed words are picked out.
+    When a run of removed lines meets a run of added lines of the same length, the lines are
+    paired and their changed words are picked out. A line without an entry is unchanged, or
+    it changed whole.
+    """
+    matcher = difflib.SequenceMatcher(a=old, b=new, autojunk=False)
+    old_spans: dict[int, Spans] = {}
+    new_spans: dict[int, Spans] = {}
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag != "replace" or i2 - i1 != j2 - j1:
+            continue
+        for i, j in zip(range(i1, i2), range(j1, j2), strict=True):
+            removed, added = _changed_words(old[i], new[j])
+            if removed:
+                old_spans[i] = removed
+            if added:
+                new_spans[j] = added
+    return old_spans, new_spans
+
+
+def _diff_lines(old: list[str], new: list[str]) -> list[tuple[str, str]]:
+    """Return one difference line by line, as (prefix, line) rows.
+
+    Lines that both sides share are context (`` ``), shown as proposed.
     """
     matcher = difflib.SequenceMatcher(
         a=[_line_key(line) for line in old], b=[_line_key(line) for line in new], autojunk=False
@@ -1281,25 +1285,15 @@ def _diff_lines(old: list[str], new: list[str]) -> list[tuple[str, str, Spans]]:
     opcodes = matcher.get_opcodes()
     if all(tag == "equal" for tag, *_ in opcodes):
         # The rungs differ in something that their source does not show, so show them whole
-        return [("-", line, ()) for line in old] + [("+", line, ()) for line in new]
+        return [("-", line) for line in old] + [("+", line) for line in new]
 
-    rows: list[tuple[str, str, Spans]] = []
+    rows: list[tuple[str, str]] = []
     for tag, i1, i2, j1, j2 in opcodes:
         if tag == "equal":
-            rows.extend((" ", line, ()) for line in new[j1:j2])
+            rows.extend((" ", line) for line in new[j1:j2])
             continue
-        removed, added = old[i1:i2], new[j1:j2]
-        removed_words: list[Spans] = [()] * len(removed)
-        added_words: list[Spans] = [()] * len(added)
-        if len(removed) == len(added):
-            for pair, (old_line, new_line) in enumerate(zip(removed, added, strict=True)):
-                # _line_key cuts only the end of a line, so a column of the compared text is
-                # the same column of the line
-                removed_words[pair], added_words[pair] = _changed_words(
-                    _line_key(old_line), _line_key(new_line)
-                )
-        rows.extend(("-", line, spans) for line, spans in zip(removed, removed_words, strict=True))
-        rows.extend(("+", line, spans) for line, spans in zip(added, added_words, strict=True))
+        rows.extend(("-", line) for line in old[i1:i2])
+        rows.extend(("+", line) for line in new[j1:j2])
     return rows
 
 
@@ -1352,72 +1346,6 @@ def _rung_range(first: int, count: int) -> str:
     return f"R{first}" if count == 1 else f"R{first}..{first + count - 1}"
 
 
-@dataclass(frozen=True)
-class Gap:
-    """A run of unchanged rungs, some of which are hidden.
-
-    The rungs next to a difference are shown. One separator line stands for the rest, and
-    the separator's arrows show more of them.
-    """
-
-    # The run's index in ``ProgramChange.opcodes``, and its key in ``render_diff``'s *shown*
-    opcode: int
-    # Number of rungs shown at its top (below the difference above) and at its bottom
-    shown: tuple[int, int]
-    hidden: int
-    # Whether a difference is shown above it / below it
-    follows: bool
-    precedes: bool
-
-    @property
-    def arrows(self) -> str:
-        """Return the separator's arrows.
-
-        ``↓`` shows more rungs below the difference above. ``↑`` shows more rungs above the
-        difference below. ``↕`` shows all the hidden rungs."""
-        if self.follows and self.precedes:
-            return "↕" if self.hidden <= EXPAND_RUNGS else "↓↑"
-        return "↓" if self.follows else "↑"
-
-    def expand(self, arrow: str) -> tuple[int, int]:
-        """Return what *shown* becomes when *arrow* is clicked."""
-        top, bottom = self.shown
-        more = self.hidden if arrow == "↕" else min(EXPAND_RUNGS, self.hidden)
-        return (top, bottom + more) if arrow == "↑" else (top + more, bottom)
-
-
-@dataclass(frozen=True)
-class RenderedDiff:
-    """A program's change as text.
-
-    A line that starts with ``-`` belongs to one of CLICK's rungs. A line that starts with
-    ``+`` belongs to a proposed rung. A line that starts with a space (`` ``) is unchanged,
-    either in a changed rung or in the unchanged rungs shown around it. ``@@`` stands for
-    unchanged rungs that are not shown. A line that starts with a backslash is a note about the
-    spacing of a rung's comment.
-    """
-
-    lines: tuple[str, ...] = ()
-    # Proposed rung number -> index in *lines* where the block holding it starts
-    starts: Mapping[int, int] = field(default_factory=dict)
-    # Index in *lines* where each difference shown starts, in order. Unless rungs were
-    # selected, these are all the program's differences, in ``PasteStep.block`` order.
-    # A block starts with the unchanged rungs shown above it.
-    blocks: tuple[int, ...] = ()
-    # Line range (start, end) of each difference shown, in *blocks* order, without the
-    # unchanged rungs shown above it. A click in the gutter picks this range.
-    changed: tuple[tuple[int, int], ...] = ()
-    # Index in *lines* -> column ranges of the words that changed on that line
-    # (columns count the line's prefix). Lines without an entry changed whole.
-    words: Mapping[int, Spans] = field(default_factory=dict)
-    # Index in *lines* of each ``@@`` separator -> the unchanged rungs it stands in for
-    gaps: Mapping[int, Gap] = field(default_factory=dict)
-
-    @property
-    def text(self) -> str:
-        return "".join(self.lines)
-
-
 WORKSPACE_SOURCE = "workspace"  # The diff's name for the workspace's own source
 
 
@@ -1428,33 +1356,27 @@ def render_diff(
     before: BundleSources,
     after: BundleSources,
     selected: Iterable[int] | None = None,
-    shown: Mapping[int, tuple[int, int]] | None = None,
     source: str = "proposed",
-) -> RenderedDiff:
-    """Render *change* as the pyrung source of the rungs that differ.
+) -> str:
+    """Return *change* as a diff of the pyrung source of the rungs that differ.
 
-    Each difference has ``CONTEXT_RUNGS`` unchanged rungs shown above and below it.
-    *shown* maps a ``Gap.opcode`` to a ``Gap.shown``, to show more rungs of that run. If you
-    pass *selected*, only the blocks that hold one of those proposed rungs are shown, and no
-    unchanged rungs are shown. *source* names where the proposal came from in the ``+++`` header.
-    Return an empty diff if nothing differs.
+    A line that starts with ``-`` belongs to one of CLICK's rungs. A line that starts with
+    ``+`` belongs to a proposed rung. A line that starts with a space (`` ``) is unchanged.
+    ``@@`` stands for unchanged rungs that are not shown. A line that starts with a backslash
+    is a note about the spacing of a rung's comment.
+
+    Each difference has ``CONTEXT_RUNGS`` unchanged rungs shown above and below it. If you
+    pass *selected*, only the differences that hold one of those proposed rungs are shown, and
+    no unchanged rungs are shown. *source* names where the proposal came from in the ``+++``
+    header. Return an empty text if nothing differs.
     """
     before_text = before.text(name)
     after_text = after.text(name)
     before_chunks = _chunks_by_rung(before_text, before.lines(name))
     after_chunks = _chunks_by_rung(after_text, after.lines(name))
     selected_set = None if selected is None else set(selected)
-    shown = shown or {}
     respaced = _respaced(change)
-
     body: list[str] = []
-    starts: dict[int, int] = {}
-    blocks: list[int] = []
-    changed: list[tuple[int, int]] = []
-    words: dict[int, Spans] = {}
-    gaps: dict[int, Gap] = {}
-    # Where the unchanged rungs shown above the next difference start
-    lead: int | None = None
 
     def _context(numbers: range) -> None:
         body.extend(
@@ -1467,59 +1389,34 @@ def render_diff(
             if selected_set is not None:
                 continue
             # Differences and unchanged runs alternate
-            follows, precedes = opcode > 0, opcode < len(change.opcodes) - 1
             count = i2 - i1
-            top, bottom = shown.get(
-                opcode, (CONTEXT_RUNGS if follows else 0, CONTEXT_RUNGS if precedes else 0)
-            )
-            top = min(top, count)
-            bottom = min(bottom, count - top)
+            top = min(CONTEXT_RUNGS if opcode > 0 else 0, count)
+            bottom = min(CONTEXT_RUNGS if opcode < len(change.opcodes) - 1 else 0, count - top)
             hidden = count - top - bottom
             _context(range(j1 + 1, j1 + 1 + top))
             if hidden:
                 in_click = _rung_range(i1 + top + 1, hidden)
                 proposed = _rung_range(j1 + top + 1, hidden)
                 moved = f", now {proposed}" if proposed != in_click else ""
-                gaps[len(body)] = Gap(opcode, (top, bottom), hidden, follows, precedes)
                 body.append(f"@@ {in_click} unchanged{moved} @@\n")
-            lead = len(body)
             _context(range(j2 - bottom + 1, j2 + 1))
             continue
         if selected_set is not None and selected_set.isdisjoint(after_range):
             continue
 
-        start = len(body) if lead is None else lead
-        lead = None
-        blocks.append(start)
         old = _render_rungs(change.before, range(i1 + 1, i2 + 1), before_text, before_chunks)
         new = _render_rungs(change.after, after_range, after_text, after_chunks)
-        first = len(body)
-        for prefix, line, spans in _diff_lines(old, new):
-            if spans:
-                # Shift the columns past the prefix
-                words[len(body)] = tuple((begin + 1, end + 1) for begin, end in spans)
-            body.append(f"{prefix}{line}\n")
+        body.extend(f"{prefix}{line}\n" for prefix, line in _diff_lines(old, new))
         # A backslash line shows a change that the pyrung source may not show
         body.extend(
             f"\\ R{number} changes the spacing of CLICK's comment\n"
             for number in after_range
             if number in respaced
         )
-        changed.append((first, len(body)))
-        if tag != "delete":
-            starts.update(dict.fromkeys(after_range, start))
 
     if not any(line.startswith(("+", "-", "\\")) for line in body):
-        return RenderedDiff()
-    header = (f"--- CLICK/{name}\n", f"+++ {source}/{name}\n")
-    return RenderedDiff(
-        (*header, *body),
-        {number: index + len(header) for number, index in starts.items()},
-        tuple(index + len(header) for index in blocks),
-        tuple((start + len(header), end + len(header)) for start, end in changed),
-        {index + len(header): spans for index, spans in words.items()},
-        {index + len(header): gap for index, gap in gaps.items()},
-    )
+        return ""
+    return "".join([f"--- CLICK/{name}\n", f"+++ {source}/{name}\n", *body])
 
 
 # ---------------------------------------------------------------------------
@@ -1595,3 +1492,304 @@ def ignored_differences(change: ProgramChange) -> dict[str, tuple[int, ...]]:
                 continue
             found.setdefault(reason, []).append(number)
     return {reason: tuple(numbers) for reason, numbers in found.items()}
+
+
+# ---------------------------------------------------------------------------
+# What the panes of Review Changes show
+# ---------------------------------------------------------------------------
+
+# What the step does to a rung. "goes" is a rung that a paste or delete removes from CLICK. "new"
+# is a rung that the paste adds. "same" is any other rung.
+RungState = Literal["goes", "new", "same"]
+
+
+@dataclass(frozen=True)
+class ShownRung:
+    """One rung of a pane in Review Changes."""
+
+    # The number that CLICK shows. None if CLICK has no number for it, or ClickNick does not
+    # know the number.
+    number: int | None
+    # None for the place where the user inserts an empty rung
+    rung: Rung | None
+    state: RungState
+    # The rung as pyrung source. If there is no source, its comment and then its logic on one
+    # line
+    text: str
+    # All of the rung on one line
+    summary: str
+    # Line of *text*, counting from 0 -> column ranges of the words that changed on it
+    words: Mapping[int, Spans] = field(default_factory=dict)
+    # Which difference the rung belongs to, counting from 0. None for a rung next to one.
+    block: int | None = None
+
+
+@dataclass(frozen=True)
+class RungPanes:
+    """The rungs of one or more differences, in CLICK before the paste and after it."""
+
+    now: tuple[ShownRung, ...] = ()
+    after: tuple[ShownRung, ...] = ()
+
+
+@dataclass(frozen=True)
+class _Side:
+    """One side of a comparison: its rungs, their pyrung source and their nicknames."""
+
+    rungs: Sequence[Rung]
+    lines: Sequence[str]
+    chunks: Mapping[int, Sequence[_SourceChunk]]
+    nicknames: Mapping[str, str]
+
+    @classmethod
+    def of(
+        cls, rungs: Sequence[Rung], sources: BundleSources, name: str, names: Mapping[str, str]
+    ) -> _Side:
+        source = sources.text(name)
+        return cls(rungs, source.splitlines(), _chunks_by_rung(source, sources.lines(name)), names)
+
+    def shown(
+        self, index: int, number: int | None, state: RungState, block: int | None = None
+    ) -> ShownRung:
+        """Return the rung at *index* (from 0) as CLICK's rung *number*."""
+        rung = self.rungs[index]
+        summary = rung_text(rung, self.nicknames)
+        lines = [
+            _line_key(line)
+            for chunk in self.chunks.get(index + 1, ())
+            for line in self.lines[chunk.start_line - 1 : chunk.end_line]
+        ]
+        if lines:
+            text = textwrap.dedent("\n".join(lines))
+        else:
+            # The whole comment, because two rungs can differ in its last lines only
+            comment = [f"# {line}" for line in (rung.comment or "").splitlines()]
+            text = "\n".join([*comment, _rung_logic(rung, self.nicknames)])
+        return ShownRung(number, rung, state, text, summary, block=block)
+
+
+def _mark_words(
+    old: Sequence[ShownRung], new: Sequence[ShownRung]
+) -> tuple[list[ShownRung], list[ShownRung]]:
+    """Return the rungs of one difference with their changed words."""
+
+    def _lines(rungs: Sequence[ShownRung]) -> list[str]:
+        return [line for rung in rungs for line in rung.text.split("\n")]
+
+    def _marked(rungs: Sequence[ShownRung], spans: Mapping[int, Spans]) -> list[ShownRung]:
+        result, first = [], 0
+        for rung in rungs:
+            count = rung.text.count("\n") + 1
+            words = {line: spans[first + line] for line in range(count) if first + line in spans}
+            result.append(replace(rung, words=words))
+            first += count
+        return result
+
+    old_spans, new_spans = _word_spans(_lines(old), _lines(new))
+    return _marked(old, old_spans), _marked(new, new_spans)
+
+
+def _difference_opcodes(change: ProgramChange) -> list[tuple[int, Opcode]]:
+    """Return each difference's opcode with its index, in ``differences`` order."""
+    return [(i, opcode) for i, opcode in enumerate(change.opcodes) if opcode[0] != "equal"]
+
+
+def rungs_above(change: ProgramChange, block: int, skipped: Collection[DifferenceKey] = ()) -> int:
+    """Return how many rungs CLICK has above the difference *block* when its step comes.
+
+    Every difference above it is then pasted or *skipped*.
+    """
+    keys = iter(change.differences)
+    count, seen = 0, -1
+    for tag, i1, i2, j1, j2 in change.opcodes:
+        key = None if tag == "equal" else next(keys)
+        if key is not None:
+            seen += 1
+            if seen == block:
+                break
+        count += i2 - i1 if key is None or key in skipped else j2 - j1
+    return count
+
+
+def respaced_comments(
+    change: ProgramChange, block: int | None, skipped: Collection[DifferenceKey] = ()
+) -> list[int]:
+    """Return the rungs on which a paste changes the spacing of one of CLICK's comments.
+
+    The numbers are the ones that CLICK shows after the paste. *block* is the difference that
+    is pasted, or None for a paste of the whole program.
+    """
+    respaced = _respaced(change)
+    return [
+        rungs_above(change, place, skipped) + 1 + j - j1
+        for place, (_index, (_tag, _i1, _i2, j1, j2)) in enumerate(_difference_opcodes(change))
+        if block in (None, place) and change.differences[place] not in skipped
+        for j in range(j1, j2)
+        if j + 1 in respaced
+    ]
+
+
+def difference_panes(
+    change: ProgramChange,
+    name: str,
+    block: int,
+    *,
+    before: BundleSources,
+    after: BundleSources,
+    skipped: Collection[DifferenceKey] = (),
+    nicknames: Mapping[str, str] | None = None,
+) -> RungPanes:
+    """Return the panes of the difference *block* (``PasteStep.block``).
+
+    The numbers are the ones that CLICK shows once every difference above this one is pasted
+    or skipped. A skipped difference removes no rungs, and its proposed rungs have no number.
+    One unchanged rung is shown on each side.
+    """
+    old = _Side.of(change.before, before, name, nicknames or {})
+    new = _Side.of(change.after, after, name, nicknames or {})
+    at = rungs_above(change, block, skipped)
+    index, (_tag, i1, i2, j1, j2) = _difference_opcodes(change)[block]
+    skip = change.differences[block] in skipped
+    goes = [old.shown(i, at + 1 + i - i1, "same" if skip else "goes", block) for i in range(i1, i2)]
+    arrives = [
+        new.shown(j, None if skip else at + 1 + j - j1, "same" if skip else "new", block)
+        for j in range(j1, j2)
+    ]
+    goes, arrives = _mark_words(goes, arrives)
+    now = goes
+    if not goes and not skip:
+        place = "insert an empty rung here"
+        now = [ShownRung(None, None, "new", place, place, block=block)]
+    # Differences and unchanged runs alternate, so the rungs beside the difference are unchanged
+    if index > 0:
+        now = [old.shown(i1 - 1, at, "same"), *now]
+    if index + 1 < len(change.opcodes):
+        now = [*now, old.shown(i2, at + 1 + i2 - i1, "same")]
+    return RungPanes(tuple(now), tuple(arrives))
+
+
+def program_panes(
+    change: ProgramChange,
+    name: str,
+    *,
+    before: BundleSources,
+    after: BundleSources,
+    skipped: Collection[DifferenceKey] = (),
+    pasted: Collection[DifferenceKey] = (),
+    numbered: bool = True,
+    nicknames: Mapping[str, str] | None = None,
+) -> RungPanes:
+    """Return the panes of every difference of a program that is pasted or deleted whole.
+
+    The first pane's numbers are the ones that CLICK shows while it holds the *pasted*
+    differences. If *numbered* is False, ClickNick does not know them, and the pane has none.
+    The second pane's numbers are the ones after the paste. One unchanged rung is shown on each
+    side of a difference.
+    """
+    old = _Side.of(change.before, before, name, nicknames or {})
+    new = _Side.of(change.after, after, name, nicknames or {})
+    keys = iter(change.differences)
+    now: list[ShownRung] = []
+    then: list[ShownRung] = []
+    here = there = 0  # How many rungs CLICK has above the opcode, before and after the paste
+    block = -1
+
+    def _number(number: int) -> int | None:
+        return number if numbered else None
+
+    last = len(change.opcodes) - 1
+    for opcode, (tag, i1, i2, j1, j2) in enumerate(change.opcodes):
+        if tag == "equal":
+            beside = set()
+            if opcode > 0:
+                beside.add(i1)
+            if opcode < last:
+                beside.add(i2 - 1)
+            for i in sorted(beside):
+                now.append(old.shown(i, _number(here + 1 + i - i1), "same"))
+                then.append(old.shown(i, there + 1 + i - i1, "same"))
+            here += i2 - i1
+            there += i2 - i1
+            continue
+        block += 1
+        key = next(keys)
+        if key in pasted:
+            for j in range(j1, j2):
+                now.append(new.shown(j, _number(here + 1 + j - j1), "same", block))
+                then.append(new.shown(j, there + 1 + j - j1, "same", block))
+            here += j2 - j1
+            there += j2 - j1
+        elif key in skipped:
+            for i in range(i1, i2):
+                now.append(old.shown(i, _number(here + 1 + i - i1), "same", block))
+                then.append(old.shown(i, there + 1 + i - i1, "same", block))
+            here += i2 - i1
+            there += i2 - i1
+        else:
+            goes, arrives = _mark_words(
+                [old.shown(i, _number(here + 1 + i - i1), "goes", block) for i in range(i1, i2)],
+                [new.shown(j, there + 1 + j - j1, "new", block) for j in range(j1, j2)],
+            )
+            now.extend(goes)
+            then.extend(arrives)
+            here += i2 - i1
+            there += j2 - j1
+    return RungPanes(tuple(now), tuple(then))
+
+
+@dataclass(frozen=True)
+class LostEnds:
+    """Says that a paste or a delete leaves CLICK with fewer Ends or Returns than it removes."""
+
+    word: str  # "End" or "Return"
+    conditional: bool
+    # The rungs that hold the ones removed, without the rungs that the paste brings back
+    numbers: tuple[int, ...]
+    # Whether the paste brings back none of this kind
+    all_lost: bool
+
+
+def _ends_of(rung: Rung) -> list[tuple[str, bool]]:
+    """Return each End and Return of the rung, and whether it has a condition.
+
+    An instruction without one has a plain wire from the left rail. If its row joins another
+    row, it counts as conditional when any row has a contact.
+    """
+    contacts = any(cell not in _WIRES for row in rung.conditions for cell in row)
+    ends = []
+    for place, instruction in enumerate(rung.instructions):
+        word = {End: "End", Return: "Return"}.get(type(instruction))
+        if word is not None:
+            row = rung.conditions[place] if place < len(rung.conditions) else ()
+            plain = bool(row) and all(cell == "-" for cell in row)
+            ends.append((word, contacts and not plain))
+    return ends
+
+
+def lost_ends(old: Sequence[tuple[int, Rung]], new: Iterable[Rung]) -> list[LostEnds]:
+    """Return what Ends and Returns are gone after the *new* rungs replace the *old* ones.
+
+    Conditional and unconditional ones are counted apart, because a program can hold both.
+    CLICK was observed to replace a selected End or Return with the paste, so it is gone if
+    the paste does not bring it back.
+    """
+    pasted = list(new)
+    held = Counter(kind for _number, rung in old for kind in _ends_of(rung))
+    back = Counter(kind for rung in pasted for kind in _ends_of(rung))
+    lost = []
+    for word, conditional in (("End", False), ("End", True), ("Return", False), ("Return", True)):
+        kind = word, conditional
+        if back[kind] >= held[kind]:
+            continue
+        same = Counter(compare_key(rung, ignore_spacing=True) for rung in pasted)
+        numbers = []
+        for number, rung in old:
+            if kind not in _ends_of(rung):
+                continue
+            key = compare_key(rung, ignore_spacing=True)
+            if same[key]:
+                same[key] -= 1
+            else:
+                numbers.append(number)
+        lost.append(LostEnds(word, conditional, tuple(numbers), not back[kind]))
+    return lost

@@ -107,14 +107,15 @@ On every CLICK save, ClickNick refreshes `src/plc/` (your ladder as Python), `cs
 
 ## Review Changes
 
-Edits to the ladder text go back into CLICK through **Review Changes**. It lists each program that differs from CLICK's last save and shows the rung diff underneath. It then walks you through pasting the differences into CLICK.
+Edits to the ladder text go back into CLICK through **Review Changes**. It lists each program that differs from CLICK's last save. A card says what to do, as numbered lines. Under the card, **In CLICK now** shows CLICK's rungs, and **After the paste** shows the rungs that replace them. Each rung has the number that CLICK shows at that step.
 
 1. Click **Review Changes** in the main window (or **Workspace > Review Changes**).
-2. Select a program. Click **Copy** to put just the rungs that differ on the clipboard. The step tells you which rungs to select and paste over in CLICK's ladder editor. It also tells you where to add an empty rung for new rungs. If your text only removes rungs, the step tells you which rungs to delete.
+2. Select a program. Click **Copy** to put just the rungs that differ on the clipboard. The card tells you which rungs to select and paste over in CLICK's ladder editor. For new rungs, it tells you which rung's number to click and what to choose when you press <kbd>Insert</kbd>. If your text only removes rungs, the card tells you which rungs to delete.
 
     - **Select one rung:** click its number at the left of the ladder. CLICK shades the rung. If you only click into the rung's logic, CLICK pastes above the rung and keeps the old rung below. The program then holds both rungs.
     - **Select several rungs:** click the first rung's number and press <kbd>Shift</kbd>+<kbd>Down</kbd> until the last rung is shaded too. Select all the rungs that the step names.
-    - **Check the selection:** a step that deletes rungs, or pastes over several, lists them. A list of more than five rungs leaves out some before the last one. If the selected rungs do not match the list, do not paste or delete. The change may already be in CLICK.
+    - **Check the selection:** before you paste over several rungs or delete any, check that the rungs you selected match the red rungs under **In CLICK now**. If the window is not tall enough to show them all, a yellow line counts the ones out of view. Scroll to see them. If the rungs do not match, do not paste or delete. The change may already be in CLICK.
+    - **End and Return:** if the rungs you select hold an End or a Return that the paste does not bring back, the card warns you. Check that you want to remove that End or Return.
     - **Delete rungs:** select them and press <kbd>Delete</kbd>. If you only click into a rung's logic, <kbd>Delete</kbd> removes the instruction under the cursor, and the rung stays.
     - **Paste into an empty program:** click rung 1's number before you paste. If you click lower down the empty ladder, CLICK can keep empty rungs above the pasted ones.
 
@@ -128,7 +129,7 @@ After you save in CLICK, `clicknick-cli rung verify` says how many of the rungs 
 
 ClickNick remembers only the last time that you staged rungs. ClickNick forgets the staged rungs when it closes or connects to another project.
 
-To leave a difference out, untick **Take this difference** above the diff, or click its +/- gutter. CLICK keeps what it has there, and the steps are numbered around it. **◀ ▶** (Alt+Up/Alt+Down, or F7/Shift+F7) go through every difference, program by program. The bar shows how many programs you have not looked at yet. Once you click **Next** past a difference, you can no longer skip it.
+To leave a difference out, untick **Take this difference** above the card, or click the number of one of its colored rungs. CLICK keeps what it has there, and the steps are numbered around it. **◀ ▶** (Alt+Up/Alt+Down, or F7/Shift+F7) go through every difference, program by program. The bar shows how many programs you have not looked at yet. While you look at another difference, the card has no **Copy** or **Next**. **Go to the current step** brings them back. Once you click **Next** past a difference, you can no longer skip it.
 
 When many rungs changed, switch **Copy** from **Changed rungs** to **Whole program**. This clears a program in CLICK and pastes it in one piece, which is quicker. The switch stays as you left it. The step tells you to select every rung from rung 1's number, delete them, and paste.
 
@@ -137,7 +138,7 @@ When many rungs changed, switch **Copy** from **Changed rungs** to **Whole progr
 - These do not count: spaces and tabs at the start or end of a line, and blank lines at the start or end of the comment. A changed word, a moved line break or a blank line added in the middle still counts.
 - Changing the option starts the review over, and your skips and done marks are cleared. If there are any, the window asks first.
 - You cannot change the option while CLICK holds unsaved rungs that you pasted, or while a step is under way. Finish the step and save in CLICK first.
-- If a rung differs in some other way, pasting it also replaces its comment, spacing included. A line that starts with `\` below the difference names each rung whose comment spacing the paste changes.
+- If a rung differs in some other way, pasting it also replaces its comment, spacing included. The card names each rung whose comment spacing the paste changes.
 - If ClickNick cannot read all of CLICK's copy of a program, comment spacing always counts there, because the program is pasted whole.
 
 Leading zeros of a hex constant, such as `000Fh` and `Fh`, never count in a Compare contact or in a Copy into DH. Everywhere else they count.

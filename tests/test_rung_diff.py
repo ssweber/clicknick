@@ -16,11 +16,14 @@ from laddercodec import (
     Call,
     Coil,
     CompareContact,
+    Contact,
     Copy,
     CsvWriteError,
+    End,
     Fill,
     Math,
     RawInstruction,
+    Return,
     Rung,
     Tee,
     Undecoded,
@@ -43,19 +46,23 @@ from clicknick.services import rung_diff
 from clicknick.services.rung_diff import (
     BundleComparison,
     BundleSources,
-    Gap,
+    LostEnds,
     PasteStep,
     ProgramChange,
-    RenderedDiff,
+    ShownRung,
     carry_skipped,
     click_nicknames,
     compare_bundle,
     compare_rungs,
+    difference_panes,
     format_group,
     load_bundle,
+    lost_ends,
     paste_groups,
+    program_panes,
     recompare,
     render_diff,
+    respaced_comments,
     rung_text,
 )
 
@@ -1063,8 +1070,7 @@ def test_a_rung_shown_for_another_reason_notes_its_comment_spacing() -> None:
         after=BundleSources(),
     )
 
-    assert diff.lines[-1] == "\\ R1 changes the spacing of CLICK's comment\n"
-    assert diff.changed[0][1] == len(diff.lines)
+    assert diff.splitlines(True)[-1] == "\\ R1 changes the spacing of CLICK's comment\n"
 
 
 def _spaced(coil: str, comment: str | None) -> Rung:
@@ -1073,7 +1079,7 @@ def _spaced(coil: str, comment: str | None) -> Rung:
 
 def _spacing_notes(change) -> list[str]:
     diff = render_diff(change, "main.csv", before=BundleSources(), after=BundleSources())
-    return [line.split()[1] for line in diff.lines if line.startswith("\\")]
+    return [line.split()[1] for line in diff.splitlines() if line.startswith("\\")]
 
 
 def test_a_whole_paste_of_an_unread_program_shows_each_comment_it_respaces() -> None:
@@ -1133,7 +1139,7 @@ def test_a_spacing_change_that_the_source_does_not_show_still_has_a_diff() -> No
         compare_rungs(before, after), "main.csv", before=BundleSources(), after=BundleSources()
     )
 
-    assert diff.lines[-1] == "\\ R1 changes the spacing of CLICK's comment\n"
+    assert diff.splitlines(True)[-1] == "\\ R1 changes the spacing of CLICK's comment\n"
 
 
 def test_a_whole_paste_keeps_clicks_formula_for_an_equal_rung() -> None:
@@ -1411,17 +1417,6 @@ def test_skip_of_a_repeated_change_outlives_pasting_the_other() -> None:
     assert carry_skipped({first}, old, old) == {first}
 
 
-def test_diff_records_where_each_difference_starts() -> None:
-    change = compare_rungs(_commented("A", "B", "C", "D"), _commented("A1", "B", "C"))
-
-    diff = render_diff(change, "main.csv", before=BundleSources(), after=BundleSources())
-
-    assert diff.lines[2:] == ("-R1  # A\n", "+R1  # A1\n", " R2  # B\n", " R3  # C\n", "-R4  # D\n")
-    # The second difference starts at the unchanged rung that is shown above it.
-    assert diff.blocks == (2, 5)
-    assert [step.block for step in change.steps()] == [0, 1]
-
-
 def test_paste_groups_are_contiguous_runs() -> None:
     assert paste_groups([10, 5, 3, 6, 7, 5]) == [[3], [5, 6, 7], [10]]
     assert paste_groups([]) == []
@@ -1455,15 +1450,12 @@ def test_diff_shows_insert_and_neutral_renumber() -> None:
     )
 
     assert change.changed == (7,)
-    assert "+    comment('Bottom shift')" in diff.text
-    assert "+    with rung(C1):  # R7" in diff.text
+    assert "+    comment('Bottom shift')" in diff
+    assert "+    with rung(C1):  # R7" in diff
     # The rung below is shown unchanged, as proposed, moved down one.
-    assert "     comment('Bottom minimum')\n     with rung(C1):  # R8" in diff.text
-    assert "-    comment('Bottom minimum')" not in diff.text
-    assert "+    comment('Bottom minimum')" not in diff.text
-    # The text contains the block to paste, after the unchanged rung above it.
-    assert diff.lines[diff.starts[7]] == "     comment('Existing 6')\n"
-    assert diff.lines[diff.starts[7] + 3] == "+    comment('Bottom shift')\n"
+    assert "     comment('Bottom minimum')\n     with rung(C1):  # R8" in diff
+    assert "-    comment('Bottom minimum')" not in diff
+    assert "+    comment('Bottom minimum')" not in diff
 
 
 def test_unchanged_rungs_beyond_the_one_beside_a_difference_are_a_separator() -> None:
@@ -1472,57 +1464,12 @@ def test_unchanged_rungs_beyond_the_one_beside_a_difference_are_a_separator() ->
 
     diff = render_diff(change, "main.csv", before=BundleSources(), after=BundleSources())
 
-    assert diff.lines[2:] == (
+    assert diff.splitlines(True)[2:] == [
         " R1  # A\n",
         "+R2  # New\n",
         " R3  # B\n",
         "@@ R3..4 unchanged, now R4..5 @@\n",
-    )
-    assert diff.gaps == {5: Gap(opcode=2, shown=(1, 0), hidden=2, follows=True, precedes=False)}
-    assert diff.gaps[5].arrows == "↓"
-
-
-def test_a_separator_between_differences_expands_from_either_end() -> None:
-    labels = [f"Same {number}" for number in range(1, 11)]
-    change = compare_rungs(_commented("A", *labels, "B"), _commented("A1", *labels, "B1"))
-
-    def _render(shown: dict[int, tuple[int, int]] | None = None) -> RenderedDiff:
-        return render_diff(
-            change, "main.csv", before=BundleSources(), after=BundleSources(), shown=shown
-        )
-
-    diff = _render()
-    ((index, gap),) = diff.gaps.items()
-    assert diff.lines[index] == "@@ R3..10 unchanged @@\n"
-    assert (gap.shown, gap.hidden, gap.arrows) == ((1, 1), 8, "↓↑")
-
-    # The down arrow shows more rungs below the difference above.
-    # The up arrow shows more above the one below.
-    assert gap.expand("↓") == (4, 1)
-    assert gap.expand("↑") == (1, 4)
-    diff = _render({gap.opcode: gap.expand("↑")})
-    ((index, gap),) = diff.gaps.items()
-    assert diff.lines[index] == "@@ R3..7 unchanged @@\n"
-    assert diff.lines[index + 1 : index + 5] == tuple(
-        f" R{number}  # Same {number - 1}\n" for number in range(8, 12)
-    )
-
-    # Once few are hidden, one arrow shows them all.
-    diff = _render({gap.opcode: (3, 4)})
-    ((index, gap),) = diff.gaps.items()
-    assert (gap.hidden, gap.arrows) == (3, "↕")
-    assert not _render({gap.opcode: gap.expand("↕")}).gaps
-
-
-def test_a_separator_above_the_first_difference_expands_up() -> None:
-    labels = [f"Same {number}" for number in range(1, 6)]
-    change = compare_rungs(_commented(*labels, "A"), _commented(*labels, "A1"))
-
-    diff = render_diff(change, "main.csv", before=BundleSources(), after=BundleSources())
-
-    assert diff.lines[2:4] == ("@@ R1..4 unchanged @@\n", " R5  # Same 5\n")
-    assert diff.gaps[2].arrows == "↑"
-    assert diff.blocks == (3,)
+    ]
 
 
 def test_selected_rungs_are_shown_without_unchanged_rungs() -> None:
@@ -1532,8 +1479,7 @@ def test_selected_rungs_are_shown_without_unchanged_rungs() -> None:
         change, "main.csv", before=BundleSources(), after=BundleSources(), selected=[2]
     )
 
-    assert diff.lines[2:] == ("-R2  # B\n", "+R2  # B1\n")
-    assert not diff.gaps
+    assert diff.splitlines(True)[2:] == ["-R2  # B\n", "+R2  # B1\n"]
 
 
 def test_diff_uses_exporter_manifest_for_source_chunk() -> None:
@@ -1555,8 +1501,8 @@ def test_diff_uses_exporter_manifest_for_source_chunk() -> None:
     )
 
     assert change.changed == (2,)
-    assert "+    with rung(C1):  # R70" in diff.text
-    assert "+R2  # New rung" not in diff.text
+    assert "+    with rung(C1):  # R70" in diff
+    assert "+R2  # New rung" not in diff
 
 
 def _hand_written(*blocks: tuple[str | None, str, str]) -> str:
@@ -1599,13 +1545,13 @@ def test_an_inserted_rung_without_a_marker_shows_its_own_source() -> None:
     )
 
     assert change.changed == (2,)
-    assert "+    comment('New')" in diff.text
-    assert "+    with rung(C1):\n" in diff.text
-    assert "+        copy(DS2, DS102)" in diff.text
-    assert "+R2" not in diff.text
+    assert "+    comment('New')" in diff
+    assert "+    with rung(C1):\n" in diff
+    assert "+        copy(DS2, DS102)" in diff
+    assert "+R2" not in diff
     # The rung with the stale marker is shown once, as rung 3, and not as the new rung.
-    assert diff.text.count("copy(DS3, DS103)") == 1
-    assert "+        copy(DS3, DS103)" not in diff.text
+    assert diff.count("copy(DS3, DS103)") == 1
+    assert "+        copy(DS3, DS103)" not in diff
 
 
 def test_a_moved_rung_is_shown_from_the_manifest_not_the_marker() -> None:
@@ -1640,7 +1586,7 @@ def test_a_moved_rung_is_shown_from_the_manifest_not_the_marker() -> None:
     )
 
     # C moved up from CLICK's rung 3 to rung 2, and each rung is shown with its own source.
-    assert diff.lines[2:] == (
+    assert diff.splitlines(True)[2:] == [
         "     comment('A')\n",
         "     with rung(C1):  # R1\n",
         "         copy(DS1, DS101)\n",
@@ -1653,7 +1599,7 @@ def test_a_moved_rung_is_shown_from_the_manifest_not_the_marker() -> None:
         "-    comment('C')\n",
         "-    with rung(C1):  # R3\n",
         "-        copy(DS3, DS103)\n",
-    )
+    ]
 
 
 def test_a_manifest_line_that_matches_no_chunk_falls_back_to_the_summary() -> None:
@@ -1669,8 +1615,8 @@ def test_a_manifest_line_that_matches_no_chunk_falls_back_to_the_summary() -> No
         after=_sources(after, {1: [_line_of(after, "# R1")], 2: [1]}),
     )
 
-    assert "+R2  # B\n" in diff.text
-    assert "+        copy(DS2, DS102)" not in diff.text
+    assert "+R2  # B\n" in diff
+    assert "+        copy(DS2, DS102)" not in diff
 
 
 def test_diff_renders_multiline_rung_replacing_placeholder() -> None:
@@ -1710,74 +1656,11 @@ with Program() as logic:
     )
 
     assert change.changed == (1,)
-    assert "-    with rung():  # R9" in diff.text
-    assert "+    with rung(" in diff.text
-    assert "+            DS201 < DS3," in diff.text
-    assert "+        out(C4)" in diff.text
-    assert "+R1  # Flag bottom thickness" not in diff.text
-
-
-def _marked(diff: RenderedDiff, index: int) -> str:
-    """Return line *index* of *diff* with its changed words in brackets."""
-    line = diff.lines[index].rstrip("\n")
-    for start, end in reversed(diff.words.get(index, ())):
-        line = f"{line[:start]}[{line[start:end]}]{line[end:]}"
-    return line
-
-
-def test_a_changed_rung_shows_only_its_changed_lines_and_words() -> None:
-    before = _program(("1", "Fill tank when level low", "copy(DS1, DS101)"))
-    after = _program(("1", "Fill tank when level is low", "copy(DS1, DS101)"))
-
-    change = compare_rungs(
-        _commented("Fill tank when level low"), _commented("Fill tank when level is low")
-    )
-    diff = render_diff(change, "main.csv", before=_sources(before), after=_sources(after))
-
-    assert [_marked(diff, index) for index in range(2, len(diff.lines))] == [
-        "-    comment('Fill tank when level low')",
-        "+    comment('Fill tank when level [is ]low')",
-        "     with rung(C1):  # R1",
-        "         copy(DS1, DS101)",
-    ]
-
-
-def test_a_rung_marker_alone_does_not_make_a_line_differ() -> None:
-    before = _program(("9", "Pump", "copy(DS1, DS101)"))
-    after = _program(("10", "Pump", "copy(DS2, DS101)"))
-
-    change = compare_rungs(_rungs("Y001"), _rungs("Y002"))
-    diff = render_diff(
-        change, "main.csv", before=_sources(before, {1: [5]}), after=_sources(after, {1: [5]})
-    )
-
-    assert [_marked(diff, index) for index in range(2, len(diff.lines))] == [
-        "     comment('Pump')",
-        "     with rung(C1):  # R10",
-        "-        copy([DS1], DS101)",
-        "+        copy([DS2], DS101)",
-    ]
-
-
-def test_rungs_whose_source_shows_no_difference_are_shown_whole() -> None:
-    source = _program(("1", "Pump", "copy(DS1, DS101)"))
-
-    change = compare_rungs(_rungs("Y001"), _rungs("Y002"))
-    diff = render_diff(change, "main.csv", before=_sources(source), after=_sources(source))
-
-    assert [line[0] for line in diff.lines[2:]] == ["-"] * 3 + ["+"] * 3
-    assert diff.words == {}
-
-
-def test_lines_with_little_in_common_are_not_split_into_words() -> None:
-    before = _program(("1", "Pump", "copy(DS1, DS101)"))
-    after = _program(("1", "Pump", "out(Y001)"))
-
-    change = compare_rungs(_rungs("Y001"), _rungs("Y002"))
-    diff = render_diff(change, "main.csv", before=_sources(before), after=_sources(after))
-
-    assert diff.lines[4:] == ("-        copy(DS1, DS101)\n", "+        out(Y001)\n")
-    assert diff.words == {}
+    assert "-    with rung():  # R9" in diff
+    assert "+    with rung(" in diff
+    assert "+            DS201 < DS3," in diff
+    assert "+        out(C4)" in diff
+    assert "+R1  # Flag bottom thickness" not in diff
 
 
 def test_diff_lists_rungs_by_number_without_source() -> None:
@@ -1785,12 +1668,12 @@ def test_diff_lists_rungs_by_number_without_source() -> None:
 
     diff = render_diff(change, "main.csv", before=BundleSources(), after=BundleSources())
 
-    assert diff.lines == (
+    assert diff.splitlines(True) == [
         "--- CLICK/main.csv\n",
         "+++ proposed/main.csv\n",
         " R1  # Keep\n",
         "+R2  # Start the pump\n",
-    )
+    ]
 
 
 def test_diff_without_source_names_each_rungs_instructions() -> None:
@@ -1798,7 +1681,7 @@ def test_diff_without_source_names_each_rungs_instructions() -> None:
 
     diff = render_diff(change, "main.csv", before=BundleSources(), after=BundleSources())
 
-    assert diff.lines[2:] == (" R1  out(Y001)\n", "+R2  out(Y002)\n")
+    assert diff.splitlines(True)[2:] == [" R1  out(Y001)\n", "+R2  out(Y002)\n"]
 
 
 def _laddered(tmp_path: Path, comment: str, *conditions: str) -> Rung:
@@ -1822,45 +1705,36 @@ def test_rung_text_names_the_conditions_the_instructions_and_the_comment(tmp_pat
     assert rung_text(_laddered(tmp_path, "")) == "out(Y001)"
 
 
-def test_rung_text_cuts_the_conditions_and_the_comment_but_shows_the_output(
+def test_rung_text_shows_every_condition_of_a_long_rung_and_cuts_the_comment(
     tmp_path: Path,
 ) -> None:
-    long = rung_text(_laddered(tmp_path, "word " * 40, *(f"C{n}" for n in range(1, 31))))
+    conditions = [f"C{n}" for n in range(1, 31)]
+    long = rung_text(_laddered(tmp_path, "word " * 40, *conditions))
 
     logic, comment = long.split("  # ")
-    assert logic.startswith("C1, C2, C3") and logic.endswith(", ..., out(Y001)")
-    assert len(logic) <= 85
+    assert logic == ", ".join([*conditions, "out(Y001)"])
     assert comment.endswith("...") and len(comment) <= 60
 
 
-def test_rung_text_of_long_rungs_that_differ_only_in_the_output_is_different(
-    tmp_path: Path,
-) -> None:
-    long = _laddered(tmp_path, "", *(f"C{n}" for n in range(1, 31)))
-    other = dataclasses.replace(long, instructions=[Coil("Y002")])
-
-    assert rung_text(long) != rung_text(other)
-
-
-def test_rung_text_cuts_the_middle_of_a_very_long_instruction() -> None:
+def test_rung_text_shows_a_very_long_instruction_whole() -> None:
     formula = " + ".join(f"DS{n}" for n in range(1, 41))
     rung = dataclasses.replace(_rungs("Y001")[0], instructions=[Math(formula, "DS100")])
 
-    text = rung_text(rung)
-
-    assert text.startswith("math(DS1 + DS2 + ") and "..." in text
-    assert text.endswith(",DS100,mode=decimal)")
-    assert len(text) == 120
+    assert rung_text(rung) == f"math({formula},DS100,mode=decimal)"
 
 
-def test_rung_text_shows_an_instruction_of_120_characters_whole() -> None:
-    formula = "DS1 + " * 15 + "DS100"
-    rung = dataclasses.replace(_rungs("Y001")[0], instructions=[Math(formula, "DS100")])
+def test_rung_text_shows_the_pins_of_an_instruction(tmp_path: Path) -> None:
+    path = tmp_path / "rung.csv"
+    wires = ",".join(["-"] * 30)
+    path.write_text(
+        ",".join(CSV_HEADER)
+        + f'\nR,X001,{wires},"on_delay(T1,TD1,preset=100,unit=Tms)"\n,X002,{wires},.reset()\n',
+        encoding="utf-8",
+    )
+    [rung] = read_csv(path)
 
-    text = rung_text(rung)
-
-    assert text == f"math({formula},DS100,mode=decimal)"
-    assert len(text) == 120
+    assert rung_text(rung).startswith("X001, X002, on_delay(T1")
+    assert rung_text(rung).endswith(", .reset()")
 
 
 # ---------------------------------------------------------------------------
@@ -1931,16 +1805,6 @@ def test_rung_text_leaves_a_comment_a_hex_constant_a_raw_cell_and_a_name_as_they
     assert rung_text(raw, names) == rung_text(raw)
 
 
-def test_rung_text_with_long_nicknames_still_shows_the_output(tmp_path: Path) -> None:
-    conditions = [f"C{n}" for n in range(1, 9)]
-    names = {f"C{n}": f"A long nickname {n:08d}" for n in range(1, 9)}
-    names["Y001"] = "Another long nickname 01"
-
-    assert rung_text(_laddered(tmp_path, "", *conditions), names) == (
-        "A long nickname 00000001 (C1), ..., out(Another long nickname 01 (Y001))"
-    )
-
-
 def test_click_nicknames_reads_the_saves_nickname_file(tmp_path: Path) -> None:
     assert click_nicknames(tmp_path) == {}
     path = tmp_path / "nicknames.csv"
@@ -1980,10 +1844,8 @@ def test_diff_of_a_new_program_is_all_added_and_of_a_dropped_one_all_removed() -
         compare_rungs(rungs, []), "main.csv", before=_sources(source), after=BundleSources()
     )
 
-    assert [line[0] for line in added.lines[2:]] == ["+"] * 6
-    assert [line[0] for line in removed.lines[2:]] == ["-"] * 6
-    assert added.starts == {1: 2, 2: 2}
-    assert removed.starts == {}
+    assert [line[0] for line in added.splitlines()[2:]] == ["+"] * 6
+    assert [line[0] for line in removed.splitlines()[2:]] == ["-"] * 6
 
 
 def test_diff_can_be_limited_to_selected_rungs() -> None:
@@ -1993,16 +1855,259 @@ def test_diff_can_be_limited_to_selected_rungs() -> None:
         change, "main.csv", before=BundleSources(), after=BundleSources(), selected=[3]
     )
 
-    assert diff.lines[2:] == ("-R3  # C\n", "+R3  # C1\n")
+    assert diff.splitlines(True)[2:] == ["-R3  # C\n", "+R3  # C1\n"]
     assert not render_diff(
         change, "main.csv", before=BundleSources(), after=BundleSources(), selected=[2]
-    ).lines
+    )
 
 
 def test_no_diff_when_nothing_differs() -> None:
     change = compare_rungs(_commented("A"), _commented("A"))
 
-    assert render_diff(change, "main.csv", before=BundleSources(), after=BundleSources()).text == ""
+    assert render_diff(change, "main.csv", before=BundleSources(), after=BundleSources()) == ""
+
+
+# ---------------------------------------------------------------------------
+# The panes of Review Changes
+# ---------------------------------------------------------------------------
+
+
+def _pane(rungs: Sequence[ShownRung]) -> list[tuple[int | None, str, str]]:
+    return [(rung.number, rung.state, rung.text) for rung in rungs]
+
+
+def _difference(change: ProgramChange, block: int, **kwargs):
+    return difference_panes(
+        change, "main.csv", block, before=BundleSources(), after=BundleSources(), **kwargs
+    )
+
+
+def _whole(change: ProgramChange, **kwargs):
+    return program_panes(
+        change, "main.csv", before=BundleSources(), after=BundleSources(), **kwargs
+    )
+
+
+def test_the_panes_of_a_replaced_rung_count_as_click_does() -> None:
+    # The first difference adds two rungs, so CLICK's rung 3 is rung 5 at the second one
+    change = compare_rungs(
+        _rungs("Y001", "Y002", "Y003", "Y004"),
+        _rungs("Y001", "Y011", "Y012", "Y002", "Y013", "Y014", "Y004"),
+    )
+    first, second = change.steps()
+    assert (first.above, second.over) == (2, (5,))
+
+    panes = _difference(change, 1)
+
+    assert _pane(panes.now) == [
+        (4, "same", "out(Y002)"),
+        (5, "goes", "out(Y003)"),
+        (6, "same", "out(Y004)"),
+    ]
+    assert _pane(panes.after) == [(5, "new", "out(Y013)"), (6, "new", "out(Y014)")]
+
+
+def test_a_skipped_difference_above_does_not_move_the_panes_numbers() -> None:
+    change = compare_rungs(
+        _rungs("Y001", "Y002", "Y003"), _rungs("Y011", "Y012", "Y001", "Y002", "Y013")
+    )
+    skipped = {change.differences[0]}
+    [step] = change.steps(skipped)
+    assert step.over == (3,)
+
+    panes = _difference(change, 1, skipped=skipped)
+
+    assert [rung.number for rung in panes.now] == [2, 3]
+    assert [rung.number for rung in panes.after] == [3]
+
+
+def test_the_panes_of_every_step_agree_with_its_rung_numbers() -> None:
+    dealer = random.Random(7)
+    for _ in range(200):
+        coils = [f"Y{dealer.randint(1, 6):03d}" for _ in range(dealer.randint(0, 9))]
+        other = [coil for coil in coils if dealer.random() < 0.7]
+        for _ in range(dealer.randint(0, 3)):
+            other.insert(dealer.randint(0, len(other)), f"Y{dealer.randint(1, 9):03d}")
+        change = compare_rungs(_rungs(*coils), _rungs(*other))
+        skipped = {key for key in change.differences if dealer.random() < 0.3}
+        for step in change.steps(skipped):
+            panes = _difference(change, step.block, skipped=skipped)
+            goes = tuple(rung.number for rung in panes.now if rung.state == "goes")
+            assert goes == step.over + step.delete
+            assert len(panes.after) == len(step.rungs)
+            if step.above is not None:
+                assert [rung.number for rung in panes.now if rung.rung][-1] == step.above
+
+
+def test_the_panes_of_added_rungs_mark_the_place_for_the_empty_rung() -> None:
+    change = compare_rungs(_rungs("Y001", "Y002"), _rungs("Y001", "Y009", "Y002"))
+
+    panes = _difference(change, 0)
+
+    assert _pane(panes.now) == [
+        (1, "same", "out(Y001)"),
+        (None, "new", "insert an empty rung here"),
+        (2, "same", "out(Y002)"),
+    ]
+    assert panes.now[1].rung is None
+    assert _pane(panes.after) == [(2, "new", "out(Y009)")]
+
+
+def test_a_skipped_difference_shows_nothing_that_goes_away() -> None:
+    change = compare_rungs(_rungs("Y001", "Y002"), _rungs("Y001", "Y009"))
+
+    panes = _difference(change, 0, skipped=set(change.differences))
+
+    assert _pane(panes.now) == [(1, "same", "out(Y001)"), (2, "same", "out(Y002)")]
+    assert _pane(panes.after) == [(None, "same", "out(Y009)")]
+
+
+def test_a_long_rung_keeps_every_condition_in_the_panes(tmp_path: Path) -> None:
+    conditions = [f"C{n}" for n in range(1, 31)]
+    before = [_laddered(tmp_path, "", *conditions)]
+    after = [dataclasses.replace(before[0], instructions=[Coil("Y002")])]
+
+    panes = _difference(compare_rungs(before, after), 0)
+
+    assert panes.now[0].text == ", ".join([*conditions, "out(Y001)"])
+    assert panes.now[0].summary == panes.now[0].text
+    assert panes.after[0].text == ", ".join([*conditions, "out(Y002)"])
+
+
+def test_a_rung_without_source_shows_its_whole_comment_in_the_panes() -> None:
+    before = [_spaced("Y001", "Motor\nOld note")]
+    after = [_spaced("Y001", "Motor\nOther note")]
+
+    panes = _difference(compare_rungs(before, after), 0)
+
+    assert panes.now[0].text == "# Motor\n# Old note\nout(Y001)"
+    assert panes.after[0].text == "# Motor\n# Other note\nout(Y001)"
+
+
+def test_the_panes_show_source_without_markers_and_mark_changed_words() -> None:
+    before = _program(("9", "Pump", "copy(DS1, DS101)"))
+    after = _program(("10", "Pump", "copy(DS2, DS101)"))
+
+    panes = difference_panes(
+        compare_rungs(_rungs("Y001"), _rungs("Y002")),
+        "main.csv",
+        0,
+        before=_sources(before, {1: [5]}),
+        after=_sources(after, {1: [5]}),
+    )
+
+    [old], [new] = panes.now, panes.after
+    assert old.text == "comment('Pump')\nwith rung(C1):\n    copy(DS1, DS101)"
+    assert (old.words, new.words) == ({2: ((9, 12),)}, {2: ((9, 12),)})
+
+
+def test_the_panes_show_clicks_nicknames_on_both_sides() -> None:
+    change = compare_rungs(_rungs("Y001"), _rungs("Y002"))
+
+    panes = _difference(change, 0, nicknames={"Y001": "Motor", "Y002": "Pump"})
+
+    assert panes.now[0].text == "out(Motor (Y001))"
+    assert panes.after[0].text == "out(Pump (Y002))"
+
+
+def test_a_respaced_comment_has_the_number_that_click_shows_after_the_paste() -> None:
+    before = [*_rungs("Y001", "Y002"), _spaced("Y003", "a\n\n")]
+    after = [*_rungs("Y008", "Y009", "Y001", "Y002"), _spaced("Y003", "a")]
+    change = compare_rungs(before, after)
+
+    assert respaced_comments(change, 1) == [5]
+    assert respaced_comments(change, 1, {change.differences[0]}) == [3]
+    assert respaced_comments(change, 0) == []
+    assert respaced_comments(change, None) == [5]
+
+
+def test_the_panes_of_a_whole_copy_show_each_difference() -> None:
+    change = compare_rungs(
+        _rungs("Y001", "Y002", "Y003", "Y004", "Y005"),
+        _rungs("Y001", "Y012", "Y013", "Y003", "Y004"),
+    )
+
+    panes = _whole(change)
+
+    assert _pane(panes.now) == [
+        (1, "same", "out(Y001)"),
+        (2, "goes", "out(Y002)"),
+        (3, "same", "out(Y003)"),
+        (4, "same", "out(Y004)"),
+        (5, "goes", "out(Y005)"),
+    ]
+    assert _pane(panes.after) == [
+        (1, "same", "out(Y001)"),
+        (2, "new", "out(Y012)"),
+        (3, "new", "out(Y013)"),
+        (4, "same", "out(Y003)"),
+        (5, "same", "out(Y004)"),
+    ]
+
+
+def test_the_panes_of_a_whole_copy_count_what_is_pasted_and_skipped() -> None:
+    change = compare_rungs(
+        _rungs("Y001", "Y002", "Y003", "Y004"),
+        _rungs("Y011", "Y012", "Y002", "Y013", "Y004", "Y005"),
+    )
+    pasted, skipped = {change.differences[0]}, {change.differences[1]}
+
+    panes = _whole(change, pasted=pasted, skipped=skipped)
+
+    assert _pane(panes.now) == [
+        (1, "same", "out(Y011)"),
+        (2, "same", "out(Y012)"),
+        (3, "same", "out(Y002)"),
+        (4, "same", "out(Y003)"),
+        (5, "same", "out(Y004)"),
+    ]
+    assert _pane(panes.after)[-1] == (6, "new", "out(Y005)")
+    merged = change.merged(skipped)
+    assert all(merged[rung.number - 1] == rung.rung for rung in panes.after)
+    unplaced = _whole(change, numbered=False)
+    assert {rung.number for rung in unplaced.now} == {None}
+
+
+def test_the_panes_of_a_whole_copy_agree_with_the_merged_program() -> None:
+    dealer = random.Random(11)
+    for _ in range(200):
+        coils = [f"Y{dealer.randint(1, 6):03d}" for _ in range(dealer.randint(0, 9))]
+        other = [coil for coil in coils if dealer.random() < 0.7]
+        other.append(f"Y{dealer.randint(1, 9):03d}")
+        change = compare_rungs(_rungs(*coils), _rungs(*other))
+        skipped = {key for key in change.differences if dealer.random() < 0.3}
+        merged = change.merged(skipped)
+        panes = _whole(change, skipped=skipped)
+        assert all(merged[rung.number - 1] == rung.rung for rung in panes.after)
+        assert all(change.before[rung.number - 1] == rung.rung for rung in panes.now)
+
+
+def test_an_end_or_return_that_the_paste_does_not_have_is_lost() -> None:
+    end = replace(_rungs("Y001")[0], instructions=[End()])
+    back = replace(_rungs("Y001")[0], instructions=[Return()])
+    coil = _rungs("Y002")[0]
+
+    assert lost_ends([(7, end)], [coil]) == [LostEnds("End", False, (7,), True)]
+    assert lost_ends([(3, back), (4, back)], []) == [LostEnds("Return", False, (3, 4), True)]
+    assert lost_ends([(7, end)], [coil, end]) == []
+    assert lost_ends([(7, end)], [back]) == [LostEnds("End", False, (7,), True)]
+    assert lost_ends([(7, coil)], [coil]) == []
+
+
+@pytest.mark.parametrize(("word", "last"), [("End", End()), ("Return", Return())])
+def test_ends_with_and_without_a_condition_are_counted_apart(word: str, last) -> None:
+    plain = replace(_rungs("Y001")[0], conditions=[["-"] * 31], instructions=[last])
+    cond = replace(plain, conditions=[[Contact("X001"), *["-"] * 30]])
+    other = replace(plain, conditions=[[Contact("X002"), *["-"] * 30]])
+
+    assert lost_ends([(1, cond), (2, plain)], [cond]) == [LostEnds(word, False, (2,), True)]
+    assert lost_ends([(1, cond), (2, plain)], [plain]) == [LostEnds(word, True, (1,), True)]
+    assert lost_ends([(1, plain)], [cond]) == [LostEnds(word, False, (1,), True)]
+    assert lost_ends([(1, cond), (2, other)], [other]) == [LostEnds(word, True, (1,), False)]
+    # Unchanged, moved, or with another condition
+    assert lost_ends([(1, cond), (2, plain)], [cond, plain]) == []
+    assert lost_ends([(1, cond), (2, plain)], [plain, cond]) == []
+    assert lost_ends([(1, cond), (2, plain)], [other, plain]) == []
 
 
 # ---------------------------------------------------------------------------
@@ -2057,12 +2162,12 @@ def test_round_trip_generates_numbered_source_for_a_bundle(tmp_path: Path) -> No
     change = compare_rungs(_rungs("Y001"), _rungs("Y001", "Y002"))
     diff = render_diff(change, "main.csv", before=BundleSources(), after=sources)
 
-    assert diff.lines[2:] == (
+    assert diff.splitlines(True)[2:] == [
         "     with rung():  # R1\n",
         "         out(Y001)\n",
         "+    with rung():  # R2\n",
         "+        out(Y002)\n",
-    )
+    ]
 
 
 def test_round_trip_of_something_pyrung_cannot_convert_has_no_text(tmp_path: Path) -> None:
@@ -2146,8 +2251,8 @@ def test_a_rung_built_in_a_helper_module_is_not_placed_in_the_program_by_line_nu
         before=_sources(_hand_written(("1", "A", "copy(DS1, DS101)"))),
         after=sources,
     )
-    assert "+R2  # B\n" in diff.text
-    assert "+        copy(DS2, DS102)" not in diff.text
+    assert "+R2  # B\n" in diff
+    assert "+        copy(DS2, DS102)" not in diff
 
 
 def test_a_rung_in_the_programs_own_file_keeps_its_line_if_the_workspace_was_copied(
