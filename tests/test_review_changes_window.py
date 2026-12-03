@@ -204,6 +204,13 @@ def _window(
     return window
 
 
+def _told(window) -> str:
+    """Return the Instructions above the list of CLICK's rungs."""
+    told, found, _listed = _status(window).partition("\nCLICK's rung")
+    assert found
+    return told
+
+
 def _change(window, program: SavedProgram) -> None:
     window.current = program
     window._on_saved_program_changed(program)
@@ -832,10 +839,11 @@ def test_removed_rungs_are_a_step_with_nothing_to_copy(monkeypatch, copies) -> N
     assert window._current_idx == MAIN
     assert _action(window) == "Next →"
     assert _status(window) == (
-        "main.csv, step 1 of 1: rungs 2 to 3 are not in the program any more. CLICK's "
-        "rungs:\n  Rung 2: out(Y002)  # Y002\n  Rung 3: out(Y003)  # Y003\n"
-        "In CLICK, click rung 2's number and press Shift+Down until rung 3 is shaded "
-        'too. Press Delete. Then click "Next"'
+        "main.csv, step 1 of 1: rungs 2 to 3 are not in the program any more.\n"
+        "In CLICK, click rung 2's number and press Shift+Down until rung 3 is shaded too. "
+        "Check that the shaded rungs match the list. If they do not match, do not delete. "
+        'The delete may already be done. If they match, press Delete. Then click "Next"\n'
+        "CLICK's rungs:\n  Rung 2: out(Y002)  # Y002\n  Rung 3: out(Y003)  # Y003"
     )
 
     window._on_action()
@@ -853,9 +861,12 @@ def test_a_delete_below_new_rungs_numbers_its_rungs_as_click_shows_them(
     window._on_action()  # Next
 
     assert _status(window).startswith(
-        "main.csv, step 2 of 2: rung 5 is not in the program any more. CLICK's rung:\n"
-        "  Rung 5: out(Y003)  # Y003\nIn CLICK, click rung 5's number and press Delete"
+        "main.csv, step 2 of 2: rung 5 is not in the program any more.\n"
+        "In CLICK, click rung 5's number. Check that the shaded rung matches the list. If it "
+        "does not match, do not delete. The delete may already be done. If it matches, press "
+        "Delete. Then click"
     )
+    assert _status(window).endswith("\nCLICK's rung:\n  Rung 5: out(Y003)  # Y003")
 
 
 def test_a_delete_of_many_rungs_names_the_first_rungs_and_the_last(monkeypatch, copies) -> None:
@@ -864,7 +875,7 @@ def test_a_delete_of_many_rungs_names_the_first_rungs_and_the_last(monkeypatch, 
 
     assert (
         "\n  Rung 2: out(Y002)  # Y002\n  Rung 3: out(Y003)  # Y003\n"
-        "  Rung 4: out(Y004)  # Y004\n  ...4 more rungs\n  Rung 9: out(Y009)  # Y009\n"
+        "  Rung 4: out(Y004)  # Y004\n  ...4 more rungs\n  Rung 9: out(Y009)  # Y009"
     ) in _status(window)
 
 
@@ -997,7 +1008,8 @@ def test_a_click_save_that_makes_a_program_whole_starts_its_copy_over(monkeypatc
 
     assert not window._copied  # What was copied was step 1, not the whole program
     assert _action(window) == "Copy"
-    assert "so it is copied whole" in _status(window)
+    # The save does not hold step 1, and the user may paste it after the save
+    assert "so it copies main.csv whole" in _status(window)
 
 
 def test_rungs_asked_for_by_number_are_stepped_through(monkeypatch) -> None:
@@ -2011,9 +2023,8 @@ def test_deleting_a_legacy_encoded_rung_says_why(monkeypatch, copies) -> None:
     assert [opcode[0] for opcode in change.opcodes] == ["delete", "equal", "insert"]
     window = _on_main(monkeypatch, change)
 
-    status = _status(window)
-    assert "step 1 of 2: rung 1 is not in the program any more" in status
-    assert status.endswith(
+    assert "step 1 of 2: rung 1 is not in the program any more" in _status(window)
+    assert _told(window).endswith(
         "CLICK's copy of rung 1 has an old encoding. Math H70000: it is stored as 16-bit and "
         "CLICK runs it as 4464."
     )
@@ -2033,9 +2044,8 @@ def test_a_paste_over_several_rungs_names_the_ones_with_an_old_encoding(
     window._on_action()  # Copy r1
     window._on_action()  # Next: CLICK's rungs 2 to 4 are now rungs 3 to 5
 
-    status = _status(window)
-    assert "step 2 of 2: r3 replaces rungs 3 to 5" in status
-    assert status.endswith(
+    assert "step 2 of 2: r3 replaces rungs 3 to 5" in _status(window)
+    assert _told(window).endswith(
         "CLICK's copy of rungs 4 to 5 has an old encoding. Math H70000: it is stored as 16-bit "
         "and CLICK runs it as 4464. The paste replaces those rungs."
     )
@@ -2053,7 +2063,7 @@ def test_fresh_copies_go_over_every_rung_with_an_old_encoding(monkeypatch, copie
 
 def test_an_old_encoding_without_a_rung_number_names_no_rung(monkeypatch, copies) -> None:
     window = _on_main(monkeypatch, _legacy_click_copy(None))
-    assert _status(window).endswith(
+    assert _told(window).endswith(
         "CLICK's copy has an old encoding. Math H70000: it is stored as 16-bit and CLICK runs "
         "it as 4464. The paste replaces rungs 1 to 4."
     )
@@ -3422,14 +3432,16 @@ def test_a_paste_over_several_rungs_lists_them_with_their_nicknames(monkeypatch,
     window = _on_main(monkeypatch, compare_rungs(_FOUR_TO_ONE, RUNGS))
     listed = (
         "CLICK's rungs:\n  Rung 2: out(Y007)  # Y007\n  Rung 3: out(Fan (Y008))  # Y008\n"
-        "  Rung 4: out(Y009)  # Y009\n"
+        "  Rung 4: out(Y009)  # Y009"
     )
-    assert f"r2 replaces rungs 2 to 4. {listed}" in _status(window)
+    assert 'r2 replaces rungs 2 to 4.\nClick "Copy r2"' in _status(window)
     assert "Check that the shaded rungs match the list" in _status(window)
+    # The text above the list tells the user what to do, so a small window cuts only the list
+    assert _status(window).endswith(f"\n{listed}")
 
     window._on_action()  # Copy
-    assert f"The paste replaces {listed}" in _status(window)
     assert "The paste may already be in CLICK" in _status(window)
+    assert _status(window).endswith(f"\nThe paste replaces {listed}")
 
     window._on_action()  # Next: one rung replaces one, so there is no list
     assert "CLICK's rungs:" not in _status(window)
@@ -3441,7 +3453,7 @@ def test_a_long_paste_lists_the_first_rungs_and_the_last(monkeypatch, copies) ->
     window = _on_main(monkeypatch, compare_rungs(click, _coils("Y001", "Y010")))
 
     assert (
-        "\n  Rung 4: out(Y004)  # Y004\n  ...4 more rungs\n  Rung 9: out(Y009)  # Y009\n"
+        "\n  Rung 4: out(Y004)  # Y004\n  ...4 more rungs\n  Rung 9: out(Y009)  # Y009"
     ) in _status(window)
 
 
@@ -3464,7 +3476,7 @@ def test_toggling_the_copied_difference_asks_if_it_is_pasted(monkeypatch, copies
     window._toggle("main.csv", 0)
 
     assert ask.call_args.args[1] == (
-        "You copied r2 of main.csv. Have you pasted that into CLICK?\n\n"
+        "You copied r2 of main.csv. Have you pasted it into CLICK?\n\n"
         'Click Yes to finish the step, the same as "Next". Click No if you have not done the '
         "paste, or if you undid it. If you are not sure, click Cancel and look at the program "
         "in CLICK."
@@ -3669,6 +3681,156 @@ def test_a_click_save_without_the_copied_rungs_keeps_the_step_copied(monkeypatch
     assert _action(window) == "Next →"
 
 
+@pytest.mark.parametrize("rebuilt", [False, True])
+@pytest.mark.parametrize("what", ["edit and save", "insert and save", "failed build", "no session"])
+def test_a_change_before_the_paste_does_not_forget_the_copy(
+    monkeypatch, copies, what, rebuilt
+) -> None:
+    """CLICK may hold r2. A step over rungs 2 to 4 would then erase good rungs."""
+    window = _mid_paste(monkeypatch)
+    session = window.session
+    if what.endswith("and save"):  # The user saves another change, and only then pastes
+        click = {
+            "edit and save": ["Y001", "Y011", "Y008", "Y009", "Y003", "Y010"],
+            "insert and save": ["Y012", "Y001", "Y007", "Y008", "Y009", "Y003", "Y010"],
+        }
+        _save(window, _coils(*click[what]))
+        assert _WHOLE in _status(window)
+        assert "CLICK may hold rungs of main.csv that you pasted" in _status(window)
+    elif what == "failed build":
+        _change(window, SavedProgram(session, 2, save_count=1, building=True, note="reading"))
+        assert window._copied
+        _change(window, SavedProgram(session, 2, save_count=1, note="Could not build"))
+    else:
+        _save(window, _FOUR_TO_ONE)  # It holds no paste, so the step stays copied
+        assert window._copied
+        _change(window, SavedProgram())
+
+    assert not window._copied
+    assert window._current_step() is None
+    assert window._unplaced == {"main.csv"}
+    if rebuilt and what in ("failed build", "no session"):  # The same save can be read after all
+        count = window._save_count
+        _change(window, SavedProgram(session, 3, save_count=count, csv_dir=Path("1")))
+        assert window._current_step() is None
+        assert _WHOLE in _status(window)
+    window.current = dataclasses.replace(
+        window.current, generation=3, save_count=window._save_count
+    )
+    _save(window, _coils("Y001", "Y002", "Y003", "Y010"))  # CLICK holds the paste
+    assert window._unplaced == set()
+    assert window._current_step() == PasteStep((4,), over=(4,), block=0)
+    assert _action(window) == "Copy r4"
+
+
+def test_a_rebuild_without_a_save_does_not_count_as_holding_the_copy(monkeypatch, copies) -> None:
+    """CLICK has not saved since the Copy, so what the save holds was there before the paste."""
+    window = _mid_paste(monkeypatch)
+    count = window.current.save_count
+    window.saves["2"] = _coils("Y001", "Y002", "Y003", "Y010")
+
+    _change(window, SavedProgram(window.session, 2, save_count=count, csv_dir=Path("2")))
+
+    assert not window._copied
+    assert window._unplaced == {"main.csv"}
+    assert _WHOLE in _status(window)
+
+
+def test_a_save_that_holds_the_copied_rungs_and_another_edit_steps_on(monkeypatch, copies) -> None:
+    window = _mid_paste(monkeypatch)
+
+    _save(window, _coils("Y001", "Y002", "Y011", "Y010"))  # The paste, and Y003 -> Y011
+
+    assert not window._copied
+    assert window._unplaced == set()
+    assert window._current_step() == PasteStep((3, 4), over=(3, 4), block=0)
+
+
+@pytest.mark.parametrize(
+    ("saved", "held"),
+    [(["Y001", "Y003", "Y011"], True), (["Y001", "Y007", "Y003", "Y011"], False)],
+)
+def test_a_save_mid_delete_goes_on_only_if_it_lacks_the_rungs(
+    monkeypatch, copies, ask, saved, held
+) -> None:
+    ask.return_value = True
+    window = _exported(monkeypatch, _coils("Y001", "Y007", "Y008", "Y003"), _coils("Y001", "Y003"))
+    window._changes["main.csv"] = _unread(window._changes["main.csv"], before=(2,))
+    window._on_action()  # Delete rungs 2 to 3…, then OK
+    assert window._copied
+
+    _save(window, _coils(*saved))
+
+    assert not window._copied
+    assert window._unplaced == (set() if held else {"main.csv"})
+
+
+def test_a_program_deleted_in_click_leaves_nothing_copied(monkeypatch, copies, ask) -> None:
+    """The row of a program only in CLICK goes away once CLICK saves without it."""
+    session, first, second = object(), Path("workspace/csv1"), Path("workspace/csv2")
+    only = {"subroutines/old.csv": _rungs_removed(1)}
+    window = _window(
+        monkeypatch,
+        SavedProgram(session, generation=1, csv_dir=first, note=""),
+        {
+            first: _changes(dict.fromkeys(NAMES, False)),
+            second: {**_changes(dict.fromkeys(NAMES, False)), "main.csv": _rungs_differ(1)},
+        },
+        only_in_click=only,
+    )
+    window._select_row(len(NAMES))
+    assert window._items[window._current_idx][0] == "subroutines/old.csv"
+    window._copied = True  # The user agreed to lose its comments
+    only.clear()
+
+    _change(window, SavedProgram(session, generation=2, save_count=1, csv_dir=second, note=""))
+
+    assert not window._copied
+    assert window._current_idx == MAIN
+    assert _action(window) == "Copy r1"
+
+
+@pytest.mark.parametrize(
+    ("select", "last"),
+    [
+        (("main.csv", [2]), 'Finish the step and click "Next"'),
+        (
+            ("subroutines/a.csv", None),
+            'Finish the step and click "Next". Then click the row of subroutines/a.csv',
+        ),
+    ],
+)
+def test_a_rung_apply_that_stays_on_the_copied_step_says_why(
+    monkeypatch, copies, select, last
+) -> None:
+    window = _mid_paste(monkeypatch)
+    copied_text = _status(window)
+    line = f"ClickNick stays on this step because CLICK may already hold it. {last}"
+
+    window.reload(window._source, select=select)
+    assert window._copied
+    assert _status(window) == f"{line}\n{copied_text}"
+
+    window.reload(window._source, select=select)  # A second apply adds no second line
+    assert _status(window) == f"{line}\n{copied_text}"
+
+    _export(window, list(RUNGS))  # An export asks for no row, so nothing needs explaining
+    assert _status(window) == copied_text
+
+
+def test_the_question_says_them_for_several_rungs(monkeypatch, copies, ask) -> None:
+    click = _coils("Y005", "Y006", "Y003", "Y007", "Y008", "Y004")
+    window = _on_main(monkeypatch, compare_rungs(click, _coils("Y001", "Y002", "Y003", "Y004")))
+    window._on_action()  # Copy r1..2
+    asked = "You copied r1..2 of main.csv. Have you pasted them into CLICK?"
+    assert window._pasted_question().startswith(asked)
+    window._on_action()  # Next
+
+    window._changes["main.csv"] = _unread(window._changes["main.csv"], before=(4,))
+    asked = "This step deletes rungs 4 to 5 of main.csv. Have you deleted them in CLICK?"
+    assert window._pasted_question().startswith(asked)
+
+
 def test_the_answer_is_dropped_if_a_save_changes_the_step(monkeypatch, copies) -> None:
     window = _mid_paste(monkeypatch)
 
@@ -3815,10 +3977,9 @@ def test_a_step_that_deletes_a_moved_rung_asks_before_the_delete(monkeypatch, co
     window = _on_main(monkeypatch, change)
     assert _action(window) == "Delete rung 1…"
     assert _status(window) == (
-        "main.csv, step 1 of 2: rung 1 is not in the program any more. CLICK's rung:\n"
-        "  Rung 1: out(Y003)  # Y003\nClickNick could not "
+        "main.csv, step 1 of 2: rung 1 is not in the program any more.\nClickNick could not "
         'read CLICK\'s comment on rung 1. Click "Delete rung 1…" before you delete anything in '
-        "CLICK"
+        "CLICK\nCLICK's rung:\n  Rung 1: out(Y003)  # Y003"
     )
 
     window._on_action()  # Delete rung 1…, then Cancel
@@ -3836,9 +3997,11 @@ def test_a_step_that_deletes_a_moved_rung_asks_before_the_delete(monkeypatch, co
     window._on_action()  # Delete rung 1…, then OK
 
     assert _action(window) == "Next →"
-    assert _status(window).endswith(
-        '\nIn CLICK, click rung 1\'s number and press Delete. Then click "Next"'
-    )
+    assert (
+        "\nIn CLICK, click rung 1's number. Check that the shaded rung matches the list. If it "
+        "does not match, do not delete. The delete may already be done. If it matches, press "
+        'Delete. Then click "Next"\nCLICK\'s rung:\n'
+    ) in _status(window)
     window._on_action()  # Next: the moved rung goes in
     assert _action(window) == "Copy r3"
     window._on_action()
@@ -3989,7 +4152,7 @@ def test_a_step_that_deletes_rungs_names_the_one_with_an_unread_comment(
     window = _on_main(monkeypatch, _unread(_rungs_removed(3, 4), before=(4,)))
 
     assert _action(window) == "Delete rungs 3 to 4…"
-    assert _status(window).endswith(
+    assert _told(window).endswith(
         'ClickNick could not read CLICK\'s comment on rung 4. Click "Delete rungs 3 to 4…" '
         "before you delete anything in CLICK"
     )

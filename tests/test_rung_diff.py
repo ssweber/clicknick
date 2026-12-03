@@ -1842,11 +1842,25 @@ def test_rung_text_of_long_rungs_that_differ_only_in_the_output_is_different(
     assert rung_text(long) != rung_text(other)
 
 
-def test_rung_text_never_cuts_an_instruction() -> None:
+def test_rung_text_cuts_the_middle_of_a_very_long_instruction() -> None:
     formula = " + ".join(f"DS{n}" for n in range(1, 41))
     rung = dataclasses.replace(_rungs("Y001")[0], instructions=[Math(formula, "DS100")])
 
-    assert rung_text(rung) == f"math({formula},DS100,mode=decimal)"
+    text = rung_text(rung)
+
+    assert text.startswith("math(DS1 + DS2 + ") and "..." in text
+    assert text.endswith(",DS100,mode=decimal)")
+    assert len(text) == 120
+
+
+def test_rung_text_shows_an_instruction_of_120_characters_whole() -> None:
+    formula = "DS1 + " * 15 + "DS100"
+    rung = dataclasses.replace(_rungs("Y001")[0], instructions=[Math(formula, "DS100")])
+
+    text = rung_text(rung)
+
+    assert text == f"math({formula},DS100,mode=decimal)"
+    assert len(text) == 120
 
 
 # ---------------------------------------------------------------------------
@@ -1885,7 +1899,18 @@ def test_rung_text_names_both_ends_of_a_range_and_a_pointers_index() -> None:
     assert rung_text(out, {"C1": "First"}) == "out(First (C1)..C4)"
 
 
-@pytest.mark.parametrize("text", ['"X001"', '"a,""b"" X001"', '"\\"X001"', '"it\'s X001"'])
+@pytest.mark.parametrize(
+    "text",
+    [
+        '"X001"',
+        '"X001\\"',
+        '"\\"X001"',
+        '"a,""b"" X001"',
+        '"A" X001 "B"',
+        '"A"X001"',
+        '"it\'s X001"',
+    ],
+)
 def test_rung_text_leaves_a_quoted_text_as_it_is(text: str) -> None:
     rung = _instructed(Copy(text, "TXT1"))
 

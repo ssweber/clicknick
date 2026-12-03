@@ -102,6 +102,8 @@ Do each when a branch next touches its file.
 - The Simulator has no way to clear the PLC data file once you pick one.
 - A bad PLC data file picked while the Simulator is off shows no message until Start.
 - A failed program write shows no banner while a build runs.
+- Open question: should closing Review Changes ask, when a copied step has not had **Next**? It does not ask. The
+  next window does not know about the copy, so it can offer the same paste again.
 - Stale text: the docstring at `tests/test_analysis_service.py:126` says that pyrung refuses the row (pyclickplc's
   `read_csv` does). The `EXPORT_SAVE` comment in `devtools/click_runner.py` names a live run and its job. A
   docstring line near `devtools/click_runner.py:2398` is 137 columns.

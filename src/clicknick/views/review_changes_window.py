@@ -141,6 +141,8 @@ _IGNORE_SPACING_TIP = (
 _COMMENT_TITLE = "Unreadable rung comment"
 # The title of the question whether copied rungs are in CLICK yet
 _PASTED_TITLE = "Copied rungs"
+# Starts the line that says why a rung apply did not move to another row (_say_why_kept)
+_KEPT_STEP = "ClickNick stays on this step because CLICK may already hold it."
 # How to keep CLICK's rungs, in that question about a step
 _KEEP_DIFFERENCE = (
     "To leave CLICK's rungs as they are, click Cancel and untick Take this difference."
@@ -250,6 +252,24 @@ def _where_to_paste(step: PasteStep) -> str:
     return (
         f"In CLICK, insert an empty rung {where}. "
         "Click the empty rung's number to select it, and paste over it (Ctrl+V)"
+    )
+
+
+def _delete_step_rungs(step: PasteStep) -> str:
+    """Say how to check and then delete the rungs of a step that only deletes.
+
+    The step has no copy, so only the check warns a user who repeats it. Show
+    ``_rungs_in_step`` with it.
+    """
+    if len(step.delete) == 1:
+        select = f"click rung {step.delete[0]}'s number"
+        match, fails, matches = "rung matches", "it does not match", "it matches"
+    else:
+        select = select_rungs(step.delete[0], step.delete[-1])
+        match, fails, matches = "rungs match", "they do not match", "they match"
+    return (
+        f"In CLICK, {select}. Check that the shaded {match} the list. If {fails}, do not "
+        f"delete. The delete may already be done. If {matches}, press Delete"
     )
 
 
@@ -1235,8 +1255,8 @@ class ReviewChangesWindow(tk.Toplevel):
     def _whole_refusal(self, name: str) -> str:
         """Return why the program may not be copied whole now, or an empty string.
 
-        ClickNick copies the program whole while CLICK holds pastes of it that ClickNick
-        cannot match to this comparison (_unplaced). It refuses when a skipped difference
+        ClickNick copies the program whole while CLICK holds, or may hold, pastes of it that
+        ClickNick cannot match to this comparison (_unplaced). It refuses when a skipped difference
         keeps rungs that CLICK holds in a legacy encoding.
         """
         kept = self._skipped_legacy(name) if name in self._unplaced else []
@@ -1244,8 +1264,8 @@ class ReviewChangesWindow(tk.Toplevel):
             return ""
         which = f"rung {kept[0]}" if len(kept) == 1 else f"rungs {_listed_rungs(kept)}"
         return (
-            f"CLICK holds rungs of {name} that you pasted before ClickNick read this folder "
-            f"again. CLICK has not saved them. A whole paste would replace CLICK's {which} with "
+            f"CLICK may hold rungs of {name} that you pasted and that ClickNick did not find in "
+            f"CLICK's last save. A whole paste would replace CLICK's {which} with "
             f"ClickNick's reading of the old encoding. You skipped {which} to keep CLICK's own "
             f"copy. Save in CLICK first, then step through the changed rungs. Or take the "
             f"skipped {which}."
@@ -1327,7 +1347,11 @@ class ReviewChangesWindow(tk.Toplevel):
         return steps[0] if steps else None
 
     def _place(self) -> tuple[object, ...] | None:
-        """Return what the current step does, and the comparison and the program it comes from."""
+        """Return the current row's name, its step, its comparison and its program.
+
+        Two results are equal if the step and everything it comes from stayed the same
+        (_still_at). Return None if no row is current.
+        """
         if self._current_idx is None:
             return None
         name = self._items[self._current_idx][0]
@@ -1390,11 +1414,13 @@ class ReviewChangesWindow(tk.Toplevel):
                 what = f"{_rungs_in_click(step.delete)} of {name}"
             else:
                 what = name if name in self._only_in_click else f"every rung of {name}"
-            asked = f"This step deletes {what}. Have you deleted that in CLICK?"
+            them = "them" if step is not None and len(step.delete) > 1 else "it"
+            asked = f"This step deletes {what}. Have you deleted {them} in CLICK?"
             undone = "the delete"
         else:
             what = name if step is None else f"{format_group(step.rungs)} of {name}"
-            asked = f"You copied {what}. Have you pasted that into CLICK?"
+            them = "them" if step is not None and len(step.rungs) > 1 else "it"
+            asked = f"You copied {what}. Have you pasted {them} into CLICK?"
             undone = "the paste"
         return (
             f"{asked}\n\n"
@@ -1454,6 +1480,37 @@ class ReviewChangesWindow(tk.Toplevel):
             self._current_idx = None
             self._note_unplaced(item)
         return False
+
+    def _save_holds(self, work: tuple[object, ...] | None) -> bool:
+        """Return whether CLICK's last save clearly holds *work*, the _work of an earlier step.
+
+        It does if the rungs that the step pastes match the save. For a step that deletes, no
+        rung that it deletes may be left among the differences. A whole program never counts,
+        because a save that holds it leaves the row nothing to do.
+        """
+        if work is None or not isinstance(step := work[1], PasteStep):
+            return False
+        change = self._changes.get(str(work[0]))
+        if change is None or change.unreadable:
+            return False
+        if step.rungs:
+            return not change.touches(step.rungs)
+        deleted = set(work[3])
+        return all(deleted.isdisjoint(key.before) for key in change.differences)
+
+    def _say_why_kept(self, wanted: str) -> None:
+        """Say why the copied step stays current although a rung apply asked for *wanted*."""
+        name = self._items[self._current_idx or 0][0]
+        line = f'{_KEPT_STEP} Finish the step and click "Next"'
+        if wanted.casefold() != name.casefold():
+            line += f". Then click the row of {wanted}"
+        self._status_var.set(f"{line}\n{self._status_var.get()}")
+
+    def _drop_kept_line(self) -> None:
+        """Remove the line that _say_why_kept added to the instructions."""
+        first, _, rest = self._status_var.get().partition("\n")
+        if first.startswith(_KEPT_STEP):
+            self._status_var.set(rest)
 
     def _note_unplaced(self, name: str) -> None:
         """Copy the program whole until CLICK saves, because CLICK may hold pastes of it.
@@ -2001,21 +2058,22 @@ class ReviewChangesWindow(tk.Toplevel):
                 legacy = self._legacy_line(name, step)
                 verb = "is" if len(step.delete) == 1 else "are"
                 what = f"{old} {verb} not in the program any more"
-                rungs = self._listed(name, step)
                 if self._asks_before_delete(name, step):
                     action = self._delete_line(name, step)
                 else:
-                    how = delete_rungs(step.delete[0], step.delete[-1])
-                    action = f'In CLICK, {how}. Then click "Next"'
-                return f"{head}: {what}. {rungs}\n{action}{legacy}{self._stepped_line(name)}"
+                    action = f'{_delete_step_rungs(step)}. Then click "Next"'
+                # The list comes last, so a window that is too small cuts only the list
+                prompt = f"{head}: {what}.\n{action}{legacy}{self._stepped_line(name)}"
+                return f"{prompt}\n{self._listed(name, step)}"
             if step.over:
                 what = f"{label} replaces {_rungs_in_click(step.over)}"
             else:
                 what = f"{label} is new"
-            rungs = f" {self._listed(name, step)}" if len(step.over) > 1 else ""
-            prompt = f'{head}: {what}.{rungs}\nClick "Copy {label}". {_where_to_paste(step)}'
-            prompt += self._legacy_line(name, step)
-            return prompt + self._stepped_line(name)
+            prompt = f'{head}: {what}.\nClick "Copy {label}". {_where_to_paste(step)}'
+            prompt += self._legacy_line(name, step) + self._stepped_line(name)
+            if len(step.over) > 1:
+                prompt += f"\n{self._listed(name, step)}"
+            return prompt
         if self._matches_click(name):
             if self._empty_whole(name, step):
                 return (
@@ -2084,10 +2142,10 @@ class ReviewChangesWindow(tk.Toplevel):
                 prompt += f"\n{refusal}"
             elif name in self._unplaced:
                 prompt += (
-                    f"\nCLICK may hold rungs of {name} that you pasted before ClickNick read this "
-                    "folder again, and it has not saved them. ClickNick cannot number the changed "
-                    f"rungs, so it copies {name} whole. To step through the changed rungs "
-                    "instead, save in CLICK first"
+                    f"\nCLICK may hold rungs of {name} that you pasted and that ClickNick did not "
+                    "find in CLICK's last save. ClickNick cannot number the changed rungs, so it "
+                    f"copies {name} whole. To step through the changed rungs instead, save in "
+                    "CLICK first"
                 )
             return prompt
         return f'Click "Copy" to copy {name} to the clipboard. {self._whole_placement(name)}'
@@ -2502,10 +2560,10 @@ class ReviewChangesWindow(tk.Toplevel):
             msg += f"\nAdded {count} missing {addresses} to CLICK's database"
         elif result.mdb_error:
             msg += f"\nCould not add the rungs' addresses to CLICK's database: {result.mdb_error}"
-        if step is not None and len(step.over) > 1:
-            msg += f"\nThe paste replaces {self._listed(name, step)}"
         where = _where_to_paste(step) if step is not None else self._whole_placement(name)
         msg += f'\n{where}, then click "Next". To copy it again, click its row, then click "Copy"'
+        if step is not None and len(step.over) > 1:
+            msg += f"\nThe paste replaces {self._listed(name, step)}"
         self._status_var.set(msg)
         self._update_action_btn()
         if result.rung_count >= _SLOW_PASTE_RUNGS:
@@ -2665,6 +2723,9 @@ class ReviewChangesWindow(tk.Toplevel):
         self._done -= previous_only_in_click - set(self._only_in_click)
         if copied is not None and self._keep_copy(copied):
             self._populate_sheet()
+            self._drop_kept_line()
+            if select is not None:
+                self._say_why_kept(select)
             return
         self._populate_sheet()
         wanted = None if select is None else select.casefold()
@@ -2751,27 +2812,33 @@ class ReviewChangesWindow(tk.Toplevel):
         self._populate_sheet()
         steps = self._current_steps()
         row = self._items[self._current_idx][0] if self._current_idx is not None else None
-        if steps != old_steps and (steps or (row is not None and self._needs_paste(row))):
-            # The steps changed, so what was copied is out of date. Either CLICK's save holds
-            # some of the row's rungs and the steps cover what is left, or the row is now
-            # copied whole. If CLICK's save holds all of the row, the row stays as it is
+        # A step with the same numbers is another step if its rungs in CLICK changed
+        changed = steps != old_steps or (bool(steps) and self._copied and self._work() != old_work)
+        if changed and (steps or (row is not None and self._needs_paste(row))):
+            # The steps changed. If CLICK's save holds all of the row, the row stays as it is
             # until "Next". If the step that was copied is still the current one, the save does
-            # not hold it. The user may have pasted it since, so it stays copied.
+            # not hold it. The user may have pasted it since, so it stays copied. If the save
+            # holds the copied step, the steps cover what is left. Otherwise CLICK may hold the
+            # paste, although the save does not show it. For example, the user saved before the
+            # paste, the workspace build failed, or nothing was connected for a moment.
             if self._copied and self._work() == old_work:
                 if steps and self._view_name == row:
                     self._view_block = steps[0].block
                     self._show_diff(keep_scroll=True)
             elif self._copied:
                 self._copied = False
-                if row is not None and (old_count is None or program.save_count == old_count):
-                    self._note_unplaced(row)  # CLICK has not saved, so it may hold the paste
+                saved = old_count is not None and self._save_count != old_count
+                if row is not None and not (saved and self._save_holds(old_work)):
+                    self._note_unplaced(row)
                     self._populate_sheet()
+        if self._current_idx is None:
+            self._copied = False  # The row that was copied is gone
         if self._copied:
             return  # The user is mid-paste, so the row stays current until "Next"
         idx = self._current_idx
         if idx is None or not self._needs_paste(self._items[idx][0]):
             self._advance_to_first_pending()
-        elif steps != old_steps:
+        elif changed:
             self._select_row(idx)
         else:
             self._refresh_step(idx)
@@ -3349,10 +3416,11 @@ class ReviewChangesWindow(tk.Toplevel):
         # has them. Pasted ones are in CLICK but not saved yet.
         self._skipped: dict[str, frozenset[DifferenceKey]] = {}
         self._pasted: dict[str, frozenset[DifferenceKey]] = {}
-        # Programs that CLICK holds unsaved pastes of, where ClickNick cannot match the pastes
-        # to the current comparison, or may hold them (_note_unplaced). This happens when a new
-        # reading of the folder changed the program (_carry_pasted), or when ClickNick cannot read all of CLICK's copy
-        # (_record_whole_paste). ClickNick copies these programs whole until CLICK saves.
+        # Programs that CLICK holds, or may hold, unsaved pastes of, where ClickNick cannot match
+        # the pastes to the current comparison. Either a new reading of the folder changed the
+        # program (_carry_pasted), or a copied step changed and may be pasted (_note_unplaced),
+        # or ClickNick cannot read all of CLICK's copy (_record_whole_paste). ClickNick copies
+        # these programs whole until CLICK saves.
         self._unplaced: set[str] = set()
         # Programs to step through even though they have many steps (_copied_whole_for_steps)
         self._step_through: set[str] = set()

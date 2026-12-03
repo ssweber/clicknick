@@ -52,12 +52,20 @@ _MAIN = "main.csv"
 _SUBROUTINE_NAME_RE = re.compile(r'@subroutine\("([^"]+)"\)')
 _RUNG_MARKER_RE = re.compile(r"#\s*R(\d+)\s*$")
 _COMMENT_SUMMARY_LIMIT = 88
-# rung_text cuts the rung's conditions and its comment to make them fit in this many
-# characters. The instructions count with the conditions and are never cut.
+# rung_text leaves out conditions and cuts the comment to make them fit in this many
+# characters. The instructions count with the conditions, and each one is shown.
 _RUNG_LOGIC_LIMIT = 80
 _RUNG_COMMENT_LIMIT = 60
-# A quoted text in a ladder CSV's cell, or a word that may be an address
-_QUOTED_OR_WORD_RE = re.compile(r'"(?:\\.|""|[^"\\])*"|\w+')
+# rung_text cuts the middle of a longer instruction. It keeps this many characters of the end.
+_RUNG_INSTRUCTION_LIMIT = 120
+_RUNG_INSTRUCTION_END = 50
+# A quoted text in a ladder CSV's cell, or a word that may be an address. A backslash in the
+# text is an ordinary character. laddercodec doubles each quote inside the text.
+_QUOTED_OR_WORD_RE = re.compile(r'"(?:""|[^"])*"|\w+')
+# The same for a single Copy or a Search. laddercodec leaves each quote inside their text as
+# typed, so the text runs from the first quote to the last.
+_TYPED_QUOTES_RE = re.compile(r'".*"|\w+', re.DOTALL)
+_TYPED_QUOTE_CALLS = ("copy(", "search(")
 # What a condition cell of a ladder CSV holds when it has no condition: nothing, or a wire
 _WIRES = frozenset({"", "-", "|", "T"})
 # A line splits into words, runs of spaces, and single punctuation marks
@@ -1131,7 +1139,16 @@ def _named(text: str, nicknames: Mapping[str, str]) -> str:
         nickname = nicknames.get(match[0])
         return f"{nickname} ({match[0]})" if nickname else match[0]
 
-    return _QUOTED_OR_WORD_RE.sub(_name, text)
+    typed = text.startswith(_TYPED_QUOTE_CALLS)
+    return (_TYPED_QUOTES_RE if typed else _QUOTED_OR_WORD_RE).sub(_name, text)
+
+
+def _cut_instruction(text: str) -> str:
+    """Return an instruction with "..." in place of its middle if it is very long."""
+    if len(text) <= _RUNG_INSTRUCTION_LIMIT:
+        return text
+    start = _RUNG_INSTRUCTION_LIMIT - _RUNG_INSTRUCTION_END - len("...")
+    return f"{text[:start]}...{text[-_RUNG_INSTRUCTION_END:]}"
 
 
 def _cut_conditions(conditions: Sequence[str], room: int) -> list[str]:
@@ -1150,8 +1167,8 @@ def rung_text(rung: Rung, nicknames: Mapping[str, str] | None = None) -> str:
     the nickname of each address. An address without one is shown alone.
 
     The conditions are listed row by row. The line does not say which of them are in series
-    or in parallel. If the rung is long, the line leaves out its last conditions. It always
-    shows every instruction.
+    or in parallel. If the rung is long, the line leaves out its last conditions. It shows every
+    instruction, and it cuts the middle of a very long one.
     """
     names = nicknames or {}
     if is_empty_rung(rung):
@@ -1167,7 +1184,7 @@ def rung_text(rung: Rung, nicknames: Mapping[str, str] | None = None) -> str:
             for cell in row[1:-1]
             if cell not in _WIRES
         ]
-        instructions = [_named(text, names) for text in _instructions_in(rows)]
+        instructions = [_cut_instruction(_named(text, names)) for text in _instructions_in(rows)]
         room = _RUNG_LOGIC_LIMIT - len(", ".join(["", *instructions]))
         logic = ", ".join([*_cut_conditions(conditions, room), *instructions])
         logic = logic or "a rung that ClickNick cannot show"
