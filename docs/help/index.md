@@ -138,6 +138,37 @@ The same window compares CLICK's program with other ladder, so you can take only
 
 For another CLICK window, the nicknames and the deletion of programs it lacks start out unticked. If ClickNick could not read a rung comment in the other window, Review Changes asks before you paste that rung, because the rung arrives in CLICK without the comment. ClickNick never writes a folder's nicknames to CLICK's database directly. **Stage nicknames** stages them in the Address Editor, and **Sync and Close** there writes them.
 
+## Share a copy without names { #export-stripped-project }
+
+**Help > Export Stripped Project...** saves a copy of the open project that you can share. Choose a parent folder. ClickNick writes the copy to a `stripped_project` folder inside it. That folder must be new or empty.
+
+The copy is a pyrung project, like the workspace, with a `csv/` folder. ClickNick builds it from the program that CLICK last saved and from CLICK's database. Save in CLICK and Sync first, because edits that you have not saved or synced are not in the copy. You do not need to wait for ClickNick to finish building the workspace.
+
+| Removed or replaced | Kept |
+|---|---|
+| Nicknames and Address Comments | Addresses and Retentive settings |
+| Rung comments | Rungs and their order |
+| The PLC name and the project name | Numeric startup values |
+| Subroutine names, which become Sub1, Sub2 and so on | |
+| TXT startup values, where each character becomes x | `$hh` character codes |
+| Text in instructions, where each character becomes x | Numbers in instructions |
+| IP addresses, which become 0.0.0.0 | Ports |
+
+Some rungs may be missing from the copy. A message then counts them and names each one, with one of these reasons:
+
+- **ClickNick could not read or copy** the rung.
+- The rung **may hold private text that ClickNick cannot find**. Home, Position and Velocity are examples. ClickNick leaves out the whole rung.
+
+An `undecoded(...)` marker stands in place of most missing rungs. If you run the copy, a marker acts as an End in the main program and as a Return in a subroutine. The rungs after it in that program do not run. Those rungs are in the copy, unless the message says that every rung after the missing one is missing too.
+
+An empty rung stands in place of a missing rung in a For loop, and the rungs after it still run. If that rung was the loop's Next, the loop runs on to a later Next or to the end of the program.
+
+For some rungs, the message says that nothing is in their place.
+
+The message also lists rungs that CLICK stores in an older form, because CLICK may run them differently from how the copy reads. It gives the first 10 of them.
+
+If ClickNick cannot export the program, it writes nothing. For example, the main program may call a subroutine that is not in the project, or a subroutine may have a name that ClickNick cannot write. The message says what to change. To keep your own project as it is, save it under another name in CLICK and make the change there.
+
 ## Where ClickNick writes { #where-clicknick-writes }
 
 ClickNick does not directly edit the `.ckp` file. It works through the files and workflows CLICK exposes while a project is open:

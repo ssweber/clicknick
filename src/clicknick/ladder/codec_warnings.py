@@ -12,7 +12,8 @@ that no rule knows counts as a rung that ClickNick cannot read.
 ``recording()`` changes the warning filters of the whole process, and the build worker and
 the Tk thread both call laddercodec. So one lock guards each block, and each block holds
 one laddercodec call. The Tk thread then waits for one call at most, never for a whole
-save. Warnings are passed on under the same lock, so that no other block records them.
+save. Only ``silenced()`` holds the lock longer, for one Export Stripped Project. Warnings
+are passed on under the same lock, so that no other block records them.
 """
 
 from __future__ import annotations
@@ -113,6 +114,23 @@ def recording() -> Iterator[list[Warning]]:
                     warnings.warn_explicit(
                         record.message, record.category, record.filename, record.lineno
                     )
+
+
+@contextmanager
+def silenced() -> Iterator[None]:
+    """Keep every warning in the block out of Python's warning system, and so out of stderr.
+
+    A warning is kept only for a call inside ``recording()``, on this thread or another. Another
+    thread's ``recording()`` waits for the block to end. A plain warning from another thread
+    during the block is lost.
+    """
+    # The filters belong to the whole process. If another thread enters its own
+    # catch_warnings() during this block and leaves it afterwards, it puts "ignore" back for
+    # the rest of the session. Only stderr loses warnings then, because recording() sets its
+    # own filter.
+    with _LOCK, warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        yield
 
 
 def _pass_on(warning: Warning) -> None:

@@ -87,6 +87,14 @@ steps, and Sync racing a CLICK save.
 
 Do each when a branch next touches its file.
 
+- Export Stripped Project: if a For is left out and its Next becomes an empty rung, the message says that the
+  loop runs on. The copy has no such loop (`_missing_details` in `services/stripped_export.py`, and the help).
+- Export Stripped Project: if the user minimises ClickNick as the long message opens, other windows take input
+  until ClickNick is restored. If that window is then destroyed, `wait()` in `widgets/long_message.py` raises
+  `TclError`.
+- Export Stripped Project does not notice a change to SC_.mdb during the export.
+- `silenced()` in `ladder/codec_warnings.py` changes the warning filters of the whole process. If another thread
+  overlaps it, warnings can stay hidden on stderr for the rest of the session.
 - The Address Editor sets its filter notice only in `_apply_filters`. When a build finishes, it recomputes
   neither the notice nor the rows, so a notice can name a rung that the new build no longer has.
 - `tests/test_live_server.py` (`_session_in`, the "folder gone" case) sets the private `AnalysisService._status`
@@ -492,6 +500,10 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
 - Dataview: rejected New Value (abc) open, click another tab -> warning shows, no stuck editor.
 - CLICK window closed (temp folder deleted), Save on a tab opened from its DataView folder -> asks where to
   save. (CLICK)
+
+### Export Stripped Project
+- Export one real project from a CLICK save, and look through the copy for private text.
+- With many left-out rungs on a screen at 150% scaling, the long message shows its OK button.
 
 ### Leftovers
 - Save the PLC data file while a RUN Time Edit is in flight -> the simulation restarts from the data file right

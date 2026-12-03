@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from .services.analysis_service import AnalysisService
     from .services.program_check_selection import DroppedChecks
     from .services.scr_watcher import ScrWatcher
+    from .services.stripped_export import StrippedExport
     from .services.workspace_mirror import ProjectWorkspaceConfig, WorkspacePairing
     from .simulation_session import SimulationSession
 
@@ -543,6 +544,28 @@ class ConnectionSession:
             )
             return None
         return scr_folder, db_path
+
+    def export_stripped_project(self, destination: Path) -> StrippedExport:
+        """Write a copy of CLICK's last save, without its names and comments, to *destination*.
+
+        The copy comes from CLICK's saved program and its database. The export does not read
+        the workspace, so a build may run meanwhile.
+        """
+        from .services.stripped_export import export_stripped_project
+        from .utils.mdb_shared import find_click_database
+
+        if not self.has_database:
+            raise RuntimeError(f"{no_database_reason(self)}.")
+        db_value = find_click_database(click_hwnd=self.click.hwnd)
+        if not db_value:
+            raise RuntimeError(
+                "Could not find the database, SC_.mdb, of the connected CLICK project."
+            )
+        db_path = Path(db_value)
+        keep_out = [db_path.parent]
+        if self.workspace_dir is not None:
+            keep_out.append(self.workspace_dir)
+        return export_stripped_project(db_path.parent, db_path, destination, keep_out=keep_out)
 
     def _on_scr_changed(self) -> None:
         """Count a CLICK save and rebuild analysis from it."""

@@ -634,6 +634,38 @@ def _build_graph(
     return program.dataview(), program, project_dir, tag_maps
 
 
+def check_export_folder(destination: Path) -> None:
+    """Raise unless *destination* is an empty folder, or a new one in a folder that exists."""
+    if destination.exists():
+        if not destination.is_dir():
+            raise ValueError(f"{destination} is a file. Choose another parent folder.")
+        if any(destination.iterdir()):
+            raise FileExistsError(
+                f"{destination} already exists and is not empty. Choose another parent "
+                "folder, or empty that folder."
+            )
+    if not destination.parent.is_dir():
+        raise FileNotFoundError(
+            f"The folder {destination.parent} does not exist. Choose a folder that exists."
+        )
+
+
+def move_to_export_folder(staged: Path, destination: Path) -> None:
+    """Move *staged* to *destination*, which is new or empty.
+
+    If the move fails, an empty folder that was at *destination* is put back.
+    """
+    existed = destination.exists()
+    if existed:
+        destination.rmdir()
+    try:
+        staged.replace(destination)
+    except OSError:
+        if existed:
+            destination.mkdir()
+        raise
+
+
 class AnalysisService:
     """Owns the program analysis lifecycle and exposes query methods."""
 
@@ -875,18 +907,7 @@ class AnalysisService:
                 f"The export folder and the workspace {source} overlap. Choose another parent "
                 "folder."
             )
-        if destination.exists():
-            if not destination.is_dir():
-                raise ValueError(f"{destination} is a file. Choose another parent folder.")
-            if any(destination.iterdir()):
-                raise FileExistsError(
-                    f"{destination} already exists and is not empty. Choose another parent "
-                    "folder, or empty that folder."
-                )
-        if not destination.parent.is_dir():
-            raise FileNotFoundError(
-                f"The folder {destination.parent} does not exist. Choose a folder that exists."
-            )
+        check_export_folder(destination)
 
         generation = self._generation
         with tempfile.TemporaryDirectory(
@@ -907,9 +928,7 @@ class AnalysisService:
                 )
 
             file_count = sum(path.is_file() for path in staged.rglob("*"))
-            if destination.exists():
-                destination.rmdir()
-            staged.replace(destination)
+            move_to_export_folder(staged, destination)
         return file_count
 
     def build(
