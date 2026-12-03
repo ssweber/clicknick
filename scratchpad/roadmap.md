@@ -502,7 +502,6 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
   save. (CLICK)
 
 ### Export Stripped Project
-- Export one real project from a CLICK save, and look through the copy for private text.
 - With many left-out rungs on a screen at 150% scaling, the long message shows its OK button.
 
 ### Leftovers

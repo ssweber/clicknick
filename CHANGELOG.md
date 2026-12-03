@@ -12,9 +12,23 @@
 
 - **Help > Export Stripped Project** saves a copy of the open project that you can share. The copy is a pyrung project built from CLICK's last save, with its addresses, rungs, settings and startup values. It has no nicknames, comments, PLC name or project name, and its subroutines are Sub1, Sub2 and so on. Each character of text in an instruction or a TXT startup value is x, and each IP address is 0.0.0.0. Numbers, addresses, ports and `$hh` character codes are unchanged. ClickNick leaves out each rung that it cannot read or copy. It also leaves out each rung that may hold text that it cannot find, such as a rung with a Home. A message names every missing rung and says why it is missing. The message also lists the first 10 rungs that CLICK may run differently from how the copy reads.
 
+### Behaviour changes
+
+- In some `:named_array` blocks, an empty address comes before a nickname inside each instance. The workspace now writes such a block as separate tags. 0.28.0 could put the nickname on the wrong address.
+  To keep the array, move the empty address to the end of each instance.
+- If `src/plc` holds files that 0.28.0 or earlier generated, for example after a restore, do not run `clicknick-cli tag apply`. That `tags.py` can hold wrong Retentive settings, initial values, comments and nicknames, and `tag apply` stages each one as your edit.
+  Use **Workspace > Reload from CLICK** and make your edits again. If you already ran `tag apply`, undo it in the Address Editor before you Sync.
+
+### Fixes
+
+- The workspace and the Simulator keep each address's Retentive setting, and its initial value if it is not retentive (0.28.0 could change either on an address). System memory is not included.
+- The workspace keeps the comments of `:udt` and `:named_array` addresses that have no nickname.
+- A workspace with a `:named_array` no longer stops with a `NameError` when no other tag has its type.
+
 ### Updated libraries
 
 - laddercodec 0.6.1 to 0.7.0: the workspace now holds an Email with several recipients. ClickNick 0.28.0 could not copy such an Email. [Changelog](https://github.com/ssweber/laddercodec/blob/v0.7.0/CHANGELOG.md)
+- pyrung 0.21.0 to 0.21.1: the fixes above. [Changelog](https://github.com/ssweber/pyrung/blob/v0.21.1/CHANGELOG.md)
 
 ## v0.28.0 (2026-11-29)
 

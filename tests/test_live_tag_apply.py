@@ -348,7 +348,7 @@ def _rows(**comments):
 def test_tag_apply_keeps_the_comment_text_and_block_tag_tags_py_leaves_out(tmp_path, monkeypatch):
     rows = _rows(DS1="<Tank> Level in tank 3", DS2="[uom=degC] temp", DS3="</Tank>")
     store, ctx = _generated_workspace(tmp_path, monkeypatch, rows)
-    _edit_tags_py(ctx, "ds.slot(1, name='Tank_Level')", "ds.slot(1, name='Tank_Level', uom='mm')")
+    _edit_tags_py(ctx, "name='Tank_Level'", "name='Tank_Level', uom='mm'")
     _edit_tags_py(ctx, "uom='degC'", "uom='degF'")
 
     assert "2 tags changed" in dispatch(ctx, "tag apply")
@@ -368,9 +368,7 @@ def test_tag_apply_on_an_unedited_workspace_leaves_analog_inputs_alone(tmp_path,
 
     assert "no changes" in dispatch(ctx, "tag apply")
 
-    _edit_tags_py(
-        ctx, "df.slot(10, name='Level_Scaled')", "df.slot(10, name='Level_Scaled', uom='mm')"
-    )
+    _edit_tags_py(ctx, "name='Level_Scaled'", "name='Level_Scaled', uom='mm'")
     assert "1 tag changed" in dispatch(ctx, "tag apply")
     assert store.get_dirty_keys() == {get_addr_key("DF", 10)}
     assert _row(store, "DF", 1).comment == "Level in"

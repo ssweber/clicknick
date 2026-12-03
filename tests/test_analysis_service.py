@@ -12,11 +12,17 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from pyclickplc import read_csv
 from pyclickplc.addresses import get_addr_key, iter_address_slots, parse_address
 from pyclickplc.banks import MEMORY_TYPE_TO_DATA_TYPE, DataType
 from pyrung import Program
-from pyrung.click import SystemNicknameRepair, SystemNicknameRepairRequired
+from pyrung.click import (
+    SystemNicknameRepair,
+    SystemNicknameRepairRequired,
+    ladder_to_pyrung_project,
+)
 
+from clicknick.live.tag_commands import _export_nicknames
 from clicknick.models.address_row import AddressRow
 from clicknick.services.analysis_service import (
     AnalysisResult,
@@ -482,6 +488,61 @@ class TestUndecodedRungs:
 
         assert svc.undecoded_rungs == ()
         assert svc.undecoded_notice == ""
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_the_workspace_keeps_each_address_retentive_setting_and_initial_value(tmp_path, named):
+    # The program uses C1, C2, DS1, DS2, T1, TD1, T2 and TD2.
+    # The other addresses are only configured.
+    settings = {
+        "C1": (True, ""),
+        "C2": (False, "1"),
+        "DS1": (False, "42"),
+        "DS2": (True, ""),
+        "DS3": (False, "5"),
+        "T1": (True, ""),
+        "TD1": (True, ""),
+        "T2": (True, ""),
+        "TD2": (False, "5"),
+        "T5": (True, ""),
+        "TD5": (True, ""),
+        "CT2": (False, ""),
+        "CTD2": (False, "9"),
+    }
+    rows = {}
+    for name, (retentive, initial) in settings.items():
+        memory_type, address = parse_address(name)
+        rows[get_addr_key(memory_type, address)] = AddressRow(
+            memory_type,
+            address,
+            nickname=f"Tag_{name}" if named else "",
+            data_type=MEMORY_TYPE_TO_DATA_TYPE[memory_type],
+            initial_value=initial,
+            retentive=retentive,
+        )
+    columns = [*(chr(ord("A") + n) for n in range(26)), "AA", "AB", "AC", "AD", "AE", "AF"]
+    lines = [",".join(["marker", *columns])]
+    for contact, output in [
+        ("C1", "copy(DS1,DS2)"),
+        ("C2", "out(C1)"),
+        ("C1", "on_delay(T1,TD1,preset=1000,unit=Tms)"),
+        ("C1", "on_delay(T2,TD2,preset=1000,unit=Tms)"),
+    ]:
+        lines.append(",".join(["R", contact, *["-"] * 30, f'"{output}"']))
+    (tmp_path / "main.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    nickname_csv = _write_nicknames_csv(tmp_path, rows)
+
+    files = ladder_to_pyrung_project(tmp_path, nickname_csv=nickname_csv, index=True)
+    exported = tmp_path / "exported.csv"
+    _export_nicknames(files["src/plc/tags.py"], exported, fix="")
+
+    def kept(path):
+        return {
+            key: (row.nickname, row.retentive, row.initial_value)
+            for key, row in read_csv(path).items()
+        }
+
+    assert kept(exported) == kept(nickname_csv)
 
 
 class TestAnalysisServiceLifecycle:
