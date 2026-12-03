@@ -111,10 +111,11 @@ def _stage(case: _Case, folder: Path) -> StagedExport:
     )
 
 
-def _put_in_doubt(rng: random.Random, csv_dir: Path, case: _Case) -> None:
+def _put_in_doubt(rng: random.Random, csv_dir: Path, case: _Case) -> bool:
     """Make ClickNick unable to read a rung or a comment in *csv_dir*.
 
-    Take each rung that it cannot read out of ``case.now``, because it must not count.
+    Take the rung out of ``case.now``, because it must not count, and return True. An unread
+    comment in a program that rung apply did not change does not matter. Then return False.
     """
     name = rng.choice(sorted(case.now))
     coils = case.now[name]
@@ -124,7 +125,10 @@ def _put_in_doubt(rng: random.Random, csv_dir: Path, case: _Case) -> None:
         write_legacy_encodings(csv_dir, [item])
     else:
         write_unread_comments(csv_dir, [UnreadComment(name, "", rung)])
+        if name in case.before and case.before[name] == case.export.get(name):
+            return False
     case.now[name] = [] if rung is None else coils[: rung - 1] + coils[rung:]
+    return True
 
 
 def _staged_rungs_in_click(case: _Case, staged: dict[str, list[int]]) -> int:
@@ -154,9 +158,7 @@ def test_verify_never_counts_a_rung_that_click_lacks(tmp_path: Path) -> None:
             for name, numbers in staged.changed.items()
         }
         _write(folder / "now", case.now)
-        doubt = rng.random() < 0.3
-        if doubt:
-            _put_in_doubt(rng, folder / "now", case)
+        doubt = rng.random() < 0.3 and _put_in_doubt(rng, folder / "now", case)
         result = check_staged(staged, folder / "now")
 
         assert result.staged == sum(map(len, rungs.values())), seed

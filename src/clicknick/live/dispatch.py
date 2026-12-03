@@ -413,11 +413,15 @@ tags:
 rungs:
   rung list [file]
   rung diff [file]                    -> show your changes to src/plc, and why each rung
-                                         differs from CLICK's
+                                         differs: logic, comment, an old encoding in
+                                         CLICK or unreadable in CLICK
   rung apply [file] [--select r3,r7]  -> stage and open Review Changes
   rung verify                         -> after a CLICK save, check that the staged rungs
-                                         are in CLICK (exit code 1 if one is missing,
-                                         or if CLICK's program differs in another way)
+                                         are in CLICK. It exits with code 1 if a rung is
+                                         missing, if CLICK has extra rungs in a program
+                                         that you exported, or if ClickNick cannot tell.
+                                         A program that only CLICK has does not change
+                                         the exit code.
 
 workflow:
   prompt-save"""

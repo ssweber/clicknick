@@ -119,6 +119,16 @@ class ScrWatcher:
         """Record how many proposed rungs differ from the saved CLICK project."""
         self._staged_rungs = max(0, count)
 
+    def has_unseen_change(self) -> bool:
+        """Return whether CLICK's files differ from the last save that was counted.
+
+        If they cannot be listed, return True.
+        """
+        try:
+            return self._snapshot() != self._last_snapshot
+        except OSError:
+            return True
+
     def _schedule(self) -> None:
         if self._active and self._tk_root:
             delay = SCR_WATCH_INTERVAL_MS if self._settling is None else SCR_SETTLE_MS

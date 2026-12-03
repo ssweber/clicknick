@@ -46,6 +46,11 @@ class StagedExport:
     programs: tuple[ProposedProgram, ...]
     # Program name -> the numbers of the exported rungs that CLICK lacked
     changed: Mapping[str, tuple[int, ...]]
+    # The programs that differed, or that CLICK lacked
+    touched: frozenset[str]
+    # Whether the export changes or removes a rung of CLICK's, or has a CSV that ClickNick could
+    # not read. A CSV that cannot be read may change rungs.
+    has_changes: bool
     # The programs that only CLICK had, as casefolded names
     only_in_click: frozenset[str]
     # SavedProgram.save_count at rung apply
@@ -61,9 +66,15 @@ class StagedExport:
         save_count: int,
         staged_at: datetime,
     ) -> StagedExport:
+        programs = tuple(programs)
+        changes = comparison.changes
         return cls(
-            tuple(programs),
-            {name: change.changed for name, change in comparison.changes.items() if change.changed},
+            programs,
+            {name: change.changed for name, change in changes.items() if change.changed},
+            frozenset(name for name, change in changes.items() if change.differs)
+            | comparison.missing_in_click,
+            any(change.changed or change.removed for change in changes.values())
+            or any(program.rungs is None for program in programs),
             frozenset(name.casefold() for name in comparison.only_in_click),
             save_count,
             staged_at,
@@ -88,6 +99,8 @@ class ProgramCheck:
     extra: tuple[NumberedRung, ...] = ()
     # What ClickNick cannot read
     doubts: tuple[str, ...] = ()
+    # What ClickNick cannot read, and that does not matter for the rungs that apply staged
+    notes: tuple[str, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -140,15 +153,18 @@ class _Doubts:
         self._rungs = [item for item in legacy if item.unreadable]
         self._comments = comments
 
-    def of(self, name: str, change: ProgramChange) -> tuple[set[int], tuple[str, ...]]:
-        """Return the numbers of CLICK's rungs that do not count, and what cannot be read.
+    def of(
+        self, name: str, change: ProgramChange, *, touched: bool
+    ) -> tuple[set[int], tuple[str, ...], tuple[str, ...]]:
+        """Return the numbers of CLICK's rungs that do not count, the reasons, and the notes.
 
         A record that names no rung, or a rung that CLICK does not have, puts every rung of the
-        program in doubt.
+        program in doubt. If *touched* is False, rung apply did not change the program. An unread
+        comment is then only a note.
         """
         every = set(range(1, len(change.before) + 1))
         if self._damaged:
-            return every, ("ClickNick cannot read its list of CLICK's unreadable rungs",)
+            return every, ("ClickNick cannot read its list of CLICK's unreadable rungs",), ()
         key = name.casefold()
         numbers: set[int | None] = {
             item.rung for item in self._rungs if item.file.casefold() == key
@@ -164,24 +180,31 @@ class _Doubts:
         }
         found: set[int] = set()
         reasons: list[str] = []
-        for unread, one, some in (
-            (numbers, "CLICK's R{}", "some of CLICK's rungs"),
-            (comments, "the comment of CLICK's R{}", "some of CLICK's comments"),
+        notes: list[str] = []
+        for unread, one, some, counts in (
+            (numbers, "CLICK's R{}", "some of CLICK's rungs", True),
+            (comments, "the comment of CLICK's R{}", "some of CLICK's comments", touched),
         ):
             if not unread:
                 continue
             known = sorted(number for number in unread if number in every)
             if len(known) == len(unread):
-                found.update(known)
-                reasons.extend(f"ClickNick cannot read {one.format(number)}" for number in known)
+                lines = [f"ClickNick cannot read {one.format(number)}" for number in known]
             else:
-                found |= every
-                reasons.append(f"ClickNick cannot read {some}")
-        return found, tuple(reasons)
+                known = sorted(every)
+                lines = [f"ClickNick cannot read {some}"]
+            if counts:
+                found.update(known)
+                reasons += lines
+            else:
+                notes += lines
+        return found, tuple(reasons), tuple(notes)
 
 
-def _check_program(name: str, change: ProgramChange, doubts: _Doubts) -> ProgramCheck:
-    uncounted, reasons = doubts.of(name, change)
+def _check_program(
+    name: str, change: ProgramChange, doubts: _Doubts, *, touched: bool
+) -> ProgramCheck:
+    uncounted, reasons, notes = doubts.of(name, change, touched=touched)
     unmatched: list[NumberedRung] = []
     extra: list[NumberedRung] = []
     for tag, i1, i2, j1, j2 in change.opcodes:
@@ -196,10 +219,11 @@ def _check_program(name: str, change: ProgramChange, doubts: _Doubts) -> Program
         extra.extend((i + 1, change.before[i]) for i in range(i1, i2) if i + 1 not in uncounted)
     return ProgramCheck(
         name,
-        missing=() if reasons else tuple(unmatched),
-        unsure=tuple(unmatched) if reasons else (),
+        missing=() if reasons or notes else tuple(unmatched),
+        unsure=tuple(unmatched) if reasons or notes else (),
         extra=tuple(extra),
         doubts=reasons,
+        notes=notes,
     )
 
 
@@ -222,7 +246,9 @@ def check_staged(staged: StagedExport, csv_dir: Path) -> StagedCheck:
         check = (
             ProgramCheck(program.name, missing=tuple(enumerate(change.after, 1)))
             if lacks
-            else _check_program(program.name, change, doubts)
+            else _check_program(
+                program.name, change, doubts, touched=program.name in staged.touched
+            )
         )
         if lacks and not change.after:
             check = ProgramCheck(program.name, doubts=("CLICK does not have this program",))

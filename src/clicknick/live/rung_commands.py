@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import re
 import sys
+import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -342,15 +343,15 @@ def _no_changes(spacing: bool) -> str:
 
 
 def _read_proposal(
-    project_dir: Path, click_dir: Path
+    proposal_dir: Path, click_dir: Path
 ) -> tuple[list[ProposedProgram], BundleComparison]:
-    """Read the export in ``csv_output/`` and compare it with CLICK's program in *click_dir*.
+    """Read the export in *proposal_dir* and compare it with CLICK's program in *click_dir*.
 
     The comparison ignores comment spacing, as Review Changes does when it opens.
     """
     from ..services.rung_diff import IGNORE_COMMENT_SPACING, compare_bundle, load_bundle
 
-    programs = load_bundle(project_dir / "csv_output")
+    programs = load_bundle(proposal_dir)
     comparison = compare_bundle(programs, click_dir, ignore_spacing=IGNORE_COMMENT_SPACING)
     if not comparison.compared:
         raise ValueError("project_to_csv.py wrote no main.csv to csv_output")
@@ -410,7 +411,7 @@ def _open_proposal(
         raise ValueError("The workspace has no csv folder. Use Workspace > Reload from CLICK.")
     proposal_dir = project_dir / "csv_output"
     source_dir = plc_source_dir(project_dir)
-    proposal = programs, comparison = _read_proposal(project_dir, click_dir)
+    proposal = programs, comparison = _read_proposal(proposal_dir, click_dir)
 
     if file_stem is None and selection is None:
         stems = {
@@ -481,6 +482,52 @@ def _open_proposal(
     return f"OK: opened Review Changes for {label} ({what})", staged_rungs, proposal
 
 
+def _export_script(project_dir: Path) -> Path:
+    """Return the workspace's ``project_to_csv.py``, or raise if there is none."""
+    script = project_dir / "project_to_csv.py"
+    if not script.is_file():
+        raise ValueError(
+            "The workspace has no project_to_csv.py. Use Workspace > Reload from CLICK."
+        )
+    return script
+
+
+def _run_script(project_dir: Path, script: Path) -> None:
+    """Run *script* in ``_export_worker`` with the workspace's code, or raise with its error."""
+    import subprocess
+
+    result = subprocess.run(
+        [headless_python(), "-m", "clicknick.live.rung_commands", "--export", str(script)],
+        cwd=str(project_dir),
+        env=project_environment(project_dir),
+        creationflags=NO_WINDOW,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if result.returncode != 0:
+        raise ValueError(
+            result.stderr.strip() or f"project_to_csv.py exited with code {result.returncode}"
+        )
+
+
+def _export_to(project_dir: Path, folder: Path) -> Path:
+    """Export the workspace's ``src/plc`` to ``csv_output/`` in *folder*, and return that dir.
+
+    The workspace's own ``csv_output/`` stays as it is, because an open Review Changes window
+    may read it again. The export script writes beside itself, so a copy of it runs in *folder*.
+    """
+    script = _export_script(project_dir)
+    copy = folder / script.name
+    copy.write_bytes(script.read_bytes())
+    try:
+        _run_script(project_dir, copy)
+    except ValueError as exc:
+        # Name the script that the user has. The copy is gone by the time they read this.
+        raise ValueError(str(exc).replace(str(copy), str(script))) from None
+    return folder / "csv_output"
+
+
 def _run_export(project_dir: Path) -> Path:
     """Run ``project_to_csv.py`` to regenerate ``csv_output/``; return that dir.
 
@@ -498,13 +545,7 @@ def _run_export(project_dir: Path) -> Path:
     The script runs in ``_export_worker``. If pyrung refuses the export because the source
     holds ``undecoded()``, the error names each rung that the call stands in for.
     """
-    import subprocess
-
-    script = project_dir / "project_to_csv.py"
-    if not script.is_file():
-        raise ValueError(
-            "The workspace has no project_to_csv.py. Use Workspace > Reload from CLICK."
-        )
+    script = _export_script(project_dir)
     output_dir = project_dir / "csv_output"
     earlier = {path: path.stat().st_mtime_ns for path in output_dir.rglob("*.csv")}
     # Hash src/plc before the export runs. An edit during the export then fails to match
@@ -515,19 +556,7 @@ def _run_export(project_dir: Path) -> Path:
         read = None  # Without a record, rung list reads the markers
 
     with exported_plc_source_set_aside(project_dir) as aside:
-        result = subprocess.run(
-            [headless_python(), "-m", "clicknick.live.rung_commands", "--export", str(script)],
-            cwd=str(project_dir),
-            env=project_environment(project_dir),
-            creationflags=NO_WINDOW,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        if result.returncode != 0:
-            raise ValueError(
-                result.stderr.strip() or f"project_to_csv.py exited with code {result.returncode}"
-            )
+        _run_script(project_dir, script)
     for path, written in earlier.items():
         try:
             if path.stat().st_mtime_ns == written:
@@ -639,7 +668,7 @@ def _describe_program_diff(
 def _cmd_diff(ctx: DispatchContext, parts: list[str]) -> str:
     """Show how ``src/plc`` differs from CLICK's program, and why.
 
-    This exports the source, as ``rung apply`` does. It stages nothing and opens no window.
+    This exports the source to a temporary folder. It stages nothing and opens no window.
     """
     if len(parts) > 1 or any(part.startswith("-") for part in parts):
         raise ValueError("usage: rung diff [file]")
@@ -654,13 +683,14 @@ def _cmd_diff(ctx: DispatchContext, parts: list[str]) -> str:
             "src/plc is what ClickNick generated from CLICK's last save, so there is nothing to "
             "compare. To check staged rungs after a save, use rung verify."
         )
-    _run_export(project_dir)
-    programs, comparison = _read_proposal(project_dir, click_dir)
+    with tempfile.TemporaryDirectory(prefix="clicknick_diff_") as folder:
+        proposal_dir = _export_to(project_dir, Path(folder))
+        programs, comparison = _read_proposal(proposal_dir, click_dir)
+        after = BundleSources.workspace(plc_source_dir(project_dir), proposal_dir)
     if parts:
         programs = [_proposed_program(project_dir, parts[0], programs, comparison)[0]]
 
     before = BundleSources.round_trip(click_dir)
-    after = BundleSources.workspace(plc_source_dir(project_dir), project_dir / "csv_output")
     found = [
         _describe_program_diff(
             program,
@@ -710,6 +740,9 @@ def _describe_check(check: StagedCheck, when: str, nicknames: Mapping[str, str])
         result += ["missing:", *missing]
     if unsure:
         result += ["cannot tell:", *unsure]
+    result += [
+        f"NOTE: {Path(item.name).stem}: {note}" for item in check.programs for note in item.notes
+    ]
     if missing or any(item.unsure for item in check.programs):
         result.append("The list includes rungs you skipped or did not select.")
     if extra:
@@ -737,10 +770,16 @@ def _cmd_verify(ctx: DispatchContext, parts: list[str]) -> str:
     session = _connected_session(ctx)
     staged = session.staged_export
     if staged is None:
-        raise ValueError("Nothing staged in this session. Run restore, then rung diff.")
+        project_dir = getattr(ctx.analysis, "project_dir", None)
+        edited = project_dir is not None and _source_is_modified(project_dir)
+        raise ValueError(
+            "Nothing staged in this session." + (" Run rung apply first." if edited else "")
+        )
     saved = session.saved_program()
     if saved.building:
         raise WorkspaceBusyError(getattr(ctx.analysis, "project_dir", None) or "the workspace")
+    if session.scr_watcher is not None and session.scr_watcher.has_unseen_change():
+        raise ValueError("CLICK just saved. Try again in a few seconds.")
     when = f"{staged.staged_at:%H:%M}"
     if saved.save_count == staged.save_count:
         raise ValueError(f"ClickNick has seen no CLICK save since rung apply at {when}.")
@@ -764,10 +803,9 @@ def _cmd_apply(ctx: DispatchContext, parts: list[str]) -> str:
     modified = _source_is_modified(project_dir)
     pending_dir = _run_export(project_dir)
     proposal_status, staged_rungs, (programs, comparison) = _open_proposal(ctx, parts)
-    if session is not None and modified:
-        session.staged_export = StagedExport.of(
-            programs, comparison, save_count=save_count, staged_at=_now()
-        )
+    staged = StagedExport.of(programs, comparison, save_count=save_count, staged_at=_now())
+    if session is not None and modified and staged.has_changes:
+        session.staged_export = staged
     ctx.staged_rungs = staged_rungs
     if ctx.record_staged_rungs is not None:
         ctx.record_staged_rungs(staged_rungs)

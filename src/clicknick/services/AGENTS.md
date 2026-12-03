@@ -67,13 +67,17 @@ and the nicknames from its database, and generates the workspace again.
 
 ## rung diff and rung verify
 
-- `rung diff` exports `src/plc` as `rung apply` does. It shows `render_diff` and one reason for each difference
+- `rung diff` exports `src/plc` to a temporary folder (`_export_to`). An open Review Changes window may read
+  the workspace's `csv_output/` again, so `rung diff` must not change that folder. It shows `render_diff` and one reason for each difference
   (`difference_reasons`). It never calls `show_proposal` or `record_staged_rungs`. If `src/plc` is unmodified, it
   exports nothing.
 - `rung apply` stores its export in `ConnectionSession.staged_export`, in memory only, because the build after a
   save deletes `csv_output/`. It does so last, after the comparison and Review Changes succeeded. An apply that
-  fails, or that finds `src/plc` unmodified, leaves the earlier record. Otherwise the newest apply replaces it.
-- Both commands read CLICK's program from `saved_program().csv_dir`, never from `project_dir`, which can hold an
+  fails, that finds `src/plc` unmodified, or that changes no rung and deletes none, leaves the earlier record.
+  Otherwise the newest apply replaces it.
+- `rung verify` fails while CLICK's files differ from the last save that the ScrWatcher counted
+  (`has_unseen_change`). The workspace then still holds the save before.
+- `rung diff` and `rung verify` read CLICK's program from `saved_program().csv_dir`, never from `project_dir`, which can hold an
   earlier save.
 - `rung verify` never counts a staged rung that CLICK does not have. It may count too few. S is the number of
   rungs that were changed at apply, skipped and unselected ones included. D is the number of exported rungs, in
@@ -81,7 +85,8 @@ and the nicknames from its database, and generates the workspace again.
   the rungs had at apply. `tests/test_rung_verify_oracle.py` checks the rule.
 - A CLICK rung that ClickNick cannot read, or whose comment it could not read, matches nothing. If a record
   names no rung, or a rung that CLICK does not have, no rung of that program matches. If
-  `legacy_encodings.json` or `unread_comments.json` is damaged, no rung of any program matches.
+  `legacy_encodings.json` or `unread_comments.json` is damaged, no rung of any program matches. An unread
+  comment in a program that the apply did not change is only a note (`StagedExport.touched`).
 - Anything missing, extra or unknown makes the command fail (`ValueError`, so exit code 1). A program that is
   only in CLICK is listed and changes neither the count nor the exit code.
 
