@@ -109,6 +109,8 @@ On every CLICK save, ClickNick refreshes `src/plc/` (your ladder as Python), `cs
 
 Edits to the ladder text go back into CLICK through **Review Changes**. It lists each program that differs from CLICK's last save. A card says what to do, as numbered lines. Under the card, **In CLICK now** shows CLICK's rungs, and **After the paste** shows the rungs that replace them. Each rung has the number that CLICK shows at that step.
 
+To see more unchanged rungs, click **Show 5 more rungs** above or below the change. <kbd>Tab</kbd> moves to these rows, and <kbd>Enter</kbd> presses one. If the window has no room for the rows, the heading **In CLICK now** says **(click to show more rungs)**. Click the heading. You may then need to scroll to see every red rung. The next step starts again with one unchanged rung on each side.
+
 1. Click **Review Changes** in the main window (or **Workspace > Review Changes**).
 2. Select a program. The card tells you which rungs to select and paste over in CLICK's ladder editor. It shows each rung number and each key in a small box, such as **19** and <kbd>Ctrl+V</kbd>. For new rungs, it tells you which rung's number to click and what to choose when you press <kbd>Insert</kbd>. If your text only removes rungs, the card tells you which rungs to delete.
 

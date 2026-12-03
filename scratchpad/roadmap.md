@@ -108,9 +108,9 @@ Do each when a branch next touches its file.
 - Review Changes, part 2 of layout B2: a list at the left with each program and its steps, and a box to take or skip
   each one. It replaces the program list, the ◀ ▶ buttons and Take this difference. The layout and the images
   are in `../clicknick-wt/buildbot/jobs/review-redesign/` (`RESULTS.md`, `layout-b2.html`).
-- Review Changes, part 2, before the next release: add rows such as "Show 5 more rungs" above and below a change. A
-  click shows that many more unchanged rungs. 0.28.0 has arrows for this, and part 1 removed them. More rungs must
-  never push a red rung out of view without the yellow strip.
+- `after_idle` opens a box in `views/dataview_editor/panel.py` (`_warn_rejected_pastes`) and in
+  `views/analysis_report_window.py` (`_show_first_time_help`). A Review Changes layout runs idle callbacks, so such
+  a box can open inside the layout. Use a timer (`after`) instead.
 - Review Changes: draw the rungs of the two panes as ladder, as a user preference with text as the default. Each
   pane already gets a list of rungs (`RungPanes`), and only `RungPanesView` draws it.
 - Open question: should closing Review Changes ask, when a copied step has not had **Next**? It does not ask. The

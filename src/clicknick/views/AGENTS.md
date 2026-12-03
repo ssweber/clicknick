@@ -119,9 +119,18 @@ stages them in the store instead.
 - `difference_panes` and `program_panes` in `services/rung_diff.py` return the rungs of each pane (`RungPanes`).
   Each rung has its number and whether it goes away, is new or is unchanged. `RungPanesView` is the only code that
   draws them.
+- A row such as "Show 5 more rungs" is a `ShownRung` with `more` set. Its `state` is "same" and its `block` is
+  None. Code that counts the rungs of a pane must leave these rows out.
+- A click on a row shows `MORE_RUNGS` more unchanged rungs in that pane only. The rows stop at the next difference.
+  The After pane has no rows for a delete or a skipped difference.
+- The window remembers how many more rungs the user asked for (`_extra_rungs`). Another difference, step, choice or
+  comparison starts again from none. A click on a row draws only the panes (`show_more`), so the card stays as it is.
+- The rungs that the user sees stay where they are when a click shows more rungs (`_Pane.anchor`).
 - The user checks the red rungs before a paste or a delete (`PanesContent.check`). With too little room, the view
-  closes the After pane, then leaves out the unchanged rungs, then draws each rung without line breaks, and then
-  scrolls. A long rung wraps, so no condition or output is left out. A yellow strip then counts the red rungs that
+  leaves out the rows that show more rungs, closes the After pane, then leaves out the unchanged rungs, then draws
+  each rung without line breaks, and then scrolls. If it leaves out rows or rungs, the first heading says
+  "(click to show more rungs)". Once the user clicks that heading or a row, the view leaves out nothing, keeps the
+  After pane open if it was open, and scrolls instead (`_asked`). It does so until the panes show something else. A long rung wraps, so no condition or output is left out. A yellow strip then counts the red rungs that
   are not fully in view. A row that is cut in half counts as out of view, and Tk reports only the drawn part of
   such a row's height (`out_of_view`).
 - In a window of 600 pixels or less, the yellow notice at the top shows its first sentence, and a click, Enter or
