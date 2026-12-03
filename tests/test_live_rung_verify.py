@@ -177,9 +177,7 @@ def test_an_old_rung_that_stays_is_still_in_click(ws) -> None:
     ws.apply(["Y005", "Y002"])
     ws.save(["Y005", "Y001", "Y002"])
     assert ws.fails() == (
-        "1 of 1 staged rung is in CLICK (rung apply 14:05).\n"
-        "CLICK still has:\n"
-        "  main R2: out(Y001)"
+        "1 of 1 staged rung is in CLICK (rung apply 14:05).\nCLICK still has:\n  main R2: out(Y001)"
     )
 
 
@@ -265,9 +263,7 @@ def test_verify_after_a_failed_build_never_reads_the_old_save(ws) -> None:
     ws.save(ADDED)
     ws.analysis.status = AnalysisStatus.FAILED
     ws.analysis.project_is_current = False
-    assert ws.fails() == (
-        "Could not build the workspace. Help > About CLICK Project shows why."
-    )
+    assert ws.fails() == ("Could not build the workspace. Help > About CLICK Project shows why.")
 
 
 def test_a_new_subroutine_that_click_lacks_is_all_missing(ws) -> None:

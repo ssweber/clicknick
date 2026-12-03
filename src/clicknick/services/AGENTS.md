@@ -2,7 +2,8 @@
 
 These notes cover the analysis build (`connection_session.py`, `services/analysis_service.py`,
 `services/scr_watcher.py`, `services/tag_names.py`), the backups of `src/plc`
-(`services/project_workspace.py`, `services/workspace_mirror.py`) and the workspace lock. The services in this
+(`services/project_workspace.py`, `services/workspace_mirror.py`), `rung verify`
+(`services/rung_verify.py`) and the workspace lock. The services in this
 folder never import tkinter (rule 3 in the root `AGENTS.md`). Other services have their notes elsewhere. The
 table at the end of the root `AGENTS.md` names the file for each one.
 
@@ -63,6 +64,26 @@ and the nicknames from its database, and generates the workspace again.
   at them. `AnalysisService.run_validation()` returns the findings together with the rungs from the same
   result. If a build finishes during the check, the rungs still describe the program that was checked.
   `clicknick-cli check` checks `src/plc/main.py`, so it reads the markers from that file.
+
+## rung diff and rung verify
+
+- `rung diff` exports `src/plc` as `rung apply` does. It shows `render_diff` and one reason for each difference
+  (`difference_reasons`). It never calls `show_proposal` or `record_staged_rungs`. If `src/plc` is unmodified, it
+  exports nothing.
+- `rung apply` stores its export in `ConnectionSession.staged_export`, in memory only, because the build after a
+  save deletes `csv_output/`. It does so last, after the comparison and Review Changes succeeded. An apply that
+  fails, or that finds `src/plc` unmodified, leaves the earlier record. Otherwise the newest apply replaces it.
+- Both commands read CLICK's program from `saved_program().csv_dir`, never from `project_dir`, which can hold an
+  earlier save.
+- `rung verify` never counts a staged rung that CLICK does not have. It may count too few. S is the number of
+  rungs that were changed at apply, skipped and unselected ones included. D is the number of exported rungs, in
+  the programs of S, that match no rung in CLICK now. The count is `max(0, S - D)`. Never use the positions that
+  the rungs had at apply. `tests/test_rung_verify_oracle.py` checks the rule.
+- A CLICK rung that ClickNick cannot read, or whose comment it could not read, matches nothing. If a record
+  names no rung, or a rung that CLICK does not have, no rung of that program matches. If
+  `legacy_encodings.json` or `unread_comments.json` is damaged, no rung of any program matches.
+- Anything missing, extra or unknown makes the command fail (`ValueError`, so exit code 1). A program that is
+  only in CLICK is listed and changes neither the count nor the exit code.
 
 ## Export Stripped Project
 

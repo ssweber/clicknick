@@ -52,6 +52,13 @@ The service tests need no Tk window. They still load tkinter, because importing 
 `test_backup_oracle.py` checks the backup rules in `src/clicknick/services/AGENTS.md`. It runs random edits,
 builds, backups and restores, with injected copy, move, time-file and prune failures.
 
+## Rung verify tests
+
+`test_rung_verify_oracle.py` checks that `rung verify` never counts a rung that CLICK does not have. It makes
+random programs with repeated rungs, pastes some of the differences and edits CLICK by hand. It then compares
+the count with one made by counting copies. `test_live_rung_verify.py` covers the replies of `rung diff` and
+`rung verify`.
+
 ## User checks
 
 The checks in `tests/user_checks` walk items of the roadmap's "Open user checks" that need no CLICK. A check

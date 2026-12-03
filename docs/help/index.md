@@ -122,6 +122,8 @@ Edits to the ladder text go back into CLICK through **Review Changes**. It lists
 4. Click **Next** and work down the program in order, so each step's rung numbers match what CLICK shows. If you leave a step after **Copy** without **Next**, ClickNick asks whether you pasted the rungs.
 5. Save in CLICK. Rows turn **Up to date** as CLICK saves what you pasted, and the window closes once CLICK has saved all of it.
 
+From the command line, `clicknick-cli rung diff` shows your edits to `src/plc/` and why each rung differs. It opens no window. After you save in CLICK, `clicknick-cli rung verify` says how many of the staged rungs are in CLICK and lists the ones that are missing. Its exit code is 1 unless all of them are there and nothing else differs. The count can be too low, for example if you edited a rung of the same program in CLICK. ClickNick remembers only the last time that you ran `rung apply` or opened Review Changes with edits in `src/plc/`. It forgets that when it closes or connects to another project.
+
 To leave a difference out, untick **Take this difference** above the diff, or click its +/- gutter. CLICK keeps what it has there, and the steps are numbered around it. **◀ ▶** (Alt+Up/Alt+Down, or F7/Shift+F7) go through every difference, program by program. The bar shows how many programs you have not looked at yet. Once you click **Next** past a difference, you can no longer skip it.
 
 When many rungs changed, switch **Copy** from **Changed rungs** to **Whole program**. This clears a program in CLICK and pastes it in one piece, which is quicker. The switch stays as you left it. The step tells you to select every rung from rung 1's number, delete them, and paste.

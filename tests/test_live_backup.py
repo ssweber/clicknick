@@ -97,7 +97,9 @@ def test_rung_apply_does_not_replace_regeneration_recovery_snapshot(tmp_path: Pa
         return project_dir / "csv_output"
 
     monkeypatch.setattr(rung_commands, "_run_export", _export)
-    monkeypatch.setattr(rung_commands, "_open_proposal", lambda _ctx, _parts: ("opened", 1, ([], None)))
+    monkeypatch.setattr(
+        rung_commands, "_open_proposal", lambda _ctx, _parts: ("opened", 1, ([], None))
+    )
 
     staged: list[int] = []
     ctx = _context(tmp_path)
