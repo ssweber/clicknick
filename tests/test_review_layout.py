@@ -325,6 +325,10 @@ def _row(pane, text: str) -> tk.Label:
 
 
 def _click(widget: tk.Misc) -> None:
+    if isinstance(widget.master, tk.Text):
+        # Tk sends no events to a row that was never in view
+        widget.master.see(str(widget))
+        widget.update_idletasks()
     widget.event_generate("<Button-1>")
 
 
@@ -429,7 +433,8 @@ def test_more_rungs_leave_the_others_where_they_are(review, mark: str) -> None:
         pane.text.yview(f"{pane._lines[pane._rungs.index(wanted)][0]}.0 - 1 lines")
         _settle(window)
         before = _where()
-        window._on_more(next(more for more in pane._more if (more.place[2] == "above") == (mark == "▲")))
+        end = "above" if mark == "▲" else "below"
+        window._on_more(next(more for more in pane._more if more.place[2] == end))
         _settle(window)
         assert _where() == before
 
@@ -549,6 +554,28 @@ def test_the_keyboard_reaches_a_row_and_keeps_the_focus(review) -> None:
 
     assert len(_numbers(pane)) == 8
     assert window.focus_get() in {again for _text, again in _rows(pane)}
+
+
+@pytest.mark.parametrize("mark", ["▲", "▼"])
+def test_a_row_that_is_pressed_passes_the_focus_on(review, monkeypatch, mark: str) -> None:
+    """Pretend that the row has the focus, because another program can have it."""
+    click = _coils(1, 60)
+    window = review("900x720", click, [*click[:30], *_coils(90, 91), *click[30:]])
+    pane = window._panes.now
+    for _ in range(6):
+        more = next((more for more, label in pane._more.items() if label["text"][0] == mark), None)
+        if more is None:
+            break
+        pane.text.see(str(pane._more[more]))
+        pane.text.update_idletasks()
+        monkeypatch.setattr(pane, "focused", lambda more=more: more)
+        window._on_more(more)
+        monkeypatch.undo()
+        _settle(window)
+        again = [label for _text, label in _rows(pane) if label["text"][0] == mark]
+        in_view = [label for label in again if pane.text.dlineinfo(str(label))]
+        # A row that is out of view gives the focus to its pane, which the arrow keys scroll
+        assert window.focus_lastfor() is (in_view[0] if in_view else pane.text)
 
 
 def test_a_low_window_that_leaves_out_rungs_says_so_on_its_heading(review) -> None:

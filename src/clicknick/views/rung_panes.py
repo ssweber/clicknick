@@ -304,17 +304,20 @@ class _Pane(tk.Frame):
     def anchor(self, more: MoreRungs) -> tuple[ShownRung | None, str, int] | None:
         """Return what must stay where it is when the row *more* shows its rungs.
 
-        That is the rung below an upward row, and where it is. For another row, or if that rung
-        is not in view, it is the line at the top. None if the pane does not have the row.
+        That is the first rung in view below an upward row, and where it is. For another row, or
+        if no such rung is in view, it is the line at the top. None if the pane does not have the
+        row.
         """
         if more not in self._more:
             return None
         if more.place[2] == "above":
             place = next(i for i, rung in enumerate(self._rungs) if rung.more == more)
-            if place + 1 < len(self._rungs):
-                info = self.text.dlineinfo(f"{self._lines[place + 1][0]}.0")
-                if info is not None:
-                    return self._rungs[place + 1], "", info[1]
+            for rung, (first, _last) in zip(
+                self._rungs[place + 1 :], self._lines[place + 1 :], strict=True
+            ):
+                info = self.text.dlineinfo(f"{first}.0")
+                if info is not None and rung.more is None:
+                    return rung, "", info[1]
         top = self.text.index("@0,0")
         info = self.text.dlineinfo(top)
         return None, top, info[1] if info is not None else 0
