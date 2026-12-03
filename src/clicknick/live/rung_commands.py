@@ -33,6 +33,12 @@ from ..services.rung_diff import BundleSources, comment_summary, rung_start_line
 
 _SUBROUTINE_NAME_RE = re.compile(r'@subroutine\("([^"]+)"\)')
 
+# The reply when the only differences are in comment spacing
+_SPACING_NOTE = (
+    "NOTE: Some comments differ from CLICK's only in spacing. To see them, untick "
+    "Ignore comment spacing in Review Changes."
+)
+
 
 def _get_csv_stem(project_dir: Path, stem: str) -> str:
     """Map a Python file stem to the subroutine display name used in CSV filenames."""
@@ -322,10 +328,13 @@ def _describe_change(change: ProgramChange, *, new: bool) -> str:
 def _open_proposal(ctx: DispatchContext, parts: list[str]) -> tuple[str, int]:
     """Compare the exported proposal with CLICK's program and show it in Review Changes.
 
+    The comparison ignores comment spacing, as the window does when it opens. If nothing else
+    differs, the window still opens, because the user can turn that option off there.
     Return the reply and the number of rungs that the proposal changes.
     """
     from ..ladder.program import delete_subroutine
     from ..services.rung_diff import (
+        IGNORE_COMMENT_SPACING,
         WORKSPACE_SOURCE,
         BundleSources,
         compare_bundle,
@@ -354,9 +363,12 @@ def _open_proposal(ctx: DispatchContext, parts: list[str]) -> tuple[str, int]:
     proposal_dir = project_dir / "csv_output"
     source_dir = plc_source_dir(project_dir)
     programs = load_bundle(proposal_dir)
-    comparison = compare_bundle(programs, click_dir)
+    comparison = compare_bundle(programs, click_dir, ignore_spacing=IGNORE_COMMENT_SPACING)
     if not comparison.compared:
         raise ValueError("project_to_csv.py wrote no main.csv to csv_output")
+
+    spacing = any(change.ignores_spacing for change in comparison.changes.values())
+    no_changes = f"(no changes)\n{_SPACING_NOTE}" if spacing else "(no changes)"
 
     if file_stem is None and selection is None:
         stems = {
@@ -390,8 +402,8 @@ def _open_proposal(ctx: DispatchContext, parts: list[str]) -> tuple[str, int]:
                 f"{lead}{delete_subroutine('the subroutine')}."
             )
         if ctx.show_proposal is not None:
-            ctx.show_proposal(proposal_dir, source_dir, None, None, bool(lines))
-        return "\n".join(lines) or "(no changes)", staged_rungs
+            ctx.show_proposal(proposal_dir, source_dir, None, None, bool(lines) or spacing)
+        return "\n".join(lines) or no_changes, staged_rungs
 
     label = file_stem or "main"
     _resolve_file(project_dir, label)
@@ -408,8 +420,8 @@ def _open_proposal(ctx: DispatchContext, parts: list[str]) -> tuple[str, int]:
     rungs = _parse_rung_selection(selection) if selection else None
     if not (change.touches(rungs) if rungs else change.differs):
         if ctx.show_proposal is not None:
-            ctx.show_proposal(proposal_dir, source_dir, None, None, False)
-        return "(no changes)", 0
+            ctx.show_proposal(proposal_dir, source_dir, None, None, spacing)
+        return no_changes, 0
     if change.unreadable:
         # A program that ClickNick cannot fully read in CLICK is pasted whole.
         rungs = None

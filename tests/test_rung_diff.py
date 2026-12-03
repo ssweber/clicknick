@@ -9,7 +9,18 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from laddercodec import Coil, Math, Rung, Undecoded, marker_rung, write_csv
+from laddercodec import (
+    Coil,
+    CompareContact,
+    Copy,
+    Fill,
+    Math,
+    Rung,
+    Tee,
+    Undecoded,
+    marker_rung,
+    write_csv,
+)
 
 from clicknick.data.data_source import CsvDataSource
 from clicknick.ladder.program import (
@@ -28,13 +39,17 @@ from clicknick.services.rung_diff import (
     Gap,
     PasteStep,
     RenderedDiff,
+    FlippedChoices,
     carry_skipped,
     compare_bundle,
     compare_rungs,
+    flip_skipped,
     format_group,
     load_bundle,
     paste_groups,
+    recompare,
     render_diff,
+    same_differences,
 )
 
 
@@ -719,7 +734,8 @@ def test_dropped_rung_is_removed_with_nothing_to_paste() -> None:
 
 def test_rungs_are_compared_by_their_compare_key(monkeypatch) -> None:
     monkeypatch.setattr(
-        "clicknick.services.rung_diff.compare_key", lambda rung: (rung.comment or "").casefold()
+        "clicknick.services.rung_diff.compare_key",
+        lambda rung, **_options: (rung.comment or "").casefold(),
     )
 
     change = compare_rungs(_commented("A", "B"), _commented("a", "C"))
@@ -933,6 +949,142 @@ def test_tumblers_math_rungs_are_the_same_as_pyrung_exports_them(
     assert rung_diff.parse_click_formula(click) is not None
 
     assert not _differs(_math(click, dest), _math(proposed, dest))
+
+
+def _compare_rung(right: str, *, tee: bool = False, left: str = "DH1") -> Rung:
+    contact = CompareContact("==", left, right)
+    first = Tee(contact) if tee else contact
+    return Rung([["-", first, *["-"] * 29]], [Coil("Y001")], None)
+
+
+def _af(token: object) -> Rung:
+    return Rung([["-"] * 31], [token], None)
+
+
+@pytest.mark.parametrize("tee", [False, True])
+@pytest.mark.parametrize(("click", "proposed"), [("0000h", "0h"), ("000Fh", "Fh"), ("0A0h", "A0h")])
+def test_leading_hex_zeros_do_not_count_in_a_compare(click: str, proposed: str, tee: bool) -> None:
+    assert not _differs(_compare_rung(click, tee=tee), _compare_rung(proposed, tee=tee))
+
+
+@pytest.mark.parametrize("dest", ["DH1", "DH[DS1]"])
+def test_leading_hex_zeros_do_not_count_in_a_copy_into_dh(dest: str) -> None:
+    assert not _differs(_af(Copy("0000h", dest)), _af(Copy("0h", dest)))
+    assert _differs(_af(Copy("0000h", dest)), _af(Copy("1h", dest)))
+    assert _differs(_af(Copy("000Fh", dest)), _af(Copy("Fh", dest, oneshot=True)))
+
+
+@pytest.mark.parametrize(
+    ("click", "proposed"),
+    [
+        (_compare_rung("10h"), _compare_rung("1h")),
+        (_compare_rung("00015", left="DS1"), _compare_rung("15", left="DS1")),
+        (_compare_rung('"000Fh"', left="TXT1"), _compare_rung('"Fh"', left="TXT1")),
+        (
+            _af(Copy("0000h", "TXT1", convert="to_text")),
+            _af(Copy("0h", "TXT1", convert="to_text")),
+        ),
+        (_af(Fill("000Fh", "DH1", "DH2")), _af(Fill("Fh", "DH1", "DH2"))),
+        (_af(Math("DH1 + 000Fh", "DH2", mode="hex")), _af(Math("DH1 + Fh", "DH2", mode="hex"))),
+    ],
+)
+def test_other_zeros_still_count(click: Rung, proposed: Rung) -> None:
+    if click == proposed:
+        pytest.skip("laddercodec writes both the same")
+    assert _differs(click, proposed)
+
+
+# ---------------------------------------------------------------------------
+# Comment spacing
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("click", "proposed"),
+    [
+        ("\n  Start\n    the pump  \n\n", "Start\nthe pump"),
+        ("\tStart\t", "Start"),
+        ("  \n\t", None),
+        ("One\n   \nTwo", "One\n\nTwo"),
+    ],
+)
+def test_comment_spacing_counts_only_when_it_is_not_ignored(
+    click: str, proposed: str | None
+) -> None:
+    before, after = _commented(click), _commented(proposed)
+
+    ignored = compare_rungs(before, after, ignore_spacing=True)
+    assert not ignored.differs
+    assert ignored.ignores_spacing
+    assert ignored.merged() == tuple(before)
+    assert ignored.steps() == ()
+
+    counted = recompare(ignored, ignore_spacing=False)
+    assert counted == compare_rungs(before, after)
+    assert counted.differs
+    assert not counted.ignores_spacing
+
+
+@pytest.mark.parametrize(
+    "proposed", ["Start  the pump", "Start\nthe pump", "Stop the pump", None, "Start\u00a0the pump"]
+)
+def test_other_comment_changes_count_with_spacing_ignored(proposed: str | None) -> None:
+    before = _commented("Start the pump")
+    assert compare_rungs(before, _commented(proposed), ignore_spacing=True).differs
+
+
+def test_a_blank_line_in_the_middle_of_a_comment_counts() -> None:
+    assert compare_rungs(
+        _commented("One\nTwo"), _commented("One\n\nTwo"), ignore_spacing=True
+    ).differs
+
+
+def test_a_rung_shown_for_another_reason_notes_its_comment_spacing() -> None:
+    before = [replace(_rungs("Y001")[0], comment="Start\n\n")]
+    after = [replace(_rungs("Y002")[0], comment="Start")]
+
+    diff = render_diff(
+        compare_rungs(before, after, ignore_spacing=True),
+        "main.csv",
+        before=BundleSources(),
+        after=BundleSources(),
+    )
+
+    assert diff.lines[-1] == "\\ R1 changes the spacing of CLICK's comment\n"
+    assert diff.changed[0][1] == len(diff.lines)
+
+
+def _spaced(coil: str, comment: str) -> Rung:
+    return replace(_rungs(coil)[0], comment=comment)
+
+
+def test_a_flip_keeps_a_skip_and_a_flip_back_restores_every_choice() -> None:
+    # Rung 2 differs only in spacing. Without the option, rungs 1 to 3 are one difference.
+    before = [_spaced("Y001", "a"), _spaced("Y002", " b"), _spaced("Y003", "c")]
+    after = [_spaced("Y011", "a"), _spaced("Y002", "b"), _spaced("Y013", "c")]
+    on = compare_rungs(before, after, ignore_spacing=True)
+    off = recompare(on, ignore_spacing=False)
+    assert (len(on.differences), len(off.differences)) == (2, 1)
+    skipped = frozenset(on.differences[:1])
+
+    flipped = flip_skipped(skipped, on, off)
+
+    assert flipped == frozenset(off.differences)
+    earlier = FlippedChoices(on, skipped, off, flipped)
+    assert flip_skipped(flipped, off, on, earlier=earlier) == skipped
+    assert flip_skipped(frozenset(), off, on, earlier=earlier) == frozenset()
+    assert same_differences(on, off) == {}
+
+
+def test_a_flip_takes_a_difference_only_it_shows_unless_rungs_were_asked_for() -> None:
+    before = [_spaced("Y001", " a"), _spaced("Y002", "b"), _spaced("Y003", "c")]
+    after = [_spaced("Y001", "a"), _spaced("Y002", "b"), _spaced("Y013", "c")]
+    on = compare_rungs(before, after, ignore_spacing=True)
+    off = recompare(on, ignore_spacing=False)
+
+    assert flip_skipped((), on, off) == frozenset()
+    assert flip_skipped((), on, off, asked=[3]) == frozenset(off.differences[:1])
+    assert same_differences(on, off) == {on.differences[0]: off.differences[1]}
 
 
 def test_a_whole_paste_keeps_clicks_formula_for_an_equal_rung() -> None:
