@@ -473,3 +473,13 @@ def test_a_failed_accept_does_not_stop_the_server(tmp_path: Path):
     server._accept_loop()
 
     assert len(accepts) == 2
+
+
+def test_a_label_that_cannot_be_written_does_not_hide_the_app(tmp_path: Path):
+    (tmp_path / "clicknick-live.label").mkdir()  # Neither a write nor an unlink works on a folder
+    server = LiveServer(FakeRoot(), lambda: None, lambda: tmp_path)
+    server._port = 12345
+
+    server._refresh_advertisement()
+
+    assert (tmp_path / "clicknick-live.port").is_file()

@@ -290,10 +290,13 @@ class LiveServer:
             target.mkdir(parents=True, exist_ok=True)
         # The port file comes last, so the label is in place when a client finds the port.
         label = self._get_session_label() if self._get_session_label else None
-        if label:
-            (target / LABEL_FILENAME).write_text(label, encoding="utf-8")
-        else:
-            (target / LABEL_FILENAME).unlink(missing_ok=True)
+        try:
+            if label:
+                (target / LABEL_FILENAME).write_text(label, encoding="utf-8")
+            else:
+                (target / LABEL_FILENAME).unlink(missing_ok=True)
+        except OSError:
+            pass  # The label is only a display name
         (target / PORT_FILENAME).write_text(self._own_file.to_text(), encoding="utf-8")
 
     def _advertise(self) -> None:
