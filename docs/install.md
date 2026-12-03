@@ -60,7 +60,7 @@ ClickNick connects automatically. On Windows x64, a separate database driver nor
 
 ## Pip alternative
 
-Python 3.13 or 3.14 is required. On a newer Python, pip can install an old ClickNick with no error.
+Python 3.13, 3.14 or 3.15 is required (ClickNick 0.28.0 needs 3.13 or 3.14). On a newer Python, pip can install an old ClickNick with no error.
 
 ```powershell
 pip install clicknick

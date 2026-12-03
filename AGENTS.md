@@ -44,7 +44,7 @@ touches `_current_session`.
 
 ## Project overview
 
-ClickNick is a Windows desktop application for Windows 10 and 11. It needs Python 3.13 or 3.14. It adds
+ClickNick is a Windows desktop application for Windows 10 and 11. It needs Python 3.13, 3.14 or 3.15. It adds
 nickname autocomplete and editing tools to the CLICK PLC Programming Software (v2.60–v4.00). It reads and writes
 nicknames in the project's Access database (SC_.mdb) through Access ODBC or the built-in Windows Jet fallback.
 It can also load nicknames from a CSV file (File > Load Nicknames from CSV) and save them back to that file. The
