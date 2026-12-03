@@ -9,12 +9,15 @@ from __future__ import annotations
 import ast
 import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from ..services.rung_diff import ProgramChange
+    from ..connection_session import ConnectionSession
+    from ..services.rung_diff import BundleComparison, ProgramChange, ProposedProgram
+    from ..services.rung_verify import NumberedRung, StagedCheck
     from .dispatch import DispatchContext
 
 from ..services.project_workspace import (
@@ -38,6 +41,11 @@ _SPACING_NOTE = (
     "NOTE: Some comments differ from CLICK's only in spacing. To see them, untick "
     "Ignore comment spacing in Review Changes."
 )
+
+
+def _now() -> datetime:
+    """Return the local time. Tests replace this function."""
+    return datetime.now()
 
 
 def _get_csv_stem(project_dir: Path, stem: str) -> str:
@@ -333,22 +341,54 @@ def _no_changes(spacing: bool) -> str:
     return f"(no changes)\n{_SPACING_NOTE}" if spacing else "(no changes)"
 
 
-def _open_proposal(ctx: DispatchContext, parts: list[str]) -> tuple[str, int]:
+def _read_proposal(
+    project_dir: Path, click_dir: Path
+) -> tuple[list[ProposedProgram], BundleComparison]:
+    """Read the export in ``csv_output/`` and compare it with CLICK's program in *click_dir*.
+
+    The comparison ignores comment spacing, as Review Changes does when it opens.
+    """
+    from ..services.rung_diff import IGNORE_COMMENT_SPACING, compare_bundle, load_bundle
+
+    programs = load_bundle(project_dir / "csv_output")
+    comparison = compare_bundle(programs, click_dir, ignore_spacing=IGNORE_COMMENT_SPACING)
+    if not comparison.compared:
+        raise ValueError("project_to_csv.py wrote no main.csv to csv_output")
+    return programs, comparison
+
+
+def _proposed_program(
+    project_dir: Path,
+    label: str,
+    programs: Iterable[ProposedProgram],
+    comparison: BundleComparison,
+) -> tuple[ProposedProgram, ProgramChange]:
+    """Return the exported program of the source file *label*, and its change, or raise."""
+    _resolve_file(project_dir, label)
+    name = _program_name(project_dir, label).casefold()
+    program = next((item for item in programs if item.name.casefold() == name), None)
+    if program is None:
+        raise ValueError(f"{label} was not exported to csv_output")
+    change = comparison.changes.get(program.name)
+    if change is None:
+        raise ValueError(
+            f"{label}: {program.error or 'could not be compared with the program in CLICK'}"
+        )
+    return program, change
+
+
+def _open_proposal(
+    ctx: DispatchContext, parts: list[str]
+) -> tuple[str, int, tuple[list[ProposedProgram], BundleComparison]]:
     """Compare the exported proposal with CLICK's program and show it in Review Changes.
 
     The comparison ignores comment spacing, as the window does when it opens. If nothing else
     differs, the window still opens, because the user can turn that option off there.
-    Return the reply and the number of rungs that the proposal changes.
+    Return the reply, the number of rungs that the proposal changes, and the proposal with
+    its comparison.
     """
     from ..ladder.program import delete_subroutine
-    from ..services.rung_diff import (
-        IGNORE_COMMENT_SPACING,
-        WORKSPACE_SOURCE,
-        BundleSources,
-        compare_bundle,
-        load_bundle,
-        render_diff,
-    )
+    from ..services.rung_diff import WORKSPACE_SOURCE, BundleSources, render_diff
 
     file_stem = None
     selection = None
@@ -370,10 +410,7 @@ def _open_proposal(ctx: DispatchContext, parts: list[str]) -> tuple[str, int]:
         raise ValueError("The workspace has no csv folder. Use Workspace > Reload from CLICK.")
     proposal_dir = project_dir / "csv_output"
     source_dir = plc_source_dir(project_dir)
-    programs = load_bundle(proposal_dir)
-    comparison = compare_bundle(programs, click_dir, ignore_spacing=IGNORE_COMMENT_SPACING)
-    if not comparison.compared:
-        raise ValueError("project_to_csv.py wrote no main.csv to csv_output")
+    proposal = programs, comparison = _read_proposal(project_dir, click_dir)
 
     if file_stem is None and selection is None:
         stems = {
@@ -409,26 +446,17 @@ def _open_proposal(ctx: DispatchContext, parts: list[str]) -> tuple[str, int]:
         spacing = any(change.spacing_only for change in comparison.changes.values())
         if ctx.show_proposal is not None:
             ctx.show_proposal(proposal_dir, source_dir, None, None, bool(lines) or spacing)
-        return "\n".join(lines) or _no_changes(spacing), staged_rungs
+        return "\n".join(lines) or _no_changes(spacing), staged_rungs, proposal
 
     label = file_stem or "main"
-    _resolve_file(project_dir, label)
-    name = _program_name(project_dir, label).casefold()
-    program = next((item for item in programs if item.name.casefold() == name), None)
-    change = comparison.changes.get(program.name) if program is not None else None
-    if program is None:
-        raise ValueError(f"{label} was not exported to csv_output")
-    if change is None:
-        raise ValueError(
-            f"{label}: {program.error or 'could not be compared with the program in CLICK'}"
-        )
+    program, change = _proposed_program(project_dir, label, programs, comparison)
 
     rungs = _parse_rung_selection(selection) if selection else None
     if not (change.touches(rungs) if rungs else change.differs):
         spacing = bool(set(rungs or change.spacing_only).intersection(change.spacing_only))
         if ctx.show_proposal is not None:
             ctx.show_proposal(proposal_dir, source_dir, None, None, spacing)
-        return _no_changes(spacing), 0
+        return _no_changes(spacing), 0, proposal
     if change.unreadable:
         # A program that ClickNick cannot fully read in CLICK is pasted whole.
         rungs = None
@@ -443,14 +471,14 @@ def _open_proposal(ctx: DispatchContext, parts: list[str]) -> tuple[str, int]:
             selected=rungs,
             source=WORKSPACE_SOURCE,
         )
-        return diff.text, staged_rungs
+        return diff.text, staged_rungs, proposal
 
     ctx.show_proposal(proposal_dir, source_dir, program.name, rungs, True)
     if rungs:
         what = f"{len(rungs)} selected rung{'s' if len(rungs) != 1 else ''}"
     else:
         what = _describe_change(change, new=program.name in comparison.missing_in_click)
-    return f"OK: opened Review Changes for {label} ({what})", staged_rungs
+    return f"OK: opened Review Changes for {label} ({what})", staged_rungs, proposal
 
 
 def _run_export(project_dir: Path) -> Path:
@@ -540,10 +568,206 @@ def _export_worker(script: Path) -> None:
         raise SystemExit(1) from None
 
 
+def _source_is_modified(project_dir: Path) -> bool:
+    """Return whether ``src/plc`` may differ from what ClickNick generated."""
+    try:
+        return plc_source_is_modified(project_dir)
+    except OSError:
+        return True  # A file could not be read, so nothing shows that it is unmodified
+
+
+def _connected_session(ctx: DispatchContext) -> ConnectionSession:
+    """Return the connected window's session, or raise."""
+    from ..connection_session import no_workspace_reason
+
+    session = ctx.get_session()
+    if session is None:
+        raise ValueError(no_workspace_reason(None))
+    return session
+
+
+def _describe_program_diff(
+    program: ProposedProgram,
+    change: ProgramChange | None,
+    *,
+    new: bool,
+    before: BundleSources,
+    after: BundleSources,
+) -> tuple[str, bool]:
+    """Return what ``rung diff`` says about one program, and whether it differs.
+
+    *change* is None if the exported CSV could not be read. *new* says that CLICK lacks the
+    program.
+    """
+    from ..services.rung_diff import (
+        WORKSPACE_SOURCE,
+        difference_reasons,
+        format_group,
+        ignored_differences,
+        paste_groups,
+        render_diff,
+    )
+
+    stem = Path(program.name).stem
+    if change is None:
+        return f"{stem}: ClickNick could not read the exported CSV: {program.error}", True
+    lines: list[str] = []
+    differs = change.differs or new
+    if differs:
+        diff = render_diff(
+            change, program.name, before=before, after=after, source=WORKSPACE_SOURCE
+        )
+        if diff.text:
+            lines.append(diff.text.rstrip("\n"))
+        if new:
+            lines.append(f"{stem} is not in CLICK yet.")
+        reasons = difference_reasons(change)
+        if reasons:
+            lines += [f"why {stem} differs:", *(f"  {reason}" for reason in reasons)]
+    for reason, numbers in ignored_differences(change).items():
+        where = ", ".join(format_group(group).upper() for group in paste_groups(numbers))
+        lines.append(f"{stem} {where}: {reason} (rung apply ignores this)")
+    lines.extend(
+        "cannot tell: ClickNick could not read "
+        + (f"the comment of CLICK's R{number}" if number else "a comment in CLICK")
+        + f" in {stem}"
+        for number in change.unread_comments_before
+    )
+    return "\n".join(lines), differs
+
+
+def _cmd_diff(ctx: DispatchContext, parts: list[str]) -> str:
+    """Show how ``src/plc`` differs from CLICK's program, and why.
+
+    This exports the source, as ``rung apply`` does. It stages nothing and opens no window.
+    """
+    if len(parts) > 1 or any(part.startswith("-") for part in parts):
+        raise ValueError("usage: rung diff [file]")
+    _get_project_dir(ctx)
+    saved = _connected_session(ctx).saved_program()
+    if saved.csv_dir is None:
+        raise ValueError(saved.note)
+    click_dir = saved.csv_dir
+    project_dir = click_dir.parent
+    if not _source_is_modified(project_dir):
+        return (
+            "src/plc is what ClickNick generated from CLICK's last save, so there is nothing to "
+            "compare. To check staged rungs after a save, use rung verify."
+        )
+    _run_export(project_dir)
+    programs, comparison = _read_proposal(project_dir, click_dir)
+    if parts:
+        programs = [_proposed_program(project_dir, parts[0], programs, comparison)[0]]
+
+    before = BundleSources.round_trip(click_dir)
+    after = BundleSources.workspace(plc_source_dir(project_dir), project_dir / "csv_output")
+    found = [
+        _describe_program_diff(
+            program,
+            comparison.changes.get(program.name),
+            new=program.name in comparison.missing_in_click,
+            before=before,
+            after=after,
+        )
+        for program in programs
+    ]
+    blocks = [text for text, _differs in found if text]
+    if comparison.only_in_click and not parts:
+        only = ", ".join(Path(name).stem for name in sorted(comparison.only_in_click))
+        blocks.append(f"only in CLICK: {only}")
+    elif not any(differs for _text, differs in found):
+        blocks.insert(0, "(no changes)")
+    return "\n".join(blocks)
+
+
+def _describe_check(check: StagedCheck, when: str, nicknames: Mapping[str, str]) -> str:
+    """Return the reply of ``rung verify``."""
+    from ..services.rung_diff import rung_text
+
+    def _lines(name: str, rungs: Iterable[NumberedRung]) -> list[str]:
+        stem = Path(name).stem
+        return [f"  {stem} R{number}: {rung_text(rung, nicknames)}" for number, rung in rungs]
+
+    if check.staged:
+        noun, verb = ("rung", "is") if check.staged == 1 else ("rungs", "are")
+        readable = " that ClickNick could read" if check.export_unreadable else ""
+        result = [
+            f"{check.present} of {check.staged} staged {noun}{readable} {verb} in CLICK "
+            f"(rung apply {when})."
+        ]
+    else:
+        result = [f"rung apply {when} staged no rungs to paste."]
+
+    missing: list[str] = []
+    unsure: list[str] = []
+    extra: list[str] = []
+    for item in check.programs:
+        missing += _lines(item.name, item.missing)
+        unsure += [f"  {Path(item.name).stem}: {doubt}" for doubt in item.doubts]
+        unsure += _lines(item.name, item.unsure)
+        extra += _lines(item.name, item.extra)
+    if missing:
+        result += ["missing:", *missing]
+    if unsure:
+        result += ["cannot tell:", *unsure]
+    if missing or any(item.unsure for item in check.programs):
+        result.append("The list includes rungs you skipped or did not select.")
+    if extra:
+        result += ["CLICK still has:", *extra]
+    if check.only_in_click:
+        only = ", ".join(
+            Path(name).stem + (" (not there at rung apply)" if name in check.new_in_click else "")
+            for name in check.only_in_click
+        )
+        result.append(f"only in CLICK: {only}")
+    return "\n".join(result)
+
+
+def _cmd_verify(ctx: DispatchContext, parts: list[str]) -> str:
+    """Say which rungs of the last ``rung apply`` CLICK's last save holds.
+
+    Raise ValueError if one of them is missing, if CLICK's program differs in another way, or if
+    ClickNick cannot tell.
+    """
+    from ..services.rung_diff import click_nicknames
+    from ..services.rung_verify import check_staged
+
+    if parts:
+        raise ValueError("usage: rung verify")
+    session = _connected_session(ctx)
+    staged = session.staged_export
+    if staged is None:
+        raise ValueError("Nothing staged in this session. Run restore, then rung diff.")
+    saved = session.saved_program()
+    if saved.building:
+        raise WorkspaceBusyError(getattr(ctx.analysis, "project_dir", None) or "the workspace")
+    when = f"{staged.staged_at:%H:%M}"
+    if saved.save_count == staged.save_count:
+        raise ValueError(f"ClickNick has seen no CLICK save since rung apply at {when}.")
+    if saved.csv_dir is None:
+        raise ValueError(saved.note)
+    check = check_staged(staged, saved.csv_dir)
+    reply = _describe_check(check, when, click_nicknames(saved.csv_dir))
+    if not check.ok:
+        raise ValueError(reply)
+    return reply
+
+
 def _cmd_apply(ctx: DispatchContext, parts: list[str]) -> str:
+    from ..services.rung_verify import StagedExport
+
     project_dir = _get_project_dir(ctx)
+    session = ctx.get_session()
+    # Read the count first. A save that ClickNick sees while Review Changes opens then counts
+    # as a save since this command.
+    save_count = session.saved_program().save_count if session is not None else 0
+    modified = _source_is_modified(project_dir)
     pending_dir = _run_export(project_dir)
-    proposal_status, staged_rungs = _open_proposal(ctx, parts)
+    proposal_status, staged_rungs, (programs, comparison) = _open_proposal(ctx, parts)
+    if session is not None and modified:
+        session.staged_export = StagedExport.of(
+            programs, comparison, save_count=save_count, staged_at=_now()
+        )
     ctx.staged_rungs = staged_rungs
     if ctx.record_staged_rungs is not None:
         ctx.record_staged_rungs(staged_rungs)
@@ -552,7 +776,9 @@ def _cmd_apply(ctx: DispatchContext, parts: list[str]) -> str:
 
 _SUBCOMMANDS = {
     "list": _cmd_list,
+    "diff": _cmd_diff,
     "apply": _cmd_apply,
+    "verify": _cmd_verify,
 }
 
 

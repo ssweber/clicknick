@@ -229,7 +229,7 @@ def _comment_without_spacing(comment: str | None) -> str:
     return "\n".join(lines)
 
 
-def compare_key(rung: Rung, *, ignore_spacing: bool = False) -> Hashable:
+def compare_key(rung: Rung, *, ignore_spacing: bool = False) -> tuple[Hashable, ...]:
     """Return what Review Changes compares for *rung*.
 
     Two rungs are the same rung when their keys are equal. The key holds the fields that
@@ -1520,3 +1520,78 @@ def render_diff(
         {index + len(header): spans for index, spans in words.items()},
         {index + len(header): gap for index, gap in gaps.items()},
     )
+
+
+# ---------------------------------------------------------------------------
+# Why rungs differ
+# ---------------------------------------------------------------------------
+
+
+def _difference_reason(change: ProgramChange, opcode: Opcode) -> str:
+    """Return the one reason why the rungs at *opcode* differ."""
+    _tag, i1, i2, j1, j2 = opcode
+    stale = [item for item in change.legacy if item.rung is None or i1 < item.rung <= i2]
+    if i1 < i2 and any(item.unreadable for item in stale):
+        return "unreadable in CLICK"
+    if i1 < i2 and stale:
+        return "old encoding in CLICK"
+    if i2 - i1 != j2 - j1:
+        return "logic"
+    pairs = list(zip(change.before[i1:i2], change.after[j1:j2], strict=True))
+    # The first two parts of the key are the conditions and the instructions
+    if any(compare_key(before)[:2] != compare_key(after)[:2] for before, after in pairs):
+        return "logic"
+    if all(
+        _comment_without_spacing(before.comment) == _comment_without_spacing(after.comment)
+        for before, after in pairs
+    ):
+        return "comment spacing only"
+    return "comment only"
+
+
+def difference_reasons(change: ProgramChange) -> tuple[str, ...]:
+    """Return one line per difference, such as ``R2..3: logic``, in order.
+
+    The line gives the proposed rung numbers. If the difference only removes rungs, it gives
+    CLICK's rung numbers.
+    """
+    lines: list[str] = []
+    for opcode in change.opcodes:
+        tag, i1, i2, j1, j2 = opcode
+        if tag == "equal":
+            continue
+        where = (
+            _rung_range(j1 + 1, j2 - j1) if j1 < j2 else f"CLICK's {_rung_range(i1 + 1, i2 - i1)}"
+        )
+        lines.append(f"{where}: {_difference_reason(change, opcode)}")
+    if not lines and change.unreadable:
+        lines.append("unreadable in CLICK")
+    return tuple(lines)
+
+
+def ignored_differences(change: ProgramChange) -> dict[str, tuple[int, ...]]:
+    """Return the proposed rungs that differ only in what the comparison ignores.
+
+    Each key says what differs, such as ``comment spacing only``. The rungs count as equal.
+    """
+    found: dict[str, list[int]] = {}
+    for tag, i1, i2, j1, j2 in change.opcodes:
+        if tag != "equal":
+            continue
+        pairs = zip(change.before[i1:i2], change.after[j1:j2], strict=True)
+        for number, (before, after) in enumerate(pairs, j1 + 1):
+            spacing = before.comment != after.comment
+            logic = (before.conditions, before.instructions) != (
+                after.conditions,
+                after.instructions,
+            )
+            if spacing and logic:
+                reason = "only comment spacing and brackets or hex zeros"
+            elif spacing:
+                reason = "comment spacing only"
+            elif logic:
+                reason = "brackets or hex zeros only"
+            else:
+                continue
+            found.setdefault(reason, []).append(number)
+    return {reason: tuple(numbers) for reason, numbers in found.items()}

@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from .ladder.program import LegacyEncoding
     from .services.analysis_service import AnalysisService
     from .services.program_check_selection import DroppedChecks
+    from .services.rung_verify import StagedExport
     from .services.scr_watcher import ScrWatcher
     from .services.stripped_export import StrippedExport
     from .services.workspace_mirror import ProjectWorkspaceConfig, WorkspacePairing
@@ -214,6 +215,9 @@ class ConnectionSession:
         # Rule names that builds removed from saved check selections, not yet reported
         self._dropped_checks: list[DroppedChecks] = []
         self._save_count = 0
+        # The export of the last rung apply, for rung verify. A build deletes csv_output/,
+        # so this is the only copy.
+        self.staged_export: StagedExport | None = None
 
         # One build worker. Requests made while it runs merge into the next build.
         self._build_lock = threading.Lock()

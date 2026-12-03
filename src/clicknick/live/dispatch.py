@@ -14,7 +14,7 @@ Grammar (one command per connection)::
     restore [<time>|list]              -> replace src/plc from the newest or an older snapshot; list them
     check                              -> lint the editable pyrung proposal
     tag  <subcommand> ...              -> annotation metadata operations
-    rung <subcommand> ...              -> program listing / apply
+    rung <subcommand> ...              -> program listing / diff / apply / verify
     prompt-save                        -> pop a save reminder dialog in the GUI
 ``<field>`` is one of: nickname, comment, initial_value, retentive.
 Values may be quoted, e.g. ``set DS1 comment "Main motor run"``; a backslash
@@ -412,7 +412,12 @@ tags:
 
 rungs:
   rung list [file]
+  rung diff [file]                    -> show your changes to src/plc, and why each rung
+                                         differs from CLICK's
   rung apply [file] [--select r3,r7]  -> stage and open Review Changes
+  rung verify                         -> after a CLICK save, check that the staged rungs
+                                         are in CLICK (exit code 1 if one is missing,
+                                         or if CLICK's program differs in another way)
 
 workflow:
   prompt-save"""
