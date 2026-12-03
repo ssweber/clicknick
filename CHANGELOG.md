@@ -21,7 +21,7 @@
 
 ### Fixes
 
-- ClickNick now runs on Python 3.15. On 3.15, uv installed an old ClickNick, such as 0.22.1.
+- ClickNick now runs on Python 3.15. 0.28.0 did not support it, so uv could install an old ClickNick, such as 0.22.1, with no error.
 - The install instructions now use `uv tool install clicknick --python 3.14`. On a Python that ClickNick does not support yet, uv can install an old ClickNick, such as 0.22.1, with no error. `uv tool upgrade clicknick` does not fix this. If you are stuck on an old version, run `uv tool install clicknick --python 3.14 --reinstall`.
 - The workspace and the Simulator keep each address's Retentive setting, and its initial value if it is not retentive (0.28.0 could change either on an address). System memory is not included.
 - The workspace keeps the comments of `:udt` and `:named_array` addresses that have no nickname.
@@ -31,7 +31,7 @@
 
 - laddercodec 0.6.1 to 0.7.0: the workspace now holds an Email with several recipients. ClickNick 0.28.0 could not copy such an Email. [Changelog](https://github.com/ssweber/laddercodec/blob/v0.7.0/CHANGELOG.md)
 - pyrung 0.21.0 to 0.21.1: the fixes above. [Changelog](https://github.com/ssweber/pyrung/blob/v0.21.1/CHANGELOG.md)
-- pywin32 311 to 312, pyodbc 5.3.0 to 5.5.0 and executing 2.2.1 to 2.3.0: the old pywin32 and pyodbc have no build for Python 3.15.
+- pywin32 311 to 312, pyodbc 5.3.0 to 5.5.0 and executing 2.2.1 to 2.3.0: the old pywin32 and pyodbc have no build for Python 3.15, and executing 2.3.0 adds support for it.
 
 ## v0.28.0 (2026-11-29)
 
