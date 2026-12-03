@@ -496,15 +496,18 @@ def _run_script(project_dir: Path, script: Path) -> None:
     """Run *script* in ``_export_worker`` with the workspace's code, or raise with its error."""
     import subprocess
 
-    result = subprocess.run(
-        [headless_python(), "-m", "clicknick.live.rung_commands", "--export", str(script)],
-        cwd=str(project_dir),
-        env=project_environment(project_dir),
-        creationflags=NO_WINDOW,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    try:
+        result = subprocess.run(
+            [headless_python(), "-m", "clicknick.live.rung_commands", "--export", str(script)],
+            cwd=str(project_dir),
+            env=project_environment(project_dir),
+            creationflags=NO_WINDOW,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired:
+        raise ValueError("project_to_csv.py did not finish in 60 seconds.") from None
     if result.returncode != 0:
         raise ValueError(
             result.stderr.strip() or f"project_to_csv.py exited with code {result.returncode}"
@@ -778,8 +781,15 @@ def _cmd_verify(ctx: DispatchContext, parts: list[str]) -> str:
     saved = session.saved_program()
     if saved.building:
         raise WorkspaceBusyError(getattr(ctx.analysis, "project_dir", None) or "the workspace")
-    if session.scr_watcher is not None and session.scr_watcher.has_unseen_change():
-        raise ValueError("CLICK just saved. Try again in a few seconds.")
+    if session.scr_watcher is not None:
+        try:
+            just_saved = session.scr_watcher.has_unseen_change()
+        except OSError as exc:
+            raise ValueError(
+                "ClickNick cannot read CLICK's saved files. Save in CLICK, then try again."
+            ) from exc
+        if just_saved:
+            raise ValueError("CLICK just saved. Try again in a few seconds.")
     when = f"{staged.staged_at:%H:%M}"
     if saved.save_count == staged.save_count:
         raise ValueError(f"ClickNick has seen no CLICK save since rung apply at {when}.")

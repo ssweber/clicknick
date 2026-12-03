@@ -31,6 +31,7 @@ from clicknick.services.scr_watcher import SCR_QUIET_CHECKS, ScrWatcher
 
 NO_RECORD = "Nothing staged in this session."
 JUST_SAVED = "CLICK just saved. Try again in a few seconds."
+UNREADABLE = "ClickNick cannot read CLICK's saved files. Save in CLICK, then try again."
 REAL_EXPORT_TO = rung_commands._export_to
 SKIPPED_NOTE = "The list includes rungs you skipped or did not select."
 
@@ -248,7 +249,33 @@ def test_verify_refuses_while_clicks_files_cannot_be_listed(ws, tmp_path, monkey
     ws.apply(ADDED)
     ws.save(ADDED)
     monkeypatch.setattr(watcher, "_snapshot", Mock(side_effect=OSError))
-    assert ws.fails() == JUST_SAVED
+    assert ws.fails() == UNREADABLE
+
+
+def test_verify_refuses_while_clicks_files_are_gone(ws, tmp_path) -> None:
+    watcher = _watch(ws, tmp_path)
+    ws.apply(ADDED)
+    (watcher.folder / "Scr1.tmp").write_text("with the rung", encoding="utf-8")
+    for _ in range(SCR_QUIET_CHECKS + 1):
+        watcher._check()
+    for path in watcher.folder.glob("Scr*.tmp"):
+        path.unlink()
+    for _ in range(SCR_QUIET_CHECKS + 1):
+        watcher._check()
+    assert ws.fails() == UNREADABLE
+
+
+def test_an_export_that_hangs_names_the_script_and_the_limit(tmp_path, monkeypatch) -> None:
+    import subprocess
+
+    from clicknick.live import rung_commands
+
+    monkeypatch.setattr(
+        subprocess, "run", Mock(side_effect=subprocess.TimeoutExpired(["python"], 60))
+    )
+    with pytest.raises(ValueError) as error:
+        rung_commands._run_script(tmp_path, tmp_path / "project_to_csv.py")
+    assert str(error.value) == "project_to_csv.py did not finish in 60 seconds."
 
 
 def test_verify_with_nothing_staged(ws) -> None:

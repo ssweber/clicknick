@@ -122,12 +122,13 @@ class ScrWatcher:
     def has_unseen_change(self) -> bool:
         """Return whether CLICK's files differ from the last save that was counted.
 
-        If they cannot be listed, return True.
+        If they cannot be listed or are gone, raise OSError. An empty folder never counts as
+        a save, so waiting for one to be counted would not end.
         """
-        try:
-            return self._snapshot() != self._last_snapshot
-        except OSError:
-            return True
+        snapshot = self._snapshot()
+        if self._last_snapshot and not snapshot:
+            raise FileNotFoundError(f"No Scr*.tmp files found in {self._folder}")
+        return snapshot != self._last_snapshot
 
     def _schedule(self) -> None:
         if self._active and self._tk_root:

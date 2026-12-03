@@ -370,7 +370,7 @@ def test_an_export_that_times_out_puts_back_the_earlier_manifest_and_record(
         raise subprocess.TimeoutExpired(args[0], kwargs["timeout"])
 
     monkeypatch.setattr(subprocess, "run", _times_out)
-    with pytest.raises(subprocess.TimeoutExpired):
+    with pytest.raises(ValueError, match="did not finish in 60 seconds"):
         rung_commands._run_export(tmp_path)
 
     assert (tmp_path / "csv_output" / "rung_sources.json").read_bytes() == manifest
