@@ -36,13 +36,16 @@ def _listed(items: Sequence[object]) -> str:
 def _by_program(missing: Iterable[MissingRung]) -> list[str]:
     """Return a line for each program that names every one of its rungs in *missing*.
 
-    Three or more numbers in a row become a range, so that a long list fits in a message.
+    Three or more numbers in a row become a range. The text can be of any length.
     """
-    programs: dict[str, list[MissingRung]] = {}
+    programs: dict[int, list[MissingRung]] = {}
     for item in missing:
-        programs.setdefault(item.program, []).append(item)
+        programs.setdefault(item.prog_idx, []).append(item)
     lines = []
-    for program, items in programs.items():
+    for prog_idx, items in programs.items():
+        program = items[0].program
+        if prog_idx != 1 and program == "Main Program":
+            program += " (subroutine)"
         names: list[str] = []
         run: list[str] = []
         for item in items:
@@ -79,8 +82,11 @@ class StrippedExport:
         """True if ClickNick knows of no difference in the rungs."""
         return not (self.missing or self.doubts or self.older)
 
-    def notice(self) -> str:
-        """Return what the user needs to know about the copy before they share it."""
+    def details(self) -> str:
+        """Return what the user needs to know about the copy before they share it.
+
+        The headline is not in this text. The text can be of any length.
+        """
         text = (
             "The copy is CLICK's last save without nicknames, Address Comments, rung comments, "
             "the PLC name, the project name and subroutine names. Each character of text in an "
@@ -94,26 +100,45 @@ class StrippedExport:
             )
         if self.doubts:
             text = f"The copy may be incomplete:\n{_listed(self.doubts)}\n\n{text}"
-        return f"{self._missing_notice()}\n\n{text}" if self.missing else text
+        return f"{self._missing_details()}\n\n{text}" if self.missing else text
 
-    def _missing_notice(self) -> str:
-        count = len(self.missing)
+    def headline(self) -> str:
+        """Return how many rungs the copy lacks, or an empty string if it lacks none."""
+        if not self.missing:
+            return ""
         at_least = "At least " if any(item.to_the_end for item in self.missing) else ""
+        count = len(self.missing)
         noun = "1 rung is" if count == 1 else f"{count} rungs are"
-        lines = [f"{at_least}{noun} missing from the copy."]
+        return f"{at_least}{noun} missing from the copy."
+
+    def _missing_details(self) -> str:
+        lines: list[str] = []
         unread = [item for item in self.missing if not item.private]
         private = [item for item in self.missing if item.private]
         if unread:
-            lines += ["ClickNick could not read:", *_by_program(unread)]
+            lines += ["ClickNick could not read or copy:", *_by_program(unread)]
         if private:
             lines += ["May hold private text that ClickNick cannot find:", *_by_program(private)]
-        if any(item.replaced for item in self.missing):
-            each = "each one" if all(item.replaced for item in self.missing) else "each other one"
+        places = [item.place for item in self.missing]
+        if "marker" in places:
             lines.append(
-                f"An undecoded() marker or an empty rung stands in place of {each}. If you run "
+                f"An undecoded() marker stands in place of {_which(places, 'marker')}. If you run "
                 "the copy, the rungs after a marker in the same program do not run."
             )
+        if "empty" in places:
+            lines.append(
+                f"An empty rung stands in place of {_which(places, 'empty')}. If it stands in "
+                "place of a Next, the loop runs on to a later Next or to the end of the program."
+            )
         return "\n".join(lines)
+
+
+def _which(places: Sequence[str | None], place: str) -> str:
+    """Return the words for the missing rungs that have *place*."""
+    if len(places) == 1:
+        return "it"
+    count = places.count(place)
+    return "each one" if count == len(places) else f"{count} of them"
 
 
 def _stripped_row(row: AddressRow) -> AddressRow:

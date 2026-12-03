@@ -14,7 +14,7 @@ import tempfile
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from laddercodec import (
     CSV_HEADER,
@@ -193,19 +193,21 @@ class MissingRung:
     """A rung that ``program_save_stripped`` left out of the copy."""
 
     program: str
+    # 1 is the main program. A subroutine can have the main program's name.
+    prog_idx: int
     # CLICK numbers rungs from 1. None means that laddercodec did not say which rung.
     rung: int | None
     # True if every rung after this one in the program is missing too
     to_the_end: bool = False
-    # True if a marker or an empty rung stands in its place in the copy
-    replaced: bool = True
+    # What stands in its place in the copy. None means nothing.
+    place: Literal["marker", "empty"] | None = None
     # True if ClickNick can read the rung, but it may hold text that laddercodec cannot remove
     private: bool = False
 
     def __str__(self) -> str:
         """Return the rung's number, without its program."""
         text = "a rung with no known number" if self.rung is None else str(self.rung)
-        if not self.replaced:
+        if self.place is None:
             text += " (nothing is in its place)"
         return f"{text} and every rung after it" if self.to_the_end else text
 
@@ -1354,7 +1356,8 @@ def _stripped_program(
     refusals = _refused_rungs(dataclasses.replace(plain, rungs=rungs), folder)
     # A for() or next() that cannot be stripped opens or closes no loop, so find the loops again
     rungs, _found, _unread = _replace_unreadable("", plain, [*about_rungs, *refusals], stop=stop)
-    refused = [index for index in _refused(refusals) if is_marker(rungs[index])]
+    markers = {index for index, rung in enumerate(rungs) if is_marker(rung)}
+    refused = [index for index in _refused(refusals) if index in markers]
     for index in refused:
         # laddercodec's own marker names the instruction
         rungs[index] = plain.rungs[index]
@@ -1363,14 +1366,17 @@ def _stripped_program(
         # Inside a For loop, the stand-in holds no marker. The decoded rung still does.
         own = [note for note in about_rungs if note.rung == index]
         ends = _to_the_end(plain.rungs[index], own)
-        missing.append(MissingRung(prog.name, index + 1, ends, private=index not in unread))
+        place = "marker" if index in markers else "empty"
+        private = index not in unread
+        missing.append(MissingRung(prog.name, prog.prog_idx, index + 1, ends, place, private))
     # A rung that laddercodec warned about, but that is not among the program's rungs
     noted = {note.rung for note in about_rungs if note.rung is not None}
     for index in sorted(noted - set(range(len(rungs)))):
         own = [note for note in about_rungs if note.rung == index]
-        missing.append(MissingRung(prog.name, index + 1, _to_the_end(None, own), replaced=False))
+        ends = _to_the_end(None, own)
+        missing.append(MissingRung(prog.name, prog.prog_idx, index + 1, ends))
     missing.extend(
-        MissingRung(prog.name, None, _to_the_end(None, [note]), replaced=False)
+        MissingRung(prog.name, prog.prog_idx, None, _to_the_end(None, [note]))
         for note in about_rungs
         if note.rung is None
     )
@@ -1409,21 +1415,23 @@ def program_save_stripped(scr_folder: Path, output: Path) -> StrippedSave:
     doubts.extend(_doubts(written))
     expected = [index for stripped in (main, *subroutines) for index in stripped.refused]
     if [note.rung for note in written if note.rule is Rule.RUNG] != expected:
-        # laddercodec wrote a marker that is not in *missing*, or wrote a rung that is
+        # Either laddercodec wrote a marker for a rung that *missing* does not list, or it
+        # wrote no marker for a rung that *expected* lists
         raise CsvWriteError(
             "laddercodec could not write one of the rungs. Please report this with "
             "Help > Report Issue."
         )
-    lost = {(item.program, item.rung) for item in missing}
-    older = [
-        describe_legacy_encoding(item)
-        for _source, prog, notes in saved
-        for item in _program_findings("", prog, notes)
-        if item.rung is None or (item.program, item.rung) not in lost
-    ]
-    return StrippedSave(
-        tuple(missing), names, tuple(dict.fromkeys(doubts)), tuple(dict.fromkeys(older))
-    )
+    lost = {(item.prog_idx, item.rung) for item in missing}
+    older: list[str] = []
+    for _source, prog, notes in saved:
+        lines = [
+            describe_legacy_encoding(item)
+            for item in _program_findings("", prog, notes)
+            if item.rung is None or (prog.prog_idx, item.rung) not in lost
+        ]
+        # Two programs can have the same name, so a line of one can equal a line of the other
+        older.extend(dict.fromkeys(lines))
+    return StrippedSave(tuple(missing), names, tuple(dict.fromkeys(doubts)), tuple(older))
 
 
 def _encode_refusal(rungs: list[Rung], *, first_rung: int) -> ValueError | None:

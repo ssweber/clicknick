@@ -156,10 +156,14 @@ The copy is a pyrung project, like the workspace, with a `csv/` folder. ClickNic
 
 Some rungs may be missing from the copy. A message then counts them and names each one, with one of these reasons:
 
-- **ClickNick could not read** the rung in CLICK.
+- **ClickNick could not read or copy** the rung.
 - The rung **may hold private text that ClickNick cannot find**. Home, Position and Velocity are examples. ClickNick leaves out the whole rung.
 
-An `undecoded(...)` marker stands in place of a missing rung. If you run the copy, a marker acts as an End in the main program and as a Return in a subroutine. The rungs after it in that program are in the copy, but they do not run. In a For loop, and in place of a Next, the copy has an empty rung instead. The rungs after an empty rung still run. If a Next is missing, the loop goes on to the next Next or to the end of the program.
+An `undecoded(...)` marker stands in place of most missing rungs. If you run the copy, a marker acts as an End in the main program and as a Return in a subroutine. The rungs after it in that program do not run. Those rungs are in the copy, unless the message says that every rung after the missing one is missing too.
+
+An empty rung stands in place of a missing rung in a For loop, and the rungs after it still run. If that rung was the loop's Next, the loop runs on to a later Next or to the end of the program.
+
+For some rungs, the message says that nothing is in their place.
 
 The message also lists rungs that CLICK stores in an older form, because CLICK may run them differently from how the copy reads. It gives the first 10 of them.
 

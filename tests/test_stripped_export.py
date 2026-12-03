@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tkinter.font
 import warnings
 from pathlib import Path
 from types import SimpleNamespace
@@ -48,9 +49,11 @@ from pyclickplc.banks import DataType
 from clicknick.app import ClickNickApp
 from clicknick.connection_session import ClickConnection, ConnectionSession
 from clicknick.ladder import program
+from clicknick.ladder.program import MissingRung
 from clicknick.models.address_row import AddressRow
 from clicknick.services import analysis_service, stripped_export
 from clicknick.services.stripped_export import StrippedExport, export_stripped_project
+from clicknick.widgets.long_message import LongMessageWindow, fits_message_box
 
 REMOVED = "The rung could not be decoded."
 # One unique word for each private place
@@ -215,6 +218,10 @@ def source(tmp_path: Path, monkeypatch) -> _Source:
     return found
 
 
+def _notice(result: StrippedExport) -> str:
+    return f"{result.headline()}\n{result.details()}"
+
+
 def _leaks(folder: Path, words: list[str]) -> list[str]:
     """Return each (word, path) of *words* found in a path or in a file's bytes, in any case."""
     found = []
@@ -306,7 +313,7 @@ def test_a_character_code_stays(source: _Source, tmp_path: Path) -> None:
     assert read_bundle(tmp_path / "copy" / "csv").main.rungs[0].instructions[0] == Copy(
         "$41", "TXT1"
     )
-    assert "$hh character codes are unchanged" in result.notice()
+    assert "$hh character codes are unchanged" in _notice(result)
 
 
 def test_every_marker_in_the_files_is_counted(source: _Source, tmp_path: Path) -> None:
@@ -347,7 +354,7 @@ def test_rungs_in_an_older_form_are_listed(source: _Source, tmp_path: Path) -> N
     assert (
         "CLICK may run these rungs differently from how the copy reads:\n"
         f"  {SUB_B} rung 1, Math H70000: CLICK runs it as 4464.\n\n"
-    ) in result.notice()
+    ) in _notice(result)
     assert not StrippedExport(1, older=result.older).exact
     assert _leaks(tmp_path / "copy", PRIVATE) == []
 
@@ -435,8 +442,8 @@ def test_a_marker_to_the_end_says_that_later_rungs_are_missing(
     assert _leaks(tmp_path / "copy", PRIVATE) == []
     marker = read_bundle(tmp_path / "copy" / "csv").main.rungs[1].instructions[0]
     assert marker.to_the_end
-    assert result.notice().startswith(
-        "At least 1 rung is missing from the copy.\nClickNick could not read:\n"
+    assert _notice(result).startswith(
+        "At least 1 rung is missing from the copy.\nClickNick could not read or copy:\n"
         "  Main Program, rung: 2 and every rung after it\n"
     )
 
@@ -462,7 +469,7 @@ def test_a_marker_to_the_end_in_a_loop_says_that_later_rungs_are_missing(
         SUB_A, 2, [_rung(ForLoop("3")), _rung(Coil("C1")), _marker(2, "return", to_the_end=True)]
     )
 
-    notice = source.export(tmp_path / "copy").notice()
+    notice = _notice(source.export(tmp_path / "copy"))
 
     assert notice.startswith("At least 4 rungs are missing")
     assert f"  {SUB_A}, rung: 3 and every rung after it\n" in notice
@@ -480,8 +487,8 @@ def test_a_warning_about_a_rung_that_is_not_there_counts_as_missing(
 
     result = source.export(tmp_path / "copy")
 
-    assert result.notice().startswith(
-        "At least 2 rungs are missing from the copy.\nClickNick could not read:\n"
+    assert _notice(result).startswith(
+        "At least 2 rungs are missing from the copy.\nClickNick could not read or copy:\n"
         "  Main Program, rung: 9 (nothing is in its place) and every rung after it\n"
         f"  {SUB_A}, rung: 5 (nothing is in its place)\n\n"
     )
@@ -511,7 +518,7 @@ def test_a_warning_about_a_whole_program_says_that_the_copy_may_be_incomplete(
         "The copy may be incomplete:\n"
         f"  {SUB_B}: laddercodec warned about this rung: lost something.\n"
         "  laddercodec warned about this rung: lost more.\n\n"
-    ) in result.notice()
+    ) in _notice(result)
 
 
 def test_a_hardware_problem_reaches_the_user(source: _Source, tmp_path: Path) -> None:
@@ -519,7 +526,7 @@ def test_a_hardware_problem_reaches_the_user(source: _Source, tmp_path: Path) ->
 
     result = source.export(tmp_path / "copy")
 
-    assert "could not read the hardware configuration" in result.notice()
+    assert "could not read the hardware configuration" in _notice(result)
     assert not result.exact
 
 
@@ -632,12 +639,12 @@ def test_a_rung_that_cannot_be_stripped_is_left_out(
 
     result = source.export(tmp_path / "copy")
 
-    assert result.notice().startswith(
+    assert _notice(result).startswith(
         "2 rungs are missing from the copy.\n"
-        f"ClickNick could not read:\n  {SUB_A}, rung: 2\n"
+        f"ClickNick could not read or copy:\n  {SUB_A}, rung: 2\n"
         f"May hold private text that ClickNick cannot find:\n  {SUB_A}, rung: 3\n"
-        "An undecoded() marker or an empty rung stands in place of each one. If you run the "
-        "copy, the rungs after a marker in the same program do not run.\n\n"
+        "An undecoded() marker stands in place of each one. If you run the copy, the rungs after "
+        "a marker in the same program do not run.\n\n"
     )
     assert not result.exact
     sub = read_bundle(tmp_path / "copy" / "csv").subroutines[0]
@@ -799,11 +806,11 @@ def test_the_rungs_that_are_left_out_are_all_named_once(source: _Source, tmp_pat
     source.programs[2] = Program(SUB_A, 2, [_rung(Home())])
     source.programs[3] = Program(SUB_B, 3, [_rung(Home(), _unknown()), _rung(Home())])
 
-    notice = source.export(tmp_path / "copy").notice()
+    notice = _notice(source.export(tmp_path / "copy"))
 
     assert notice.startswith(
         "18 rungs are missing from the copy.\n"
-        "ClickNick could not read:\n"
+        "ClickNick could not read or copy:\n"
         f"  {SUB_B}, rung: 1\n"
         "May hold private text that ClickNick cannot find:\n"
         "  Main Program, rungs: 1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25-27\n"
@@ -950,9 +957,9 @@ def test_the_command_exports_to_a_folder_with_a_neutral_name(boxes) -> None:
 
 
 def test_the_command_warns_about_missing_rungs(boxes) -> None:
-    from clicknick.ladder.program import MissingRung
-
-    missing = tuple(MissingRung("Main Program", number) for number in range(1, 13))
+    missing = tuple(
+        MissingRung("Main Program", 1, number, place="marker") for number in range(1, 13)
+    )
 
     _app(_session(StrippedExport(5, missing)))._export_stripped_project()
 
@@ -961,11 +968,110 @@ def test_the_command_warns_about_missing_rungs(boxes) -> None:
     assert "  Main Program, rungs: 1-12\n" in call.args[1]
 
 
+def _many(count: int) -> StrippedExport:
+    return StrippedExport(
+        5,
+        tuple(
+            MissingRung(f"Sub {idx}", idx, 1, place="marker", private=private)
+            for private in (False, True)
+            for idx in range(2, count + 2)
+        ),
+        ("Zq doubt",) * 20,
+        ("Zq older",) * 20,
+    )
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_the_command_scrolls_a_long_result(boxes, monkeypatch, failed: bool) -> None:
+    window = MagicMock()
+    monkeypatch.setattr("clicknick.widgets.long_message.LongMessageWindow", window)
+    result = ValueError("no\n" * 100) if failed else _many(100)
+
+    _app(_session(result))._export_stripped_project()
+
+    (call,) = window.call_args_list
+    summary, details = call.args[2:]
+    assert "stripped_project" in summary
+    if failed:
+        assert details == "no\n" * 100
+    else:
+        assert summary.endswith("200 rungs are missing from the copy.")
+        assert details.count("Sub 101, rung: 1\n") == 2
+    window.return_value.wait.assert_called_once_with()
+    for box in (boxes.showerror, boxes.showinfo, boxes.showwarning):
+        box.assert_not_called()
+
+
+@pytest.mark.parametrize("font_pixels", [12, 24, 36])
+@pytest.mark.parametrize("area", [(0, 0, 1024, 728), (0, 0, 1366, 728), (0, 0, 1920, 1040)])
+def test_a_long_result_keeps_its_summary_and_button_on_the_screen(
+    tk_root, area, font_pixels: int
+) -> None:
+    # Windows makes the fonts larger at a higher scaling: 24 pixels is 200%
+    font = tkinter.font.nametofont("TkDefaultFont", tk_root)
+    before = font.actual("size")
+    font.configure(size=-font_pixels)
+    result = _many(100)
+    # A path with no spaces, as long as Windows allows
+    summary = f"Exported to C:/{'p' * 250}.\n\n{result.headline()}"
+    try:
+        shown = LongMessageWindow(tk_root, "Export", summary, result.details(), area)
+        window = shown.window
+        window.update()
+        assert window.winfo_width() <= area[2]
+        assert window.winfo_height() <= area[3] * 8 // 10
+        assert window.winfo_rooty() + window.winfo_height() <= area[3]
+        # Tk cuts off a widget that it gives less than the widget asks for
+        for widget in (shown.summary, shown.button):
+            assert widget.winfo_height() >= widget.winfo_reqheight()
+            assert widget.winfo_y() + widget.winfo_height() <= window.winfo_height()
+        assert shown.summary.winfo_reqwidth() <= window.winfo_width()
+        assert shown.text.winfo_height() > 20
+        assert shown.text.yview() != (0.0, 1.0)
+        assert shown.text.get("1.0", "end-1c") == result.details()
+        window.destroy()
+    finally:
+        font.configure(size=before)
+
+
+def test_a_message_box_shows_only_a_short_text() -> None:
+    assert fits_message_box("\n".join(["line"] * 18))
+    assert not fits_message_box("\n".join(["line"] * 19))
+    assert not fits_message_box("word " * 300)
+
+
+def test_a_subroutine_named_main_program_has_its_own_line(source: _Source, tmp_path: Path) -> None:
+    source.use_main(_rung(Home()), _rung(Coil("C1")))
+    source.programs[2] = Program("Main Program", 2, [_rung(Coil("C1")), _rung(Home())])
+    # Both programs have the name in the warning, so the fixture gives it for both
+    source.warned = [LegacyEncodingWarning("Math", "H70000", "odd.", 1, "Main Program")]
+
+    result = source.export(tmp_path / "copy")
+
+    lines = "  Main Program, rung: 1\n  Main Program (subroutine), rung: 2\n"
+    assert lines in result.details()
+    # The copy lacks rung 2 of the subroutine, and has rung 2 of the main program
+    assert result.older == ("Main Program rung 2, Math H70000: odd.",)
+
+
+def test_an_empty_rung_is_explained_without_a_marker(source: _Source, tmp_path: Path) -> None:
+    source.use_main(*LOOP[:3], _rung(_raw(Next())))
+    source.programs[2] = Program(SUB_A, 2, [_rung(Coil("C1"))])
+
+    details = source.export(tmp_path / "copy").details()
+
+    assert "marker" not in details
+    assert (
+        "An empty rung stands in place of it. If it stands in place of a Next, the loop runs on "
+        "to a later Next or to the end of the program."
+    ) in details
+
+
 def test_the_command_shows_why_an_export_failed(boxes) -> None:
     _app(_session(ValueError("no Call")))._export_stripped_project()
 
     (call,) = boxes.showerror.call_args_list
-    assert call.args[1].endswith(": no Call")
+    assert call.args[1].endswith(".\n\nno Call")
 
 
 def test_the_command_needs_the_database(boxes) -> None:

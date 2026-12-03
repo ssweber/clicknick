@@ -30,6 +30,7 @@ from .utils.filters import (  # preserve lru_cache
 )
 from .utils.mdb_shared import database_access_off
 from .views.dialogs import AboutDialog, OdbcWarningDialog
+from .widgets.long_message import show_message
 from .widgets.tooltip import bind_tooltip
 from .workspace_controller import WorkspaceController
 
@@ -1325,18 +1326,23 @@ class ClickNickApp:
             result = session.export_stripped_project(destination)
         except Exception as exc:
             self._update_status("⚠ Could not export the stripped project", "error")
-            messagebox.showerror(
+            show_message(
+                self.root,
                 title,
-                f"Could not export the stripped project to {destination}: {exc}",
-                parent=self.root,
+                f"Could not export the stripped project to {destination}.",
+                str(exc),
+                kind="error",
             )
             return
         self._update_status(
             f"Exported stripped project ({result.file_count} files) to {destination}",
             "connected",
         )
-        show = messagebox.showinfo if result.exact else messagebox.showwarning
-        show(title, f"Exported to {destination}.\n\n{result.notice()}", parent=self.root)
+        summary = f"Exported to {destination}."
+        if headline := result.headline():
+            summary += f"\n\n{headline}"
+        kind = "info" if result.exact else "warning"
+        show_message(self.root, title, summary, result.details(), kind=kind)
 
     def _load_ladder_csv(self):
         """Load a single ladder CSV file onto the clipboard, for the connected CLICK window."""

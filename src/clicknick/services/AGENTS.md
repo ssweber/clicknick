@@ -63,8 +63,10 @@ copy may hold a nickname, a comment, the PLC name, the project name or a subrout
 `tests/test_stripped_export.py` searches every path and file for them. An error message can
 contain these names. Show it only to the user. Never print or log it.
 
-The copy lacks each rung that may hold text that laddercodec cannot remove. `StrippedExport.notice()` names every
-missing rung once, with CLICK's program name and rung number, and says why the rung is missing.
+The copy lacks each rung that may hold text that laddercodec cannot remove. `StrippedExport.details()` names every
+missing rung once, with CLICK's program name and rung number, and says why the rung is missing. That text and the
+message of an error have no length limit. Show them with `show_message` (`widgets/long_message.py`), which opens
+a window that scrolls when the text is long.
 
 ## Backups of src/plc
 

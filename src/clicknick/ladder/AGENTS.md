@@ -26,14 +26,16 @@ and the save also writes a finding for the whole program to `legacy_encodings.js
 `program_save_stripped` writes the bundle for Help > Export Stripped Project
 (`services/stripped_export.py`). It writes neither JSON record, because the records can hold project text.
 `write_bundle(strip="mark")` drops the comments, renames the subroutines, replaces the text in instructions and gives
-each marker a fixed reason. If it raises, the export stops. It replaces each rung that it cannot strip with a marker,
-and the export goes on. pyrung refuses a marker inside a For loop. So a trial write of each program finds these rungs
-first, and `_replace_unreadable` puts an empty rung in place of each one that is inside a loop or is a `next()`.
-Some rungs become markers earlier, and that is intended. A rung that
-holds something unreadable counts as undecoded, even if it also holds a raw instruction. A decoded rung that the CSV
-cannot hold becomes a marker too. The user always learns which rungs are missing, why, and what else may be. The
-`UndecodedRungWarning` for a rung that cannot be stripped can hold a real subroutine name. Show it only to the user.
-The export runs inside `silenced()`, so no warning reaches stderr.
+each marker a fixed reason. If `write_bundle` raises, the export stops. `write_bundle` replaces each rung that it
+cannot strip with a marker, and the export goes on. pyrung refuses a marker inside a For loop. So a trial write of each
+program finds these rungs first, and `_replace_unreadable` puts an empty rung in place of each one that is inside a
+loop or that holds a decoded `Next`. A `Next` held as raw bytes outside a loop gets a marker.
+
+Some rungs become markers before `write_bundle` sees them, and that is intended. A rung that holds something unreadable
+counts as undecoded, even if it also holds a raw instruction. A decoded rung that the CSV cannot hold becomes a marker
+too. The user always learns which rungs are missing, why, and what else may be. The `UndecodedRungWarning` for a rung
+that cannot be stripped can hold a real subroutine name. Show it only to the user. The export runs inside `silenced()`,
+so no warning reaches stderr.
 
 For encoder/codec work, **work in the laddercodec repo** (`../laddercodec`).
 

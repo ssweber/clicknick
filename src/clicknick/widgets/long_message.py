@@ -1,0 +1,99 @@
+"""Show a message of any length, with its summary and its button always on the screen."""
+
+from __future__ import annotations
+
+import textwrap
+import tkinter as tk
+from tkinter import messagebox, ttk
+from typing import Literal
+
+import win32api
+
+# A message box does not scroll, so only a short text goes into one
+_BOX_LINES = 18
+_BOX_COLUMNS = 60
+_NEAREST_MONITOR = 2
+
+Area = tuple[int, int, int, int]
+
+
+def fits_message_box(text: str) -> bool:
+    """Return True if a message box can show *text* on a small screen."""
+    lines = sum(len(textwrap.wrap(line, _BOX_COLUMNS)) or 1 for line in text.splitlines())
+    return lines <= _BOX_LINES
+
+
+def _work_area(parent: tk.Misc) -> Area:
+    """Return the edges of the screen that *parent* is on, without the taskbar."""
+    monitor = win32api.MonitorFromWindow(parent.winfo_id(), _NEAREST_MONITOR)
+    return win32api.GetMonitorInfo(monitor)["Work"]
+
+
+class LongMessageWindow:
+    """A window with a summary, text that scrolls and an OK button."""
+
+    def __init__(
+        self, parent: tk.Misc, title: str, summary: str, details: str, area: Area | None = None
+    ) -> None:
+        left, top, right, bottom = area or _work_area(parent)
+        self.window = tk.Toplevel(parent)
+        self.window.title(title)
+        if parent.winfo_viewable():
+            # Windows hides a transient window of a hidden one
+            self.window.transient(parent.winfo_toplevel())
+        # Tk gives space in the order of these packs, so only the text shrinks
+        self.button = ttk.Button(self.window, text="OK", command=self.window.destroy)
+        self.button.pack(side=tk.BOTTOM, pady=10)
+        self.summary = ttk.Label(self.window, text=summary, padding=10)
+        self.summary.pack(fill=tk.X)
+        frame = ttk.Frame(self.window)
+        frame.pack(fill=tk.BOTH, expand=True, padx=10)
+        self.text = tk.Text(frame, wrap=tk.WORD, width=80, height=24, font="TkDefaultFont")
+        scrollbar = ttk.Scrollbar(frame, orient=tk.VERTICAL, command=self.text.yview)
+        self.text.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        self.text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.text.insert(tk.END, details)
+        self.text.configure(state=tk.DISABLED)
+
+        # The title bar and the borders are outside this size
+        self.window.update_idletasks()
+        width = min(frame.winfo_reqwidth() + 20, (right - left) * 9 // 10)
+        self.summary.configure(wraplength=width - 40)
+        self.window.update_idletasks()
+        height = min(self.window.winfo_reqheight(), (bottom - top) * 8 // 10)
+        x = left + (right - left - width) // 2
+        y = top + (bottom - top - height) // 3
+        self.window.geometry(f"{width}x{height}+{x}+{y}")
+        for key in ("<Return>", "<Escape>"):
+            self.window.bind(key, lambda _event: self.window.destroy())
+        self.text.focus_set()
+
+    def wait(self) -> None:
+        """Return when the user closes the window. Other windows take no input until then."""
+        self.window.wait_visibility()
+        self.window.grab_set()
+        self.window.wait_window()
+
+
+def show_message(
+    parent: tk.Misc,
+    title: str,
+    summary: str,
+    details: str,
+    *,
+    kind: Literal["info", "warning", "error"],
+) -> None:
+    """Show *summary* and *details*, and return when the user closes them.
+
+    A short text opens a message box. A longer one opens a window that scrolls *details*.
+    """
+    text = f"{summary}\n\n{details}"
+    if not fits_message_box(text):
+        LongMessageWindow(parent, title, summary, details).wait()
+    elif kind == "error":
+        messagebox.showerror(title, text, parent=parent)
+    elif kind == "warning":
+        messagebox.showwarning(title, text, parent=parent)
+    else:
+        messagebox.showinfo(title, text, parent=parent)
