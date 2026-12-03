@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import textwrap
 import tkinter as tk
 from tkinter import messagebox, ttk
@@ -13,13 +14,16 @@ import win32api
 _BOX_LINES = 18
 _BOX_COLUMNS = 60
 _NEAREST_MONITOR = 2
+# A capital or a non-ASCII character can be twice as wide as a small letter
+_WIDE_RE = re.compile(r"[A-Z]|[^\x00-\x7f]")
 
 Area = tuple[int, int, int, int]
 
 
 def fits_message_box(text: str) -> bool:
     """Return True if a message box can show *text* on a small screen."""
-    lines = sum(len(textwrap.wrap(line, _BOX_COLUMNS)) or 1 for line in text.splitlines())
+    wide = _WIDE_RE.sub("xx", text)
+    lines = sum(len(textwrap.wrap(line, _BOX_COLUMNS)) or 1 for line in wide.splitlines())
     return lines <= _BOX_LINES
 
 
@@ -65,7 +69,7 @@ class LongMessageWindow:
         x = left + (right - left - width) // 2
         y = top + (bottom - top - height) // 3
         self.window.geometry(f"{width}x{height}+{x}+{y}")
-        for key in ("<Return>", "<Escape>"):
+        for key in ("<Return>", "<KP_Enter>", "<Escape>"):
             self.window.bind(key, lambda _event: self.window.destroy())
         self.text.focus_set()
 

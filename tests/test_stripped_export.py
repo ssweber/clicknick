@@ -1038,6 +1038,9 @@ def test_a_message_box_shows_only_a_short_text() -> None:
     assert fits_message_box("\n".join(["line"] * 18))
     assert not fits_message_box("\n".join(["line"] * 19))
     assert not fits_message_box("word " * 300)
+    assert fits_message_box("w" * 1000)
+    assert not fits_message_box("W" * 1000)
+    assert not fits_message_box("\u4e2d" * 1000)
 
 
 def test_a_subroutine_named_main_program_has_its_own_line(source: _Source, tmp_path: Path) -> None:
