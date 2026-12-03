@@ -359,9 +359,9 @@ def _build_tag_addr_key_map(nickname_csv: Path | None) -> _TagMaps:
     has that tag's name, such as ``rtc.month`` for SD21. Any other address with no nickname is
     named by its display address (e.g. "X001").
     """
-    keys = (get_addr_key(memory_type, address) for memory_type, address in iter_address_slots())
     from .tag_names import tag_names
 
+    keys = (get_addr_key(memory_type, address) for memory_type, address in iter_address_slots())
     key_to_tag = tag_names(nickname_csv, keys)
     tag_to_key = {tag: addr_key for addr_key, tag in key_to_tag.items()}
     return tag_to_key, key_to_tag

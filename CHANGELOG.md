@@ -38,13 +38,12 @@
   To keep the array, move the empty address to the end of each instance.
 - If `src/plc` holds files that 0.28.0 or earlier generated, for example after a restore, do not run `clicknick-cli tag apply`. That `tags.py` can hold wrong Retentive settings, initial values, comments and nicknames, and `tag apply` stages each one as your edit.
   Use **Workspace > Reload from CLICK** and make your edits again. If you already ran `tag apply`, undo it in the Address Editor before you Sync.
-
 - The Console lines that ClickNick writes now use the workspace's name for a CLICK system point, such as `rtc.month` for SD21. 0.28.0 used CLICK's nickname, which the Console refuses. In the Address Editor, `upstream:` and `downstream:` also accept the address or the nickname of a system point.
 - The message that stops a CLICK v4 rung from going to an older CLICK now says that CLICK may refuse the rung or change it. 0.28.0 said that CLICK would change it.
 
 ### Fixes
 
-- The Simulator keeps a force on a system point that you can write, such as SC51, in its settings. 0.28.0 could drop it.
+- The Simulator now follows a force on a system point, such as SC51, that you set, change or release in the Console. 0.28.0 did not.
 - `input:`, `output:`, `pivot:`, `upstream:` and `downstream:` now find the system points that the program uses, such as SD21. 0.28.0 left them out.
 - If you save in CLICK just as ClickNick starts its first build, ClickNick now builds again from that save. 0.28.0 could miss the save. The address filters, Check Program, Review Changes and the Simulator could then use the program from before it.
 - If one of CLICK's program files disappears while ClickNick reads the program, ClickNick leaves the workspace as it was. The error names the file, and the number of others if there are more. 0.28.0 could build the program without that subroutine.

@@ -1181,7 +1181,7 @@ def test_forces_set_elsewhere_are_followed(ready):
     assert ready.sim.forces == {}
 
 
-def test_a_force_on_a_system_point_stays_in_the_settings(ready):
+def test_a_force_on_a_system_point_is_followed(ready):
     """pyrung lists a force on SD31 as ``rtc.new_month``, the name of the system tag."""
     key = get_addr_key("SD", 31)
     names = tag_names(None, [key])
@@ -1198,6 +1198,16 @@ def test_a_force_on_a_system_point_stays_in_the_settings(ready):
     assert ready.sim.to_tag("SD31") == "rtc.new_month"
     assert ready.sim.to_address("rtc.new_month") == "SD31"
     assert "force rtc.new_month 7" in _echoes(ready)
+
+    # The Console changes the force, releases it and sets it again.
+    for forces, kept in (
+        ({"rtc.new_month": 9}, {"SD31": 9}),
+        ({}, {}),
+        ({"rtc.new_month": 5}, {"SD31": 5}),
+    ):
+        ready.dap.frame(forces=forces)
+        ready.scheduler.run_ready()
+        assert ready.sim.forces == kept
 
 
 def test_first_frame_after_launch_does_not_clear_desired_forces(ready):

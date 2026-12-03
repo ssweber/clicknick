@@ -87,6 +87,4 @@ def test_a_hex_constant_copied_into_txt_round_trips(tmp_path, typed, written):
     code, out = _round_trip(tmp_path, [_row("-", f"copy({typed},TXT1,{_TO_TEXT})")])
 
     assert f"copy(0x{typed[:-1]}, TXT1" in code
-    assert out == [("-", f"copy({written},TXT1,{_TO_TEXT})")] or out == [
-        ("", f"copy({written},TXT1,{_TO_TEXT})")
-    ]
+    assert out == [("-", f"copy({written},TXT1,{_TO_TEXT})")]
