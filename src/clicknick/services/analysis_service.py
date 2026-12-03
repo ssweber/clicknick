@@ -557,9 +557,10 @@ def _read_program(scr_folder: Path, csv_dir: Path) -> None:
         if lost.parent == scr_folder:
             raise _missing_files_error(scr_folder, {lost.name}) from exc
         raise
-    missing = listed - {program.source for program in result.programs}
-    if missing:
-        raise _missing_files_error(scr_folder, missing)
+    if listed:
+        missing = listed - {program.source for program in result.programs}
+        if missing:
+            raise _missing_files_error(scr_folder, missing)
 
 
 def _regenerate_persisted_project(
