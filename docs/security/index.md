@@ -133,7 +133,7 @@ install-time scripts.
 
 If a script piped into PowerShell is against policy, install uv with
 `winget install --id astral-sh.uv`. If your policy prefers pip, install ClickNick into a
-virtual environment using Python 3.13 or 3.14. See [Install](../install.md).
+virtual environment that uses a [Python version that ClickNick supports](../install.md).
 
 To update: `uv tool upgrade clicknick`. If that leaves you on an old version, see [Install](../install.md).
 
