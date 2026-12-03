@@ -32,6 +32,7 @@
 - laddercodec 0.6.1 to 0.7.0: the workspace now holds an Email with several recipients. ClickNick 0.28.0 could not copy such an Email. [Changelog](https://github.com/ssweber/laddercodec/blob/v0.7.0/CHANGELOG.md)
 - pyrung 0.21.0 to 0.21.1: the fixes above. [Changelog](https://github.com/ssweber/pyrung/blob/v0.21.1/CHANGELOG.md)
 - pywin32 311 to 312, pyodbc 5.3.0 to 5.5.0 and executing 2.2.1 to 2.3.0: the old pywin32 and pyodbc have no build for Python 3.15, and executing 2.3.0 adds support for it.
+- tomlkit 0.15.1 to 0.15.3.
 
 ## v0.28.0 (2026-11-29)
 
