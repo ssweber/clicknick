@@ -22,6 +22,8 @@ from typing import TYPE_CHECKING, Literal
 from pyclickplc.addresses import get_addr_key, iter_address_slots
 from pyrung.click import OldCommentFormError, SystemNicknameRepair, SystemNicknameRepairRequired
 
+from ..utils.click_temp import scr_files
+
 if TYPE_CHECKING:
     from pyclickplc import UnknownModule
     from pyrung import DataView, Program
@@ -518,23 +520,40 @@ def _publish_generated_project(staged_dir: Path, persist_dir: Path) -> None:
         record_generated_plc_source(persist_dir)
 
 
+def _refuse_missing_files(scr_folder: Path, listed: Sequence[Path]) -> None:
+    """Raise FileNotFoundError if a file in *listed* is no longer in *scr_folder*.
+
+    The program read from the folder may then lack a subroutine.
+    """
+    missing = sorted({path.name for path in listed} - {path.name for path in scr_files(scr_folder)})
+    if missing:
+        what = (
+            missing[0] if len(missing) == 1 else f"{missing[0]} and {len(missing) - 1} more files"
+        )
+        raise FileNotFoundError(
+            f"{what} disappeared from {scr_folder} while ClickNick was reading CLICK's "
+            "program, so ClickNick did not update the workspace. If CLICK is still open, save "
+            "the project in CLICK."
+        )
+
+
 def _regenerate_persisted_project(
-    scr_folder: Path,
-    nickname_rows: Mapping[int, AddressRow] | None,
+    csv_dir: Path,
+    nickname_csv: Path | None,
     persist_dir: Path,
     *,
     analog_inputs: frozenset[str],
     workspace_kind: WorkspaceKind = "temporary",
+    before_publish: Callable[[], None] | None = None,
 ) -> Path:
     """Generate the pyrung project in a temporary folder beside *persist_dir*, then copy it in.
 
-    Return *persist_dir*. The workspace receives the project only after the whole project has
-    been generated. The function records *analog_inputs* in csv/, because `tag apply`
-    regenerates the code from csv/.
+    Return *persist_dir*. *csv_dir* holds the CSVs that ``program_save`` wrote, and
+    *nickname_csv* if there is one. The workspace receives the project only after the whole
+    project has been generated and *before_publish* has returned. The function records
+    *analog_inputs* in csv/, because `tag apply` regenerates the code from csv/.
     """
     from pyrung.click import ladder_to_pyrung_project
-
-    from ..ladder.program import program_save
 
     persist_dir.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
@@ -544,20 +563,19 @@ def _regenerate_persisted_project(
         staged_dir.mkdir()
         csv_persist = staged_dir / "csv"
         csv_persist.mkdir()
-        program_save(scr_folder, csv_persist, index=True)
-        persist_nickname_csv = None
-        if nickname_rows is not None:
-            persist_nickname_csv = _write_nicknames_csv(csv_persist, nickname_rows)
+        _copy_missing(csv_dir, csv_persist)
         _write_analog_inputs(csv_persist, analog_inputs)
 
         ladder_to_pyrung_project(
             csv_persist,
-            nickname_csv=persist_nickname_csv,
+            nickname_csv=csv_persist / nickname_csv.name if nickname_csv is not None else None,
             analog_inputs=analog_inputs,
             output_dir=staged_dir,
             index=True,
             workspace_kind=workspace_kind,
         )
+        if before_publish is not None:
+            before_publish()
         _publish_generated_project(staged_dir, persist_dir)
     return persist_dir
 
@@ -593,7 +611,9 @@ def _build_graph(
 
     with tempfile.TemporaryDirectory(prefix="clicknick_analysis_") as tmp:
         csv_dir = Path(tmp)
+        listed = scr_files(scr_folder)
         program_save(scr_folder, csv_dir, index=True)
+        _refuse_missing_files(scr_folder, listed)
 
         nickname_csv = None
         if nickname_rows is not None:
@@ -602,19 +622,20 @@ def _build_graph(
         code = ladder_to_pyrung(csv_dir, nickname_csv=nickname_csv, analog_inputs=analog_inputs)
         tag_maps = _build_tag_addr_key_map(nickname_csv, nickname_rows or {})
 
-    # Write the generated source to the workspace before running it. The user can inspect
-    # and repair the source even if running it does not produce a Program.
-    project_dir = None
-    if persist_dir is not None:
-        project_dir = _regenerate_persisted_project(
-            scr_folder,
-            nickname_rows,
-            persist_dir,
-            analog_inputs=analog_inputs,
-            workspace_kind=workspace_kind,
-        )
-        if on_project_generated is not None:
-            on_project_generated(project_dir, tag_maps)
+        # Write the generated source to the workspace before running it. The user can inspect
+        # and repair the source even if running it does not produce a Program.
+        project_dir = None
+        if persist_dir is not None:
+            project_dir = _regenerate_persisted_project(
+                csv_dir,
+                nickname_csv,
+                persist_dir,
+                analog_inputs=analog_inputs,
+                workspace_kind=workspace_kind,
+                before_publish=lambda: _refuse_missing_files(scr_folder, listed),
+            )
+            if on_project_generated is not None:
+                on_project_generated(project_dir, tag_maps)
 
     namespace: dict[str, object] = {}
     exec(compile(code, "<analysis>", "exec"), namespace)  # noqa: S102

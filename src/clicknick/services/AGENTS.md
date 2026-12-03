@@ -19,6 +19,8 @@ and the nicknames from its database, and generates the workspace again.
   after that, the ScrWatcher starts another build. If that step fails, no build starts and the analysis is marked
   failed. The session makes the ScrWatcher once. The ScrWatcher counts the addresses synced into CLICK's database
   since CLICK last saved. It also holds the count of staged rungs.
+- A build reads CLICK's program once, for both the analysis and the workspace. If a Scr*.tmp file disappears
+  before the build replaces the workspace, the build fails and the workspace stays as it was.
 - When a build finishes, it replaces `csv/` and `src/plc` as a pair and records the generation last. So a
   workspace never holds `csv/` from one save and `src/plc` from another.
 - If a build fails before it replaces them, `project_dir` stays at an earlier save (`project_is_current` is

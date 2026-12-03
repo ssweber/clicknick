@@ -60,17 +60,16 @@ def test_channel_inputs_reach_analysis_and_generated_workspace(tmp_path, monkeyp
 
 @pytest.mark.parametrize("inputs", [frozenset(), frozenset({"DF1", "DF2"})])
 def test_a_generated_workspace_records_its_analog_inputs(tmp_path, monkeypatch, inputs):
-    def save(_source, destination, *, index):
-        (destination / "main.csv").write_text("", encoding="utf-8")
-
-    monkeypatch.setattr("clicknick.ladder.program.program_save", save)
+    csv_dir = tmp_path / "csv"
+    csv_dir.mkdir()
+    (csv_dir / "main.csv").write_text("", encoding="utf-8")
     monkeypatch.setattr(
         "pyrung.click.ladder_to_pyrung_project",
         lambda _csv, *, output_dir, **_kwargs: (output_dir / "src" / "plc").mkdir(parents=True),
     )
 
     project = _regenerate_persisted_project(
-        tmp_path, None, tmp_path / "workspace", analog_inputs=inputs
+        csv_dir, None, tmp_path / "workspace", analog_inputs=inputs
     )
 
     assert read_analog_inputs(project / "csv") == inputs
