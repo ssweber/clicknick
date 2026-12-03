@@ -1379,18 +1379,17 @@ def test_failed_regeneration_keeps_dirty_source_in_place(tmp_path, monkeypatch):
     active = persist / "src" / "plc" / "main.py"
     active.write_text("unfinished work\n", encoding="utf-8")
 
-    def fake_program_save(_scr_folder, csv_dir, *, index):
-        assert index is True
-        (csv_dir / "main.csv").write_text("ladder\n", encoding="utf-8")
+    csv_dir = tmp_path / "csv"
+    csv_dir.mkdir()
+    (csv_dir / "main.csv").write_text("ladder\n", encoding="utf-8")
 
     def fail_generation(*_args, **_kwargs):
         raise RuntimeError("conversion failed")
 
-    monkeypatch.setattr("clicknick.ladder.program.program_save", fake_program_save)
     monkeypatch.setattr("pyrung.click.ladder_to_pyrung_project", fail_generation)
 
     with pytest.raises(RuntimeError, match="conversion failed"):
-        _regenerate_persisted_project(tmp_path, None, persist, analog_inputs=frozenset())
+        _regenerate_persisted_project(csv_dir, None, persist, analog_inputs=frozenset())
 
     assert active.read_text(encoding="utf-8") == "unfinished work\n"
     assert not (persist / "backup" / "src" / "plc").exists()
@@ -1403,7 +1402,11 @@ def test_regeneration_publishes_the_legacy_record_and_removes_it_after_a_clean_s
 
     from laddercodec import LegacyEncodingWarning, Program
 
-    from clicknick.ladder.program import LEGACY_ENCODINGS_FILE, read_legacy_encodings
+    from clicknick.ladder.program import (
+        LEGACY_ENCODINGS_FILE,
+        program_save,
+        read_legacy_encodings,
+    )
 
     stale = [True]
 
@@ -1429,13 +1432,15 @@ def test_regeneration_publishes_the_legacy_record_and_removes_it_after_a_clean_s
     (scr / "Scr1.tmp").write_bytes(b"scr")
     persist = tmp_path / "pyrung_project"
 
-    _regenerate_persisted_project(scr, None, persist, analog_inputs=frozenset())
+    program_save(scr, tmp_path / "first", index=True)
+    _regenerate_persisted_project(tmp_path / "first", None, persist, analog_inputs=frozenset())
 
     record = persist / "csv" / LEGACY_ENCODINGS_FILE
     assert [item.rung for item in read_legacy_encodings(persist / "csv")] == [1]
 
     stale[0] = False  # CLICK saved a clean copy
-    _regenerate_persisted_project(scr, None, persist, analog_inputs=frozenset())
+    program_save(scr, tmp_path / "second", index=True)
+    _regenerate_persisted_project(tmp_path / "second", None, persist, analog_inputs=frozenset())
 
     assert not record.exists()
 
@@ -1476,6 +1481,165 @@ def test_build_with_a_rung_laddercodec_cannot_read_publishes_the_rest(tmp_path, 
     assert svc.undecoded_rungs == (UndecodedRung("Main Program", 2),)
 
 
+def _two_programs(tmp_path, monkeypatch):
+    """Return a CLICK folder with a main program and an uncalled subroutine, and its nicknames.
+
+    Rung 2 of the main program cannot be read, and neither can the comment of rung 3. So the
+    build also writes both record files.
+    """
+    import warnings
+
+    from laddercodec import Coil, Program, Rung, UndecodedCommentWarning, UnknownCondition
+
+    def rung(output: str, first: object = "-", comment: str | None = None) -> Rung:
+        return Rung([[first, *["-"] * 30]], [Coil(output)], comment)
+
+    programs = {
+        b"Scr1.tmp": Program(
+            "Main Program",
+            1,
+            [
+                rung("C1", comment="Start"),
+                rung("C2", UnknownCondition(raw=b"Compare")),
+                rung("C3", comment="UNDECODED comment: bad RTF"),
+            ],
+        ),
+        b"Scr2.tmp": Program("Fill Tank", 2, [rung("C10")]),
+    }
+
+    def decode_program(data):
+        if data == b"Scr1.tmp":
+            warnings.warn(UndecodedCommentWarning(2, "bad RTF", "Main Program"), stacklevel=2)
+        return programs[data]
+
+    monkeypatch.setattr("clicknick.ladder.program.decode_program", decode_program)
+    scr = tmp_path / "scr"
+    scr.mkdir()
+    for name in programs:
+        (scr / name.decode()).write_bytes(name)
+    rows = {get_addr_key("C", 1): AddressRow("C", 1, nickname="Caf\u00e9")}
+    monkeypatch.setattr("clicknick.services.analysis_service._read_nickname_rows", lambda _db: rows)
+    return scr, rows
+
+
+def _files(folder: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(folder).as_posix(): path.read_bytes()
+        for path in folder.rglob("*")
+        if path.is_file()
+    }
+
+
+def test_a_build_reads_clicks_files_once_and_publishes_every_file(tmp_path, monkeypatch) -> None:
+    """The workspace holds exactly the files that its own read and code generation would write."""
+    from clicknick.ladder import program
+
+    scr, rows = _two_programs(tmp_path, monkeypatch)
+    expected = tmp_path / "expected"
+    (expected / "csv").mkdir(parents=True)
+    program.program_save(scr, expected / "csv", index=True)
+    ladder_to_pyrung_project(
+        expected / "csv",
+        nickname_csv=_write_nicknames_csv(expected / "csv", rows),
+        analog_inputs=frozenset(),
+        output_dir=expected,
+        index=True,
+    )
+    (expected / "csv" / "analog_inputs.json").write_text("[]\n", encoding="utf-8")
+    save = MagicMock(side_effect=program.program_save)
+    monkeypatch.setattr("clicknick.ladder.program.program_save", save)
+    workspace = tmp_path / "workspace"
+
+    assert AnalysisService().build(scr, scr / "made_up.mdb", persist_dir=workspace)
+
+    save.assert_called_once()
+    published = _files(workspace)
+    published.pop(generated_source_state_path(workspace).relative_to(workspace).as_posix())
+    assert published == _files(expected)
+    assert program.read_legacy_encodings(workspace / "csv")
+    assert program.read_unread_comments(workspace / "csv")
+
+
+def _lose_scr2(monkeypatch, scr, when: str) -> None:
+    """Make Scr2.tmp disappear at *when*. It comes back unless *when* ends in "for good"."""
+    from clicknick.ladder import program
+
+    lost = scr / "Scr2.tmp"
+    list_files, decode, save = program.scr_files, program._decode_scr, program.program_save
+
+    if when.startswith("the listing"):
+
+        def list_without(folder):
+            return [path for path in list_files(folder) if path.name != lost.name]
+
+        monkeypatch.setattr(program, "scr_files", list_without)
+    elif when.startswith("between"):
+
+        def list_then_lose(folder):
+            found = list_files(folder)
+            lost.unlink()
+            return found
+
+        monkeypatch.setattr(program, "scr_files", list_then_lose)
+    elif when.startswith("all"):
+
+        def lose_all(*args, **kwargs):
+            for path in list_files(scr):
+                path.unlink()
+            return save(*args, **kwargs)
+
+        monkeypatch.setattr(program, "program_save", lose_all)
+    else:
+
+        def decode_then_lose(data):
+            if data == b"Scr2.tmp":
+                lost.unlink()
+            return decode(data)
+
+        monkeypatch.setattr(program, "_decode_scr", decode_then_lose)
+
+
+@pytest.mark.parametrize(
+    ("when", "named"),
+    [
+        ("the listing only", "Scr2.tmp"),
+        ("between the list and the read, for good", "Scr2.tmp"),
+        ("all files, for good", "Scr1.tmp and 1 more file"),
+    ],
+)
+def test_a_partial_read_leaves_the_workspace_alone(tmp_path, monkeypatch, when, named) -> None:
+    """Nothing calls the subroutine, so pyrung would accept the program without it."""
+    scr, _rows = _two_programs(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    svc = AnalysisService()
+    assert svc.build(scr, scr / "made_up.mdb", persist_dir=workspace)
+    before = _files(workspace)
+    _lose_scr2(monkeypatch, scr, when)
+
+    with pytest.raises(FileNotFoundError):
+        svc.build(scr, scr / "made_up.mdb", persist_dir=workspace)
+
+    assert svc.status is AnalysisStatus.FAILED
+    assert svc.error.partition(": ")[2] == (
+        f"{named} disappeared from {scr} while ClickNick was reading CLICK's program, so "
+        "ClickNick did not update the workspace. ClickNick builds again after CLICK's next save."
+    )
+    assert not svc.project_is_current
+    assert _files(workspace) == before
+
+
+def test_a_file_that_disappears_after_it_was_read_does_not_fail_the_build(
+    tmp_path, monkeypatch
+) -> None:
+    scr, _rows = _two_programs(tmp_path, monkeypatch)
+    _lose_scr2(monkeypatch, scr, "after the read, for good")
+
+    assert AnalysisService().build(scr, scr / "made_up.mdb", persist_dir=tmp_path / "workspace")
+
+    assert not (scr / "Scr2.tmp").exists()
+    assert list((tmp_path / "workspace" / "csv" / "subroutines").glob("*.csv"))
+
+
 @pytest.mark.parametrize(
     "row",
     [
@@ -1484,20 +1648,22 @@ def test_build_with_a_rung_laddercodec_cannot_read_publishes_the_rest(tmp_path, 
     ],
     ids=["comment with a degree sign", "nickname with an e-acute"],
 )
-def test_the_workspace_builds_from_a_nickname_or_comment_outside_ascii(
-    tmp_path, monkeypatch, row
-) -> None:
+def test_the_workspace_builds_from_a_nickname_or_comment_outside_ascii(tmp_path, row) -> None:
     """A nickname or comment that cp1252 has, but ASCII lacks, builds through pyrung from the cp1252 file."""
     from laddercodec import Coil, Rung, write_csv
 
-    def fake_program_save(_scr_folder, csv_dir, *, index):
-        rung = Rung(conditions=[["-"] * 31], instructions=[Coil("Y001")], comment=None)
-        write_csv(csv_dir / "main.csv", [rung], index=index)
-
-    monkeypatch.setattr("clicknick.ladder.program.program_save", fake_program_save)
+    csv_dir = tmp_path / "csv"
+    csv_dir.mkdir()
+    rung = Rung(conditions=[["-"] * 31], instructions=[Coil("Y001")], comment=None)
+    write_csv(csv_dir / "main.csv", [rung], index=True)
     persist = tmp_path / "workspace"
 
-    _regenerate_persisted_project(tmp_path, {1: row}, persist, analog_inputs=frozenset())
+    _regenerate_persisted_project(
+        csv_dir,
+        _write_nicknames_csv(csv_dir, {1: row}),
+        persist,
+        analog_inputs=frozenset(),
+    )
 
     nicknames = persist / "csv" / "nicknames.csv"
     assert row.nickname in nicknames.read_bytes().decode("cp1252")

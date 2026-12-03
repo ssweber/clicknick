@@ -22,6 +22,8 @@ from typing import TYPE_CHECKING, Literal
 from pyclickplc.addresses import get_addr_key, iter_address_slots
 from pyrung.click import OldCommentFormError, SystemNicknameRepair, SystemNicknameRepairRequired
 
+from ..utils.click_temp import scr_files
+
 if TYPE_CHECKING:
     from pyclickplc import UnknownModule
     from pyrung import DataView, Program
@@ -518,9 +520,52 @@ def _publish_generated_project(staged_dir: Path, persist_dir: Path) -> None:
         record_generated_plc_source(persist_dir)
 
 
+class ScrFilesMissingError(FileNotFoundError):
+    """Raised when a Scr*.tmp file disappears before the build has read it."""
+
+
+def _missing_files_error(scr_folder: Path, missing: Iterable[str]) -> ScrFilesMissingError:
+    """Return the error for a read of *scr_folder* that lacks the files in *missing*."""
+    first, *others = sorted(missing, key=str.casefold)
+    if others:
+        first += f" and {len(others)} more file{'' if len(others) == 1 else 's'}"
+    return ScrFilesMissingError(
+        f"{first} disappeared from {scr_folder} while ClickNick was reading CLICK's program, "
+        "so ClickNick did not update the workspace. ClickNick builds again after CLICK's next "
+        "save."
+    )
+
+
+def _read_program(scr_folder: Path, csv_dir: Path) -> None:
+    """Write the program in *scr_folder* to *csv_dir* as CSVs.
+
+    Raise ScrFilesMissingError if a Scr*.tmp file disappears before it is read. Without its
+    subroutine, the program could still convert.
+    """
+    from ..ladder.program import program_save
+
+    listed = {path.name for path in scr_files(scr_folder)}
+    try:
+        result = program_save(scr_folder, csv_dir, index=True)
+    except FileNotFoundError as exc:
+        if exc.filename is None:
+            # program_save found no Scr*.tmp file at all
+            if not listed:
+                raise ScrFilesMissingError(*exc.args) from exc
+            raise _missing_files_error(scr_folder, listed) from exc
+        lost = Path(exc.filename)
+        if lost.parent == scr_folder:
+            raise _missing_files_error(scr_folder, {lost.name}) from exc
+        raise
+    if listed:
+        missing = listed - {program.source for program in result.programs}
+        if missing:
+            raise _missing_files_error(scr_folder, missing)
+
+
 def _regenerate_persisted_project(
-    scr_folder: Path,
-    nickname_rows: Mapping[int, AddressRow] | None,
+    csv_dir: Path,
+    nickname_csv: Path | None,
     persist_dir: Path,
     *,
     analog_inputs: frozenset[str],
@@ -528,13 +573,12 @@ def _regenerate_persisted_project(
 ) -> Path:
     """Generate the pyrung project in a temporary folder beside *persist_dir*, then copy it in.
 
-    Return *persist_dir*. The workspace receives the project only after the whole project has
-    been generated. The function records *analog_inputs* in csv/, because `tag apply`
-    regenerates the code from csv/.
+    Return *persist_dir*. *csv_dir* holds the CSVs that ``program_save`` wrote, and
+    *nickname_csv* if there is one. The workspace receives the project only after the whole
+    project has been generated. The function records *analog_inputs* in csv/, because
+    `tag apply` regenerates the code from csv/.
     """
     from pyrung.click import ladder_to_pyrung_project
-
-    from ..ladder.program import program_save
 
     persist_dir.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
@@ -544,15 +588,12 @@ def _regenerate_persisted_project(
         staged_dir.mkdir()
         csv_persist = staged_dir / "csv"
         csv_persist.mkdir()
-        program_save(scr_folder, csv_persist, index=True)
-        persist_nickname_csv = None
-        if nickname_rows is not None:
-            persist_nickname_csv = _write_nicknames_csv(csv_persist, nickname_rows)
+        _copy_missing(csv_dir, csv_persist)
         _write_analog_inputs(csv_persist, analog_inputs)
 
         ladder_to_pyrung_project(
             csv_persist,
-            nickname_csv=persist_nickname_csv,
+            nickname_csv=csv_persist / nickname_csv.name if nickname_csv is not None else None,
             analog_inputs=analog_inputs,
             output_dir=staged_dir,
             index=True,
@@ -585,15 +626,13 @@ def _build_graph(
     """
     from pyrung.click import ladder_to_pyrung
 
-    from ..ladder.program import program_save
-
     nickname_rows = _read_nickname_rows(db_path) if db_path is not None else None
     # Read Project.ini once, like the nicknames, and use it for both the code and the workspace.
     analog_inputs = _read_channel_inputs(scr_folder, on_warning)
 
     with tempfile.TemporaryDirectory(prefix="clicknick_analysis_") as tmp:
         csv_dir = Path(tmp)
-        program_save(scr_folder, csv_dir, index=True)
+        _read_program(scr_folder, csv_dir)
 
         nickname_csv = None
         if nickname_rows is not None:
@@ -602,19 +641,19 @@ def _build_graph(
         code = ladder_to_pyrung(csv_dir, nickname_csv=nickname_csv, analog_inputs=analog_inputs)
         tag_maps = _build_tag_addr_key_map(nickname_csv, nickname_rows or {})
 
-    # Write the generated source to the workspace before running it. The user can inspect
-    # and repair the source even if running it does not produce a Program.
-    project_dir = None
-    if persist_dir is not None:
-        project_dir = _regenerate_persisted_project(
-            scr_folder,
-            nickname_rows,
-            persist_dir,
-            analog_inputs=analog_inputs,
-            workspace_kind=workspace_kind,
-        )
-        if on_project_generated is not None:
-            on_project_generated(project_dir, tag_maps)
+        # Write the generated source to the workspace before running it. The user can inspect
+        # and repair the source even if running it does not produce a Program.
+        project_dir = None
+        if persist_dir is not None:
+            project_dir = _regenerate_persisted_project(
+                csv_dir,
+                nickname_csv,
+                persist_dir,
+                analog_inputs=analog_inputs,
+                workspace_kind=workspace_kind,
+            )
+            if on_project_generated is not None:
+                on_project_generated(project_dir, tag_maps)
 
     namespace: dict[str, object] = {}
     exec(compile(code, "<analysis>", "exec"), namespace)  # noqa: S102

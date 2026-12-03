@@ -522,6 +522,241 @@ def test_asking_for_analysis_while_it_builds_does_not_queue_another(tmp_path, mo
     session.scr_watcher.stop()
 
 
+def _save_when_a_build_starts(session, scr: Path) -> MagicMock:
+    """Replace the build thread. Each build that starts sees CLICK save *scr* at that moment."""
+
+    def build(_folder, _db):
+        session.analysis.mark_building()
+        if start.call_count == 1:
+            scr.write_text("the next save, which is longer", encoding="utf-8")
+
+    start = MagicMock(side_effect=build)
+    session._start_analysis_thread = start
+    return start
+
+
+def test_a_save_as_the_first_build_starts_is_counted(tmp_path, monkeypatch) -> None:
+    """The build may already have read the file that CLICK then saves again."""
+    db_path = _saved_click_project(tmp_path, monkeypatch)
+    session = ConnectionSession(ClickConnection("1", 2, "Example.ckp"), has_database=True)
+    start = _save_when_a_build_starts(session, tmp_path / "Scr1.tmp")
+
+    session.start_analysis(MagicMock())
+    assert start.call_count == 1
+    _settle(session.scr_watcher)
+    _settle(session.scr_watcher)
+
+    assert session._save_count == 1
+    assert start.call_args_list == [call(tmp_path, db_path)] * 2
+    session.scr_watcher.stop()
+
+
+def test_a_save_as_the_build_in_another_folder_starts_is_counted(tmp_path, monkeypatch) -> None:
+    guessed, found = tmp_path / "guessed", tmp_path / "found"
+    guessed.mkdir()
+    found.mkdir()
+    db_path = _saved_click_project(found, monkeypatch)
+    database: list[str] = []
+    monkeypatch.setattr(
+        "clicknick.utils.mdb_shared.find_click_database",
+        lambda **_kwargs: database[0] if database else None,
+    )
+    monkeypatch.setattr("clicknick.utils.click_temp.click_temp_dir", lambda _hwnd: guessed)
+    session = ConnectionSession(ClickConnection("1", 2, "Example.ckp"), has_database=True)
+    session.start_analysis(MagicMock())
+    assert session.scr_watcher.folder == guessed
+    database.append(str(db_path))
+    start = _save_when_a_build_starts(session, found / "Scr1.tmp")
+
+    session.start_analysis(MagicMock())
+    _settle(session.scr_watcher)
+    _settle(session.scr_watcher)
+
+    assert session._save_count == 1
+    assert start.call_args_list == [call(found, db_path)] * 2
+    session.scr_watcher.stop()
+
+
+def test_a_save_between_the_snapshot_and_the_build_costs_one_more_build(
+    tmp_path, monkeypatch
+) -> None:
+    from clicknick.services.scr_watcher import ScrWatcher
+
+    _saved_click_project(tmp_path, monkeypatch)
+    session = ConnectionSession(ClickConnection("1", 2, "Example.ckp"), has_database=True)
+    session._start_analysis_thread = MagicMock()
+    start = ScrWatcher.start
+
+    def start_then_save(watcher, root):
+        start(watcher, root)
+        (tmp_path / "Scr1.tmp").write_text("the next save", encoding="utf-8")
+
+    monkeypatch.setattr(ScrWatcher, "start", start_then_save)
+    session.start_analysis(MagicMock())
+    _settle(session.scr_watcher)
+    _settle(session.scr_watcher)
+
+    assert session._start_analysis_thread.call_count == 2
+    session.scr_watcher.stop()
+
+
+def test_no_build_starts_until_the_watcher_exists(tmp_path, monkeypatch) -> None:
+    """If the watcher cannot read the folder, the next request starts both, once each."""
+    from clicknick.services.scr_watcher import ScrWatcher
+
+    _saved_click_project(tmp_path, monkeypatch)
+    session = ConnectionSession(ClickConnection("1", 2, "Example.ckp"), has_database=True)
+    session._start_analysis_thread = MagicMock()
+    snapshot = ScrWatcher._snapshot
+    monkeypatch.setattr(ScrWatcher, "_snapshot", MagicMock(side_effect=OSError("denied")))
+
+    session.start_analysis(MagicMock())
+    session._start_analysis_thread.assert_not_called()
+    assert session.scr_watcher is None
+    assert session.analysis.status is AnalysisStatus.FAILED
+    assert session.analysis.error == "ClickNick could not watch the CLICK project's folder: denied"
+
+    monkeypatch.setattr(ScrWatcher, "_snapshot", snapshot)
+    session.start_analysis(MagicMock())
+    session._start_analysis_thread.assert_called_once()
+    session.scr_watcher.stop()
+
+
+@pytest.mark.parametrize("moved", [False, True], ids=["first folder", "another folder"])
+def test_files_that_appear_before_the_snapshot_are_built(tmp_path, monkeypatch, moved) -> None:
+    """The first look finds no Scr*.tmp. CLICK finishes its save before the snapshot."""
+    from clicknick.services.scr_watcher import ScrWatcher
+
+    db_path = _saved_click_project(tmp_path, monkeypatch)
+    (tmp_path / "Scr1.tmp").unlink()
+    session = ConnectionSession(ClickConnection("1", 2, "Example.ckp"), has_database=True)
+    session._start_analysis_thread = MagicMock()
+    if moved:
+        guessed = tmp_path / "guessed"
+        guessed.mkdir()
+        monkeypatch.setattr("clicknick.utils.click_temp.click_temp_dir", lambda _hwnd: guessed)
+        session.scr_watcher = ScrWatcher(guessed, session._on_scr_changed)
+    snapshot = ScrWatcher._snapshot
+
+    def save_then_look(watcher):
+        (tmp_path / "Scr1.tmp").write_text("ladder", encoding="utf-8")
+        return snapshot(watcher)
+
+    monkeypatch.setattr(ScrWatcher, "_snapshot", save_then_look)
+    session.start_analysis(MagicMock())
+
+    session._start_analysis_thread.assert_called_once_with(tmp_path, db_path)
+    assert session.scr_watcher.folder == tmp_path
+    session.scr_watcher.stop()
+
+
+def _hide(path: Path):
+    """Take *path* away. Return a function that puts it back with the same time and size."""
+    aside = path.with_name("aside.bin")
+    path.rename(aside)
+    return lambda: aside.rename(path)
+
+
+def test_files_that_vanish_as_a_save_is_counted_are_built_when_they_return(
+    tmp_path, monkeypatch
+) -> None:
+    db_path = _saved_click_project(tmp_path, monkeypatch)
+    session = ConnectionSession(ClickConnection("1", 2, "Example.ckp"), has_database=True)
+    session._start_analysis_thread = MagicMock()
+    session.start_analysis(MagicMock())
+    session._start_analysis_thread.reset_mock()
+    scr = tmp_path / "Scr1.tmp"
+    scr.write_text("the next save", encoding="utf-8")
+    find = session._analysis_paths
+    put_back: list = []
+
+    def find_nothing():
+        put_back.append(_hide(scr))
+        return find()
+
+    monkeypatch.setattr(session, "_analysis_paths", find_nothing)
+    _settle(session.scr_watcher)
+    monkeypatch.setattr(session, "_analysis_paths", find)
+    session._start_analysis_thread.assert_not_called()
+    put_back[0]()
+    _settle(session.scr_watcher)
+
+    session._start_analysis_thread.assert_called_once_with(tmp_path, db_path)
+    assert session._save_count == 1
+    session.scr_watcher.stop()
+
+
+def test_a_build_that_lost_a_file_runs_again_when_the_file_returns(tmp_path, monkeypatch) -> None:
+    """The file returns with the same time and size, so the watcher sees no save."""
+    from clicknick.ladder import program
+
+    _saved_click_project(tmp_path, monkeypatch)
+    scr = tmp_path / "Scr1.tmp"
+    put_back: list = []
+    builds: list[str] = []
+
+    def save(*_args, **_kwargs):
+        builds.append("build")
+        if len(builds) == 1:
+            put_back.append(_hide(scr))
+        raise FileNotFoundError(2, "No such file", str(scr)) if len(builds) == 1 else ValueError
+
+    monkeypatch.setattr(program, "program_save", save)
+    monkeypatch.setattr("clicknick.services.analysis_service._read_nickname_rows", lambda _db: {})
+    finished = threading.Semaphore(0)
+    session = ConnectionSession(
+        ClickConnection("1", 2, "Example.ckp"),
+        has_database=True,
+        on_build_finished=finished.release,
+    )
+    session.start_analysis(MagicMock())
+    assert finished.acquire(timeout=20)
+    assert session.analysis.error.partition(": ")[2].startswith("Scr1.tmp disappeared from")
+    put_back[0]()
+    _settle(session.scr_watcher)
+    assert finished.acquire(timeout=20)
+
+    # The second build fails for another reason, so nothing tries it again
+    _settle(session.scr_watcher)
+    _settle(session.scr_watcher)
+    assert builds == ["build", "build"]
+    assert session._save_count == 0
+    session.scr_watcher.stop()
+
+
+def test_a_failed_move_to_another_folder_is_tried_again(tmp_path, monkeypatch) -> None:
+    from clicknick.services.scr_watcher import ScrWatcher
+
+    found = tmp_path / "found"
+    found.mkdir()
+    (tmp_path / "Scr1.tmp").write_text("other", encoding="utf-8")
+    watcher = ScrWatcher(tmp_path, MagicMock())
+    snapshot = ScrWatcher._snapshot
+    monkeypatch.setattr(ScrWatcher, "_snapshot", MagicMock(side_effect=OSError("denied")))
+    with pytest.raises(OSError, match="denied"):
+        watcher.watch(found)
+    assert watcher.folder == tmp_path
+    monkeypatch.setattr(ScrWatcher, "_snapshot", snapshot)
+    watcher.watch(found)
+    assert watcher.folder == found
+
+
+def test_watching_starts_with_a_build_when_one_already_runs(tmp_path, monkeypatch) -> None:
+    """That build may have read CLICK's files before the watcher's first look at them."""
+    _saved_click_project(tmp_path, monkeypatch)
+    session = ConnectionSession(ClickConnection("1", 2, "Example.ckp"), has_database=True)
+    session._start_analysis_thread = MagicMock()
+    root = MagicMock()
+    session.reload_workspace_from_click(root)
+    session.analysis.mark_building()
+
+    session.start_analysis(root)
+    assert session._start_analysis_thread.call_count == 2
+    session.start_analysis(root)
+    assert session._start_analysis_thread.call_count == 2
+    session.scr_watcher.stop()
+
+
 def test_saved_program_reports_what_can_be_compared(tmp_path) -> None:
     session = ConnectionSession(ClickConnection("1", 2, "Example.ckp"), has_database=True)
     assert session.saved_program().csv_dir is None

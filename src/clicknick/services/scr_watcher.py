@@ -51,7 +51,11 @@ class ScrWatcher:
         scr_folder: Path,
         on_changed: Callable[[], None],
         on_sync_status_changed: Callable[[int], None] | None = None,
+        on_files_returned: Callable[[], None] | None = None,
     ) -> None:
+        self._on_files_returned = on_files_returned
+        # A build found files missing. The build worker may set this.
+        self._files_were_missing = False
         self._folder = scr_folder
         self._on_changed = on_changed
         self._on_sync_status_changed = on_sync_status_changed
@@ -88,9 +92,22 @@ class ScrWatcher:
         still counts.
         """
         if _resolved(scr_folder) != _resolved(self._folder):
+            previous = self._folder
             self._folder = scr_folder
-            self._last_snapshot = self._snapshot()
+            try:
+                self._last_snapshot = self._snapshot()
+            except OSError:
+                # The caller can then try the same folder again
+                self._folder = previous
+                raise
             self._settling = None
+
+    def retry_when_files_return(self) -> None:
+        """Call ``on_files_returned`` once, when the files are as the last save left them.
+
+        If they come back changed, they count as a save, and that callback is not called.
+        """
+        self._files_were_missing = True
 
     def record_sync(self, addr_keys: Iterable[int]) -> None:
         before = len(self._synced_keys)
@@ -131,6 +148,10 @@ class ScrWatcher:
             # No Scr*.tmp left is not a save: there is nothing to read.
             if not current or current == self._last_snapshot:
                 self._settling = None
+                if current and self._files_were_missing:
+                    self._files_were_missing = False
+                    if self._on_files_returned is not None:
+                        self._on_files_returned()
             elif current != self._settling:
                 self._settling = current  # CLICK may still be writing
                 self._quiet_checks = 0
@@ -139,6 +160,8 @@ class ScrWatcher:
             else:
                 self._last_snapshot = current
                 self._settling = None
+                # The build that this save starts reads the files that were missing
+                self._files_were_missing = False
                 self._on_changed()
                 self._synced_keys.clear()
                 self._staged_rungs = 0
