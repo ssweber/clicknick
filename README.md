@@ -38,11 +38,15 @@ Already have uv? Update it with `uv self update` (or `winget upgrade astral-sh.u
 ### 2. Install and run ClickNick
 
 ```powershell
-uv tool install clicknick
+uv tool install clicknick --python 3.14
 clicknick
 ```
 
-To upgrade later, run `uv tool upgrade clicknick`. To try the latest release without installing it, run `uvx clicknick@latest`.
+Keep `--python 3.14` in the command. Without it, uv may use Python 3.15 and install an old ClickNick, such as 0.22.1. uv shows no error, and `uv tool upgrade clicknick` does not fix it.
+
+If `uv tool upgrade clicknick` leaves you on an old version, run `uv tool install clicknick --python 3.14 --reinstall`.
+
+To upgrade later, run `uv tool upgrade clicknick`. To try the latest release without installing it, run `uvx --python 3.14 clicknick@latest`.
 
 Then open your CLICK project as usual. ClickNick detects the open project and connects to it.
 
@@ -51,7 +55,7 @@ On Windows x64, a separate database driver normally isn't needed. If connecting 
 <details>
 <summary>Install with pip instead</summary>
 
-Python 3.13 or 3.14 is required.
+Python 3.13 or 3.14 is required. On Python 3.15, pip can install an old ClickNick with no error.
 
 ```powershell
 pip install clicknick

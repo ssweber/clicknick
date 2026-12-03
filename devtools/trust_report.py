@@ -907,7 +907,7 @@ evidence for this release. They are not a formal security audit.</p>
 {render_checks(rep.checks)}
 
 <h2>Runtime dependencies</h2>
-<p>Every distribution that <code>uv tool install clicknick=={esc(rep.version)}</code> installs. ClickNick pins its
+<p>Every distribution that <code>uv tool install clicknick=={esc(rep.version)} --python 3.14</code> installs. ClickNick pins its
 whole runtime tree to exact versions, shown in the "Pin" column. A fresh install therefore matches this table and
 the SBOM. A release check below confirms that the pins match <code>uv.lock</code>. "Used by" names the package that needs it. "First-party" means
 written by the ClickNick author. "Native code" reflects the Windows x64 wheels installed in the build environment.</p>
@@ -949,7 +949,7 @@ uv run python devtools/trust_report.py                 # regenerate this page in
 <p>To check the copy you installed, run <code>uv tool dir</code> to find the install folder. The wheel's files are
 unpacked there. <code>pip download clicknick=={esc(rep.version)} --no-deps</code> fetches the exact wheel
 from PyPI, so that you can hash it. To install this exact version rather than the latest:
-<code>uv tool install clicknick=={esc(rep.version)}</code>.</p>
+<code>uv tool install clicknick=={esc(rep.version)} --python 3.14</code>.</p>
 </main></body></html>
 """
 

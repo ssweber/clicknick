@@ -28,4 +28,4 @@ Built on [pyrung](https://pyrung.com/pyrung/), the engine that runs your ladder 
 
 ## Get started
 
-Two steps: install `uv`, then `uv tool install clicknick`. [Install](install.md) · [Take the tour](tour/simulator.md)
+Two steps: install `uv`, then `uv tool install clicknick --python 3.14`. [Install](install.md) · [Take the tour](tour/simulator.md)
