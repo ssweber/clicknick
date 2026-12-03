@@ -172,9 +172,10 @@ def _press(widget, sequence: str) -> None:
     script = widget.bind(sequence)
     assert script, f"nothing bound to {sequence}"
     command = re.search(r"\[(\S+)", script).group(1)
-    # One value per field of tkinter's event substitution (Misc._subst_format)
-    fields = ["0", "??", "0", "??", "??", "4", "0", "??", "0", "0"]
-    fields += ["", "0", "z", "0", str(widget), "2", "0", "0", "0"]
+    # tkinter passes one value per field. Python 3.15 added the field %d.
+    unused = {"%b": "??", "%d": "??", "%f": "??", "%h": "??", "%t": "??", "%w": "??"}
+    values = unused | {"%k": "90", "%s": "4", "%A": "", "%K": "z", "%W": str(widget), "%T": "2"}
+    fields = [values.get(field, "0") for field in tk.Misc._subst_format]
     widget.tk.call(command, *fields)
 
 

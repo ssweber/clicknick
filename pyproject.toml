@@ -13,7 +13,7 @@ authors = [
 ]
 readme = "README.md"
 license = "AGPL-3.0"
-requires-python = ">=3.13,<3.15"
+requires-python = ">=3.13,<3.16"
 dynamic = ["version"]
 
 # https://pypi.org/classifiers/
@@ -27,6 +27,7 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Typing :: Typed",
     # Include this to avoid accidentally publishing to PyPI:
     # "Private :: Do Not Upload",
@@ -44,12 +45,12 @@ dependencies = [
     "laddercodec==0.7.0",
     "pyclickplc==0.13.1",
     "pyrung==0.21.1",
-    "pywin32==311",
-    "pyodbc==5.3.0",
+    "pywin32==312",
+    "pyodbc==5.5.0",
     "tksheet==7.6.0",
     # Transitive, pinned for reproducible installs:
     "pymodbus==3.12.1",
-    "executing==2.2.1",
+    "executing==2.3.0",
     "pyrsistent==0.20.0",
     "tomlkit==0.15.1",
 ]
