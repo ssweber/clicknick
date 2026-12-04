@@ -395,12 +395,13 @@ def test_a_nickname_over_the_first_compare_starts_right_of_the_rail():
     assert nickname.x - M.width(nickname.text, "nick") / 2 > 1
 
 
-def test_a_long_nickname_is_cut_and_keeps_its_full_text():
+def test_a_nickname_too_long_for_two_lines_is_cut_and_keeps_its_full_text():
     name = "A_Very_Long_Nickname_For_A_Small_Cell_Indeed"
     drawing = lay_out_rung(one_rung("out(Y001)", "X001"), M, nicknames={"X001": name})
-    cut = next(s for s in drawing.shapes if isinstance(s, Text) and s.color == "nick")
-    assert cut.text.endswith("…")
-    assert cut.full == name
+    lines = [s for s in drawing.shapes if isinstance(s, Text) and s.color == "nick"]
+    assert len(lines) == 2
+    assert max(lines, key=lambda s: s.y).text.endswith("…")
+    assert all(s.full == name for s in lines)
 
 
 LONG = "A_Very_Long_Nickname_For_A_Small_Cell_Indeed"
@@ -446,10 +447,41 @@ def test_a_range_coil_gives_its_first_nickname_half_a_column():
     assert name in texts(drawing)
 
 
-def test_a_compare_nickname_uses_the_whole_cell_when_the_other_side_is_a_number():
-    name = "Tank_Level_Rdg"
-    drawing = lay_out_rung(one_rung("out(Y001)", "DS1>=100"), M, nicknames={"DS1": name})
-    assert name in texts(drawing)
+def _nick_lines(drawing) -> list[Text]:
+    """Return the nickname lines, top line first."""
+    return sorted(
+        (s for s in drawing.shapes if isinstance(s, Text) and s.color == "nick"), key=lambda s: s.y
+    )
+
+
+def test_a_long_compare_nickname_wraps_even_when_the_other_side_is_a_number():
+    # CLICK wraps Oven_Temp_Upper_Limit over DS3 >= 100 onto two lines.
+    name = "Oven_Temp_Upper_Limit"
+    drawing = lay_out_rung(one_rung("out(Y001)", "DS3>=100"), M, nicknames={"DS3": name})
+    top, low = _nick_lines(drawing)
+    assert top.text + low.text == name
+    assert top.y < low.y
+    assert top.full == low.full == name
+
+
+def test_a_long_nickname_wraps_onto_two_lines_with_nothing_cut():
+    name = "Conveyor_Motor_Start"
+    assert M.width(name, "nick") > 0.43 * M.cell
+    drawing = lay_out_rung(one_rung("out(Y001)", "X001"), M, nicknames={"X001": name})
+    lines = _nick_lines(drawing)
+    assert [s.text for s in lines] != [name]
+    assert "".join(s.text for s in lines) == name
+    assert all(M.width(s.text, "nick") <= 0.43 * M.cell + 1 for s in lines)
+
+
+def test_a_short_nickname_sits_on_the_lower_line():
+    short = lay_out_rung(one_rung("out(Y001)", "X001"), M, nicknames={"X001": "Pump"})
+    wrapped = lay_out_rung(
+        one_rung("out(Y001)", "X001"), M, nicknames={"X001": "Conveyor_Motor_Start"}
+    )
+    (one,) = _nick_lines(short)
+    assert one.y == _nick_lines(wrapped)[-1].y
+    assert one.full == ""
 
 
 def test_without_nicknames_no_nickname_is_drawn():

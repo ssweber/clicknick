@@ -147,7 +147,8 @@ class Metrics:
         badge = max(7, round(0.62 * line))
         gap = max(4, round(0.5 * line))
         bar = max(5, round(0.6 * line))
-        wire = 2 * line + bar + 2
+        # Above each wire: two lines of nickname, one line of address, and the contact's top half
+        wire = 3 * line + bar + 2
         row = wire + bar + max(4, round(0.6 * line))
         one = badge + 3 + measure("DS0000", "addr")
         # CLICK's columns are about 13.5 lines of address text wide: 204 px for 15 px text.
@@ -295,8 +296,10 @@ class _Layout:
     ) -> None:
         """Draw an operand centred on *cx*, its line ending at *bottom*, with its nickname above it.
 
-        The nickname stays between *lo* and *hi*, the space that belongs to this operand. A nickname
-        too long for that space is cut. A nickname that would cross an edge moves away from it.
+        Like CLICK, a long nickname wraps onto a second line, breaking between any two characters. A
+        one-line nickname sits on the lower line. The nickname stays between *lo* and *hi*, the space
+        that belongs to this operand. A nickname that would cross an edge moves away from it. A nickname
+        too long for two lines is cut with "…".
         """
         if not text:
             return
@@ -306,20 +309,31 @@ class _Layout:
         nickname = self.nicknames.get(text, "")
         if nickname:
             lo = max(lo, 4)
-            shown = self.fit(nickname, "nick", hi - lo)
-            half = m.width(shown, "nick") / 2
+            lines = self.wrap(nickname, "nick", min(self.nick_width(), hi - lo))
+            half = max(m.width(line, "nick") for line in lines) / 2
             nx = min(max(cx, lo + half), hi - half)
-            out.append(
-                Text(
-                    nx,
-                    bottom - m.line,
-                    shown,
-                    "nick",
-                    "nick",
-                    "s",
-                    nickname if shown != nickname else "",
-                )
-            )
+            # Each line keeps the whole name, for the tooltip, when the name is not on one line.
+            full = nickname if lines != [nickname] else ""
+            for i, line in enumerate(reversed(lines)):
+                y = bottom - m.line - i * m.height("nick")
+                out.append(Text(nx, y, line, "nick", "nick", "s", full))
+
+    def nick_width(self) -> float:
+        """Return the width at which a nickname wraps: CLICK wraps at 86 px of a 204 px column."""
+        return round(0.43 * self.m.cell)
+
+    def wrap(self, text: str, font: str, room: float, most: int = 2) -> list[str]:
+        """Return *text* as at most *most* lines that each fit in *room*, the last cut with "…" if needed."""
+        lines: list[str] = []
+        rest = text
+        while rest and len(lines) < most - 1 and self.m.width(rest, font) > room:
+            n = len(rest)
+            while n > 1 and self.m.width(rest[:n], font) > room:
+                n -= 1
+            lines.append(rest[:n])
+            rest = rest[n:]
+        lines.append(self.fit(rest, font, room))
+        return lines
 
     def mark(self, out: list[Shape]) -> list[Shape]:
         """Return *out* with the darker mark colour behind its whole extent."""
@@ -448,12 +462,9 @@ class _Layout:
             out.append(Text(cx, y, COMPARE_SIGNS.get(token.op, token.op), "addr", "ink", "center"))
             quarter = m.cell / 4
             lo, hi = x + 2, x + m.cell - 2
-            # Each nickname keeps to its own half of the cell. It may use the whole cell when the
-            # other operand has no nickname, as when it is a number.
-            left_hi = hi if not self.nicknames.get(token.right) else cx - 2
-            right_lo = lo if not self.nicknames.get(token.left) else cx + 2
-            self.label(out, cx - quarter, label_bottom, token.left, lo, left_hi, token.right)
-            self.label(out, cx + quarter, label_bottom, token.right, right_lo, hi, token.left)
+            # Each nickname keeps to its own half of the cell, even when the other side is a number.
+            self.label(out, cx - quarter, label_bottom, token.left, lo, cx - 2, token.right)
+            self.label(out, cx + quarter, label_bottom, token.right, cx + 2, hi, token.left)
             return
         if not isinstance(token, Contact):
             out.append(Text(cx, y, "?", "bold", "ink", "center"))
