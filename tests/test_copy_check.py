@@ -325,12 +325,17 @@ def test_the_card_draws_keys_and_rung_numbers_as_boxes(tk_root) -> None:
     view.show(card)
 
     (text,) = view.line_texts
-    assert text.get("1.0", "end-1c") == "In CLICK, click  19 , then press  Shift + ↓ ."
+
+    def shown(first="1.0", last="end-1c") -> str:
+        # A no-break space pads each box. Show it as "|" here.
+        return text.get(first, last).replace(chr(0xA0), "|")
+
+    assert shown() == "In CLICK, click |19|, then press |Shift|+|↓|."
     boxed = {
-        tag: [text.get(*pair) for pair in zip(*[iter(text.tag_ranges(tag))] * 2, strict=True)]
+        tag: [shown(*pair) for pair in zip(*[iter(text.tag_ranges(tag))] * 2, strict=True)]
         for tag in ("key", "rung")
     }
-    assert boxed == {"key": [" Shift ", " ↓ "], "rung": [" 19 "]}
+    assert boxed == {"key": ["|Shift|", "|↓|"], "rung": ["|19|"]}
     assert card.text == (
         "Replace rung 19\nSelection matches. Press [Ctrl+V].\n"
         "In CLICK, click [19], then press [Shift]+[↓]."

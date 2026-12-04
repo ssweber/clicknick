@@ -34,8 +34,8 @@ _RUNG_OPEN, _RUNG_CLOSE = "⟪", "⟫"
 _MARKED = re.compile(
     f"({_KEY_OPEN}[^{_KEY_CLOSE}]*{_KEY_CLOSE}|{_RUNG_OPEN}[^{_RUNG_CLOSE}]*{_RUNG_CLOSE})"
 )
-# A thin space on each side keeps the text off the box's edge
-_PAD = " "
+# A space on each side keeps the text off the box's edge. Tk never breaks a line at this space.
+_PAD = " "
 
 
 def key(name: str) -> str:
