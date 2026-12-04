@@ -1493,8 +1493,6 @@ class ShownRung:
     # The rung as pyrung source. If there is no source, its comment and then its logic on one
     # line. The panes show it as the drawn rung's tooltip.
     text: str
-    # All of the rung on one line
-    summary: str
     # The cells and instruction rows that differ from the rung opposite it. None if the rung
     # has no rung opposite it, or if it is not part of a difference.
     marks: CellMarks | None = None
@@ -1554,7 +1552,6 @@ class _Side:
     ) -> ShownRung:
         """Return the rung at *index* (from 0) as CLICK's rung *number*."""
         rung = self.rungs[index]
-        summary = rung_text(rung, self.nicknames)
         lines = [
             _line_key(line)
             for chunk in self.chunks.get(index + 1, ())
@@ -1566,14 +1563,14 @@ class _Side:
             # The whole comment, because two rungs can differ in its last lines only
             comment = [f"# {line}" for line in (rung.comment or "").splitlines()]
             text = "\n".join([*comment, _rung_logic(rung, self.nicknames)])
-        return ShownRung(number, rung, state, text, summary, block=block)
+        return ShownRung(number, rung, state, text, block=block)
 
 
 def more_bar(more: MoreRungs) -> ShownRung:
     """Return the bar that shows the rungs of *more*, such as "▲ 5 more"."""
     arrow = "↕" if more.between else "▲" if more.place[1] == "above" else "▼"
     text = f"{arrow} {more.count} more"
-    return ShownRung(None, None, "same", text, text, more=more)
+    return ShownRung(None, None, "same", text, more=more)
 
 
 def _unchanged(
@@ -1787,7 +1784,7 @@ def difference_panes(
     now = goes
     if not goes and not skip:
         place = "insert an empty rung here"
-        now = [ShownRung(None, None, "new", place, place, block=block)]
+        now = [ShownRung(None, None, "new", place, block=block)]
     # CLICK keeps its own rungs for a skipped difference, so the rungs below keep their numbers
     under_now = at + 1 + i2 - i1
     under_after = under_now if skip else at + 1 + j2 - j1

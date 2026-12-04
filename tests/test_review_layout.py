@@ -277,7 +277,7 @@ def test_a_long_rung_scrolls_sideways_and_keeps_every_condition(review, tmp_path
     # Both panes move sideways together, as far as the end of the longest rung
     panes._xview("moveto", "1.0")
     _settle(window)
-    x = panes.scrolled_sideways()
+    x = panes._x
     assert x > 0
     for pane in (panes.now, panes.after_pane):
         assert pane.canvas.canvasx(0) == x
@@ -288,7 +288,7 @@ def test_a_long_rung_scrolls_sideways_and_keeps_every_condition(review, tmp_path
         assert pane.gutter.winfo_x() == int(pane.body.cget("highlightthickness"))
         assert pane.gutter.winfo_ismapped()
         assert pane.gutter.canvasx(0) == 0
-        assert any(number.strip() for number in pane.numbers())
+        assert any(number.strip() for number in _gutter_numbers(pane))
 
 
 @pytest.mark.parametrize("size", ["760x480", "900x600", "1280x800"])
@@ -336,12 +336,12 @@ def test_the_next_difference_starts_at_the_left(review, tmp_path: Path) -> None:
     panes = window._panes
     panes._xview("moveto", "1.0")
     _settle(window)
-    assert panes.scrolled_sideways() > 0
+    assert panes._x > 0
 
     window._go_to_difference(1)
     _settle(window)
 
-    assert panes.scrolled_sideways() == 0
+    assert panes._x == 0
     edge = int(panes.now.body.cget("highlightthickness"))
     assert panes.now.canvas.canvasx(0) == panes.after_pane.canvas.canvasx(0) == 0
     assert panes.now.gutter.winfo_x() == edge
@@ -465,6 +465,13 @@ def _show_bar(window: tk.Misc, label: tk.Misc) -> None:
 
 def _numbers(pane) -> list[int | None]:
     return [rung.number for rung in pane._rungs if rung.more is None]
+
+
+def _gutter_numbers(pane) -> list[str]:
+    """Return what the gutter shows beside each painted rung, top to bottom: number and mark."""
+    gutter = pane.gutter
+    items = sorted(gutter.find_withtag("number"), key=lambda item: gutter.coords(item)[1])
+    return [gutter.itemcget(item, "text") for item in items if gutter.type(item) == "text"]
 
 
 def _red_places(window: ReviewChangesWindow) -> dict[int | None, int]:
@@ -1186,7 +1193,7 @@ def hidden(tk_root) -> Iterator[Callable[[str], tk.Toplevel]]:
 
 def _shown(number: int, text: str, state="goes") -> ShownRung:
     block = None if state == "same" else 0
-    return ShownRung(number, _coil("Y001"), state, text, text.replace("\n", " "), None, block)
+    return ShownRung(number, _coil("Y001"), state, text, block=block)
 
 
 def _panes(hidden, size: str, content: PanesContent) -> RungPanesView:
@@ -1292,9 +1299,9 @@ def test_the_keyboard_reaches_and_scrolls_both_panes(hidden) -> None:
         assert _run_key(canvas, "<Right>") == "break"
         _settle(view)
         assert view.y() > 0
-        assert view.scrolled_sideways() > 0
+        assert view._x > 0
         for other in (view.now.canvas, view.after_pane.canvas):
-            assert (other.canvasx(0), other.canvasy(0)) == (view.scrolled_sideways(), view.y())
+            assert (other.canvasx(0), other.canvasy(0)) == (view._x, view.y())
         # A key with Alt is the window's, so the pane leaves it alone
         y = view.y()
         assert _run_key(canvas, "<Down>", state=0x20000) == "None"
@@ -1305,9 +1312,9 @@ def test_the_gutter_shows_each_rungs_number_and_mark_beside_it(hidden) -> None:
     view = _panes(hidden, "600x500", _content(2, 1, trim=False))
     now, after = view.now, view.after_pane
 
-    assert now.numbers() == ["    1   ", "    2 - ", "    3 - ", "    4   "]
+    assert _gutter_numbers(now) == ["    1   ", "    2 - ", "    3 - ", "    4   "]
     # The second pane has one new rung opposite two that go, so grey fills the rest of the row
-    assert after.numbers() == ["    1   ", "    2 + ", "    3   "]
+    assert _gutter_numbers(after) == ["    1   ", "    2 + ", "    3   "]
     assert after.canvas.find_withtag("filler")
 
     def heights(pane) -> dict[str, float]:
@@ -1368,11 +1375,11 @@ def test_only_the_rungs_near_the_view_are_painted(review) -> None:
     assert len(_numbers(pane)) == 300
 
     assert len(pane._painted) < 30
-    numbers = {int(text.split()[0]) for text in pane.numbers() if text.split()}
+    numbers = {int(text.split()[0]) for text in _gutter_numbers(pane) if text.split()}
     assert 300 not in numbers
     panes._yview("moveto", "1.0")
     _settle(window)
-    numbers = {int(text.split()[0]) for text in pane.numbers() if text.split()}
+    numbers = {int(text.split()[0]) for text in _gutter_numbers(pane) if text.split()}
     assert 300 in numbers
     assert len(pane._painted) < 60
 

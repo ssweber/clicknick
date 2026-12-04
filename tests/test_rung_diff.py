@@ -2015,7 +2015,6 @@ def test_a_long_rung_keeps_every_condition_in_the_panes(tmp_path: Path) -> None:
     panes = _difference(compare_rungs(before, after), 0)
 
     assert panes.now[0].text == ", ".join([*conditions, "out(Y001)"])
-    assert panes.now[0].summary == panes.now[0].text
     assert panes.after[0].text == ", ".join([*conditions, "out(Y002)"])
 
 

@@ -32,6 +32,7 @@ from clicknick.services.rung_diff import (
     RungPanes,
     compare_rungs,
     format_group,
+    rung_text,
 )
 from clicknick.utils import mdb_operations
 from clicknick.views import review_changes_window
@@ -291,12 +292,21 @@ def _content(window) -> PanesContent:
     return window._panes.show.call_args.args[0]
 
 
-def _pane(rungs) -> list[tuple[int | None, str, str]]:
+def _pane(rungs, nicknames=None) -> list[tuple[int | None, str, str]]:
     """Return the (number, state, one-line text) of each rung of a pane.
 
-    The rows that show more rungs are left out.
+    The text shows *nicknames*, as the drawn rung does. Bars that show more rungs are left out.
     """
-    return [(rung.number, rung.state, rung.summary) for rung in rungs if rung.more is None]
+    return [
+        (rung.number, rung.state, _one_line(rung, nicknames))
+        for rung in rungs
+        if rung.more is None
+    ]
+
+
+def _one_line(rung, nicknames=None) -> str:
+    """Return a pane's rung on one line, or the text of a row that holds no rung."""
+    return rung.text if rung.rung is None else rung_text(rung.rung, nicknames)
 
 
 def _button(window, command: str):
@@ -935,7 +945,7 @@ def test_removed_rungs_are_a_step_with_nothing_to_copy(monkeypatch, copies) -> N
     assert content.now_heading == "In CLICK now: delete the 2 red rungs"
     assert content.after_heading == "After the delete: nothing in place of them"
     assert content.check == "delete"
-    assert [(rung.number, rung.summary) for rung in content.panes.now if rung.state == "goes"] == [
+    assert [(rung.number, _one_line(rung)) for rung in content.panes.now if rung.state == "goes"] == [
         (2, "out(Y002)  # Y002"),
         (3, "out(Y003)  # Y003"),
     ]
@@ -3671,7 +3681,8 @@ def test_a_paste_over_several_rungs_shows_them_with_their_nicknames(monkeypatch,
     ]
 
     def _goes() -> list[tuple[int | None, str, str]]:
-        return [row for row in _pane(_content(window).panes.now) if row[1] == "goes"]
+        content = _content(window)
+        return [row for row in _pane(content.panes.now, content.nicknames) if row[1] == "goes"]
 
     assert _status(window).startswith("Replace rungs 2 to 4 in CLICK with 1 new rung\n")
     assert "ClickNick checks the copy against the red rungs below" in _told(window)

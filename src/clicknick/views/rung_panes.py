@@ -472,13 +472,6 @@ class _Pane:
                 return entry
         return None
 
-    def numbers(self) -> list[str]:
-        """Return what the gutter shows beside each rung painted: its number and its mark."""
-        items = sorted(self.gutter.find_withtag("number"), key=lambda i: self.gutter.coords(i)[1])
-        return [
-            self.gutter.itemcget(item, "text") for item in items if self.gutter.type(item) == "text"
-        ]
-
     def needed(self) -> int:
         """Return how many pixels high the body must be to show everything."""
         return self._view.total() + 2
@@ -988,10 +981,6 @@ class RungPanesView(tk.Frame):
             pane.canvas.configure(scrollregion=(0, 0, wide, max(self._total, 1)))
             pane.canvas.xview_moveto(self._x / wide)
         self._sideways.set(self._x / wide, min((self._x + seen) / wide, 1.0))
-
-    def scrolled_sideways(self) -> int:
-        """Return how many pixels both panes are scrolled sideways."""
-        return self._x
 
     def _place_sideways(self) -> bool:
         """Show the sideways scroll bar if a rung is wider than the panes. Return whether it shows."""
