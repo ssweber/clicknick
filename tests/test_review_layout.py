@@ -1374,6 +1374,20 @@ def test_the_keyboard_reaches_and_scrolls_both_panes(hidden) -> None:
         assert view.y() == y
 
 
+def test_another_program_forgets_the_drawings_of_the_last(hidden) -> None:
+    view = _panes(hidden, "600x500", replace(_content(2, 1, trim=False), about=("a.csv", 0)))
+    first = set(view._drawings[0])
+    assert first
+
+    # Another difference of the same program keeps the drawings
+    view.show(replace(view._content, about=("a.csv", 1)))
+    assert first <= set(view._drawings[0])
+
+    view.show(replace(_content(1, 1, trim=False), about="b.csv"))
+    assert not first & set(view._drawings[0])
+    assert len(view._drawings[0]) == 3
+
+
 def test_each_pane_draws_the_nicknames_of_its_own_side(hidden) -> None:
     content = replace(
         _content(1, 1, trim=False),

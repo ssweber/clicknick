@@ -131,6 +131,12 @@ def _bar_of(row: PaneRow) -> MoreRungs | None:
     return side[0].more if len(side) == 1 else None
 
 
+def _program_of(content: PanesContent) -> object:
+    """Return the program that *content* shows. ``about`` is ``(name, block)`` or ``name``."""
+    about = content.about
+    return about[0] if isinstance(about, tuple) else about
+
+
 def _cell_marks(drawing: RungDrawing) -> list[tuple[float, float]]:
     """Return where each marked cell or instruction of *drawing* starts and ends, in the pane.
 
@@ -1133,6 +1139,11 @@ class RungPanesView(tk.Frame):
         first marked cell of the difference is then out of view, both panes scroll sideways
         until it is in view.
         """
+        program = _program_of(content)
+        if program != _program_of(self._content):
+            # The drawings of another program are not needed again soon
+            for drawings in self._drawings:
+                drawings.clear()
         self._content = content
         if not keep_scroll:
             self._x = 0
