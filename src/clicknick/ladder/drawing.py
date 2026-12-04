@@ -187,7 +187,8 @@ class RungDrawing:
     """One rung, laid out: its shapes and its size in pixels.
 
     *first_wire* is the height of the first row's wire, where a pane puts the rung number. *used* is the
-    number of condition columns that the drawing shows.
+    number of condition columns that the drawing shows. *output_x* is where the output column (AF)
+    starts. *outputs* holds the shapes of the instructions in that column. They are in *shapes* too.
     """
 
     width: float
@@ -196,6 +197,8 @@ class RungDrawing:
     first_wire: float
     used: int
     row_tops: list[float] = field(default_factory=list)
+    output_x: float = 0
+    outputs: list[Shape] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------- addresses and their badges
@@ -252,13 +255,22 @@ class _Layout:
     """Builds the shapes of one rung. One instance lays out one rung."""
 
     def __init__(
-        self, rung: Rung, m: Metrics, nicknames: Mapping[str, str], marks: CellMarks | None
+        self,
+        rung: Rung,
+        m: Metrics,
+        nicknames: Mapping[str, str],
+        marks: CellMarks | None,
+        columns: Sequence[float] | None = None,
     ) -> None:
         self.rung = rung
         self.m = m
         self.nicknames = nicknames
         self.marks = marks
+        self.columns = columns
         self.shapes: list[Shape] = []
+        # Where each condition column starts, and how wide it is (run)
+        self.lefts: list[float] = []
+        self.widths: list[float] = []
 
     # ------------------------------------------------------------ small helpers
 
@@ -379,8 +391,10 @@ class _Layout:
         )
         top = round(0.3 * m.line) + comment_h
         rows = len(rung.conditions)
-        used = max(1, used_columns(rung))
-        x_af = 1 + used * m.cell
+        self.widths = self.column_table(max(1, used_columns(rung)))
+        used = len(self.widths)
+        self.lefts = [1 + sum(self.widths[:c]) for c in range(used)]
+        x_af = 1 + sum(self.widths)
 
         plans = self.plan_instructions(used)
         heights = [float(m.row)] * rows
@@ -423,11 +437,12 @@ class _Layout:
             if tail == "-" or (r == 0 and empty):
                 reaches.add(r)
                 # An empty rung has nothing in column A, so its wire starts at the rail.
-                start = 1 if empty else 1 + used * m.cell
+                start = 1 if empty else x_af
                 self.shapes.append(Line(start, wires[r], x_af, wires[r]))
 
         # Instructions
         covered: set[int] = set()
+        outputs: list[Shape] = []
         for r, (r0, r1, _need, kind) in sorted(plans.items()):
             covered.update(range(r0, r1 + 1))
             out: list[Shape] = []
@@ -437,6 +452,7 @@ class _Layout:
             if self.marks is not None and r in self.marks.rows:
                 out = self.mark(out)
             self.shapes.extend(out)
+            outputs.extend(out)
 
         # The left rail runs the full height, comment included, so stacked rungs show one rail.
         height = bottom + round(0.4 * m.line)
@@ -456,18 +472,19 @@ class _Layout:
             first_wire=wires[0] if wires else top,
             used=used,
             row_tops=tops,
+            output_x=x_af,
+            outputs=outputs,
         )
 
     # ------------------------------------------------------------ conditions
 
     def condition(self, token: Any, r: int, c: int, wires: list[float], tops: list[float]) -> None:
-        m = self.m
-        x = 1 + c * m.cell
+        x, wide = self.lefts[c], self.widths[c]
         y = wires[r]
         out: list[Shape] = []
         if isinstance(token, str):
             if token in ("-", "T"):
-                out.append(Line(x, y, x + m.cell, y))
+                out.append(Line(x, y, x + wide, y))
             if token in ("T", "|") and r + 1 < len(wires):
                 out.append(Line(x, y, x, wires[r + 1]))
         else:
@@ -475,24 +492,25 @@ class _Layout:
                 if r + 1 < len(wires):
                     out.append(Line(x, y, x, wires[r + 1]))
                 token = token.contact
-            self.contact(out, token, x, y)
+            self.contact(out, token, x, y, wide)
         if self.marks is not None and (r, c) in self.marks.cells:
             out = self.mark(out)
         self.shapes.extend(out)
 
-    def contact(self, out: list[Shape], token: Any, x: float, y: float) -> None:
+    def contact(self, out: list[Shape], token: Any, x: float, y: float, wide: float) -> None:
+        """Draw the contact *token* in a column that starts at *x* and is *wide* pixels wide."""
         m = self.m
-        cx = x + m.cell / 2
+        cx = x + wide / 2
         g, h = m.gap / 2 + 2, m.bar
         out.append(Line(x, y, cx - g, y))
-        out.append(Line(cx + g, y, x + m.cell, y))
+        out.append(Line(cx + g, y, x + wide, y))
         out.append(Line(cx - g, y - h, cx - g, y + h, width=2))
         out.append(Line(cx + g, y - h, cx + g, y + h, width=2))
         label_bottom = y - h - 2
         if isinstance(token, CompareContact):
             out.append(Text(cx, y, COMPARE_SIGNS.get(token.op, token.op), "addr", "ink", "center"))
-            quarter = m.cell / 4
-            lo, hi = x + 2, x + m.cell - 2
+            quarter = wide / 4
+            lo, hi = x + 2, x + wide - 2
             # Each nickname keeps to its own half of the cell, even when the other side is a number.
             self.label(out, cx - quarter, label_bottom, token.left, lo, cx - 2, token.right)
             self.label(out, cx + quarter, label_bottom, token.right, cx + 2, hi, token.left)
@@ -503,7 +521,7 @@ class _Layout:
                 Text(
                     cx,
                     label_bottom,
-                    self.fit(type(token).__name__, "addr", m.cell - 4),
+                    self.fit(type(token).__name__, "addr", wide - 4),
                     "addr",
                     "ink",
                     "s",
@@ -521,7 +539,56 @@ class _Layout:
             out.append(Poly((cx - a, y + h - 2 - 2 * a, cx + a, y + h - 2 - 2 * a, cx, y + h - 1)))
         if token.immediate:
             out.append(Text(cx, y, "I", "addr", "ink", "center"))
-        self.label(out, cx, label_bottom, token.operand, x + 2, x + m.cell - 2)
+        self.label(out, cx, label_bottom, token.operand, x + 2, x + wide - 2)
+
+    def column_table(self, used: int) -> list[float]:
+        """Return the width of each condition column that this rung draws.
+
+        Without a table from the caller, the rung draws its *used* columns, each one
+        ``m.cell`` wide. With a table, it draws every column of the table. A column past the
+        end of the table is ``m.cell`` wide.
+        """
+        if self.columns is None:
+            return [float(self.m.cell)] * used
+        table = [float(width) for width in self.columns]
+        return table + [float(self.m.cell)] * (used - len(table))
+
+    def wire_width(self) -> float:
+        """Return how wide a column is that holds only a wire."""
+        return 2.0 * self.m.line
+
+    def need(self, token: Any) -> float:
+        """Return how wide a column must be to show *token* in full.
+
+        A contact needs room for its address and badge, and for each line of its nickname.
+        A compare contact needs room for two of them, one on each side of its sign.
+        """
+        m = self.m
+        pad = 2 * m.gap
+        if isinstance(token, Tee):
+            token = token.contact
+        if isinstance(token, str):
+            return self.wire_width()
+        if isinstance(token, CompareContact):
+            sides = [token.left, token.right]
+            # The widest address and the widest nickname line of the two sides
+            address = max((self.operand_width(text) for text in sides if text), default=0)
+            name = max(self.nick_line_width(text) for text in sides)
+            sign = m.width(COMPARE_SIGNS.get(token.op, token.op))
+            return max(2 * address + 2 * sign + 8, 2 * name + 8, self.wire_width()) + pad
+        if isinstance(token, Contact):
+            text = token.operand
+            least = max(self.operand_width(text), self.nick_line_width(text)) + 4
+            return max(least, self.wire_width()) + pad
+        return max(m.width(type(token).__name__) + 4, self.wire_width()) + pad
+
+    def nick_line_width(self, address: str) -> float:
+        """Return how wide the widest line of the nickname of *address* is, once wrapped."""
+        nickname = self.nicknames.get(address, "")
+        if not nickname:
+            return 0
+        lines = self.wrap(nickname, "nick", self.nick_width())
+        return max(self.m.width(line, "nick") for line in lines)
 
     # ------------------------------------------------------------ instructions
 
@@ -1213,12 +1280,35 @@ def lay_out_rung(
     *,
     nicknames: Mapping[str, str] | None = None,
     marks: CellMarks | None = None,
+    columns: Sequence[float] | None = None,
 ) -> RungDrawing:
     """Return the shapes of *rung*, drawn as CLICK's Print Preview draws it.
 
     *nicknames* maps an address to its nickname. *marks* names the cells and instruction rows that changed.
+    *columns* holds the width of each condition column, from ``column_widths``. Without it, the rung draws
+    the columns that it uses, each ``metrics.cell`` wide.
     """
-    return _Layout(rung, metrics, nicknames or {}, marks).run()
+    return _Layout(rung, metrics, nicknames or {}, marks, columns).run()
+
+
+def column_widths(
+    rungs: Iterable[tuple[Rung, Mapping[str, str]]], metrics: Metrics
+) -> list[float]:
+    """Return how wide each condition column must be for every rung of *rungs* to fit in it.
+
+    *rungs* holds each rung with the nicknames that it draws. Each column is as wide as the widest
+    thing in it: a nickname line, an address with its badge, or a compare contact. A column that
+    holds only wires gets a small width. The table ends at the last column that a rung uses.
+    """
+    widths: list[float] = []
+    for rung, nicknames in rungs:
+        layout = _Layout(rung, metrics, nicknames, None)
+        used = used_columns(rung)
+        widths += [layout.wire_width()] * (used - len(widths))
+        for row in rung.conditions:
+            for c, token in enumerate(row[:used]):
+                widths[c] = max(widths[c], layout.need(token))
+    return widths
 
 
 __all__ = [
@@ -1236,6 +1326,7 @@ __all__ = [
     "Text",
     "badge_letter",
     "bbox",
+    "column_widths",
     "comment_runs",
     "is_address",
     "lay_out_rung",

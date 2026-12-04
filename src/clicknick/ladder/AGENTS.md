@@ -66,6 +66,14 @@ The layout follows these rules:
   `T` or a `|` counts as used.
 - A wide rung draws on one line. CLICK's Print Preview wraps it. The pane that shows the drawing scrolls
   sideways instead.
+- By default, each condition column is `metrics.cell` wide. A caller can pass `columns`, a table of widths
+  from `column_widths`. Then each column is as wide as the widest thing that any of the measured rungs puts
+  in it: a nickname line, an address with its badge, or a compare contact. A column with only wires is two
+  lines of text wide. Every rung laid out with the same table draws every column of it, so the columns and
+  the outputs line up from rung to rung.
+- `RungDrawing.output_x` is where the output column (AF) starts. `RungDrawing.outputs` holds the shapes of
+  the instructions, which are in `shapes` too. Review Changes draws them in a pane of their own that does not
+  scroll sideways.
 - Each address gets a type badge before it: B, I, D, F, H or T. The bank's data type in pyclickplc picks the
   letter. A number gets the badge of the address beside it. In `DF1 >= 1.5`, both sides show F.
 - A nickname from *nicknames* draws in blue above its address. A nickname that is too wide ends in "…", and
