@@ -1734,6 +1734,56 @@ def test_a_right_click_on_a_changed_rung_copies_its_difference(review, monkeypat
     assert right_click(same).index("end") == 0
 
 
+def _menu_labels(window: ReviewChangesWindow, monkeypatch) -> list[str]:
+    """Return the labels of the right-click menu of the first rung of a difference, in the second pane."""
+    menus: list[tk.Menu] = []
+    monkeypatch.setattr(tk.Menu, "tk_popup", lambda menu, _x, _y, *_rest: menus.append(menu))
+    pane = window._panes.after_pane
+    entry = next(e for e in pane._entries if e.shown.block is not None and e.drawing)
+    pane._open_menu(
+        SimpleNamespace(widget=pane.canvas, y=entry.top + 2 - pane.scrolled(), x_root=0, y_root=0)
+    )
+    menu = menus[-1]
+    return [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)]
+
+
+def test_a_skipped_difference_copies_with_a_line_that_says_so(review, monkeypatch) -> None:
+    click = _coils(1, 5)
+    window = review("1280x800", click, [*click[:2], _coil("C40"), *click[3:]])
+    copied = _copies(window, monkeypatch)
+    window._on_take()  # Skip the difference
+    _settle(window)
+
+    assert str(window._copy_btn.cget("state")) == "normal"
+    window._copy_btn.invoke()
+    (text,) = copied
+    lines = text.splitlines()
+    assert lines[2] == "You left this difference out: replace rung 3 in CLICK with 1 new rung."
+    # The text still shows what the difference changes
+    assert any(line.startswith("-") and "C3" in line for line in lines)
+    assert any(line.startswith("+") and "C40" in line for line in lines)
+
+
+@pytest.mark.parametrize("state", ["pasted", "done"])
+def test_a_difference_that_click_has_gets_no_copy(review, monkeypatch, state: str) -> None:
+    click = _coils(1, 5)
+    window = review("1280x800", click, [*click[:2], _coil("C40"), *click[3:]])
+    copied = _copies(window, monkeypatch)
+    change = window._changes["main.csv"]
+    if state == "pasted":
+        window._pasted["main.csv"] = frozenset({change.differences[0]})
+    else:
+        window._done.add("main.csv")
+    window._show_diff()
+    _settle(window)
+
+    assert str(window._copy_btn.cget("state")) == "disabled"
+    assert _menu_labels(window, monkeypatch) == ["Copy pyrung code"]
+    window._copy_difference()
+    window._copy_difference(0)
+    assert copied == []
+
+
 def test_the_changed_cells_are_marked_red_before_and_green_after(review) -> None:
     click = _coils(1, 5)
     window = review("1280x800", click, [*click[:2], _coil("C40"), *click[3:]])

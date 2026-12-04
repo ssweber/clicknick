@@ -2536,7 +2536,14 @@ _FIRST = ("1", "First", "copy(DS1, DS101)")
 _LAST = ("3", "Last", "copy(DS3, DS103)")
 
 
-def _markdown(name: str, before: list, after: list, coils: tuple[list[str], list[str]]) -> str:
+def _markdown(
+    name: str,
+    before: list,
+    after: list,
+    coils: tuple[list[str], list[str]],
+    *,
+    left_out: bool = False,
+) -> str:
     """Return the first difference between two programs as the Copy button copies it."""
     old, new = coils
     panes = difference_panes(
@@ -2546,7 +2553,7 @@ def _markdown(name: str, before: list, after: list, coils: tuple[list[str], list
         before=BundleSources({name.casefold(): _program(*before)}),
         after=BundleSources({name.casefold(): _program(*after)}),
     )
-    return difference_markdown(name, panes, 0)
+    return difference_markdown(name, panes, 0, left_out=left_out)
 
 
 def test_a_replaced_rung_copies_as_minus_and_plus_lines_between_its_neighbours() -> None:
@@ -2576,6 +2583,20 @@ def test_a_replaced_rung_copies_as_minus_and_plus_lines_between_its_neighbours()
         " with rung(C1):\n"
         "     copy(DS3, DS103)\n"
         "```\n"
+    )
+
+
+def test_a_skipped_difference_copies_with_a_line_that_says_it_was_left_out() -> None:
+    text = _markdown(
+        "main.csv",
+        [_FIRST, ("2", "Pump", "copy(DS2, DS102)"), _LAST],
+        [_FIRST, ("2", "Pump", "copy(DS9, DS102)"), _LAST],
+        (["Y001", "Y002", "Y003"], ["Y001", "Y009", "Y003"]),
+        left_out=True,
+    )
+
+    assert text.splitlines()[2] == (
+        "You left this difference out: replace rung 2 in CLICK with 1 new rung."
     )
 
 

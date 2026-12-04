@@ -609,7 +609,12 @@ class _Pane:
         menu = tk.Menu(self.canvas, tearoff=False)
         menu.add_command(label="Copy pyrung code", command=lambda: self._copy(text))
         block, copy_difference = entry.shown.block, self._view.on_copy_difference
-        if block is not None and copy_difference is not None:
+        can_copy = self._view.can_copy_difference
+        if (
+            block is not None
+            and copy_difference is not None
+            and (can_copy is None or can_copy(block))
+        ):
             menu.add_command(label="Copy this difference", command=lambda: copy_difference(block))
         menu.tk_popup(event.x_root, event.y_root)
 
@@ -926,13 +931,16 @@ class RungPanesView(tk.Frame):
         on_toggle: Callable[[int], None],
         on_more: Callable[[MoreRungs], None],
         on_copy_difference: Callable[[int], None] | None = None,
+        can_copy_difference: Callable[[int], bool] | None = None,
     ):
         super().__init__(parent)
         self._content = PanesContent()
         self._asked = False  # The user pressed a bar
         self._on_more = on_more
-        # Copies the difference of a rung, from the rung's right-click menu
+        # Copies the difference of a rung, from the rung's right-click menu. The menu offers
+        # it only if can_copy_difference says yes.
         self.on_copy_difference = on_copy_difference
+        self.can_copy_difference = can_copy_difference
         self.fonts = FontSet(self)
         self._metrics = self.metrics = self.fonts.metrics()
         small = Rung(conditions=[["-"] * 31], instructions=[Coil("Y001")], comment=None)

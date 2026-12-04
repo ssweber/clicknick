@@ -1769,6 +1769,16 @@ def test_a_save_keeps_a_message_that_is_not_the_step(monkeypatch) -> None:
     assert (_button(window, "action").enabled, _action(window)) == (True, "Next →")
 
 
+def test_a_program_only_in_click_can_be_copied_only_while_it_is_deleted(monkeypatch) -> None:
+    window = _only_in_click_window(monkeypatch)
+    window._view_name = "subroutines/old.csv"
+    assert window._copy_state("subroutines/old.csv", 0) == "differs"
+
+    window._on_take()  # Untick Delete it in CLICK
+
+    assert window._copy_state("subroutines/old.csv", 0) is None
+
+
 def test_a_program_kept_in_click_does_not_hold_the_window_open(monkeypatch) -> None:
     window = _only_in_click_window(monkeypatch)
     window._view_name = "subroutines/old.csv"

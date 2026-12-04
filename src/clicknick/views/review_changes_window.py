@@ -2017,18 +2017,74 @@ class ReviewChangesWindow(tk.Toplevel):
             rungs=(change.before, change.after),
         )
 
-    def _copy_difference(self, block: int | None = None) -> None:
-        """Copy a difference that the panes show, as markdown with its pyrung code.
+    def _copy_state(self, name: str | None, block: int | None) -> str | None:
+        """Return whether difference *block* of program *name* can be copied.
 
-        *block* is the difference to copy. None copies the difference that the panes are on.
+        Return "differs" for a difference that CLICK does not have yet, and "skipped" for
+        one that the user skipped. Return None for a difference already pasted, for any
+        difference of a done program, and for a program only in CLICK that CLICK keeps.
+        """
+        if name is None or block is None or name in self._done:
+            return None
+        if name in self._only_in_click:
+            if self._kept(name):
+                return None
+            change = self._only_in_click[name]
+        else:
+            change = self._changes.get(name)
+        if change is None or not 0 <= block < len(change.differences):
+            return None
+        key = change.differences[block]
+        if key in self._pasted.get(name, ()):
+            return None
+        return "skipped" if key in self._skipped_of(name) else "differs"
+
+    def _copy_target(self, block: int | None = None) -> tuple[str, int] | None:
+        """Return the program and the difference that Copy copies, or None if none can be copied.
+
+        *block* is a difference of the panes' program. None means the difference that the panes
+        are on.
         """
         content = self._panes.content
         name, shown = content.about if isinstance(content.about, tuple) else (content.about, None)
         if block is None:
             block = shown if shown is not None else content.block
-        if not isinstance(name, str) or block is None:
+        if not isinstance(name, str) or self._copy_state(name, block) is None:
+            return None
+        assert block is not None
+        return name, block
+
+    def _can_copy_difference(self, block: int) -> bool:
+        return self._copy_target(block) is not None
+
+    def _copy_difference(self, block: int | None = None) -> None:
+        """Copy a difference, as markdown with its pyrung code.
+
+        *block* is a difference of the panes' program. None copies the difference that the
+        panes are on. The text shows the rungs that the difference changes, also when the
+        user skipped it.
+        """
+        target = self._copy_target(block)
+        if target is None:
             return
-        text = difference_markdown(name, content.panes, block)
+        name, block = target
+        change = self._only_in_click.get(name) or self._changes[name]
+        key = change.differences[block]
+        panes = difference_panes(
+            change,
+            name,
+            block,
+            before=self._click_sources(),
+            after=self._proposed_sources(),
+            # Drawn as not skipped, so that the text shows what the difference changes
+            skipped=self._skipped_of(name) - {key},
+            nicknames=self._nicknames(),
+            after_nicknames=self._after_nicknames(),
+            ignore_spacing=self._ignore_spacing_var.get() and not change.unreadable,
+        )
+        text = difference_markdown(
+            name, panes, block, left_out=self._copy_state(name, block) == "skipped"
+        )
         if text:
             self._put_on_clipboard(text)
 
@@ -2054,7 +2110,7 @@ class ReviewChangesWindow(tk.Toplevel):
         moving = "normal" if differences else "disabled"
         self._prev_btn.configure(state=moving)
         self._next_btn.configure(state=moving)
-        # Copy works only while the panes show a difference
+        # Copy works only on a difference that still differs from CLICK
         self._copy_btn.configure(state="disabled")
         if self._view_name == _NICKNAMES_NAME:
             # The nicknames are taken or skipped as a whole. Skipping stays available when
@@ -2092,7 +2148,8 @@ class ReviewChangesWindow(tk.Toplevel):
             self._detail_lbl.configure(text="")
             return
         self._bar_lbl.configure(text=f"Difference {here + 1} of {len(differences)}")
-        self._copy_btn.configure(state="normal")
+        if self._copy_state(self._view_name, self._view_block) is not None:
+            self._copy_btn.configure(state="normal")
         key = change.differences[self._view_block]
         skipped = key in self._skipped_of(self._view_name)
         locked = self._locked(self._view_name, self._view_block)
@@ -4145,7 +4202,11 @@ class ReviewChangesWindow(tk.Toplevel):
         self._card_view.pack(fill=tk.X, pady=(0, 3))
         self.bind("<F1>", lambda _event: self._on_toggle_card())
         self._panes = RungPanesView(
-            lower, self._on_gutter, self._on_more, on_copy_difference=self._copy_difference
+            lower,
+            self._on_gutter,
+            self._on_more,
+            on_copy_difference=self._copy_difference,
+            can_copy_difference=self._can_copy_difference,
         )
         self._panes.pack(fill=tk.BOTH, expand=True)
         # The arrows and Take this difference go in the panes' heading

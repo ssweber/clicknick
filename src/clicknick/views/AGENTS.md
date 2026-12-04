@@ -152,10 +152,17 @@ stages them in the store instead.
 - The pyrung text of a rung (`ShownRung.text`) shows in a tooltip when the pointer rests on the rung
   (`_RungTip`). A right-click on a rung opens a menu that copies the text (`_Pane._open_menu`).
 - **Copy** by the difference's heading copies the difference as markdown (`difference_markdown` in
-  `services/rung_diff.py`). On a rung of a difference, the right-click menu has **Copy this difference** too,
-  which calls the window through `on_copy_difference`. Both build the text from what the panes show
-  (`RungPanesView.content`), so the unchanged rungs next to the difference are its context. Both copy through
-  `_put_on_clipboard`, and the tests replace that method so they never touch the real clipboard.
+  `services/rung_diff.py`). On a rung of a difference, the right-click menu has **Copy this difference** too.
+  The menu calls the window through `on_copy_difference`. It shows the item only if `can_copy_difference`
+  says yes.
+- `_copy_state` decides which differences can be copied:
+  - A difference that CLICK does not have yet can be copied.
+  - A skipped difference can be copied too. Its text says "You left this difference out:" first.
+  - A pasted difference cannot. Neither can a difference of a done program, or a program that only CLICK
+    has and that CLICK keeps.
+- Copy builds its own panes with `difference_panes`, with the difference not skipped. The unchanged rungs
+  next to the difference are the text's context. The text goes through `_put_on_clipboard`. The tests
+  replace that method, and never touch the real clipboard.
 - The two panes sit side by side. A row is as tall as its taller side, and grey (`filler`) fills the rest of
   the shorter side. So each rung sits across from its place on the other side.
 - The headings (`headings`) and the panes (`_sides`) are in two frames with the same three columns: one for each
