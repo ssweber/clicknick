@@ -42,7 +42,7 @@ classifiers = [
 # `make upgrade`, bump these to the new uv.lock versions; the trust report checks
 # that they match.
 dependencies = [
-    "laddercodec==0.7.0",
+    "laddercodec==0.8.0",
     "pyclickplc==0.13.1",
     "pyrung==0.21.1",
     "pywin32==312",
