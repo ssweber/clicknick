@@ -150,7 +150,8 @@ class Metrics:
         wire = 2 * line + bar + 2
         row = wire + bar + max(4, round(0.6 * line))
         one = badge + 3 + measure("DS0000", "addr")
-        cell = max(2 * one + line, measure("Start_Button__", "nick"))
+        # CLICK's columns are about 13.5 lines of address text wide: 204 px for 15 px text.
+        cell = max(2 * one + line, measure("Start_Button__", "nick"), round(13.5 * line))
         return cls(measure, dict(heights), line, badge, gap, bar, wire, row, cell)
 
     def width(self, text: str, font: str = "addr") -> int:
