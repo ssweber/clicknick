@@ -114,7 +114,7 @@ def _where(check: CopyCheck, selected: Sequence[int], verb: str, program: str) -
         ]
     else:
         sentences.append(step)
-    return sentences
+    return sentences + _not_known(check)
 
 
 def _not_known(check: CopyCheck) -> list[str]:
@@ -175,7 +175,7 @@ def differs_text(
         else:
             what = f"You copied {_count(check.count)}. This step needs one new empty rung."
         again = f"Select the new empty rung {rung(empty)} and press {key('Ctrl+C')} again."
-        sentences = [what]
+        sentences = [what, *(_not_known(check) if check.at else [])]
     else:
         sentences = _where(check, selected, verb, program)
         again = f"Select {named(selected[0], selected[-1])} and press {key('Ctrl+C')} again."

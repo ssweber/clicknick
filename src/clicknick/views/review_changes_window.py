@@ -3128,8 +3128,8 @@ class ReviewChangesWindow(tk.Toplevel):
             icon = _ICON_DONE if name in self._done else self._pending_icon(name)
             rung_str = "" if name == _NICKNAMES_NAME else str(rungs)
             data.append([icon, name, rung_str, self._click_label(name), desc])
+        # _fit, which _update_card asks for, sets the widths of the columns
         self._sheet.set_sheet_data(data)
-        self._stretch_columns()
         self._nick_lbl.configure(text="nicknames.csv found" if self._nickname_path else "")
         self._show_compare_note(self._compare_note)
         self._update_notice()

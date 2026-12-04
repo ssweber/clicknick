@@ -16,7 +16,7 @@ import pytest
 from laddercodec import Coil, Rung, read_csv, write_csv
 
 from clicknick.connection_session import SavedProgram
-from clicknick.services.rung_diff import RungPanes, ShownRung
+from clicknick.services.rung_diff import PaneRow, RungPanes, ShownRung
 from clicknick.views.review_changes_window import ProposalSource, ReviewChangesWindow
 from clicknick.views.review_step_card import CardLine, StepCard, StepCardView
 from clicknick.views.rung_panes import PanesContent, RungPanesView
@@ -105,11 +105,19 @@ def _bottom(widget: tk.Misc) -> int:
 
 
 def _assert_card_uncut(window: ReviewChangesWindow) -> None:
-    """Check that the card, and every label and button on it, is drawn in full."""
+    """Check that the toolbar row, and the full card if it shows, are drawn in full."""
     card = window._card_view
     assert card.winfo_height() >= card.winfo_reqheight()
     assert _bottom(card) <= _bottom(window._lower)
-    left = list(card._lines.winfo_children()) + [card._title]
+    bar = card._bar
+    for widget in (card._mark, card._title, *card.buttons, card._steps_btn):
+        assert widget.winfo_height() >= widget.winfo_reqheight()
+    for widget in (*card.buttons, card._steps_btn):
+        assert widget.winfo_width() >= widget.winfo_reqwidth(), widget.cget("text")
+        assert widget.winfo_rootx() + widget.winfo_width() <= bar.winfo_rootx() + bar.winfo_width()
+    if not card.is_open:
+        return
+    left = list(card._lines.winfo_children())
     while left:
         widget = left.pop()
         left += widget.winfo_children()
@@ -248,16 +256,30 @@ def _series(folder: Path, names: list[str]) -> Rung:
     return rung
 
 
-def test_a_long_rung_wraps_and_keeps_every_condition(review, tmp_path: Path) -> None:
+def test_a_long_rung_scrolls_sideways_and_keeps_every_condition(review, tmp_path: Path) -> None:
     names = [f"X{n:03d}" for n in range(1, 17)] + [f"C{n}" for n in range(101, 113)]
     click = [_coil("Y001"), _series(tmp_path, names), _coil("Y003")]
     window = review("760x480", click, [click[0], _coil("C40"), click[-1]])
+    panes = window._panes
 
-    text = window._panes.now.text.get("1.0", "end")
+    text = panes.now.text.get("1.0", "end")
     for name in names:
         assert name in text
-    assert window._panes.now.text.cget("wrap") == tk.WORD
+    assert panes.now.text.cget("wrap") == tk.NONE
     _assert_told_of_every_red_rung(window)
+
+    # The texts are as wide as the longest line, and move sideways together
+    panes._xview("moveto", "1.0")
+    _settle(window)
+    x = panes.scrolled_sideways()
+    assert x > 0
+    for pane in (panes.now, panes.after_pane):
+        assert pane.text.winfo_x() == -x
+        assert pane.text.winfo_width() >= pane.content_width()
+    # The end of the longest line is in view
+    last = panes.now.text.bbox(f"{panes.now.text.search('C112', '1.0')} + 3c")
+    assert last is not None
+    assert last[0] + last[2] <= x + panes.now.body.winfo_width()
 
 
 @pytest.mark.parametrize("size", _SIZES)
@@ -323,7 +345,7 @@ def test_no_text_hides_a_rung_to_check_without_a_warning(
         _settle(window)
         _assert_card_uncut(window)
         _assert_told_of_every_red_rung(window)
-        assert _bottom(window._bottom) <= _bottom(window)
+        assert _bottom(window._panes) <= _bottom(window)
         assert window._notice_bar.winfo_ismapped() == (notice != "none")
 
 
@@ -474,19 +496,53 @@ def test_bars_show_more_rungs_until_none_are_left(review) -> None:
     _settle(window)
     assert _numbers(panes.now) == [1, 2, 3, 4, 5, 6, 7, 8, None, 9]
     assert [text for text, _label in _bars(panes.now)] == ["▼ 5 more"]
-    # The other pane shows the numbers after the paste, and has its own bars
-    assert _numbers(panes.after_pane) == [9, 10]
-    after_bars = _bars(panes.after_pane)
+    # The other pane shows the same unchanged rungs, with the numbers after the paste
+    assert _numbers(panes.after_pane) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     _click(_bar(panes.now, "▼ 5 more"))
     _settle(window)
-    # A click grows one side of one pane
+    # A click grows both panes, so they stay lined up
     assert _numbers(panes.now) == [1, 2, 3, 4, 5, 6, 7, 8, None, 9, 10, 11, 12, 13, 14]
-    assert _bars(panes.after_pane) == after_bars
+    assert _numbers(panes.after_pane)[-1] == 16
     _click(_bar(panes.after_pane, "▼ 5 more"))
     _settle(window)
-    assert _numbers(panes.after_pane) == [9, 10, 11, 12, 13, 14, 15]
-    assert [text for text, _label in _bars(panes.after_pane)] == ["▲ 5 more", "▼ 5 more"]
-    assert _numbers(panes.now)[-1] == 14
+    assert _numbers(panes.now)[-1] == 19
+    assert _numbers(panes.after_pane)[-1] == 21
+    assert _bars(panes.now) == [] == _bars(panes.after_pane)
+
+
+def test_the_two_panes_line_up_row_by_row(review) -> None:
+    click = _coils(1, 20)
+    # Rungs 9 to 11 go, and 2 new rungs take their place
+    window = review("1280x800", click, [*click[:8], *_coils(90, 91), *click[11:]])
+    panes = window._panes
+    now, after = panes.now, panes.after_pane
+
+    assert now.text.index("end") == after.text.index("end")
+    # Rung 12 in CLICK is rung 11 after the paste, on the same line of each pane
+    lines = {
+        number: first for rung, (first, _last) in zip(now._rungs, now._lines, strict=True)
+        if (number := rung.number)
+    }
+    after_lines = {
+        number: first for rung, (first, _last) in zip(after._rungs, after._lines, strict=True)
+        if (number := rung.number)
+    }
+    assert lines[12] == after_lines[11]
+    assert lines[8] == after_lines[8]
+    # The paste has one rung fewer, so a grey line fills its place
+    assert after.text.tag_ranges("filler")
+
+
+def test_a_scroll_of_either_pane_moves_the_other(review) -> None:
+    click = _coils(1, 40)
+    window = review("760x480", click, [click[0], click[-1]])
+    panes = window._panes
+    for moved, other in ((panes.now, panes.after_pane), (panes.after_pane, panes.now)):
+        for place in (0.4, 0.0):
+            moved.text.yview_moveto(place)
+            _settle(window)
+            assert other.text.index("@0,0") == moved.text.index("@0,0")
+            assert other.where() == moved.where()
 
 
 def test_a_bar_is_a_thin_grey_line_across_the_pane(review) -> None:
@@ -523,7 +579,7 @@ def test_more_rungs_leave_the_others_where_they_are(review, mark: str) -> None:
         before = _where()
         end = "above" if mark == "▲" else "below"
         grown = pane.height()
-        window._panes.press(next(more for more in pane._more if more.place[2] == end))
+        window._panes.press(next(more for more in pane._more if more.place[1] == end))
         _settle(window)
         grown = pane.height() - grown
         if mark == "▼":
@@ -565,7 +621,7 @@ def test_more_rungs_keep_the_red_rungs_in_view_and_bring_up_no_strip(review, siz
     for _ in range(4):
         for end in ("above", "below"):
             places = _red_places(window)
-            panes.press(next(more for more in panes.now._more if more.place[2] == end))
+            panes.press(next(more for more in panes.now._more if more.place[1] == end))
             _settle(window)
             time.sleep(0.01)
             _settle(window)
@@ -697,8 +753,10 @@ def test_tab_reaches_each_bar_in_turn(review) -> None:
         widget = widget.tk_focusNext()
         order.append(widget)
 
-    bars = [label for pane in (panes.now, panes.after_pane) for _text, label in _bars(pane)]
+    # The second pane's bars are the first pane's again, so Tab skips them
+    bars = [label for _text, label in _bars(panes.now)]
     assert [widget for widget in order if widget in bars] == bars
+    assert not {label for _text, label in _bars(panes.after_pane)} & set(order)
 
 
 @pytest.mark.parametrize("mark", ["▲", "▼"])
@@ -747,24 +805,18 @@ def test_a_low_window_folds_the_unchanged_rungs_into_the_bars(review) -> None:
     assert _strip(window) == ""
 
 
-@pytest.mark.parametrize("height", [640, 660])
-def test_a_press_in_one_pane_leaves_the_other_pane_folded(review, height: int) -> None:
+def test_a_press_in_the_second_pane_shows_the_rungs_in_both(review) -> None:
     click = _coils(1, 40)
-    # One unchanged rung above the change, so the first pane shows it behind a bar of its own
-    window = review(f"760x{height}", click, [click[0], *_coils(90, 91), *click[4:]])
+    window = review("900x720", click, [*click[:20], *_coils(90, 91), *click[23:]])
     panes = window._panes
-    now_before = _numbers(panes.now)
-    up = [label for text, label in _bars(panes.after_pane) if text.startswith("▲")]
-    assert up and panes.after_pane.text.winfo_ismapped()
+    before = len(_numbers(panes.now))
 
-    _click(up[0])
-    _settle(window)
-    _hide(window, f"760x{height + 4}")
-    _settle(window)
-    time.sleep(0.02)
+    _click(_bar(panes.after_pane, "▲ 5 more"))
     _settle(window)
 
-    assert _numbers(panes.now) == now_before
+    assert len(_numbers(panes.now)) == before + 5
+    assert panes.now.text.index("end") == panes.after_pane.text.index("end")
+    assert [text for text, _l in _bars(panes.now)] == [text for text, _l in _bars(panes.after_pane)]
 
 
 @pytest.mark.parametrize("size", ["760x500", "760x540", "900x720"])
@@ -1046,11 +1098,16 @@ def _content(now: int, after: int, *, lines: int = 1, trim: bool = True) -> Pane
         "After the paste",
         RungPanes(
             (
-                _shown(1, "out(Start)", "same"),
-                *(_shown(n + 2, text) for n in range(now)),
-                _shown(now + 2, "out(Tank)", "same"),
-            ),
-            tuple(_shown(n + 2, "out(Pump)", "new") for n in range(after)),
+                PaneRow((_shown(1, "out(Start)", "same"),), (_shown(1, "out(Start)", "same"),)),
+                PaneRow(
+                    tuple(_shown(n + 2, text) for n in range(now)),
+                    tuple(_shown(n + 2, "out(Pump)", "new") for n in range(after)),
+                ),
+                PaneRow(
+                    (_shown(now + 2, "out(Tank)", "same"),),
+                    (_shown(after + 2, "out(Tank)", "same"),),
+                ),
+            )
         ),
         check="paste",
         trim=trim,
@@ -1065,27 +1122,14 @@ def test_with_room_both_panes_are_open(hidden) -> None:
     assert not view.strip.winfo_ismapped()
 
 
-def test_with_less_room_the_second_pane_closes_first(hidden) -> None:
+def test_with_less_room_both_panes_stay_open_side_by_side(hidden) -> None:
     view = _panes(hidden, "600x180", _content(5, 6))
 
-    assert not view.after_pane.text.winfo_ismapped()
-    assert view.after_pane.heading.cget("text") == "After the paste (hidden: click to show)"
-    assert "out(Start)" in view.now.text.get("1.0", "end")
-    assert not view.strip.winfo_ismapped()
-
-
-def test_a_click_on_the_closed_pane_opens_it(hidden) -> None:
-    view = _panes(hidden, "600x180", _content(5, 6))
-
-    view._flip_after()
-    _settle(view)
-
-    assert view.after_pane.text.winfo_ismapped()
-    hidden_rungs, _count = view.now.out_of_view()
-    assert view.strip.winfo_ismapped() == bool(hidden_rungs)
-    view._flip_after()
-    _settle(view)
-    assert not view.after_pane.text.winfo_ismapped()
+    for pane in (view.now, view.after_pane):
+        assert pane.text.winfo_ismapped()
+    assert view.now.body.winfo_rooty() == view.after_pane.body.winfo_rooty()
+    assert view.now.body.winfo_rootx() < view.after_pane.body.winfo_rootx()
+    assert view.now.text.index("end") == view.after_pane.text.index("end")
 
 
 def test_then_the_unchanged_rungs_go_and_then_each_rung_takes_one_line(hidden) -> None:
@@ -1101,7 +1145,7 @@ def test_then_the_unchanged_rungs_go_and_then_each_rung_takes_one_line(hidden) -
 def test_a_row_that_is_cut_in_half_is_not_in_view(hidden) -> None:
     view = _panes(hidden, "600x400", _content(6, 0))
     row = view.now.row_height()
-    view.now.draw(view._content.panes.now)
+    view.now.draw([((rung,), 1) for rung in view._content.panes.now])
     for pixels in range(row, row * 6):
         view.now.set_height(pixels)
         _settle(view)
@@ -1122,20 +1166,24 @@ def test_the_strip_is_never_cut(hidden, width: int, height: int, trim: bool) -> 
     assert view.strip.winfo_height() >= view.strip.winfo_reqheight()
 
 
-def test_the_keyboard_can_open_the_closed_pane(hidden) -> None:
+def test_the_keyboard_reaches_and_scrolls_both_panes(hidden) -> None:
     view = _panes(hidden, "600x180", _content(5, 6))
 
-    assert str(view.after_pane.heading.cget("takefocus")) == "1"
-    assert view.after_pane.heading.bind("<Return>")
-    assert view.now.text.bind("<Next>")
-    assert str(view.now.text.cget("takefocus")) == "1"
+    for pane in (view.now, view.after_pane):
+        assert pane.text.bind("<Next>")
+        assert str(pane.text.cget("takefocus")) == "1"
+    # The arrow keys scroll both texts sideways
+    assert view.now.text.bind("<Right>")
 
 
 def test_the_numbers_stay_apart_from_the_rungs_text(hidden) -> None:
     view = _panes(hidden, "600x300", _content(2, 1))
 
     assert view.now.text.get("2.0", "2.end") == "    2 - out(Motor0)"
-    assert view.after_pane.text.get("1.0", "1.end") == "    2 + out(Pump)"
+    assert view.after_pane.text.get("2.0", "2.end") == "    2 + out(Pump)"
+    # The second pane has one new rung opposite two that go, so a grey line fills the row
+    assert view.after_pane.text.get("3.0", "3.end").strip() == ""
+    assert view.after_pane.text.get("4.0", "4.end") == "    3   out(Tank)"
 
 
 def _draw_card(hidden, card: StepCard, *, width: int = 600) -> StepCardView:
@@ -1143,6 +1191,7 @@ def _draw_card(hidden, card: StepCard, *, width: int = 600) -> StepCardView:
     view = StepCardView(window, {"action": lambda: None})
     view.pack(fill=tk.X)
     view.show(card)
+    view.set_open(True)
     _settle(window)
     return view
 

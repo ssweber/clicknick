@@ -51,7 +51,7 @@ _MARKED = re.compile(
     f"({_KEY_OPEN}[^{_KEY_CLOSE}]*{_KEY_CLOSE}|{_RUNG_OPEN}[^{_RUNG_CLOSE}]*{_RUNG_CLOSE})"
 )
 # A space on each side keeps the text off the box's edge. Tk never breaks a line at this space.
-_PAD = " "
+_PAD = " "
 # While a step waits for a check, this line holds the place of what the check finds
 _WAIT_HINT = f"What the {_KEY_OPEN}Ctrl+C{_KEY_CLOSE} check finds shows here."
 

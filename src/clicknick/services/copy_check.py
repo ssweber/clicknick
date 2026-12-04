@@ -41,7 +41,8 @@ class CopyCheck:
     outcome: Outcome
     # How many rungs the copy holds
     count: int = 0
-    # The first and last number of the rungs that the copy is, if CLICK has them in one place
+    # The first and last number of the rungs that the copy is, if the programs that ClickNick
+    # knows hold them in one place only. A program in "unknown" may still hold them.
     at: tuple[int, int] | None = None
     # How many places in the program hold the copied rungs, one after another
     places: int = 0
@@ -139,12 +140,9 @@ def check_copy(
         for name, rungs in known.items()
         if _places(copied, rungs, ignore_spacing=ignore_spacing)
     )
-    # Where the copy came from, if it can come from one place only
-    at = (
-        (places[0], places[0] + count - 1)
-        if len(places) == 1 and not programs and not unknown
-        else None
-    )
+    # Where the copy came from, if one place in the known programs holds it. A program whose
+    # rungs ClickNick does not know leaves the place unsure, and the message says so.
+    at = (places[0], places[0] + count - 1) if len(places) == 1 and not programs else None
 
     def unsure(here: Sequence[int]) -> CopyCheck:
         """The copy has the step's content, but it can come from *here* or another program."""

@@ -1256,7 +1256,12 @@ def test_panes_show_the_rungs_around_the_new_one(monkeypatch) -> None:
         (1, "same", "out(Y001)  # Y001"),
         (2, "same", "out(Y002)  # Y002"),
     ]
-    assert _pane(content.panes.after) == [(2, "new", "out(Y005)  # Y005")]
+    # The second pane shows the same unchanged rungs, numbered as after the paste
+    assert _pane(content.panes.after) == [
+        (1, "same", "out(Y001)  # Y001"),
+        (2, "new", "out(Y005)  # Y005"),
+        (3, "same", "out(Y002)  # Y002"),
+    ]
     assert content.check == "paste"
 
 
@@ -1281,7 +1286,10 @@ def test_the_heading_says_to_select_the_red_rungs_and_numbers_them_as_click_does
     assert content.now_heading == "In CLICK now: select the 2 red rungs"
     assert content.check == "paste"
     assert [row[0] for row in _pane(content.panes.now) if row[1] == "goes"] == [3, 4]
-    assert _pane(content.panes.after) == [(3, "new", "out(Y009)  # Y009")]
+    assert _pane(content.panes.after) == [
+        (2, "same", "out(Y001)  # Y001"),
+        (3, "new", "out(Y009)  # Y009"),
+    ]
 
 
 def _card(window) -> StepCard:
@@ -4932,7 +4940,14 @@ def _unplaced(window) -> str:
     return "ClickNick does not know the rungs of subroutines/a.csv in CLICK."
 
 
-@pytest.mark.parametrize("other", [_only_in_click, _left_out, _unplaced])
+def _unreadable_in_click(window) -> str:
+    """ClickNick cannot read all of CLICK's copy of c.csv, a program in the comparison."""
+    name = "subroutines/c.csv"
+    window._changes[name] = compare_rungs(_CLICK, _CLICK, [_unreadable(2)])
+    return f"ClickNick does not know the rungs of {name} in CLICK."
+
+
+@pytest.mark.parametrize("other", [_only_in_click, _left_out, _unplaced, _unreadable_in_click])
 def test_a_program_that_may_hold_the_rungs_rules_out_a_match(monkeypatch, copies, other) -> None:
     window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
     said = other(window)
@@ -4943,6 +4958,19 @@ def test_a_program_that_may_hold_the_rungs_rules_out_a_match(monkeypatch, copies
     assert "Selection matches" not in _status(window)
     assert said in _status(window)
     assert 'Then click "Copy 3 rungs" here, and press [Ctrl+V].' in _status(window)
+
+
+def test_an_unknown_program_keeps_one_rung_too_many(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
+    said = _unreadable_in_click(window)
+
+    # The step replaces rungs 2 to 4, and the copy is rungs 1 to 4
+    _click_copies(monkeypatch, window, *_CLICK)
+
+    assert copies == []
+    assert "That is one rung too many." in _status(window)
+    assert said in _status(window)
+    assert not _next_enabled(window)
 
 
 def test_an_unknown_program_rules_out_the_paste(monkeypatch, copies) -> None:
