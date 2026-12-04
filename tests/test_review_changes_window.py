@@ -298,9 +298,7 @@ def _pane(rungs, nicknames=None) -> list[tuple[int | None, str, str]]:
     The text shows *nicknames*, as the drawn rung does. Bars that show more rungs are left out.
     """
     return [
-        (rung.number, rung.state, _one_line(rung, nicknames))
-        for rung in rungs
-        if rung.more is None
+        (rung.number, rung.state, _one_line(rung, nicknames)) for rung in rungs if rung.more is None
     ]
 
 
@@ -945,7 +943,9 @@ def test_removed_rungs_are_a_step_with_nothing_to_copy(monkeypatch, copies) -> N
     assert content.now_heading == "In CLICK now: delete the 2 red rungs"
     assert content.after_heading == "After the delete: nothing in place of them"
     assert content.check == "delete"
-    assert [(rung.number, _one_line(rung)) for rung in content.panes.now if rung.state == "goes"] == [
+    assert [
+        (rung.number, _one_line(rung)) for rung in content.panes.now if rung.state == "goes"
+    ] == [
         (2, "out(Y002)  # Y002"),
         (3, "out(Y003)  # Y003"),
     ]

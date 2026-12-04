@@ -264,7 +264,9 @@ def test_a_step_scrolls_sideways_to_its_first_change(review, tmp_path: Path) -> 
     long = _series(tmp_path, names)
     click = [_coil("Y001"), long, _coil("Y003")]
     # Only the coil at the right end of the long rung changes
-    window = review("760x480", click, [click[0], replace(long, instructions=[Coil("Y009")]), click[-1]])
+    window = review(
+        "760x480", click, [click[0], replace(long, instructions=[Coil("Y009")]), click[-1]]
+    )
     panes = window._panes
     seen = panes.now.canvas.winfo_width()
 
