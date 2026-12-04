@@ -1610,8 +1610,8 @@ def test_a_build_reads_clicks_files_once_and_publishes_every_file(tmp_path, monk
 @pytest.mark.parametrize(
     ("kind", "shown", "left_out"),
     [
-        ("temporary", "When CLICK closes, it deletes the\nwhole folder", "the folder stays"),
-        ("persistent", "the folder stays", "deletes the\nwhole folder"),
+        ("temporary", "When CLICK closes, it deletes the whole folder", "the folder stays"),
+        ("persistent", "When CLICK closes, the folder stays", "deletes the whole folder"),
     ],
 )
 def test_a_build_ends_pyrungs_guidance_with_clicknicks(
@@ -1625,8 +1625,9 @@ def test_a_build_ends_pyrungs_guidance_with_clicknicks(
     guidance = (workspace / "AGENTS.pyrung.md").read_text(encoding="utf-8")
     assert guidance.endswith(f"\n{workspace_guide(kind)}")
     assert guidance.count("## ClickNick") == 1
-    assert shown in guidance
-    assert left_out not in guidance
+    words = " ".join(guidance.split())
+    assert shown in words
+    assert left_out not in words
     readme = (workspace / "README.pyrung.md").read_text(encoding="utf-8")
     assert "[AGENTS.pyrung.md](AGENTS.pyrung.md) ends with guidance" in readme
 

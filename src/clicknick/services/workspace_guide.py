@@ -22,11 +22,14 @@ CLICKNICK_CLI_PERMISSION = "Bash(clicknick-cli *)"
 _INTRO = """\
 ## ClickNick
 
-ClickNick built this folder from a CLICK project. It builds the folder again after
-every save in CLICK. You reach ClickNick with `clicknick-cli`, which works only
-while ClickNick is open and connected to that project. If a command says
+ClickNick built this folder from the engineer's CLICK project. This folder is
+ClickNick's workspace for that project. This section changes some steps above.
+Where the two differ, follow this section.
+
+You reach ClickNick with `clicknick-cli`. It works only while ClickNick is open
+and connected to the project. If a command says
 `Found no running ClickNick. Start ClickNick and try again.`, ask the engineer to
-check that ClickNick is open and connected, then run the command again.
+open ClickNick and connect it. Then run the command again.
 
 `clicknick-cli help` lists every command. ClickNick's help is at
 https://pyrung.com/clicknick/help/.
@@ -35,68 +38,75 @@ https://pyrung.com/clicknick/help/.
 """
 
 _TEMPORARY = """\
-This folder is in CLICK's temporary folder. When CLICK closes, it deletes the
-whole folder, with your tests, the backups and `.venv/`. To keep them, copy the
-whole folder somewhere else before CLICK closes.
+This folder is inside CLICK's temporary folder. When CLICK closes, it deletes the
+whole folder, with your tests, the backups and `.venv/`. To keep your work, copy
+the whole folder somewhere else before CLICK closes.
 
-A copy of this folder works offline: `uv run pytest`, `run.py`, the VS Code
-debugger and `project_to_csv.py`. But every `clicknick-cli` command works on
-ClickNick's active folder, whatever folder your terminal is in. Before
-`tag apply` or `rung apply`, copy your edits back into the active folder. Or
-export the copy, and ask the engineer to load its `csv_output/` with
-**Ladder > Compare with > Folder...** in ClickNick.
+A copy of this folder works offline. You can run `uv run pytest`, `run.py`, the
+VS Code debugger and `project_to_csv.py` in it. But every `clicknick-cli`
+command works on the workspace, whatever folder your terminal is in. Before
+`tag apply` or `rung apply`, copy your edits back into the workspace. Or run
+`project_to_csv.py` in the copy, and ask the engineer to open the copy's
+`csv_output/` with **Ladder > Compare with > Folder...** in ClickNick.
 """
 
 _PERSISTENT = """\
-ClickNick keeps this folder outside CLICK's temporary folder. When CLICK closes,
-the folder stays, with your tests and the backups. Every `clicknick-cli` command
-works on the workspace that ClickNick set up for the open project, whatever
-folder your terminal is in.
+This folder is outside CLICK's temporary folder. When CLICK closes, the folder
+stays, with your tests and the backups. Every `clicknick-cli` command works on
+the workspace, whatever folder your terminal is in.
 """
 
 _REST = """\
-A build replaces `src/plc/`, `csv/`, `nicknames.csv`, `run.py`,
-`project_to_csv.py` and the two `*.pyrung.md` files, and it deletes
-`csv_output/`. It keeps your other files, such as `backup/`, `tests/`,
-`pyproject.toml`, `uv.lock` and `.venv/`. A restart of ClickNick does not
-replace `src/plc/`.
+Each time the engineer saves in CLICK, ClickNick builds this folder again. The
+build replaces `src/plc/`, `csv/`, `nicknames.csv`, `run.py`,
+`project_to_csv.py` and the two `*.pyrung.md` files. It deletes `csv_output/`.
+It keeps your other files, such as `backup/`, `tests/`, `pyproject.toml`,
+`uv.lock` and `.venv/`. The build backs up your edits in `src/plc/` first. See
+"Backups" at the end of this section.
 
-`csv/` holds the ladder in CLICK's last save. Read it, but do not edit it. If the
-engineer has never saved the CLICK project, ask them to save it before you edit
-`src/plc/`.
+If the engineer has never saved the CLICK project, ask them to save it before
+you edit `src/plc/`.
 
-### Backups
-
-Before a build replaces `src/plc/` that holds edits, ClickNick copies it to
-`backup/src/plc/`. The backup that was there moves to
-`backup/older/<time>/src/plc/`. ClickNick keeps 5 backups. `clicknick-cli backup`
-makes one by hand. `rung apply` does not touch the backups.
-
-`clicknick-cli restore` puts back the newest backup. `restore list` lists the
-older ones, and `restore <time>` puts one back. Before a restore replaces
-`src/plc/`, it backs up any edits there that no backup holds. Edit and apply
-from `src/plc/`, never from `backup/`.
+`csv/` holds the ladder from CLICK's last save. `nicknames.csv` holds the
+nicknames that ClickNick read from the CLICK project for the last build. pyrung
+built `src/plc/tags.py` from it. Read both, but do not edit them. To change a
+tag, edit `src/plc/tags.py`. Do not edit `run.py` either. The next build
+replaces it.
 
 ### Simulation
 
 Before you run `uv run pyrung live`, ask the engineer to click **Simulate** in
-ClickNick. That starts the session, and it is how the engineer agrees to it. The
-simulation keeps running after the Simulator window closes. **Stop** beside the
-Test heading in ClickNick's main window ends it. `clicknick-cli` still works
+ClickNick. Do not start a session with F5 in VS Code. Simulate starts a session
+on `run.py`, and ClickNick's Simulator and its Console show that session.
+Clicking Simulate is also how the engineer agrees to the session.
+
+An F5 session is a second simulation, and ClickNick does not show it. While both
+run, `uv run pyrung live` refuses a command until you name the session. Run
+`uv run pyrung live list` to see both. ClickNick's session has a name that
+starts with `clicknick-`. Pass that name with `--session`.
+
+The simulation keeps running after the Simulator window closes. **Stop** beside
+the Test heading in ClickNick's main window ends it. `clicknick-cli` still works
 after that.
 
 To see the machine's real state, ask the engineer for a PLC data file. In CLICK
-they choose **PLC > Read Data from PLC > All > Save**, and in ClickNick's
-Simulator they choose **PLC Data...**. The simulation starts over from the file,
-and again each time the file is saved.
+they choose **PLC > Read Data from PLC > All > Save**. In ClickNick's Simulator
+they choose **PLC Data...** and pick the file. The simulation starts over from
+the file, and again each time the file changes. Do not load the file in
+`run.py`. The next build replaces `run.py`.
 
-`tag set-physical` and `tag set-link` write into a tag's comment how an input
-answers the machine's outputs. The Simulator reads them there.
+A tag's comment can say how an input answers one of the machine's outputs. The
+Simulator reads it there. For example:
+
+    clicknick-cli tag set-physical Clamp_FB Clamp --on-delay 50ms --off-delay 200ms
+    clicknick-cli tag set-link Clamp_FB Clamp_Out
+
+The first line says that the input `Clamp_FB` comes from a device named `Clamp`,
+and how long the device takes to answer. The second says that the output
+`Clamp_Out` drives it. `clicknick-cli help` lists the other options of
+`tag set-physical`.
 
 ### Propose changes
-
-You propose each change. The engineer takes it into CLICK and decides when to
-save.
 
 First run `clicknick-cli rung list`, to check that ClickNick sees this project.
 It lists the programs. `rung list main` lists the main program's rungs and their
@@ -117,8 +127,9 @@ For rungs, edit `src/plc/` and then:
    cannot take.
 2. Run `clicknick-cli rung diff`. It shows the rungs that your edits change, and
    why each one differs. It opens no window and stages nothing.
-3. Run `clicknick-cli rung apply`. It exports `src/plc/` to `csv_output/` and opens
-   Review Changes. `rung apply main` stages one program, and
+3. Run `clicknick-cli rung apply`. It runs this folder's `project_to_csv.py` to
+   export `src/plc/` to `csv_output/`, so you do not run that script yourself.
+   Then it opens Review Changes. `rung apply main` stages one program, and
    `rung apply main --select r3` one rung. Run it again to refresh or reopen the
    window.
 4. The engineer follows each step in Review Changes: usually Copy, paste in
@@ -129,14 +140,20 @@ For rungs, edit `src/plc/` and then:
 5. The engineer saves in CLICK, and ClickNick builds this folder again.
 6. Run `clicknick-cli rung verify`, as the next section says.
 
-The lines in brackets at the end of a command's output count what waits. Tags go
-from `staged` to `synced` when the engineer clicks Sync, before the save. Rungs
-stay `staged` until CLICK's last save holds them. A copy to the clipboard does
-not count as a paste.
+While edits wait for the engineer, each `tag` and `rung` command ends with a line
+in square brackets, such as:
 
-A save in CLICK drops anything that the engineer has not taken in yet: rungs not
-pasted and tags not synced. So never let the engineer save while edits wait.
-When a change touches tags and rungs, ask the engineer which order they want:
+    [1 tag synced | 3 rungs staged | Next: Paste rungs if needed, then Save in CLICK]
+
+The line counts the edits that wait, and names the engineer's next step. A tag
+counts as `staged` until the engineer clicks Sync. Then it counts as `synced`
+until the engineer saves in CLICK. A rung counts as `staged` until CLICK's last
+save holds it. A copy to the clipboard does not count as a paste.
+
+A save in CLICK drops every edit that the engineer has not taken in yet: rungs
+not pasted and tags not synced. Before the engineer saves, tell them which edits
+still wait. When a change touches tags and rungs, ask the engineer which order
+they want:
 
 - Together: apply the tags and the rungs, then save once.
 - Tags first: apply the tags, Sync and save before you write any rung code.
@@ -172,6 +189,18 @@ again.
 The count can be too low, for example if the engineer edited another rung of the
 same program. `rung verify` does not check that a whole subroutine was deleted.
 ClickNick forgets the staged rungs when it closes or connects to another project.
+
+### Backups
+
+Before a build replaces `src/plc/` that holds edits, ClickNick copies it to
+`backup/src/plc/`. The backup that was there moves to
+`backup/older/<time>/src/plc/`. ClickNick keeps 5 backups. `clicknick-cli backup`
+makes one by hand. `rung apply` does not touch the backups.
+
+`clicknick-cli restore` puts back the newest backup. `restore list` lists the
+older ones, and `restore <time>` puts one back. Before a restore replaces
+`src/plc/`, it backs up any edits there that no backup holds. Edit and apply
+from `src/plc/`, never from `backup/`.
 """
 
 

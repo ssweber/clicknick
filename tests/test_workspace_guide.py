@@ -69,11 +69,65 @@ def test_each_guide_teaches_the_commands_that_pyrung_no_longer_names(kind):
         assert command in guide, command
 
 
-def test_only_the_temporary_guide_says_that_closing_click_deletes_the_folder():
-    temporary = workspace_guide("temporary")
-    persistent = workspace_guide("persistent")
+def _words(text: str) -> str:
+    """Return *text* with every run of spaces and line breaks as one space."""
+    return " ".join(text.split())
 
-    assert "deletes the\nwhole folder" in temporary
+
+def test_only_the_temporary_guide_says_that_closing_click_deletes_the_folder():
+    temporary = _words(workspace_guide("temporary"))
+    persistent = _words(workspace_guide("persistent"))
+
+    assert "When CLICK closes, it deletes the whole folder" in temporary
     assert "**Ladder > Compare with > Folder...**" in temporary
-    assert "deletes the\nwhole folder" not in persistent
-    assert "the folder stays" in persistent
+    assert "deletes the whole folder" not in persistent
+    assert "When CLICK closes, the folder stays" in persistent
+
+
+@pytest.mark.parametrize("kind", ["temporary", "persistent"])
+def test_each_guide_puts_the_costly_facts_first(kind):
+    guide = workspace_guide(kind)
+
+    headings = [line for line in guide.splitlines() if line.startswith("### ")]
+    assert headings == [
+        "### This folder",
+        "### Simulation",
+        "### Propose changes",
+        "### After the save",
+        "### Backups",
+    ]
+    this_folder = _words(guide.split("### Simulation")[0])
+    assert "Each time the engineer saves in CLICK, ClickNick builds this folder again" in (
+        this_folder
+    )
+    assert "ask them to save it before you edit `src/plc/`" in this_folder
+
+
+@pytest.mark.parametrize("kind", ["temporary", "persistent"])
+def test_each_guide_says_what_overrides_pyrungs_steps(kind):
+    guide = _words(workspace_guide(kind))
+
+    # Simulate, not F5, and how to reach ClickNick's session when both run
+    assert "click **Simulate** in ClickNick. Do not start a session with F5" in guide
+    assert "`uv run pyrung live list`" in guide
+    assert "starts with `clicknick-`. Pass that name with `--session`" in guide
+    # The PLC data file goes in through PLC Data..., not run.py
+    assert "Do not load the file in `run.py`. The next build replaces `run.py`." in guide
+    # rung apply runs the export
+    assert "It runs this folder's `project_to_csv.py`" in guide
+    # The root nicknames.csv is CLICK's, and the agent edits tags.py
+    assert "Read both, but do not edit them. To change a tag, edit `src/plc/tags.py`." in guide
+    assert "clicknick-cli tag set-physical" in guide
+
+
+@pytest.mark.parametrize("kind", ["temporary", "persistent"])
+def test_each_guide_has_the_engineer_told_what_waits_before_a_save(kind):
+    guide = _words(workspace_guide(kind))
+
+    assert (
+        "A save in CLICK drops every edit that the engineer has not taken in yet: rungs not "
+        "pasted and tags not synced. Before the engineer saves, tell them which edits still "
+        "wait."
+    ) in guide
+    assert "never let the engineer save" not in guide
+    assert "decides when to save" not in guide
