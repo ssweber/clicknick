@@ -1285,19 +1285,20 @@ def test_the_keyboard_reaches_and_scrolls_both_panes(hidden) -> None:
     for pane in (view.now, view.after_pane):
         assert str(pane.canvas.cget("takefocus")) == "1"
         canvas = pane.canvas
-        canvas.focus_set()
-        canvas.update()
-        if canvas.focus_get() is not canvas:
-            pytest.skip("another program has the keyboard focus")
         # Page Down scrolls both panes down, and the right arrow scrolls both sideways
         view.move_to(0)
         view._move_sideways(0)
-        _press(canvas, "<Next>")
-        _press(canvas, "<Right>")
+        assert _run_key(canvas, "<Next>") == "break"
+        assert _run_key(canvas, "<Right>") == "break"
+        _settle(view)
         assert view.y() > 0
         assert view.scrolled_sideways() > 0
         for other in (view.now.canvas, view.after_pane.canvas):
             assert (other.canvasx(0), other.canvasy(0)) == (view.scrolled_sideways(), view.y())
+        # A key with Alt is the window's, so the pane leaves it alone
+        y = view.y()
+        assert _run_key(canvas, "<Down>", state=0x20000) == "None"
+        assert view.y() == y
 
 
 def test_the_gutter_shows_each_rungs_number_and_mark_beside_it(hidden) -> None:
@@ -1477,6 +1478,22 @@ def test_a_word_wider_than_the_card_counts_its_rows(hidden) -> None:
 def _press(widget: tk.Misc, key: str, **options) -> None:
     widget.event_generate(key, **options)
     widget.update()
+
+
+def _run_key(widget: tk.Misc, key: str, *, state: int = 0) -> str:
+    """Run *widget*'s own binding of *key*, and return what it returns.
+
+    This runs the binding directly, because a key that Tk sends goes to the window with the
+    keyboard focus, and another program can have it. Tkinter's binding takes the event's
+    fields in its ``_subst_format`` order.
+    """
+    command = re.search(r"\[(\S+) ", widget.bind(key))
+    assert command is not None
+    fields = dict.fromkeys(widget._subst_format, "??")
+    fields.update(
+        {"%#": "0", "%s": str(state), "%W": str(widget), "%T": "2", "%K": key.strip("<>")}
+    )
+    return str(widget.tk.call(command.group(1), *fields.values()))
 
 
 def test_alt_and_an_arrow_moves_to_another_difference(review, monkeypatch) -> None:
