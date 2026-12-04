@@ -577,16 +577,16 @@ def _import_warnings(texts: list[str] | None) -> Iterator[None]:
     """
     from ..ladder.codec_warnings import pass_on, recording_import
 
-    with recording_import() as (found, own):
-        yield
-    pass_on(found)
-    if texts is None:
-        pass_on(own)
-        return
-    for warning in own:
-        text = str(warning)
-        if text not in texts:
-            texts.append(text)
+    try:
+        with recording_import() as (found, own):
+            yield
+    finally:
+        # Also when the importer raises, so that no recorded warning is lost
+        pass_on(found)
+        if texts is None:
+            pass_on(own)
+        else:
+            texts.extend(text for text in dict.fromkeys(map(str, own)) if text not in texts)
 
 
 def _pyrung_warning_text(texts: list[str]) -> str:

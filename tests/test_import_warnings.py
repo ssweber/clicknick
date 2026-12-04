@@ -94,6 +94,17 @@ def test_the_analysis_keeps_the_import_warnings_beside_the_others(tmp_path, monk
     assert imported.endswith(f"- {_FILL_WARNING.format(rung=1)}")
 
 
+def test_a_rung_that_pyrung_refuses_fails_the_build_and_names_the_contact(tmp_path, monkeypatch):
+    """pyrung warns about a contact that reaches no output, then refuses the rung."""
+    _save(monkeypatch, [_rung("X001", "out(Y001)"), _row("", {0: "X002"})])
+    found: list[str] = []
+
+    with pytest.raises(ValueError, match="connect to no output: X002"):
+        _build_graph(tmp_path, None, tmp_path / "workspace", on_warning=found.append)
+
+    assert found == []
+
+
 def test_a_build_with_no_import_warning_adds_none(tmp_path, monkeypatch):
     _save(monkeypatch, [_rung("X001", "out(Y001)")])
     found: list[str] = []
