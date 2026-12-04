@@ -114,9 +114,10 @@ stages them in the store instead.
 - The toolbar row never changes height. Its mark is always in the same place. After a check, the row shows
   `short_check_text`, and the full card keeps the whole message. The row's buttons are the lines' buttons.
 - The full card shows (`_card_open`):
-  1. when a note asks the user to decide, unless the user closed the card at this step;
-  2. else as the user last chose, with Steps ▾ or F1 (`full_card` in `guided-paste.json`);
-  3. else for the first `_CARD_TIMES` steps of each kind (`card_steps`).
+  1. at the step where the user clicked "N notes" (`_card_opened_at`). This button saves no choice;
+  2. else when a note asks the user to decide, unless the user closed the card at this step;
+  3. else as the user last chose, with Steps ▾ or F1 (`full_card` in `guided-paste.json`);
+  4. else for the first `_CARD_TIMES` steps of each kind (`card_steps`).
 
   A check's result never opens or closes it. In a low window, `_fit_card` keeps it closed unless the user opened
   it at this step. `_card_kept` holds its height while the step, the window size and the notice stay the same,

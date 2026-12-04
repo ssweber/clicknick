@@ -554,6 +554,21 @@ def test_the_card_draws_keys_and_rung_numbers_as_boxes(tk_root) -> None:
     view.destroy()
 
 
+def test_a_check_result_is_not_a_note(tk_root) -> None:
+    opened = []
+    view = StepCardView(tk_root, {"notes": lambda: opened.append(True)})
+    message = "The selection does not match. You selected rungs [2] to [4]."
+
+    view.show(StepCard("Replace rungs 2 to 3", message=message, check="differs", status="x"))
+    assert not view._notes_btn.winfo_ismapped() and view._note_count() == 0
+
+    view.show(StepCard("Replace rungs 2 to 3", message="Click Copy first."))
+    assert view._note_count() == 1
+    view._notes_btn.invoke()
+    assert opened == [True]
+    view.destroy()
+
+
 def test_tests_never_reach_the_real_clipboard() -> None:
     def read_and_hide_errors() -> None:
         try:

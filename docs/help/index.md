@@ -111,7 +111,7 @@ Edits to the ladder text go back into CLICK through **Review Changes**. It lists
 
 - Each rung sits across from the same rung on the other side. A grey gap sits across from a rung that only one side has.
 - Both panes scroll together. Lines do not wrap. To see the end of a long line, use the bar under the panes, <kbd>Shift</kbd> with the mouse wheel, or the left and right arrow keys.
-- The full card opens by itself for the first 3 steps of each kind, and for a step that asks you to decide something. Once you open or close it yourself, it stays that way. In a low window it stays closed until you open it.
+- The full card opens by itself for the first 3 steps of each kind, and for a step that asks you to decide something. Once you open or close it with **Steps ▾** or <kbd>F1</kbd>, it stays that way. A button such as **2 notes** opens it for this step only. In a low window it stays closed until you open it.
 
 1. Click **Review Changes** in the main window (or **Workspace > Review Changes**).
 2. Select a program. The card tells you which rungs to select and paste over in CLICK's ladder editor. It shows each rung number and each key in a small box, such as **19** and <kbd>Ctrl+V</kbd>. For new rungs, it tells you which rung's number to click and what to choose when you press <kbd>Insert</kbd>. If your text only removes rungs, the card tells you which rungs to delete.

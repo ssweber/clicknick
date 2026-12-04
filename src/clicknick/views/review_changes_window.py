@@ -2263,10 +2263,13 @@ class ReviewChangesWindow(tk.Toplevel):
     def _card_open(self, card: StepCard) -> bool:
         """Return whether the full card shows under the toolbar row for *card*.
 
-        A note that asks for a decision opens it, unless the user closed it at this step.
-        Then the user's own choice holds, if they made one. Until they do, it shows for the
-        first steps of each kind. The result of a check never opens or closes it.
+        The "N notes" button opens it at this step only. A note that asks for a decision
+        opens it, unless the user closed it at this step. Then the user's own choice holds,
+        if they made one. Until they do, it shows for the first steps of each kind. The
+        result of a check never opens or closes it.
         """
+        if self._card_opened_at == self._place():
+            return True
         if card.decision and self._card_closed_at != self._place():
             return True
         if self._card_choice is not None:
@@ -2279,11 +2282,27 @@ class ReviewChangesWindow(tk.Toplevel):
         """Open or close the full card, and remember the choice for the next steps."""
         is_open = not self._card_view.is_open
         self._card_choice = self._card_wanted = is_open
+        self._card_opened_at = None
         self._card_closed_at = None if is_open else self._place()
         # The user asked for the card, so a low window does not close it at this step
         self._card_squeeze_off_at = self._place() if is_open else None
         _save_preferences(full_card=is_open)
         self._card_view.set_open(is_open)
+        self._card_kept = None
+        self._fit_later()
+
+    def _on_open_notes(self) -> None:
+        """Open the full card at this step only, as the "N notes" button asks.
+
+        The saved choice stays as it was, so the next step shows the card as before.
+        """
+        place = self._place()
+        self._card_opened_at = place
+        self._card_closed_at = None
+        # The user asked for the card, so a low window does not close it at this step
+        self._card_squeeze_off_at = place
+        self._card_wanted = True
+        self._card_view.set_open(True)
         self._card_kept = None
         self._fit_later()
 
@@ -3999,6 +4018,9 @@ class ReviewChangesWindow(tk.Toplevel):
             variable=self._ignore_spacing_var,
             command=self._on_ignore_spacing,
         )
+        # A menu has no tooltips, so grey lines under the option say what it does
+        for line in _IGNORE_SPACING_HINT:
+            self._options.add_command(label=line, state="disabled")
 
         split = self._split = ttk.PanedWindow(main, orient=tk.VERTICAL)
         split.pack(fill=tk.BOTH, expand=True, pady=(0, 5))
@@ -4018,9 +4040,6 @@ class ReviewChangesWindow(tk.Toplevel):
             width=690,
         )
         self._sheet.enable_bindings()
-        # A menu has no tooltips, so grey lines under the option say what it does
-        for line in _IGNORE_SPACING_HINT:
-            self._options.add_command(label=line, state="disabled")
         self._sheet.disable_bindings(
             "column_drag_and_drop",
             "row_drag_and_drop",
@@ -4060,6 +4079,7 @@ class ReviewChangesWindow(tk.Toplevel):
                 "step_through": self._on_step_through,
                 "go": self._on_go_to_step,
                 "toggle": self._on_toggle_card,
+                "notes": self._on_open_notes,
             },
         )
         self._card_view.pack(fill=tk.X, pady=(0, 3))
@@ -4334,6 +4354,8 @@ class ReviewChangesWindow(tk.Toplevel):
         self._card_wanted = False
         # The _place where the user closed the full card, so a note there does not open it
         self._card_closed_at: tuple[object, ...] | None = None
+        # The _place where the user opened the full card with "N notes", for that step only
+        self._card_opened_at: tuple[object, ...] | None = None
         # The _place where the user opened the full card, so a low window does not close it
         self._card_squeeze_off_at: tuple[object, ...] | None = None
         # What the last fit of the card was for, its height, and whether the window was too

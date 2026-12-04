@@ -210,7 +210,7 @@ class StepCardView(tk.Frame):
         )
         self._title.grid(row=0, column=1, sticky="ew")
         self._where = tk.Label(bar, foreground=_MUTED, anchor="w", padx=0, pady=0)
-        self._notes_btn = ttk.Button(bar, command=self.toggle)
+        self._notes_btn = ttk.Button(bar, command=self._open_notes)
         self._button_row = ttk.Frame(bar)
         self._button_row.grid(row=0, column=4, sticky="e", padx=(6, 0))
         self._steps_btn = ttk.Button(bar, text=_STEPS_CLOSED, command=self.toggle)
@@ -288,12 +288,20 @@ class StepCardView(tk.Frame):
         return self._open
 
     def toggle(self) -> None:
-        """Open or close the full card, as the user asked (Steps ▾, a note's button, or F1)."""
+        """Open or close the full card, as the user asked with Steps ▾ or F1."""
         command = self._commands.get("toggle")
         if command is not None:
             command()
         else:
             self.set_open(not self._open)
+
+    def _open_notes(self) -> None:
+        """Open the full card at this step only, as the "N notes" button asks."""
+        command = self._commands.get("notes")
+        if command is not None:
+            command()
+        else:
+            self.set_open(True)
 
     def set_open(self, is_open: bool, *, squeezed: bool = False) -> None:
         """Show or hide the full card.
@@ -314,7 +322,10 @@ class StepCardView(tk.Frame):
         card = self._card
         if card is None:
             return 0
-        more = bool(card.message) and plain(card.message) != plain(card.status)
+        # A check's result is not a note: the toolbar row already says it, and the tooltip on
+        # its mark shows all of it
+        checked = card.check not in ("", "wait")
+        more = bool(card.message) and plain(card.message) != plain(card.status) and not checked
         return len(card.notes) + more
 
     def _show_notes_button(self) -> None:

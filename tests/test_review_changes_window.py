@@ -186,6 +186,7 @@ def _bare_window(folder_names: list[str] = NAMES):
     window._kind_counts = {}
     window._card_wanted = False
     window._card_closed_at = None
+    window._card_opened_at = None
     window._card_squeeze_off_at = None
     window._card_kept = None
     return window
@@ -5054,6 +5055,24 @@ def test_a_mismatch_leaves_the_card_as_it_was(monkeypatch, copies) -> None:
 
     _click_copies(monkeypatch, window, *_CLICK)
 
+    assert not window._card_open(window._card())
+
+
+def test_the_notes_button_opens_the_card_at_this_step_only(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, _rungs_differ(1, 3))
+    review_changes_window._save_preferences(full_card=False)
+    window._card_choice = False
+
+    window._on_open_notes()
+
+    assert window._card_open(window._card())
+    window._card_view.set_open.assert_called_with(True)
+    # The saved choice stays closed
+    assert _preferences() == {"full_card": False}
+    assert window._card_choice is False
+    # At the next step the card is closed again
+    window._on_action()  # Copy
+    window._on_action()  # Next
     assert not window._card_open(window._card())
 
 
