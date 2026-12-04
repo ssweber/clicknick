@@ -200,9 +200,8 @@ stages them in the store instead.
 - A layout calls `update_idletasks`, which runs idle callbacks. So `LayoutTimer` starts each layout from a timer,
   and no layout runs inside another.
 - `_fit` shares the height. The panes first get the height of their strip and one small rung
-  (`RungPanesView.least`),
-  and the card gets its toolbar row, and its lines if it is open. Then the list, the card's notes and the notice
-  give up height. So the strip is always in view when a red rung is not. The list shows only whole rows
+  (`RungPanesView.least`), and the card gets its toolbar row, and its lines if it is open. Then the list, the
+  card's notes and the notice give up height. So the strip is always in view when a red rung is not. The list shows only whole rows
   (`_whole_rows`), and its Description column takes the width that is left (`_stretch_columns`).
 - After a plain folder's files change, the After pane shows no source from them, because Copy uses the rungs that
   the window read (`_proposed_sources`).
