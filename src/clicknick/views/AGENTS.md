@@ -178,19 +178,22 @@ stages them in the store instead.
   same. In a program with no rungs, a click lower down the number column can select empty rung 2 or 3. A paste
   there keeps the empty rungs above it. CLICK 4.00 was observed to do all of this, with keys and clicks that the
   runner sent.
-- A step that replaces several rungs or deletes rungs says to check the shaded rungs against the red rungs in the
-  first pane. Without pyrung source, a pane shows `rung_text` with the nicknames in the `nicknames.csv` of
+- A step that replaces rungs or deletes rungs says not to paste or delete if the selection does not match the red
+  rungs in the first pane. Without pyrung source, a pane shows `rung_text` with the nicknames in the `nicknames.csv` of
   CLICK's last save (`click_nicknames`). pyrung reads the same file for its source.
 - A selected End or Return goes away if the paste does not bring it back (`lost_ends`). ClickNick counts those with
   a condition and those without one separately. `_end_notes` warns before a step and before a whole copy if the
   paste has fewer of one kind. pyrung's export always ends a program with one, so this takes a folder of edited
   CSVs, a conditional Return that was removed, or a skipped difference.
-- Each step that deletes rungs says to click the first rung's number and press Shift+Down until the last rung is
-  shaded too (`delete_rungs` in `ladder/program.py`). A step that pastes over several rungs says the same
-  (`select_rungs`). For one rung, the text says to click its number and press
-  Delete. A delete of every rung does not name CLICK's last rung. ClickNick counts only CLICK's last save, and
-  CLICK can hold pastes that ClickNick has no record of. A paste into a program with no rungs says to click rung
-  1's number first (`_whole_placement`).
+- A step's card has its own texts, in this file: `_select_line`, `_check_line` and `_act_line`. They say to
+  click the first rung's number and press Shift+Down until the last rung is selected too. For one rung, they say
+  to click its number. A delete of every rung does not name CLICK's last rung. ClickNick counts only CLICK's last
+  save, and CLICK can hold pastes that ClickNick has no record of. A paste into a program with no rungs says to
+  click rung 1's number first (`_whole_placement`). The questions in message boxes still use `delete_rungs` and
+  `select_rungs` from `ladder/program.py`, which have no boxes.
+- On the card, `key("Ctrl+V")` marks a key and `rung(19)` marks a rung number. `StepCardView` draws each one as a
+  small box, in a `tk.Text` for each line. `StepCard.text` and `plain` turn the boxes into square brackets. A
+  message box cannot draw the boxes, so its text never uses `key` or `rung`.
 - Some texts outside a Review Changes step tell the user to paste a rung again over CLICK's copy of it, because
   ClickNick cannot read that copy. Each one names the steps in order: click the rung's number, then paste
   (`paste_again`). A user who acts as they read would otherwise paste before the click. Most of these texts
@@ -242,6 +245,31 @@ stages them in the store instead.
   difference adds a rung in its place. It refuses wrongly when the user writes the rung's logic in its place
   and deletes a rung next to it in the same difference. A finding with no rung number makes every rung
   unequal, so the program is one difference, and a rung added anywhere hides a deleted call.
+
+## The Ctrl+C check
+
+- The user selects rungs in CLICK and presses Ctrl+C. ClickNick then compares CLICK's copy with the step's red
+  rungs. In a step that adds rungs, it compares the copy with one empty rung. The code is in
+  `services/copy_check.py`. Rungs compare by `compare_key`, as in the rest of the window, and follow the
+  **Ignore comment spacing** option. If laddercodec cannot read a copied rung's comment, only the logic counts.
+- `CopyWatch` in `review_copy_check.py` notices the copy. It runs only while `_check_step` returns a step. Every
+  200 ms it reads a count that Windows raises at each clipboard change (`clipboard_sequence`). When the count
+  changes, it asks whether the clipboard holds CLICK's rungs (`holds_click_rungs`). Neither call opens the
+  clipboard, so ClickNick never reads a copy of anything else. ClickNick does not use a clipboard listener,
+  because the listener would run Python inside Tk's message loop.
+- After ClickNick writes to the clipboard, `_copy_rungs` calls `skip_current`. So the check never reads
+  ClickNick's own copy.
+- On a match, a step that pastes copies its new rungs through `_copy_rungs`, as Copy does. That sets `_copied`.
+  So the window still asks before the user leaves the step, and before Restart. One case does not copy: a step
+  whose Copy asks about a comment that ClickNick could not read. A question box must not open while the user
+  works in CLICK, so the card tells the user to click Copy. On a match, a delete step only says to press Delete.
+- If the copy does not match, the clipboard keeps CLICK's copy, and the card says what was copied. If ClickNick
+  cannot read a copied rung, `decode_copied` returns None, and the card says to check by eye. If CLICK has the
+  same rungs in another place too, the card says only that the content matches.
+- A program that ClickNick copies whole has no check. It replaces every rung, so there is no selection to check.
+- Tests never use the real clipboard. For every test, `tests/conftest.py` replaces `_user32` in
+  `ladder/clipboard.py` and `win32clipboard.OpenClipboard`. A test fakes `read_from_clipboard` and
+  `decode_copied`.
 
 ## Comments that ClickNick could not read
 

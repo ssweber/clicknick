@@ -52,9 +52,7 @@ def test_a_copy_that_laddercodec_cannot_read_is_none() -> None:
 
 
 def test_a_copy_with_a_cell_that_laddercodec_does_not_know_is_none() -> None:
-    data = encode(
-        Rung([["-"] * 30 + [CompareContact("==", "DH70", "DH71")]], [Coil("C1")], None)
-    )
+    data = encode(Rung([["-"] * 30 + [CompareContact("==", "DH70", "DH71")]], [Coil("C1")], None))
     old, new = "Compare".encode("utf-16-le"), "Comparx".encode("utf-16-le")
 
     assert decode_copied(data.replace(old, new)) is None

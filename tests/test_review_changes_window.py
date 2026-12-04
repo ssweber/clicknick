@@ -961,7 +961,9 @@ def test_each_step_says_where_its_rungs_go_in_click(monkeypatch, copies) -> None
     assert _status(window).startswith(
         "Replace rungs 2 to 4 in CLICK with 3 new rungs\nmain.csv, step 1 of 1"
     )
-    select = "In CLICK, click the rung number [2]. Then press [Shift]+[↓] until [4] is selected too."
+    select = (
+        "In CLICK, click the rung number [2]. Then press [Shift]+[↓] until [4] is selected too."
+    )
     paste = (
         "If the selection does not match, do not paste. The paste may already be in CLICK. "
         "If it matches, press [Ctrl+V] to paste over all 3 rungs."
@@ -4886,15 +4888,12 @@ def test_an_add_step_checks_for_one_empty_rung(monkeypatch, copies) -> None:
     _click_copies(monkeypatch, window, empty_rung(""))
 
     assert copies == [((RUNGS[0],), 1)]
-    assert (
-        "Selection is an empty rung. Check that it is rung [1]. Then press [Ctrl+V]."
-        in _status(window)
+    assert "Selection is an empty rung. Check that it is rung [1]. Then press [Ctrl+V]." in _status(
+        window
     )
 
 
-def test_a_match_on_a_step_that_asks_about_a_comment_asks_nothing(
-    monkeypatch, copies, ask
-) -> None:
+def test_a_match_on_a_step_that_asks_about_a_comment_asks_nothing(monkeypatch, copies, ask) -> None:
     click = [*RUNGS[:2], *_coils("Y009"), RUNGS[3]]
     window = _on_main(monkeypatch, _unread(compare_rungs(click, RUNGS), before=(3,)))
 

@@ -125,9 +125,7 @@ def check_copy(
         if len(wanted) == len(selected) and _same(copied, wanted, ignore_spacing=ignore_spacing):
             others = tuple(place for place in places if place != selected[0])
             if others:
-                return CopyCheck(
-                    Outcome.SAME_ELSEWHERE, count, None, len(places), elsewhere=others
-                )
+                return CopyCheck(Outcome.SAME_ELSEWHERE, count, None, len(places), elsewhere=others)
             return CopyCheck(Outcome.MATCH, count, at, len(places))
     if new and _same(copied, new, ignore_spacing=ignore_spacing):
         return CopyCheck(Outcome.PASTED, count, at, len(places))
