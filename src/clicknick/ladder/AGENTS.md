@@ -71,7 +71,8 @@ The layout follows these rules:
 - A nickname from *nicknames* draws in blue above its address. A nickname that is too wide ends in "…", and
   its `Text` keeps the full name in `full`.
 - *marks* names the condition cells and the instruction rows that changed. Each one gets a filled rectangle
-  in the mark colour of its side behind it. The pale background of the whole rung is the pane's job.
+  in the mark colour of its side behind it. If `marks.comment` is set, the comment's text gets one too. The
+  pale background of the whole rung is the pane's job.
 - Send and Receive show a Modbus function code only when the rung sets one. laddercodec works out CLICK's
   default code in private functions, so ClickNick does not copy those rules.
 
