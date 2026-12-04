@@ -1380,3 +1380,22 @@ def test_a_csv_that_the_window_does_not_read_changes_nothing(review) -> None:
     (window._folder / "notes" / "tank.csv").write_text("x", encoding="utf-8")
 
     assert not window._proposed_sources().error
+
+
+def test_the_options_menu_says_what_ignore_comment_spacing_does(review) -> None:
+    window = review("900x720", _coils(1, 3), _coils(1, 2))
+    menu = window._options
+    labels = [
+        menu.entrycget(index, "label")
+        for index in range(menu.index("end") + 1)
+        if menu.type(index) != "separator"
+    ]
+
+    where = labels.index("Ignore comment spacing")
+    hint = labels[where + 1 : where + 3]
+    assert "start or end of a comment line" in hint[0]
+    assert "do not count" in hint[1]
+    # The grey lines are not options, so a click on them does nothing
+    for index in range(menu.index("end") + 1):
+        if menu.type(index) == "command" and menu.entrycget(index, "label") in hint:
+            assert str(menu.entrycget(index, "state")) == "disabled"

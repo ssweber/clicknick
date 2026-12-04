@@ -186,6 +186,11 @@ _COPY_WHOLE = "Whole program"
 _STEP_THROUGH = "Step Through"
 # The option that leaves comment spacing out of the comparison
 _IGNORE_SPACING = "Ignore comment spacing"
+# What the option does, as grey lines under it in the Options menu
+_IGNORE_SPACING_HINT = (
+    "    Spaces and tabs at the start or end of a comment line,",
+    "    and blank lines at the start or end of a comment, do not count",
+)
 # The title of the question before a paste or a delete loses a comment that ClickNick
 # could not read
 _COMMENT_TITLE = "Unreadable rung comment"
@@ -4013,6 +4018,9 @@ class ReviewChangesWindow(tk.Toplevel):
             width=690,
         )
         self._sheet.enable_bindings()
+        # A menu has no tooltips, so grey lines under the option say what it does
+        for line in _IGNORE_SPACING_HINT:
+            self._options.add_command(label=line, state="disabled")
         self._sheet.disable_bindings(
             "column_drag_and_drop",
             "row_drag_and_drop",
