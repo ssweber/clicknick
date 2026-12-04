@@ -1240,8 +1240,9 @@ def test_panes_mark_the_changed_coil(monkeypatch) -> None:
     (now,), (after,) = _content(window).panes.now, _content(window).panes.after
     assert (now.number, now.state, now.text) == (1, "goes", "# Y001\nout(Y001)")
     assert (after.number, after.state, after.text) == (1, "new", "# Y009\nout(Y009)")
-    assert now.marks == CellMarks("goes", frozenset(), frozenset({0}))
-    assert after.marks == CellMarks("new", frozenset(), frozenset({0}))
+    # The coil changed, and so did the comment that names it
+    assert now.marks == CellMarks("goes", frozenset(), frozenset({0}), comment=True)
+    assert after.marks == CellMarks("new", frozenset(), frozenset({0}), comment=True)
 
 
 def test_panes_show_the_rungs_around_the_new_one(monkeypatch) -> None:

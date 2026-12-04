@@ -2094,6 +2094,22 @@ def test_cell_marks_mark_a_removed_contact_or_coil_only_where_it_is() -> None:
     )
 
 
+def test_cell_marks_mark_a_changed_comment() -> None:
+    old = replace(_grid((["X001"], "Y001")), comment="Fill the tank")
+    new = replace(old, comment="Fill the pump")
+    spaced = replace(old, comment="  Fill the tank\n")
+
+    assert cell_marks(old, new) == (CellMarks("goes", comment=True), CellMarks("new", comment=True))
+    # A comment that only one rung has is marked only in that rung
+    assert cell_marks(old, replace(old, comment=None)) == (
+        CellMarks("goes", comment=True),
+        CellMarks("new"),
+    )
+    # Spacing counts only when the comparison counts it
+    assert cell_marks(old, spaced)[0].comment
+    assert cell_marks(old, spaced, ignore_spacing=True) == (CellMarks("goes"), CellMarks("new"))
+
+
 def test_cell_marks_leave_out_what_the_comparison_does_not_count() -> None:
     """Brackets in a Math formula and leading zeros of a hex constant mark nothing."""
     wires = ["-"] * 29

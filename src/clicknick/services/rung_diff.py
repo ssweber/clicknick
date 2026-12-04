@@ -1619,7 +1619,9 @@ def _unchanged(
     return rows
 
 
-def cell_marks(old: Rung, new: Rung) -> tuple[CellMarks, CellMarks]:
+def cell_marks(
+    old: Rung, new: Rung, *, ignore_spacing: bool = False
+) -> tuple[CellMarks, CellMarks]:
     """Return the parts of *old* and *new* that differ, cell by cell.
 
     The two rungs stand opposite each other in the panes. A condition cell ``(row, column)``
@@ -1630,6 +1632,9 @@ def cell_marks(old: Rung, new: Rung) -> tuple[CellMarks, CellMarks]:
     A cell differs by the rules of ``compare_key``. So brackets in a Math formula and leading
     zeros of a hex constant mark nothing. A contact or instruction that only one rung has is
     marked only in that rung (``_marked``).
+
+    A changed comment is marked too. If *ignore_spacing* is set, a change in the comment's
+    spacing does not count (``_comment_without_spacing``).
     """
     cells: tuple[set[tuple[int, int]], set[tuple[int, int]]] = (set(), set())
     rows: tuple[set[int], set[int]] = (set(), set())
@@ -1654,9 +1659,16 @@ def cell_marks(old: Rung, new: Rung) -> tuple[CellMarks, CellMarks]:
             for side, token in zip(rows, _marked(pair), strict=True):
                 if token:
                     side.add(row)
+    comments = (old.comment or "", new.comment or "")
+    if ignore_spacing:
+        comments = (_comment_without_spacing(comments[0]), _comment_without_spacing(comments[1]))
+    # A comment that only one rung has is marked only in that rung
+    comment = (False, False)
+    if comments[0] != comments[1]:
+        comment = (bool(comments[0]), bool(comments[1]))
     return (
-        CellMarks("goes", frozenset(cells[0]), frozenset(rows[0])),
-        CellMarks("new", frozenset(cells[1]), frozenset(rows[1])),
+        CellMarks("goes", frozenset(cells[0]), frozenset(rows[0]), comment[0]),
+        CellMarks("new", frozenset(cells[1]), frozenset(rows[1]), comment[1]),
     )
 
 
@@ -1684,7 +1696,7 @@ def _marked(pair: tuple[object, object]) -> tuple[bool, bool]:
 
 
 def _mark_cells(
-    old: Sequence[ShownRung], new: Sequence[ShownRung]
+    old: Sequence[ShownRung], new: Sequence[ShownRung], *, ignore_spacing: bool
 ) -> tuple[list[ShownRung], list[ShownRung]]:
     """Return the rungs of one difference with the cells that changed marked.
 
@@ -1695,7 +1707,7 @@ def _mark_cells(
     for place, (before, after) in enumerate(zip(old, new, strict=False)):
         if before.rung is None or after.rung is None:
             continue
-        goes, arrives = cell_marks(before.rung, after.rung)
+        goes, arrives = cell_marks(before.rung, after.rung, ignore_spacing=ignore_spacing)
         old[place] = replace(before, marks=goes)
         new[place] = replace(after, marks=arrives)
     return old, new
@@ -1751,6 +1763,7 @@ def difference_panes(
     skipped: Collection[DifferenceKey] = (),
     nicknames: Mapping[str, str] | None = None,
     extra: Extra | None = None,
+    ignore_spacing: bool = False,
 ) -> RungPanes:
     """Return the panes of the difference *block* (``PasteStep.block``).
 
@@ -1758,6 +1771,7 @@ def difference_panes(
     or skipped. A skipped difference removes no rungs, and its proposed rungs have no number.
     Both panes show one unchanged rung on each side of the difference, each with the number
     that CLICK shows before or after the paste. *extra* adds more unchanged rungs to both.
+    If *ignore_spacing* is set, a change in a comment's spacing is not marked.
     """
     old = _Side.of(change.before, before, name, nicknames or {})
     new = _Side.of(change.after, after, name, nicknames or {})
@@ -1769,7 +1783,7 @@ def difference_panes(
         new.shown(j, None if skip else at + 1 + j - j1, "same" if skip else "new", block)
         for j in range(j1, j2)
     ]
-    goes, arrives = _mark_cells(goes, arrives)
+    goes, arrives = _mark_cells(goes, arrives, ignore_spacing=ignore_spacing)
     now = goes
     if not goes and not skip:
         place = "insert an empty rung here"
@@ -1820,13 +1834,15 @@ def program_panes(
     numbered: bool = True,
     nicknames: Mapping[str, str] | None = None,
     extra: Extra | None = None,
+    ignore_spacing: bool = False,
 ) -> RungPanes:
     """Return the panes of every difference of a program that is pasted or deleted whole.
 
     The first pane's numbers are the ones that CLICK shows while it holds the *pasted*
     differences. If *numbered* is False, ClickNick does not know them, and the pane has none.
     The second pane's numbers are the ones after the paste. One unchanged rung is shown on each
-    side of a difference. *extra* adds more unchanged rungs to either pane.
+    side of a difference. *extra* adds more unchanged rungs to either pane. If *ignore_spacing*
+    is set, a change in a comment's spacing is not marked.
     """
     old = _Side.of(change.before, before, name, nicknames or {})
     new = _Side.of(change.after, after, name, nicknames or {})
@@ -1888,6 +1904,7 @@ def program_panes(
             goes, arrives = _mark_cells(
                 [old.shown(i, _number(here + 1 + i - i1), "goes", block) for i in range(i1, i2)],
                 [new.shown(j, there + 1 + j - j1, "new", block) for j in range(j1, j2)],
+                ignore_spacing=ignore_spacing,
             )
             rows.append(PaneRow(tuple(goes), tuple(arrives)))
             here += i2 - i1

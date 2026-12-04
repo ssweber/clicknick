@@ -173,11 +173,13 @@ class CellMarks:
 
     *side* is ``"goes"`` (a rung that goes away, red) or ``"new"`` (a new rung, green). *cells* holds the
     ``(row, column)`` condition cells that changed, and *rows* the rows whose instruction changed.
+    *comment* is set when the rung's comment changed.
     """
 
     side: str
     cells: frozenset[tuple[int, int]] = frozenset()
     rows: frozenset[int] = frozenset()
+    comment: bool = False
 
 
 @dataclass
@@ -396,13 +398,17 @@ class _Layout:
 
         # Comment
         cy = round(0.3 * m.line)
+        comment: list[Shape] = []
         for runs in comment_lines:
             x = 1 + round(0.6 * m.line)
             for text, bold in runs:
                 font = "comment_bold" if bold else "comment"
-                self.shapes.append(Text(x, cy, text, font, "comment", "nw"))
+                comment.append(Text(x, cy, text, font, "comment", "nw"))
                 x += m.width(text, font)
             cy += m.height("comment")
+        if self.marks is not None and self.marks.comment:
+            comment = self.mark(comment)
+        self.shapes.extend(comment)
 
         # Conditions
         reaches: set[int] = set()

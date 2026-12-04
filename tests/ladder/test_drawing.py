@@ -718,6 +718,19 @@ def test_a_changed_wire_cell_is_marked():
     assert rects[0].x1 >= M.cell - 4
 
 
+def test_a_changed_comment_is_marked_behind_its_text():
+    rung = one_rung("out(Y001)", "X001", comment="Fill the tank\nthen stop")
+    drawing = lay_out_rung(rung, M, marks=CellMarks("new", comment=True))
+    (rect,) = [s for s in drawing.shapes if isinstance(s, Rect) and s.fill == "mark.new"]
+    texts = [s for s in drawing.shapes if isinstance(s, Text) and s.color == "comment"]
+    # One mark sits behind both lines of the comment, and above the first wire
+    assert rect.y1 <= min(t.y for t in texts)
+    assert rect.y2 < drawing.first_wire
+    # Without the flag, the comment has no mark
+    drawing = lay_out_rung(rung, M, marks=CellMarks("new"))
+    assert not any(isinstance(s, Rect) and s.fill == "mark.new" for s in drawing.shapes)
+
+
 def test_no_marks_no_mark_rectangles():
     drawing = lay_out_rung(one_rung("out(Y001)", "X001"), M)
     assert not any(isinstance(s, Rect) and s.fill.startswith("mark.") for s in drawing.shapes)

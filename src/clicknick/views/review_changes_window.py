@@ -1895,6 +1895,7 @@ class ReviewChangesWindow(tk.Toplevel):
             skipped=skipped,
             nicknames=self._nicknames(),
             extra=self._extra_rungs(name, change, block),
+            ignore_spacing=self._ignore_spacing_var.get() and not change.unreadable,
         )
         goes = sum(rung.state == "goes" for rung in panes.now)
         adds = sum(rung.block is not None for rung in panes.after)
@@ -1962,6 +1963,7 @@ class ReviewChangesWindow(tk.Toplevel):
             numbered=numbered,
             nicknames=self._nicknames(),
             extra=self._extra_rungs(name, change, None),
+            ignore_spacing=self._ignore_spacing_var.get() and not change.unreadable,
         )
         saved = done or not numbered
         now = "In CLICK's last save" if saved else "In CLICK now"
