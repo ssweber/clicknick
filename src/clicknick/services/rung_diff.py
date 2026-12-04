@@ -1626,6 +1626,9 @@ def cell_marks(old: Rung, new: Rung) -> tuple[CellMarks, CellMarks]:
     is marked on both sides when its contact or wire differs. An instruction row is marked on
     both sides when its instruction differs. A row that only one of the rungs has is marked
     whole on that side. The first is the red mark of *old*, the second the green mark of *new*.
+
+    A cell differs by the rules of ``compare_key``. So brackets in a Math formula and leading
+    zeros of a hex constant mark nothing.
     """
     cells: tuple[set[tuple[int, int]], set[tuple[int, int]]] = (set(), set())
     rows: tuple[set[int], set[int]] = (set(), set())
@@ -1640,10 +1643,12 @@ def cell_marks(old: Rung, new: Rung) -> tuple[CellMarks, CellMarks]:
             continue
         before, after = old.conditions[row], new.conditions[row]
         for column in range(max(len(before), len(after))):
-            if _cell(before, column) != _cell(after, column):
+            if _condition_key(_cell(before, column)) != _condition_key(_cell(after, column)):
                 for side in cells:
                     side.add((row, column))
-        if _cell(old.instructions, row) != _cell(new.instructions, row):
+        if _instruction_key(_cell(old.instructions, row)) != _instruction_key(
+            _cell(new.instructions, row)
+        ):
             for side in rows:
                 side.add(row)
     return (

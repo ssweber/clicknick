@@ -2078,6 +2078,33 @@ def test_cell_marks_mark_a_row_that_only_one_rung_has_whole() -> None:
     assert arrives == CellMarks("new", frozenset({(0, 1)}))
 
 
+def test_cell_marks_leave_out_what_the_comparison_does_not_count() -> None:
+    """Brackets in a Math formula and leading zeros of a hex constant mark nothing."""
+    wires = ["-"] * 29
+    old = Rung(
+        conditions=[
+            [CompareContact("==", "DH1", "0001h"), "X001", *wires],
+            [Tee(CompareContact("==", "DH2", "0002h")), "X001", *wires],
+        ],
+        instructions=[Math("( DS1 * 2 ) + DS2", "DS100"), Copy("0001h", "DH3")],
+        comment=None,
+    )
+    new = Rung(
+        conditions=[
+            [CompareContact("==", "DH1", "1h"), "X002", *wires],
+            [Tee(CompareContact("==", "DH2", "2h")), "X001", *wires],
+        ],
+        instructions=[Math("DS1 * 2 + DS2", "DS100"), Copy("1h", "DH3")],
+        comment=None,
+    )
+
+    # Only the contact that changed from X001 to X002 is marked
+    assert cell_marks(old, new) == (
+        CellMarks("goes", frozenset({(0, 1)})),
+        CellMarks("new", frozenset({(0, 1)})),
+    )
+
+
 def test_the_panes_pair_the_rungs_of_a_difference_in_order() -> None:
     change = compare_rungs(_rungs("Y001", "Y002"), _rungs("Y009"))
 
