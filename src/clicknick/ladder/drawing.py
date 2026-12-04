@@ -29,6 +29,7 @@ from laddercodec import (
     Rung,
     Tee,
 )
+from pyclickplc import BANKS, DataType
 
 from .boxes import (
     COMPARE_SIGNS,
@@ -192,25 +193,19 @@ class RungDrawing:
 
 # ---------------------------------------------------------------- addresses and their badges
 
-_ADDRESS = re.compile(r"^(CTD|CT|DS|DD|DH|DF|XD|YD|TD|SD|SC|TXT|X|Y|C|T)(\d+)(u?)(\[[A-Z]+\d+\])?$")
-_BANK_BADGE = {
-    "X": "B",
-    "Y": "B",
-    "C": "B",
-    "T": "B",
-    "CT": "B",
-    "SC": "B",
-    "DS": "I",
-    "TD": "I",
-    "SD": "I",
-    "DD": "D",
-    "CTD": "D",
-    "DF": "F",
-    "DH": "H",
-    "XD": "H",
-    "YD": "H",
-    "TXT": "T",
+# The longest bank names come first, so that CTD matches before CT and C.
+_BANK_NAMES = "|".join(sorted(BANKS, key=len, reverse=True))
+_ADDRESS = re.compile(rf"^({_BANK_NAMES})(\d+)(u?)(\[[A-Z]+\d+\])?$")
+# The letter that CLICK draws on the badge of each data type
+_TYPE_BADGE = {
+    DataType.BIT: "B",
+    DataType.INT: "I",
+    DataType.INT2: "D",
+    DataType.FLOAT: "F",
+    DataType.HEX: "H",
+    DataType.TXT: "T",
 }
+_BANK_BADGE = {name: _TYPE_BADGE[bank.data_type] for name, bank in BANKS.items()}
 
 
 def is_address(text: str) -> bool:
