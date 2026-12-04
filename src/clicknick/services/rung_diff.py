@@ -1692,6 +1692,15 @@ def _marked(pair: tuple[object, object]) -> tuple[bool, bool]:
     return (True, True)
 
 
+def _after(
+    nicknames: Mapping[str, str] | None, after_nicknames: Mapping[str, str] | None
+) -> Mapping[str, str]:
+    """Return the nicknames of the second pane: *after_nicknames*, else *nicknames*."""
+    if after_nicknames is not None:
+        return after_nicknames
+    return nicknames or {}
+
+
 def _mark_cells(
     old: Sequence[ShownRung], new: Sequence[ShownRung], *, ignore_spacing: bool
 ) -> tuple[list[ShownRung], list[ShownRung]]:
@@ -1759,6 +1768,7 @@ def difference_panes(
     after: BundleSources,
     skipped: Collection[DifferenceKey] = (),
     nicknames: Mapping[str, str] | None = None,
+    after_nicknames: Mapping[str, str] | None = None,
     extra: Extra | None = None,
     ignore_spacing: bool = False,
 ) -> RungPanes:
@@ -1769,9 +1779,13 @@ def difference_panes(
     Both panes show one unchanged rung on each side of the difference, each with the number
     that CLICK shows before or after the paste. *extra* adds more unchanged rungs to both.
     If *ignore_spacing* is set, a change in a comment's spacing is not marked.
+
+    A rung without source names its addresses in its text: by *nicknames* in the first pane,
+    and by *after_nicknames* in the second. If *after_nicknames* is None, the second pane
+    uses *nicknames* too.
     """
     old = _Side.of(change.before, before, name, nicknames or {})
-    new = _Side.of(change.after, after, name, nicknames or {})
+    new = _Side.of(change.after, after, name, _after(nicknames, after_nicknames))
     at = rungs_above(change, block, skipped)
     index, (_tag, i1, i2, j1, j2) = _difference_opcodes(change)[block]
     skip = change.differences[block] in skipped
@@ -1830,6 +1844,7 @@ def program_panes(
     pasted: Collection[DifferenceKey] = (),
     numbered: bool = True,
     nicknames: Mapping[str, str] | None = None,
+    after_nicknames: Mapping[str, str] | None = None,
     extra: Extra | None = None,
     ignore_spacing: bool = False,
 ) -> RungPanes:
@@ -1839,10 +1854,11 @@ def program_panes(
     differences. If *numbered* is False, ClickNick does not know them, and the pane has none.
     The second pane's numbers are the ones after the paste. One unchanged rung is shown on each
     side of a difference. *extra* adds more unchanged rungs to either pane. If *ignore_spacing*
-    is set, a change in a comment's spacing is not marked.
+    is set, a change in a comment's spacing is not marked. *nicknames* and *after_nicknames*
+    work as in ``difference_panes``.
     """
     old = _Side.of(change.before, before, name, nicknames or {})
-    new = _Side.of(change.after, after, name, nicknames or {})
+    new = _Side.of(change.after, after, name, _after(nicknames, after_nicknames))
     keys = iter(change.differences)
     rows: list[PaneRow] = []
     here = there = 0  # How many rungs CLICK has above the opcode, before and after the paste

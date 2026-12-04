@@ -1308,6 +1308,26 @@ def test_the_keyboard_reaches_and_scrolls_both_panes(hidden) -> None:
         assert view.y() == y
 
 
+def test_each_pane_draws_the_nicknames_of_its_own_side(hidden) -> None:
+    content = replace(
+        _content(1, 1, trim=False),
+        now_nicknames={"Y001": "Fan"},
+        after_nicknames={"Y001": "Pump"},
+    )
+    view = _panes(hidden, "600x500", content)
+
+    def drawn(pane) -> set[str]:
+        canvas = pane.canvas
+        return {
+            canvas.itemcget(item, "text")
+            for item in canvas.find_withtag("rung")
+            if canvas.type(item) == "text"
+        }
+
+    assert "Fan" in drawn(view.now) and "Pump" not in drawn(view.now)
+    assert "Pump" in drawn(view.after_pane) and "Fan" not in drawn(view.after_pane)
+
+
 def test_the_gutter_shows_each_rungs_number_and_mark_beside_it(hidden) -> None:
     view = _panes(hidden, "600x500", _content(2, 1, trim=False))
     now, after = view.now, view.after_pane

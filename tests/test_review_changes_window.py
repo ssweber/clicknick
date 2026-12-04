@@ -1990,6 +1990,20 @@ def test_plain_folder_starts_with_its_nicknames(tmp_path: Path) -> None:
     assert "Sync before pasting" in _status(window)
 
 
+def test_the_after_pane_shows_the_nicknames_that_the_paste_leaves(tmp_path: Path) -> None:
+    window = _nicknames_window(tmp_path, _project_store())
+    window._start()
+    window._click_nicknames = {"X001": "Start", "X002": "Stop"}
+
+    # The folder renames X001 and names X003. CLICK names the rest.
+    assert window._nicknames() == {"X001": "Start", "X002": "Stop"}
+    assert window._after_nicknames() == {"X001": "Start_PB", "X002": "Stop", "X003": "Jog"}
+
+    # Skipped nicknames leave CLICK's in place
+    window._nicknames_skipped = True
+    assert window._after_nicknames() == {"X001": "Start", "X002": "Stop"}
+
+
 def test_nicknames_wait_for_clicks_database(tmp_path: Path) -> None:
     window = _nicknames_window(tmp_path, None)
     window._start()
@@ -3682,7 +3696,7 @@ def test_a_paste_over_several_rungs_shows_them_with_their_nicknames(monkeypatch,
 
     def _goes() -> list[tuple[int | None, str, str]]:
         content = _content(window)
-        return [row for row in _pane(content.panes.now, content.nicknames) if row[1] == "goes"]
+        return [row for row in _pane(content.panes.now, content.now_nicknames) if row[1] == "goes"]
 
     assert _status(window).startswith("Replace rungs 2 to 4 in CLICK with 1 new rung\n")
     assert "ClickNick checks the copy against the red rungs below" in _told(window)

@@ -251,9 +251,10 @@ stages them in the store instead.
   there keeps the empty rungs above it. CLICK 4.00 was observed to do all of this, with keys and clicks that the
   runner sent.
 - A step that replaces rungs or deletes rungs says not to paste or delete if the selection does not match the red
-  rungs in the first pane. Both panes draw the nicknames in the `nicknames.csv` of CLICK's last save
-  (`click_nicknames`). Without pyrung source, a rung's tooltip shows `rung_text` with the same nicknames. pyrung
-  reads the same file for its source.
+  rungs in the first pane. The first pane draws the nicknames in the `nicknames.csv` of CLICK's last save
+  (`click_nicknames`). pyrung reads the same file for its source. The second pane draws the nicknames that the
+  user has after the paste (`_after_nicknames`). Those are the folder's `nicknames.csv` laid over CLICK's, unless
+  the user skipped the nicknames. A rung without pyrung source shows its pane's nicknames in its tooltip too.
 - A selected End or Return goes away if the paste does not bring it back (`lost_ends`). ClickNick counts those with
   a condition and those without one separately. `_end_notes` warns before a step and before a whole copy if the
   paste has fewer of one kind. pyrung's export always ends a program with one, so this takes a folder of edited

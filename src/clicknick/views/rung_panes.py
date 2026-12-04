@@ -64,6 +64,9 @@ _TIP_DELAY = 500
 # Bits that are set in an event's state while a key is down
 _SHIFT, _CONTROL, _ALT = 0x1, 0x4, 0x20000
 
+# The drawings of one pane, by the rung's id: the rung, its marks and its drawing
+type _Drawings = dict[int, tuple[Rung, CellMarks | None, RungDrawing]]
+
 
 @dataclass(frozen=True)
 class PanesContent:
@@ -84,8 +87,10 @@ class PanesContent:
     block: int | None = None
     # Which program and difference the panes show
     about: object = None
-    # The nickname of each address, drawn above it
-    nicknames: Mapping[str, str] = field(default_factory=dict)
+    # The nickname of each address, drawn above it. The first pane shows CLICK's nicknames.
+    # The second shows the ones the user has after the paste.
+    now_nicknames: Mapping[str, str] = field(default_factory=dict)
+    after_nicknames: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -727,11 +732,12 @@ class RungPanesView(tk.Frame):
         self._metrics = self.fonts.metrics()
         small = Rung(conditions=[["-"] * 31], instructions=[Coil("Y001")], comment=None)
         self._small_rung = round(lay_out_rung(small, self._metrics).height)
-        # Each rung's drawing, by the rung's id: the rung, its marks and the drawing. Building
-        # the panes again keeps the same rung objects, so a press on a bar lays out only the
-        # rungs that it adds.
-        self._drawings: dict[int, tuple[Rung, CellMarks | None, RungDrawing]] = {}
-        self._drawn_names: Mapping[str, str] = {}
+        # Each rung's drawing in each pane, by the rung's id: the rung, its marks and the
+        # drawing. Building the panes again keeps the same rung objects, so a press on a bar
+        # lays out only the rungs that it adds. Each pane has its own nicknames, so each has
+        # its own drawings.
+        self._drawings: tuple[_Drawings, _Drawings] = ({}, {})
+        self._drawn_names: list[Mapping[str, str]] = [{}, {}]
         # How many unchanged rungs the panes leave out next to each bar
         self._dropped: dict[MorePlace, int] = {}
         # Whether the panes leave out the unchanged rungs next to the change
@@ -839,33 +845,40 @@ class RungPanesView(tk.Frame):
     # Drawings
     # ------------------------------------------------------------------
 
-    def _drawing(self, shown: ShownRung) -> RungDrawing:
-        """Return the drawing of *shown*, laid out once for each rung and its marks."""
-        names = self._content.nicknames
-        if names is not self._drawn_names:
-            if names != self._drawn_names:
-                self._drawings = {}
-            self._drawn_names = names
+    def _drawing(self, shown: ShownRung, side: int) -> RungDrawing:
+        """Return the drawing of *shown* in pane *side* (0 or 1), laid out once.
+
+        A drawing is laid out again when its rung's marks change, or when the pane's
+        nicknames change.
+        """
+        content = self._content
+        names = (content.now_nicknames, content.after_nicknames)[side]
+        if names is not self._drawn_names[side]:
+            if names != self._drawn_names[side]:
+                self._drawings[side].clear()
+            self._drawn_names[side] = names
         rung = shown.rung
         assert rung is not None
-        found = self._drawings.get(id(rung))
+        drawings = self._drawings[side]
+        found = drawings.get(id(rung))
         if found is not None and found[0] is rung and found[1] == shown.marks:
             return found[2]
         drawing = lay_out_rung(rung, self._metrics, nicknames=names, marks=shown.marks)
-        self._drawings[id(rung)] = (rung, shown.marks, drawing)
+        drawings[id(rung)] = (rung, shown.marks, drawing)
         return drawing
 
-    def _entry_height(self, shown: ShownRung) -> int:
+    def _entry_height(self, shown: ShownRung, side: int) -> int:
         if shown.more is not None:
             return self.now.bar_height()
         if shown.rung is None:
             return self.now.place_height()
-        return round(self._drawing(shown).height)
+        return round(self._drawing(shown, side).height)
 
     def _row_height(self, row: PaneRow) -> int:
         """Return how high *row* is: the height of its taller side."""
         return max(
-            sum(self._entry_height(shown) for shown in side) for side in (row.now, row.after)
+            sum(self._entry_height(shown, side) for shown in shown_side)
+            for side, shown_side in enumerate((row.now, row.after))
         )
 
     def row_height(self) -> int:
@@ -1149,12 +1162,12 @@ class RungPanesView(tk.Frame):
         top = 0
         for row in rows:
             sides = []
-            for side in (row.now, row.after):
+            for side, shown_side in enumerate((row.now, row.after)):
                 entries, y = [], top
-                for shown in side:
-                    height = self._entry_height(shown)
+                for shown in shown_side:
+                    height = self._entry_height(shown, side)
                     drawing = (
-                        self._drawing(shown)
+                        self._drawing(shown, side)
                         if shown.more is None and shown.rung is not None
                         else None
                     )

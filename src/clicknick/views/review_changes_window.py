@@ -1782,13 +1782,33 @@ class ReviewChangesWindow(tk.Toplevel):
     def _nicknames(self) -> dict[str, str]:
         """Return the nickname of each address in CLICK's last save.
 
-        Both panes draw these nicknames above the addresses. A rung without source also shows
-        them in its text.
+        The first pane draws these nicknames above the addresses. A rung of that pane without
+        source also shows them in its text.
         """
         csv_dir = self._saved_program.csv_dir
         if self._click_nicknames is None and csv_dir is not None:
             self._click_nicknames = click_nicknames(csv_dir)
         return self._click_nicknames or {}
+
+    def _after_nicknames(self) -> dict[str, str]:
+        """Return the nickname of each address once the folder's nicknames are synced.
+
+        The second pane draws these. The folder's nicknames.csv sets the addresses it lists,
+        and an empty nickname there clears one. CLICK's last save names the other addresses.
+        If the nicknames are skipped, or the file has no nickname column, CLICK keeps its own.
+        """
+        names = dict(self._nicknames())
+        rows = self._nickname_rows
+        if rows is None or self._nicknames_skipped or "nickname" not in self._nickname_fields:
+            return names
+        for row in rows.values():
+            # CLICK stores a nickname without spaces or tabs at either end
+            nickname = row.nickname.strip(" \t")
+            if nickname:
+                names[row.display_address] = nickname
+            else:
+                names.pop(row.display_address, None)
+        return names
 
     def _proposed_sources(self) -> BundleSources:
         """Return the folder's programs as pyrung source.
@@ -1894,6 +1914,7 @@ class ReviewChangesWindow(tk.Toplevel):
             after=self._proposed_sources(),
             skipped=skipped,
             nicknames=self._nicknames(),
+            after_nicknames=self._after_nicknames(),
             extra=self._extra_rungs(name, change, block),
             ignore_spacing=self._ignore_spacing_var.get() and not change.unreadable,
         )
@@ -1943,7 +1964,8 @@ class ReviewChangesWindow(tk.Toplevel):
             check,
             trim=True,
             about=(name, block),
-            nicknames=self._nicknames(),
+            now_nicknames=self._nicknames(),
+            after_nicknames=self._after_nicknames(),
         )
 
     def _program_content(self, name: str, change: ProgramChange, note: str) -> PanesContent:
@@ -1962,6 +1984,7 @@ class ReviewChangesWindow(tk.Toplevel):
             pasted=pasted,
             numbered=numbered,
             nicknames=self._nicknames(),
+            after_nicknames=self._after_nicknames(),
             extra=self._extra_rungs(name, change, None),
             ignore_spacing=self._ignore_spacing_var.get() and not change.unreadable,
         )
@@ -1987,7 +2010,8 @@ class ReviewChangesWindow(tk.Toplevel):
             check,
             block=self._view_block,
             about=name,
-            nicknames=self._nicknames(),
+            now_nicknames=self._nicknames(),
+            after_nicknames=self._after_nicknames(),
         )
 
     def _update_difference_bar(self) -> None:
