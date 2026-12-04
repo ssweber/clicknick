@@ -463,6 +463,9 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
   CLICK leaves the End out of a copy.
 - Ctrl+C check of a rung with a Math, with Show Nicknames on in CLICK -> the card says "Selection matches" or
   asks you to check by eye. It must not say "does not match".
+- Ladder drawing: a compare contact whose two addresses both have long nicknames, such as `DS1 == DS2`. What
+  does CLICK show above it? ClickNick keeps each nickname to its own half of the cell and cuts it with "…". If
+  CLICK lets the names overlap, or puts them on two lines, ClickNick should do the same.
 
 ### Simulator (all 4b, a "save in CLICK" being a regenerated mock project)
 - Save in CLICK while the simulation runs -> notice; nothing changes until you choose.

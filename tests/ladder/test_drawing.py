@@ -287,6 +287,48 @@ def test_a_long_nickname_is_cut_and_keeps_its_full_text():
     assert cut.full == name
 
 
+LONG = "A_Very_Long_Nickname_For_A_Small_Cell_Indeed"
+
+
+def _nickname_spans(drawing) -> list[tuple[float, float, float]]:
+    """Return the left, the right and the height of each nickname."""
+    spans = []
+    for s in drawing.shapes:
+        if isinstance(s, Text) and s.color == "nick":
+            half = M.width(s.text, "nick") / 2
+            spans.append((s.x - half, s.x + half, s.y))
+    return spans
+
+
+def _assert_apart(drawing) -> None:
+    spans = _nickname_spans(drawing)
+    assert len(spans) >= 2
+    for i, (a1, a2, ay) in enumerate(spans):
+        for b1, b2, by in spans[i + 1 :]:
+            if ay == by:
+                assert a2 <= b1 or b2 <= a1, spans
+
+
+@pytest.mark.parametrize(
+    ("instruction", "cells", "names"),
+    [
+        ("out(Y001)", ("DS1==DS2",), {"DS1": LONG, "DS2": LONG + "_Too"}),
+        ("out(Y001)", ("X001", "DS1==DS2"), {"X001": LONG, "DS1": LONG, "DS2": LONG}),
+        ("out(C6..C9)", ("X001",), {"C6": LONG, "C9": LONG + "_Too"}),
+        ("out(Y001)", ("X001",), {"X001": LONG, "Y001": LONG + "_Too"}),
+        ("out(Y001)", ("X001", "X002"), {"X001": LONG, "X002": LONG, "Y001": LONG}),
+    ],
+)
+def test_nicknames_never_print_on_top_of_each_other(instruction, cells, names):
+    _assert_apart(lay_out_rung(one_rung(instruction, *cells), M, nicknames=names))
+
+
+def test_a_compare_nickname_uses_the_whole_cell_when_the_other_side_is_a_number():
+    name = "Tank_Level_Rdg"
+    drawing = lay_out_rung(one_rung("out(Y001)", "DS1>=100"), M, nicknames={"DS1": name})
+    assert name in texts(drawing)
+
+
 def test_without_nicknames_no_nickname_is_drawn():
     drawing = lay_out_rung(one_rung("copy(DS1,DS20)", "C50"), M)
     assert not any(isinstance(s, Text) and s.color == "nick" for s in drawing.shapes)

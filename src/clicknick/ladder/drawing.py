@@ -287,9 +287,20 @@ class _Layout:
         return x + m.width(text, "addr")
 
     def label(
-        self, out: list[Shape], cx: float, bottom: float, text: str, room: float, partner: str = ""
+        self,
+        out: list[Shape],
+        cx: float,
+        bottom: float,
+        text: str,
+        lo: float,
+        hi: float,
+        partner: str = "",
     ) -> None:
-        """Draw an operand centred on *cx*, its line ending at *bottom*, with its nickname above it."""
+        """Draw an operand centred on *cx*, its line ending at *bottom*, with its nickname above it.
+
+        The nickname stays between *lo* and *hi*, the space that belongs to this operand. A nickname
+        too long for that space is cut. A nickname that would cross an edge moves away from it.
+        """
         if not text:
             return
         m = self.m
@@ -297,9 +308,10 @@ class _Layout:
         self.operand(out, cx - self.operand_width(text) / 2, mid, text, partner)
         nickname = self.nicknames.get(text, "")
         if nickname:
-            shown = self.fit(nickname, "nick", room)
-            # Keep a wide nickname from starting left of the rail.
-            nx = max(cx, 4 + m.width(shown, "nick") / 2)
+            lo = max(lo, 4)
+            shown = self.fit(nickname, "nick", hi - lo)
+            half = m.width(shown, "nick") / 2
+            nx = min(max(cx, lo + half), hi - half)
             out.append(
                 Text(
                     nx,
@@ -438,9 +450,13 @@ class _Layout:
         if isinstance(token, CompareContact):
             out.append(Text(cx, y, COMPARE_SIGNS.get(token.op, token.op), "addr", "ink", "center"))
             quarter = m.cell / 4
-            # CLICK lets a nickname run past its half of the cell, so give it most of the cell.
-            self.label(out, cx - quarter, label_bottom, token.left, m.cell * 0.9, token.right)
-            self.label(out, cx + quarter, label_bottom, token.right, m.cell * 0.9, token.left)
+            lo, hi = x + 2, x + m.cell - 2
+            # Each nickname keeps to its own half of the cell. It may use the whole cell when the
+            # other operand has no nickname, as when it is a number.
+            left_hi = hi if not self.nicknames.get(token.right) else cx - 2
+            right_lo = lo if not self.nicknames.get(token.left) else cx + 2
+            self.label(out, cx - quarter, label_bottom, token.left, lo, left_hi, token.right)
+            self.label(out, cx + quarter, label_bottom, token.right, right_lo, hi, token.left)
             return
         if not isinstance(token, Contact):
             out.append(Text(cx, y, "?", "bold", "ink", "center"))
@@ -466,7 +482,7 @@ class _Layout:
             out.append(Poly((cx - a, y + h - 2 - 2 * a, cx + a, y + h - 2 - 2 * a, cx, y + h - 1)))
         if token.immediate:
             out.append(Text(cx, y, "I", "addr", "ink", "center"))
-        self.label(out, cx, label_bottom, token.operand, m.cell - 4)
+        self.label(out, cx, label_bottom, token.operand, x + 2, x + m.cell - 2)
 
     # ------------------------------------------------------------ instructions
 
@@ -593,11 +609,14 @@ class _Layout:
         else:
             out.append(Text(cx, y, word, "addr", "ink", "center"))
         bottom = y - ry - 2
+        # A coil's space starts where its wire starts, so its nickname never reaches the last contact.
+        # Nothing sits right of a coil at the height of its nickname, so a long nickname runs right.
         if range_end:
-            self.label(out, left + rx, bottom, address, m.cell * 0.6)
-            self.label(out, right - rx, bottom, range_end, m.cell * 0.6)
+            first, last = left + rx, right - rx
+            self.label(out, first, bottom, address, x + 2, cx - 2)
+            self.label(out, last, bottom, range_end, cx + 2, last + max(last - cx, m.cell / 2))
         elif address:
-            self.label(out, cx, bottom, address, max(m.cell, right - left) - 4)
+            self.label(out, cx, bottom, address, x + 2, max(cx + (cx - x), x + m.cell) - 2)
         end = right
         if immediate:
             end = self.small_badge(out, right + 1, y + 1, "I", "badge.immediate") + 1
@@ -918,7 +937,14 @@ class _Layout:
         if isinstance(output, Bit):
             r = round(0.45 * m.line)
             out.append(Oval(x + stub, y - r, x + stub + 2 * r, y + r))
-            self.label(out, x + stub + r, y - r - 1, output.address, m.cell)
+            self.label(
+                out,
+                x + stub + r,
+                y - r - 1,
+                output.address,
+                x + stub + r - m.cell / 2,
+                x + stub + r + m.cell / 2,
+            )
             if icon:
                 # CLICK draws the icon of an Out mode under the circle.
                 size = self.icon_size(icon)
