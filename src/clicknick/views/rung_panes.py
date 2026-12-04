@@ -329,6 +329,7 @@ class _Pane:
         # How many pixels wide the widest drawing is
         self.widest = 0
         self.tip = _RungTip(self)
+        self.canvas.bind("<Button-3>", self._open_menu, add="+")
 
     def winfo_toplevel(self) -> tk.Misc:
         return self.canvas.winfo_toplevel()
@@ -519,6 +520,21 @@ class _Pane:
     # ------------------------------------------------------------------
     # What is in view
     # ------------------------------------------------------------------
+
+    def _open_menu(self, event: tk.Event) -> None:
+        """Open the menu of the drawn rung under the pointer, which copies its pyrung code."""
+        entry = self.entry_at(round(self.canvas.canvasy(event.y)))
+        if entry is None or entry.drawing is None:
+            return
+        text = entry.shown.text
+        menu = tk.Menu(self.canvas, tearoff=False)
+        menu.add_command(label="Copy pyrung code", command=lambda: self._copy(text))
+        menu.tk_popup(event.x_root, event.y_root)
+
+    def _copy(self, text: str) -> None:
+        """Put *text* on the clipboard."""
+        self.canvas.clipboard_clear()
+        self.canvas.clipboard_append(text)
 
     def entry_at(self, y: int) -> _Entry | None:
         """Return the rung or bar at *y* pixels from the top of the rungs, or None."""

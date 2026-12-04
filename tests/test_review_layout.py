@@ -12,6 +12,7 @@ import tkinter as tk
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from laddercodec import Coil, Rung, read_csv, write_csv
@@ -1372,6 +1373,31 @@ def test_the_keyboard_reaches_and_scrolls_both_panes(hidden) -> None:
         y = view.y()
         assert _run_key(canvas, "<Down>", state=0x20000) == "None"
         assert view.y() == y
+
+
+def test_a_right_click_copies_a_rungs_pyrung_code(hidden, monkeypatch) -> None:
+    view = _panes(hidden, "600x500", _content(1, 1, trim=False))
+    pane = view.now
+    copied: list[str] = []
+    menus: list[tk.Menu] = []
+    # Neither the real clipboard nor a menu on the screen
+    monkeypatch.setattr(pane, "_copy", copied.append)
+    monkeypatch.setattr(tk.Menu, "tk_popup", lambda menu, _x, _y, *_rest: menus.append(menu))
+    entry = next(entry for entry in pane._entries if entry.shown.state == "goes")
+
+    def right_click(y: int) -> None:
+        pane._open_menu(SimpleNamespace(y=y - pane.scrolled(), x_root=0, y_root=0))
+
+    right_click(entry.top + 2)
+
+    (menu,) = menus
+    assert menu.entrycget(0, "label") == "Copy pyrung code"
+    menu.invoke(0)
+    assert copied == [entry.shown.text]
+
+    # Below the last rung there is no rung to copy
+    right_click(pane.needed() + 50)
+    assert len(menus) == 1
 
 
 def test_another_program_forgets_the_drawings_of_the_last(hidden) -> None:
