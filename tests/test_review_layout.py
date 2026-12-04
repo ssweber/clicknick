@@ -725,6 +725,7 @@ def test_a_low_window_folds_the_unchanged_rungs_into_the_bars(review) -> None:
 
 @pytest.mark.parametrize("size", ["760x420", "760x480", "900x720"])
 def test_a_longer_card_after_a_press_keeps_every_red_rung_told(review, size: str) -> None:
+    """The check of a copy in CLICK puts its result on the card through ``_say``, as here."""
     click = _coils(1, 40)
     window = review(size, click, [*click[:20], *_coils(90, 91), *click[23:]])
     panes = window._panes

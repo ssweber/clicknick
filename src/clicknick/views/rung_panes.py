@@ -402,42 +402,48 @@ class _Pane(tk.Frame):
             # Too little room to show a whole rung above, so the pane does not grow
             self.scroll_to_anchor(anchor)
             self.update_idletasks()
-            self.start_at_a_rung()
-            return before
+            return self.start_at_a_rung(before)
         self.set_height(before + grow)
         self.update_idletasks()
         self.scroll_to_anchor((wanted, pixels + grow))
         return before + grow
 
-    def start_at_a_rung(self) -> None:
-        """Scroll so that the top of the pane is the start of a rung, and not part of one.
+    def start_at_a_rung(self, height: int) -> int:
+        """Scroll down to the next rung if part of a rung shows at the top of the pane.
 
-        The pane scrolls down to the next rung. If the text ends too soon for that, the pane
-        scrolls up to the start of the rung that is cut instead. A scroll that would hide a
-        rung that goes away is taken back. So part of an unchanged rung can stay at the top,
-        but only when the text ends at the bottom of the pane.
+        *height* is the pane's height. If the text ends too soon for the scroll, the pane
+        gets lower by the pixels that are missing. So the rungs below the top stay in view,
+        and only move up. Return the pane's height.
         """
         line = int(self.text.index("@0,0").split(".")[0])
         place = next(
             (i for i, (first, last) in enumerate(self._lines) if first <= line <= last), None
         )
-        if place is None:
-            return
+        if place is None or place + 1 == len(self._lines):
+            return height
+        if self._pixels("1.0", f"{self._lines[place][0]}.0") == self.scrolled():
+            return height
         scrolled = self.scrolled()
-        cut = self._pixels("1.0", f"{self._lines[place][0]}.0")
-        if cut == scrolled:
-            return
-        targets = [cut]
-        if place + 1 < len(self._lines):
-            targets.insert(0, self._pixels("1.0", f"{self._lines[place + 1][0]}.0"))
         hidden = len(self.out_of_view()[0])
-        for target in targets:
-            self._scroll_from_top(target)
+        following = self._pixels("1.0", f"{self._lines[place + 1][0]}.0")
+        self._scroll_from_top(following)
+        self.update_idletasks()
+        # Tk stops short of the next rung if too little text follows it
+        missing = following - self.scrolled()
+        lower = height
+        if 0 < missing < height:
+            lower = height - missing
+            self.set_height(lower)
             self.update_idletasks()
-            # Tk stops short of the target if too little text follows it
-            if self.scrolled() == target and len(self.out_of_view()[0]) <= hidden:
-                return
-        self._scroll_from_top(scrolled)
+            self._scroll_from_top(following)
+            self.update_idletasks()
+        if len(self.out_of_view()[0]) > hidden:
+            # The cut rung is one to check, so it stays as it was
+            self.set_height(height)
+            self.update_idletasks()
+            self._scroll_from_top(scrolled)
+            return height
+        return lower
 
     def _scroll_from_top(self, pixels: int) -> None:
         # Tk does not scroll a line to the top if too little text follows it, so the scroll

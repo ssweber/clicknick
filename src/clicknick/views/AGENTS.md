@@ -132,7 +132,8 @@ stages them in the store instead.
 - A press keeps the rungs that the user sees in full view (`_Pane.anchor`). For a bar below them, they stay where
   they are, and the pane grows into free room. For a bar above them, the pane grows into free room and they move
   down by as much (`grow_above`). The pane grows only as far as the start of a rung, so the top of the pane is
-  never the middle of a rung. With no room, they stay where they are.
+  never the middle of a rung. With no room, the pane scrolls down to the next rung (`start_at_a_rung`). If too
+  little text follows for that, the pane gets lower instead. Neither happens when it would hide a red rung.
 - Tk does not scroll a line to the top when too little text follows it. So `scroll_to_anchor` scrolls from the
   top by a count of pixels.
 - The user checks the red rungs before a paste or a delete (`PanesContent.check`). With too little room, the view
