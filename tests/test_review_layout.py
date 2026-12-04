@@ -7,6 +7,7 @@ measure what is in view.
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 import time
 import tkinter as tk
 from collections.abc import Callable, Iterator, Sequence
@@ -1508,3 +1509,100 @@ def test_the_panes_leave_no_empty_space_under_them(review, size: str, count: int
         lowest = panes.strip
     assert bottom - (lowest.winfo_rooty() + lowest.winfo_height()) <= 2
     _assert_told_of_every_red_rung(window)
+
+
+def _assert_lined_up(panes: RungPanesView) -> None:
+    """Check that each line in view is at the same height in both panes and both gutters."""
+    now, after = panes.now, panes.after_pane
+    texts = (now.text, after.text, now.gutter, after.gutter)
+    assert len({text.index("end") for text in texts}) == 1
+    shown = 0
+    for line in range(1, int(now.text.index("end").split(".")[0])):
+        places = [text.dlineinfo(f"{line}.0") for text in texts]
+        if places[0] is None:
+            continue
+        shown += 1
+        assert all(place is not None for place in places), line
+        assert len({place[1] for place in places}) == 1, (line, places)
+        assert len({place[3] for place in places}) == 1, (line, places)
+    assert shown
+
+
+def test_the_panes_line_up_in_one_line_mode_and_after_a_resize(review) -> None:
+    click = _coils(1, 60)
+    # Rungs 9 to 28 go, and 2 new rungs take their place
+    window = review("760x480", click, [*click[:8], *_coils(90, 91), *click[28:]])
+    panes = window._panes
+    assert panes.now.short
+    _assert_lined_up(panes)
+
+    for size in ("1280x800", "900x600", "760x480"):
+        _hide(window, size)
+        _settle(window)
+        _assert_lined_up(panes)
+        panes.now.text.yview_moveto(0.5)
+        _settle(window)
+        _assert_lined_up(panes)
+
+
+@pytest.mark.parametrize("how", ["steps", "notes"])
+@pytest.mark.parametrize(("size", "gone"), [("760x480", 3), ("760x520", 8)])
+def test_a_card_opened_by_hand_in_a_low_window_is_drawn_in_full(
+    review, size: str, gone: int, how: str
+) -> None:
+    click = _coils(1, 40)
+    window = review(size, click, [*click[:20], *_coils(90, 91), *click[20 + gone :]])
+    card = window._card_view
+    # The window is too low for the card, so it stays closed, and Steps looks pressed
+    assert window._card_wanted
+    assert not card.is_open
+    assert card._steps_btn.instate(["pressed"])
+
+    if how == "steps":
+        window._on_toggle_card()
+    else:
+        window._on_open_notes()
+    _settle(window)
+
+    assert card.is_open
+    assert not card._steps_btn.instate(["pressed"])
+    _assert_card_uncut(window)
+    _assert_told_of_every_red_rung(window)
+
+
+def test_steps_does_not_look_pressed_when_the_card_fits(review) -> None:
+    click = _coils(1, 40)
+    window = review("1280x800", click, [*click[:20], *_coils(90, 91), *click[23:]])
+    card = window._card_view
+
+    assert card.is_open
+    assert not card._steps_btn.instate(["pressed"])
+    window._on_toggle_card()
+    _settle(window)
+    assert not card.is_open
+    assert not card._steps_btn.instate(["pressed"])
+
+
+@pytest.mark.parametrize("size", ["760x480", "1280x800"])
+def test_the_toolbar_row_keeps_its_height_and_its_mark_in_every_state(review, size: str) -> None:
+    click = _coils(1, 40)
+    window = review(size, click, [*click[:20], *_coils(90, 91), *click[23:]])
+    card = window._card_view
+    first = card._card
+    long = "You may have copied rungs [20] to [24]: 2 rungs too many. Select rungs [21] to [23]."
+    states = [
+        ("", ""),
+        ("wait", ""),
+        ("match", ""),
+        ("differs", long),
+        ("elsewhere", "Same rungs also at rungs [4] and [30]. Check that you selected rungs [21] to [23]."),
+        ("pasted", "You copied the new rungs. CLICK may already hold the paste."),
+        ("unknown", "ClickNick cannot read this copy. Check the selection by eye."),
+    ]
+    places = set()
+    for check, status in states:
+        card.show(replace(first, check=check, status=status, message=status))
+        _settle(window)
+        places.add((card._bar.winfo_height(), card._mark.winfo_rootx(), card._mark.winfo_rooty()))
+        _assert_card_uncut(window)
+    assert len(places) == 1
