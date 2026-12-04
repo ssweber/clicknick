@@ -112,7 +112,7 @@ Edits to the ladder text go back into CLICK through **Review Changes**. It lists
 - Each rung sits across from the same rung on the other side. A grey gap sits across from a rung that only one side has.
 - In a changed rung, the contacts, instructions and comment that differ have a darker background: red on the left and green on the right. Something that only one side has is marked only on that side.
 - Rest the pointer on a rung to see its pyrung code. Right-click a rung and choose **Copy pyrung code** to copy it.
-- Both panes scroll together. To see the right end of a wide rung, use the bar under the panes, <kbd>Shift</kbd> with the mouse wheel, or the left and right arrow keys. When a step opens, both panes scroll sideways to its first change. If a change in a red rung is out of view to the side, a yellow line under the panes says so.
+- Both panes scroll together. To see the right end of a wide rung, use the bar under the panes, <kbd>Shift</kbd> with the mouse wheel, or the left and right arrow keys. When a step opens, both panes scroll sideways to its first change. If a change on either side is out of view to the side, a yellow line under the panes says so.
 - The full card opens by itself for the first 3 steps of each kind, and for a step that asks you to decide something. Once you open or close it with **Steps ▾** or <kbd>F1</kbd>, it stays that way. A button such as **2 notes** opens it for this step only. In a low window it stays closed until you open it.
 
 1. Click **Review Changes** in the main window (or **Workspace > Review Changes**).

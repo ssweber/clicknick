@@ -278,11 +278,33 @@ def test_a_step_scrolls_sideways_to_its_first_change(review, tmp_path: Path) -> 
     # Back at the left end, the change is out of view, and the strip says so
     panes._move_sideways(0)
     _settle(window)
-    assert _strip(window) == "Scroll sideways to see the changes in rung 2 before you paste."
+    assert _strip(window) == _ASIDE
 
     panes._move_sideways(left)
     _settle(window)
     assert _strip(window) == ""
+
+
+_ASIDE = "Some changes are out of view to the side. Scroll sideways to see them before you paste."
+
+
+def test_the_strip_says_when_a_change_in_the_after_pane_is_out_of_view(
+    review, tmp_path: Path
+) -> None:
+    names = [f"X{n:03d}" for n in range(1, 17)] + [f"C{n}" for n in range(101, 113)]
+    click = [_coil("Y001"), _coil("Y005"), _coil("Y003")]
+    # A short rung becomes a long one. The red rung's changed coil is in view, but the new
+    # contacts reach past the right edge of the second pane.
+    window = review("760x480", click, [click[0], _series(tmp_path, names), click[-1]])
+    panes = window._panes
+    seen = panes.now.canvas.winfo_width()
+    assert all(right <= panes._x + seen for _left, right in _marked_spans(panes.now))
+
+    assert _strip(window) == _ASIDE
+
+    panes._move_sideways(panes._wide())
+    _settle(window)
+    assert _strip(window) != ""
 
 
 def _series(folder: Path, names: list[str]) -> Rung:
