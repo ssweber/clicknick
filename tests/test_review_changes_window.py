@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import tkinter as tk
 from collections.abc import Sequence
 from pathlib import Path
@@ -32,6 +33,7 @@ from clicknick.services.rung_diff import (
     format_group,
 )
 from clicknick.utils import mdb_operations
+from clicknick.views import review_changes_window
 from clicknick.views.review_changes_window import ProposalSource, ReviewChangesWindow
 from clicknick.views.review_step_card import CardLine, StepCard, plain
 from clicknick.views.rung_panes import PanesContent
@@ -4971,6 +4973,88 @@ def test_an_unknown_program_keeps_one_rung_too_many(monkeypatch, copies) -> None
     assert "That is one rung too many." in _status(window)
     assert said in _status(window)
     assert not _next_enabled(window)
+
+
+# ---------------------------------------------------------------------------
+# The toolbar row and the full card
+# ---------------------------------------------------------------------------
+
+
+def _preferences() -> dict:
+    return json.loads(review_changes_window._preferences_path().read_text(encoding="utf-8"))
+
+
+def test_the_toolbar_row_shows_the_state_of_the_check(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
+    assert window._card().check == "wait"
+
+    _click_copies(monkeypatch, window, *_CLICK)
+    card = window._card()
+    assert card.check == "differs"
+    assert plain(card.status) == (
+        "You copied rungs [1] to [4]: one rung too many. Select rungs [2] to [4]."
+    )
+    # The full message stays on the card
+    assert "That is one rung too many." in plain(card.message)
+
+    _click_copies(monkeypatch, window, *_CLICK[1:])
+    assert (window._card().check, window._card().status) == ("match", "")
+
+    _click_copies(monkeypatch, window, None)
+    assert window._card().check == "unknown"
+
+
+def test_a_step_with_no_check_shows_no_mark(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, _seven_steps())
+
+    assert window._card().check == ""
+
+
+def test_the_full_card_shows_for_the_first_three_steps_of_a_kind(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
+    card = window._card()
+    assert card.kind == "replace"
+    assert window._card_open(card)
+
+    for count in (1, 2, 3):
+        window._count_step_kind()
+        assert _preferences()["card_steps"] == {"replace": count}
+    assert not window._card_open(card)
+    # Another kind still opens it
+    assert window._card_open(dataclasses.replace(card, kind="add"))
+
+
+def test_the_users_choice_holds_and_keeps_the_other_preferences(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
+    review_changes_window._save_copy_whole(True)
+    window._card_view.is_open = True
+
+    window._on_toggle_card()  # F1 or "Hide steps"
+
+    assert _preferences() == {"copy_whole_program": True, "full_card": False}
+    assert not window._card_open(window._card())
+    window._card_view.set_open.assert_called_with(False)
+
+
+def test_a_decision_opens_the_card_until_the_user_closes_it(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
+    window._card_choice = False
+    card = dataclasses.replace(window._card(), decision=True)
+    assert window._card_open(card)
+
+    window._card_view.is_open = True
+    window._on_toggle_card()
+
+    assert not window._card_open(card)
+
+
+def test_a_mismatch_leaves_the_card_as_it_was(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
+    window._card_choice = False
+
+    _click_copies(monkeypatch, window, *_CLICK)
+
+    assert not window._card_open(window._card())
 
 
 def test_an_unknown_program_rules_out_the_paste(monkeypatch, copies) -> None:

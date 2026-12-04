@@ -108,59 +108,80 @@ stages them in the store instead.
 
 ## The card and the panes
 
-- `_step_card` describes the current step as a `StepCard`: a title, notes and numbered lines. `StepCardView`
-  draws it. The title and the lines are never cut. In a low window only the notes shrink, and they scroll.
+- `_step_card` describes the current step as a `StepCard`: a title, notes and numbered lines. `_toolbar_card` adds
+  what the toolbar row shows: the mark of the Ctrl+C check (`check`), one short line (`status`), the step's kind
+  and whether a note asks the user to decide. `StepCardView` draws the toolbar row, and the full card under it.
+- The toolbar row never changes height. Its mark is always in the same place. After a check, the row shows
+  `short_check_text`, and the full card keeps the whole message. The row's buttons are the lines' buttons.
+- The full card shows (`_card_open`):
+  1. when a note asks the user to decide, unless the user closed the card at this step;
+  2. else as the user last chose, with Steps ▾ or F1 (`full_card` in `guided-paste.json`);
+  3. else for the first `_CARD_TIMES` steps of each kind (`card_steps`).
+
+  A check's result never opens or closes it. In a low window, `_fit_card` keeps it closed unless the user opened
+  it at this step. `_card_kept` holds its height while the step, the window size and the notice stay the same,
+  so the message of a check never moves the panes. The title and the lines are never cut. Only the notes shrink,
+  and they scroll.
+- `_save_preferences` reads `guided-paste.json` and writes it back with the new values, so each choice keeps the
+  others.
 - If the panes show another row or difference than the current step, the window shows `_look_card` instead. That
   card has no Copy and no Next, so the user cannot click Copy or Next while the panes show another step.
 - A rung number on the card, in a pane heading or beside a rung is the number that CLICK shows when the user
   reaches the step. A rung that CLICK has no number for shows none. A note that counts rungs of CLICK's last save
   says so when CLICK may hold pastes. The refusals for a folder that holds an empty rung or an UNDECODED marker
   also name the folder's own rungs, and say "in this folder".
-- `difference_panes` and `program_panes` in `services/rung_diff.py` return the rungs of each pane (`RungPanes`).
-  Each rung has its number and whether it goes away, is new or is unchanged. `RungPanesView` is the only code that
-  draws them.
+- `difference_panes` and `program_panes` in `services/rung_diff.py` return the rows of the two panes
+  (`RungPanes.rows`). A `PaneRow` holds what each side shows at the same height: the same unchanged rung on both
+  sides, or the rungs that go across from the rungs that arrive. Each rung has its number and whether it goes away,
+  is new or is unchanged. `RungPanes.now` and `RungPanes.after` list each side's rungs. `RungPanesView` is the
+  only code that draws them.
+- The two panes sit side by side. A row is as tall as its taller side, and grey filler lines (`filler`) make up
+  the shorter side. So each rung sits across from its place on the other side.
+- The panes scroll together. A scroll of one Text moves the other to the same line (`_scrolled`). Tk measures a
+  Text's sideways width from the lines in view only, so the view does not use Tk's sideways scroll. It makes each
+  Text as wide as the longer side's longest line, and places it in a clip frame at `x=-offset`
+  (`_move_sideways`). Both sides share that offset. Text never wraps.
 - A bar such as "▲ 5 more" is a `ShownRung` with `more` set. Its `state` is "same" and its `block` is None. Code
   that counts the rungs of a pane must leave these bars out. The bar is a grey line across the whole pane, with
-  its text in the gutter. Tab reaches it, and Enter or Space presses it.
-- A press on a bar shows up to `MORE_RUNGS` more unchanged rungs, on that side of that pane only. The bars stop at
-  the next difference. A side with no rungs left has no bar. The After pane has no bars for a delete or a skipped
-  difference.
+  its text in the gutter. Both sides show the same bars. Tab reaches the left side's bars, and Enter or Space
+  presses one. A click on a bar on either side does the same.
+- A press on a bar shows up to `MORE_RUNGS` more unchanged rungs, above or below, in both panes. The bars stop at
+  the next difference. An end with no rungs left has no bar.
 - The window remembers how many more rungs the user asked for (`_extra_rungs`). Another difference, step, choice,
   save or comparison starts again from none. When it does, the window calls `RungPanesView.forget_presses`, so the
-  view forgets the same presses. A press on a bar draws only the bar's pane (`show_more`). The card and the other
-  pane stay as they are.
-- A press keeps the rungs that the user sees in full view (`_Pane.anchor`). For a bar below them, they stay where
-  they are, and the pane grows into free room. For a bar above them, the pane grows into free room and they move
-  down by as much (`grow_above`). The pane grows only as far as the start of a rung, so the top of the pane is
-  never the middle of a rung. With no room, the pane scrolls down to the next rung (`start_at_a_rung`). If too
-  little text follows for that, the pane gets lower instead. Neither happens when it would hide a red rung.
+  view forgets the same presses. A press on a bar draws only the panes (`show_more`). The card stays as it is.
+- A press keeps the rungs that the user sees in full view (`_Pane.anchor`, on the left pane). For a bar below
+  them, they stay where they are, and the panes grow into free room. For a bar above them, the panes grow into
+  free room and the rungs move down by as much (`grow_above`). The panes grow only as far as the start of a rung,
+  so the top of a pane is never the middle of a rung. With no room, the panes scroll down to the next rung
+  (`start_at_a_rung`). If too little text follows for that, the panes get lower instead. Neither happens when it
+  would hide a red rung.
 - Tk does not scroll a line to the top when too little text follows it. So `scroll_to_anchor` scrolls from the
   top by a count of pixels.
 - The user checks the red rungs before a paste or a delete (`PanesContent.check`). With too little room, the view
-  tries these in turn:
-  1. It leaves out the unchanged rungs next to the change, and keeps both panes open.
-  2. It closes the After pane.
-  3. It closes the After pane and leaves out the unchanged rungs.
-  4. It also draws each rung without line breaks.
-  5. It also leaves out the bars (`bare`). A taller window brings them back.
-  6. It scrolls, with the bars back in place.
+  tries these in turn. Both panes stay open at each step.
+  1. It leaves out the unchanged rungs next to the change.
+  2. It also draws each rung on one line.
+  3. It also leaves out the bars (`bare`). A taller window brings them back.
+  4. It scrolls, with the bars back in place. In less than two rows of room, it hides the headings too.
 - A bar's count includes the unchanged rungs that the view left out next to it (`_dropped`). A press shows those
   rungs first. The view asks the window for more rungs only when the bar's count is larger. Where the model has no
   bar, the view adds one for the rungs that it left out.
-- A press shows the left-out rungs on the bar's side only (`_unfolded`). The other side stays as it was.
-- After a press, the view leaves out no more rungs than it did, keeps the After pane open if it was open, and
-  scrolls instead (`_asked`). It does so until the window calls `forget_presses`.
-- A long rung wraps, so no condition or output is left out. A yellow strip counts the red rungs that are not fully
-  in view. The strip shows only while a red rung is out of view. A row that is cut in half counts as out of view, and Tk reports only
-  the drawn part of such a row's height (`out_of_view`). A press on a bar keeps the red rungs in full view, so the
-  press alone does not bring up the strip.
+- A press shows the left-out rungs at the bar's end only, above or below (`_unfolded`). The other end stays as it was.
+- After a press, the view leaves out no more rungs than it did, and scrolls instead (`_asked`). It does so until
+  the window calls `forget_presses`.
+- A yellow strip counts the red rungs that are not fully in view. The strip shows only while a red rung is out of
+  view. A row that is cut in half counts as out of view, and Tk reports only the drawn part of such a row's height
+  (`out_of_view`). A press on a bar keeps the red rungs in full view, so the press alone does not bring up the
+  strip.
 - In a window of 600 pixels or less, the yellow notice at the top shows its first sentence, and a click, Enter or
   Space opens it. An open notice that has too little room scrolls.
 - A layout calls `update_idletasks`, which runs idle callbacks. So `LayoutTimer` starts each layout from a timer,
   and no layout runs inside another.
-- `_fit` shares the height. The panes first get the height of their strip and two rows (`RungPanesView.least`), and
-  the card gets its title and lines. Then the list, the card's notes and the notice give up height. So the strip
-  is always in view when a red rung is not.
+- `_fit` shares the height. The panes first get the height of their strip and two rows (`RungPanesView.least`),
+  and the card gets its toolbar row, and its lines if it is open. Then the list, the card's notes and the notice
+  give up height. So the strip is always in view when a red rung is not. The list shows only whole rows
+  (`_whole_rows`), and its Description column takes the width that is left (`_stretch_columns`).
 - After a plain folder's files change, the After pane shows no source from them, because Copy uses the rungs that
   the window read (`_proposed_sources`).
 - `tests/test_review_layout.py` measures all of this with real widgets that the user does not see.
