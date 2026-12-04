@@ -171,6 +171,9 @@ def _bare_window(folder_names: list[str] = NAMES):
     window._show_nicks_var = Mock()
     window._get_mdb_path = lambda: None
     window._get_click_hwnd = lambda: 0
+    window._copy_watch = Mock()
+    window._matched_at = None
+    window._copy_replaced = False
     return window
 
 

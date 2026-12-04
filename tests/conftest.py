@@ -104,3 +104,35 @@ def _own_local_app_data(_settings_root, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(root))
     monkeypatch.setenv("APPDATA", str(root))
     monkeypatch.setattr(live_session, "_LOCALAPPDATA", root)
+
+
+class _NoClipboard:
+    """Stands in for user32 in ``clicknick.ladder.clipboard``, so that no test uses the real one.
+
+    The clipboard's change count never changes, and it never holds CLICK's rungs. So Review
+    Changes never reads the clipboard in a test. A call that would open the clipboard fails
+    the test, because it would wipe what the user copied.
+    """
+
+    def GetClipboardSequenceNumber(self) -> int:  # noqa: N802 - the Windows name
+        return 0
+
+    def IsClipboardFormatAvailable(self, _format: int) -> bool:  # noqa: N802
+        return False
+
+    def __getattr__(self, name: str):
+        raise AssertionError(f"A test called the real clipboard ({name}). Fake it.")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_clipboard(monkeypatch):
+    """Keep every test off the real clipboard of ``clicknick.ladder.clipboard``."""
+    import win32clipboard
+
+    from clicknick.ladder import clipboard
+
+    def _refuse(*_args):
+        raise AssertionError("A test opened the real clipboard. Fake it.")
+
+    monkeypatch.setattr(clipboard, "_user32", _NoClipboard())
+    monkeypatch.setattr(win32clipboard, "OpenClipboard", _refuse)

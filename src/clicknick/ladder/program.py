@@ -30,6 +30,7 @@ from laddercodec import (
     Next,
     Program,
     Project,
+    RawInstruction,
     Rung,
     Tee,
     Timer,
@@ -594,6 +595,43 @@ def _clipboard_problems(rungs: list[Rung], notes: list[Note]) -> list[str]:
             if isinstance(af, Undecoded)
         )
     return list(dict.fromkeys(lines))
+
+
+@dataclass(frozen=True)
+class CopiedRungs:
+    """The rungs that a copy in CLICK put on the clipboard, as ClickNick reads them."""
+
+    rungs: tuple[Rung, ...]
+    # The index from 0 of each rung whose comment laddercodec could not read
+    unread_comments: frozenset[int] = frozenset()
+
+
+def decode_copied(data: bytes) -> CopiedRungs | None:
+    """Decode the rungs that CLICK copied, to compare them with rungs that ClickNick knows.
+
+    Return None if ClickNick cannot compare one of the rungs. That happens when laddercodec
+    raises or cannot read a rung, when the CSV cannot hold a rung (``_rung_problems``), and
+    when a rung holds a ``RawInstruction``. laddercodec keeps an instruction as raw bytes when
+    it cannot read its value, such as a Math that CLICK stored in nickname view. Those bytes
+    differ from the bytes of the same instruction in CLICK's save.
+    """
+    try:
+        rungs, notes = _decode_clipboard(data)
+    except Exception:
+        return None
+    if any(note.reported for note in notes):
+        return None
+    for rung in rungs:
+        cells = [*(cell for row in rung.conditions for cell in row), *rung.instructions]
+        if any(isinstance(cell, RawInstruction) for cell in cells) or _rung_problems(rung):
+            return None
+    unread = frozenset(
+        note.rung for note in notes if note.rule is Rule.COMMENT and note.rung is not None
+    )
+    if any(note.rule is Rule.COMMENT and note.rung is None for note in notes):
+        # laddercodec did not say which rung, so no comment of the copy counts
+        unread = frozenset(range(len(rungs)))
+    return CopiedRungs(tuple(rungs), unread)
 
 
 def decode_to_csv(data: bytes, path: Path) -> None:
