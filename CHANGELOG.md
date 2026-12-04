@@ -20,7 +20,7 @@
 
 - `clicknick-cli rung diff` shows the rungs that your edits to `src/plc` change, before and after, and says why each one differs: logic, comment, an old encoding in CLICK or unreadable in CLICK. It also names rungs that differ only in comment spacing, brackets or leading hex zeros. It opens no window.
 
-- The workspace's `AGENTS.pyrung.md` ends with a ClickNick section, and `README.pyrung.md` points to it. The section tells an AI assistant in the workspace that `clicknick-cli check` shows the warnings from the last build, and that `clicknick-cli help` lists every command. It also links to ClickNick's help. When you pick an existing folder as the workspace, ClickNick now replaces its `AGENTS.pyrung.md` and `README.pyrung.md` too.
+- The workspace's `AGENTS.pyrung.md` ends with a section that ClickNick writes. The section tells an AI assistant in the workspace how to work with ClickNick: the `clicknick-cli` commands, Review Changes, the Simulator, the backups, and what happens to the folder when CLICK saves or closes. The rest of the file no longer talks about ClickNick. `README.pyrung.md` points to the section. When you pick an existing folder as the workspace, ClickNick now replaces its `AGENTS.pyrung.md` and `README.pyrung.md` too.
 
 - `clicknick-cli rung verify` says, after you save in CLICK, how many of the rungs that `rung apply`, or the Workspace's **Review Changes** button, staged are in CLICK. It lists the missing rungs and the rungs that CLICK still has. It exits with code 1 if a rung is missing, if CLICK has extra rungs in a program that you exported, or if ClickNick cannot tell. A program that only CLICK has does not change the exit code.
 

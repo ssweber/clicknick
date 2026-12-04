@@ -70,9 +70,17 @@ and the nicknames from its database, and generates the workspace again.
   at them. `AnalysisService.run_validation()` returns the findings together with the rungs from the same
   result. If a build finishes during the check, the rungs still describe the program that was checked.
   `clicknick-cli check` checks `src/plc/main.py`, so it reads the markers from that file.
-- The workspace build passes `WORKSPACE_GUIDE` to pyrung as `additional_guide`. pyrung puts the text at the end
-  of `AGENTS.pyrung.md` and adds a line to `README.pyrung.md` that points to it. No other call to
-  `ladder_to_pyrung_project` passes it. A mirror replaces both files on every sync (`MIRROR_OWNED_FILES`).
+- pyrung's generated files say nothing about ClickNick. Everything that an AI assistant needs to know about
+  ClickNick is in `services/workspace_guide.py`. When ClickNick's commands, menus or workspace rules change,
+  change that text too.
+- The workspace build passes `workspace_guide(workspace_kind)` to pyrung as `additional_guide`. pyrung puts the
+  text at the end of `AGENTS.pyrung.md` and adds a line to `README.pyrung.md` that points to it. No other call to
+  `ladder_to_pyrung_project` passes it, and no call passes `workspace_kind` to pyrung. A mirror replaces both
+  files on every sync (`MIRROR_OWNED_FILES`).
+- pyrung's `.claude/settings.json` allows only `uv run pyrung live`. The build adds `Bash(clicknick-cli *)` to it
+  (`allow_clicknick_cli`) before it publishes the folder. A workspace that already has the file keeps its own.
+- ClickNick finds pyrung's pointer line in the user's `AGENTS.md` and `README.md` by its marker,
+  `<!-- pyrung:guidance -->`, never by its words. pyrung may change the words.
 
 ## rung diff and rung verify
 

@@ -6,6 +6,7 @@ so these tests focus on the mapping and query layers using a mock graph.
 
 from __future__ import annotations
 
+import json
 import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -26,7 +27,6 @@ from pyrung.click import (
 from clicknick.live.tag_commands import _export_nicknames
 from clicknick.models.address_row import AddressRow
 from clicknick.services.analysis_service import (
-    WORKSPACE_GUIDE,
     AnalysisResult,
     AnalysisService,
     AnalysisStatus,
@@ -38,6 +38,11 @@ from clicknick.services.analysis_service import (
     _write_nicknames_csv,
     filter_stop_notice,
     undecoded_rungs_in,
+)
+from clicknick.services.workspace_guide import (
+    CLICKNICK_CLI_PERMISSION,
+    allow_clicknick_cli,
+    workspace_guide,
 )
 from clicknick.services.project_workspace import (
     backup_plc_source,
@@ -1216,6 +1221,21 @@ def test_regeneration_rewrites_pyrungs_guidance_and_keeps_the_users(tmp_path):
     assert (persist / "AGENTS.pyrung.md").read_text(encoding="utf-8") == "fresh guidance\n"
 
 
+def test_regeneration_finds_the_pointer_by_its_marker_not_its_words(tmp_path):
+    """pyrung changed the words of the pointer line. A user's file with the old words stays."""
+    persist = tmp_path / "Example Workspace"
+    persist.mkdir()
+    old = "# Line 1\n\n<!-- pyrung:guidance --> Read @AGENTS.pyrung.md first. Old words.\n"
+    (persist / "AGENTS.md").write_text(old, encoding="utf-8")
+    staged = _staged_project(tmp_path / "staged", "generated\n")
+    new = "<!-- pyrung:guidance --> Read @AGENTS.pyrung.md first. New words."
+    (staged / "AGENTS.md").write_text(f"# Machine: Line1\n\n{new}\n", encoding="utf-8")
+
+    _publish_generated_project(staged, persist)
+
+    assert (persist / "AGENTS.md").read_text(encoding="utf-8") == old
+
+
 def test_regeneration_puts_a_missing_pointer_back(tmp_path):
     persist = tmp_path / "Example Workspace"
     persist.mkdir()
@@ -1569,8 +1589,9 @@ def test_a_build_reads_clicks_files_once_and_publishes_every_file(tmp_path, monk
         analog_inputs=frozenset(),
         output_dir=expected,
         index=True,
-        additional_guide=WORKSPACE_GUIDE,
+        additional_guide=workspace_guide("temporary"),
     )
+    allow_clicknick_cli(expected / ".claude" / "settings.json")
     (expected / "csv" / "analog_inputs.json").write_text("[]\n", encoding="utf-8")
     save = MagicMock(side_effect=program.program_save)
     monkeypatch.setattr("clicknick.ladder.program.program_save", save)
@@ -1586,17 +1607,41 @@ def test_a_build_reads_clicks_files_once_and_publishes_every_file(tmp_path, monk
     assert program.read_unread_comments(workspace / "csv")
 
 
-def test_a_build_ends_pyrungs_guidance_with_clicknicks(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("kind", "shown", "left_out"),
+    [
+        ("temporary", "When CLICK closes, it deletes the\nwhole folder", "the folder stays"),
+        ("persistent", "the folder stays", "deletes the\nwhole folder"),
+    ],
+)
+def test_a_build_ends_pyrungs_guidance_with_clicknicks(
+    tmp_path, monkeypatch, kind, shown, left_out
+) -> None:
+    scr, _rows = _two_programs(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+
+    assert AnalysisService().build(scr, scr / "made_up.mdb", workspace, kind)
+
+    guidance = (workspace / "AGENTS.pyrung.md").read_text(encoding="utf-8")
+    assert guidance.endswith(f"\n{workspace_guide(kind)}")
+    assert guidance.count("## ClickNick") == 1
+    assert shown in guidance
+    assert left_out not in guidance
+    readme = (workspace / "README.pyrung.md").read_text(encoding="utf-8")
+    assert "[AGENTS.pyrung.md](AGENTS.pyrung.md) ends with guidance" in readme
+
+
+def test_a_build_lets_claude_code_run_clicknick_cli(tmp_path, monkeypatch) -> None:
+    """pyrung's settings.json no longer allows clicknick-cli, so ClickNick adds it."""
     scr, _rows = _two_programs(tmp_path, monkeypatch)
     workspace = tmp_path / "workspace"
 
     assert AnalysisService().build(scr, scr / "made_up.mdb", persist_dir=workspace)
 
-    guidance = (workspace / "AGENTS.pyrung.md").read_text(encoding="utf-8")
-    assert guidance.endswith(f"\n{WORKSPACE_GUIDE}")
-    assert guidance.count("## ClickNick") == 1
-    readme = (workspace / "README.pyrung.md").read_text(encoding="utf-8")
-    assert "[AGENTS.pyrung.md](AGENTS.pyrung.md) ends with guidance" in readme
+    settings = json.loads((workspace / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    allow = settings["permissions"]["allow"]
+    assert CLICKNICK_CLI_PERMISSION in allow
+    assert "Bash(uv run pyrung live *)" in allow
 
 
 def _lose_scr2(monkeypatch, scr, when: str) -> None:

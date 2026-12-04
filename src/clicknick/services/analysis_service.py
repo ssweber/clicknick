@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from pyclickplc.addresses import (
     get_addr_key,
@@ -29,6 +29,7 @@ from pyclickplc.addresses import (
 from pyrung.click import OldCommentFormError, SystemNicknameRepair, SystemNicknameRepairRequired
 
 from ..utils.click_temp import scr_files
+from .workspace_guide import WorkspaceKind, allow_clicknick_cli, workspace_guide
 
 if TYPE_CHECKING:
     from pyclickplc import UnknownModule
@@ -37,8 +38,6 @@ if TYPE_CHECKING:
 
     from ..models.address_row import AddressRow
     from .program_check_selection import ProgramCheckSelection
-
-WorkspaceKind = Literal["temporary", "persistent"]
 
 
 def _is_old_comment_form(exc: BaseException) -> bool:
@@ -595,21 +594,6 @@ def _pyrung_warning_text(texts: list[str]) -> str:
     return f"pyrung warned about CLICK's program while it built the workspace:\n{listed}"
 
 
-#: ClickNick's part of the workspace's AGENTS.pyrung.md. pyrung puts it after its own sections.
-WORKSPACE_GUIDE = """\
-## ClickNick
-
-- If ClickNick's last build of this folder warned about the program,
-  `clicknick-cli check` prints each warning first, in a `NOTE:` line. Read the
-  notes before you edit the rungs that they name.
-- `clicknick-cli help` lists every command, including some that this file does
-  not cover. For example, `tag set-physical` and `tag set-link` write how an
-  input answers the machine's outputs into the tag's comment. The Simulator
-  reads it there.
-- ClickNick's help is at https://pyrung.com/clicknick/help/.
-"""
-
-
 def _regenerate_persisted_project(
     csv_dir: Path,
     nickname_csv: Path | None,
@@ -628,6 +612,9 @@ def _regenerate_persisted_project(
 
     If *import_warnings* is a list, each warning that pyrung issues while it reads the CSVs
     is added to it (``_import_warnings``). Otherwise those warnings are passed on.
+
+    *workspace_kind* picks the text about where the folder lives in ClickNick's guide
+    (``workspace_guide``).
     """
     from pyrung.click import ladder_to_pyrung_project
 
@@ -649,9 +636,10 @@ def _regenerate_persisted_project(
                 analog_inputs=analog_inputs,
                 output_dir=staged_dir,
                 index=True,
-                workspace_kind=workspace_kind,
-                additional_guide=WORKSPACE_GUIDE,
+                additional_guide=workspace_guide(workspace_kind),
             )
+        # pyrung no longer allows clicknick-cli. A workspace that has this file keeps its own.
+        allow_clicknick_cli(staged_dir / ".claude" / "settings.json")
         _publish_generated_project(staged_dir, persist_dir)
     return persist_dir
 
@@ -1051,8 +1039,7 @@ class AnalysisService:
 
         Call it from a background thread. The main thread reads the results that it stores.
         When *persist_dir* is given, the pyrung project is also written to disk.
-        *workspace_kind* chooses which lifecycle guidance pyrung writes into the generated
-        docs.
+        *workspace_kind* picks the text about where the folder lives in ClickNick's guide.
 
         If the pipeline raises, the status becomes FAILED and the reason is recorded, unless
         a newer build or request has taken over. Either way, the exception is raised again.
