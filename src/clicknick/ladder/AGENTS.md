@@ -39,6 +39,47 @@ so no warning reaches stderr.
 
 For encoder/codec work, **work in the laddercodec repo** (`../laddercodec`).
 
+## Drawing rungs
+
+```python
+fonts = FontSet(root)                                   # widgets/rung_canvas.py
+drawing = lay_out_rung(rung, fonts.metrics(), nicknames=names, marks=CellMarks("new", cells, rows))
+paint(canvas, drawing, fonts, x, y)
+```
+
+The drawing has three parts:
+
+- **drawing.py** lays out one laddercodec `Rung` as CLICK's Print Preview draws it. It returns a `RungDrawing`:
+  a list of shapes (`Line`, `Rect`, `Oval`, `Arc`, `Poly`, `Text`) and its size in pixels. A shape names a
+  font role and a colour role, not a Tk font or a colour. The module never imports tkinter. It measures text
+  through the `measure` function in `Metrics`, so the tests pass a fixed-width fake.
+- **boxes.py** is the table of boxes. It holds one `BoxSpec` for each laddercodec instruction type. A
+  `BoxSpec` has six parts: the title, the corner text at the top right, the field lines, the input labels on
+  the left, the outputs on the right, and an icon by the first output. `box_spec(token)` returns a box with the
+  type's name for a type that has no row. Every token draws something.
+- **widgets/rung_canvas.py** is the Tk side. `FontSet` makes one Tk font for each role and measures text.
+  `paint` makes one Canvas item for each shape. `COLORS` maps each colour role to a colour.
+
+The layout follows these rules:
+
+- The instruction starts in the column after the last column that holds anything but a wire or a blank. A
+  `T` or a `|` counts as used.
+- A wide rung draws on one line. CLICK's Print Preview wraps it. The pane that shows the drawing scrolls
+  sideways instead.
+- Each address gets a type badge before it: B, I, D, F, H or T. A constant gets its partner's badge.
+- A nickname from *nicknames* draws in blue above its address. A nickname that is too wide ends in "…", and
+  its `Text` keeps the full name in `full`.
+- *marks* names the condition cells and the instruction rows that changed. Each one gets a filled rectangle
+  in the mark colour of its side behind it. The pale background of the whole rung is the pane's job.
+- Send and Receive show a Modbus function code only when the rung sets one. laddercodec works out CLICK's
+  default code in private functions, so ClickNick does not copy those rules.
+
+To add an instruction type, add a row to `BOXES`, and add a rung of it to `BOX_RUNGS` in
+`tests/ladder/drawing_samples.py`. `test_every_box_table_row_has_a_test` fails until you do.
+
+`devtools/ladder_specimen.py` builds `dist/specimen/ladder.html`. The page shows CLICK's picture of each element
+beside ClickNick's drawing. Rebuild it and look at it after you change the layout or the table.
+
 ## Dependency
 
 `laddercodec` is pinned exactly in `pyproject.toml` and `uv.lock` for releases. Updating the sibling checkout does not update ClickNick's installed codec. After publishing a new laddercodec release, update the pin and lockfile together, sync the environment, and run the ClickNick checks before releasing.
