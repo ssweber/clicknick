@@ -138,6 +138,9 @@ stages them in the store instead.
   only code that draws them.
 - The two panes sit side by side. A row is as tall as its taller side, and grey filler lines (`filler`) make up
   the shorter side. So each rung sits across from its place on the other side.
+- The headings (`headings`) and the panes (`_sides`) are in two frames with the same three columns: one for each
+  pane, then the up and down scroll bar. The two pane columns are always the same width (`_even_out`). One
+  sideways scroll bar runs under both panes.
 - The panes scroll together. A scroll of one Text moves the other to the same line (`_scrolled`). Tk measures a
   Text's sideways width from the lines in view only, so the view does not use Tk's sideways scroll. It makes each
   Text as wide as the longer side's longest line, and places it in a clip frame at `x=-offset`

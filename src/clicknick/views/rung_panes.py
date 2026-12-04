@@ -705,28 +705,40 @@ class RungPanesView(tk.Frame):
         self._following = False
         # The window gives the view its size, and the view fits what it draws into it
         self.grid_propagate(False)
-        self.columnconfigure(0, weight=1, uniform="side")
-        self.columnconfigure(1, weight=1, uniform="side")
+        self.columnconfigure(0, weight=1)
         # The window puts the difference arrows and Take this difference here
         self.tools = ttk.Frame(self)
-        self.tools.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 2))
-        self.headings = self
+        self.tools.grid(row=0, column=0, sticky="ew", pady=(0, 2))
+        # The headings and the panes have the same columns: two of the same width, then the
+        # up and down scroll bar. So each heading sits over its pane, and the panes stay the
+        # same width at every window size.
+        self.headings = tk.Frame(self)
+        self.headings.grid(row=1, column=0, sticky="ew")
+        self._sides = tk.Frame(self)
         self._note = tk.Label(self, anchor="w", justify=tk.LEFT, foreground=_MUTED, padx=0)
-        self.now = _Pane(self, self, on_toggle, self.press, bars_take_focus=True)
+        self.now = _Pane(self, self._sides, on_toggle, self.press, bars_take_focus=True)
         # The second pane's bars are the first pane's again, so Tab skips them
-        self.after_pane = _Pane(self, self, on_toggle, self.press, bars_take_focus=False)
+        self.after_pane = _Pane(self, self._sides, on_toggle, self.press, bars_take_focus=False)
         # A scroll bar asks for more height than a low pane has. In a frame of the panes'
         # height, it cannot make the row of the panes taller.
-        self._up_down_box = tk.Frame(self)
+        self._up_down_box = tk.Frame(self._sides)
         self._up_down_box.pack_propagate(False)
         self._up_down = ttk.Scrollbar(self._up_down_box, orient=tk.VERTICAL, command=self._yview)
         self._up_down.pack(fill=tk.BOTH, expand=True)
-        self._up_down_box.configure(width=self._up_down.winfo_reqwidth())
-        self._sideways = [
-            ttk.Scrollbar(self, orient=tk.HORIZONTAL, command=self._xview) for _ in range(2)
-        ]
-        self.now.heading.grid(row=1, column=0, sticky="ew", padx=(0, 4))
-        self.after_pane.heading.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(4, 0))
+        bar_width = self._up_down.winfo_reqwidth()
+        self._up_down_box.configure(width=bar_width)
+        self._up_down_box.grid(row=0, column=2, sticky="ns")
+        for frame in (self.headings, self._sides):
+            frame.columnconfigure(0, weight=1, uniform="side")
+            frame.columnconfigure(1, weight=1, uniform="side")
+            frame.columnconfigure(2, minsize=bar_width)
+        self._sides.bind("<Configure>", lambda event: self._even_out(event.width, bar_width))
+        self.now.body.grid(row=0, column=0, sticky="ew")
+        self.after_pane.body.grid(row=0, column=1, sticky="ew")
+        # One sideways bar under both panes, because both scroll sideways together
+        self._sideways = ttk.Scrollbar(self._sides, orient=tk.HORIZONTAL, command=self._xview)
+        self.now.heading.grid(row=0, column=0, sticky="ew", padx=(0, 4))
+        self.after_pane.heading.grid(row=0, column=1, sticky="ew", padx=(4, 0))
         self.strip = tk.Label(
             self,
             anchor="w",
@@ -779,6 +791,22 @@ class RungPanesView(tk.Frame):
             x = self._x + int(args[1]) * step
         self._move_sideways(x)
 
+    def _even_out(self, width: int, bar_width: int) -> None:
+        """Make both panes the same width, to the pixel.
+
+        Tk can share the width out unevenly between two columns of the same weight. So each
+        pane's column gets half of the width as its least size, and the scroll bar's column
+        takes the pixel that is left of an odd width.
+        """
+        half = max((width - bar_width) // 2, 0)
+        spare = width - bar_width - 2 * half
+        for frame in (self.headings, self._sides):
+            if int(frame.grid_columnconfigure(0, "minsize")) != half:
+                frame.columnconfigure(0, minsize=half)
+                frame.columnconfigure(1, minsize=half)
+            if int(frame.grid_columnconfigure(2, "minsize")) != bar_width + spare:
+                frame.columnconfigure(2, minsize=bar_width + spare)
+
     def _sideways_key(self, event: tk.Event, step: int | None) -> str | None:
         if step is None:
             step = -1 if event.delta > 0 else 1
@@ -799,24 +827,22 @@ class RungPanesView(tk.Frame):
         self._x = max(min(x, wide - seen), 0)
         for pane in (self.now, self.after_pane):
             pane.set_width(wide, self._x)
-        for bar in self._sideways:
-            bar.set(self._x / wide, min((self._x + seen) / wide, 1.0))
+        self._sideways.set(self._x / wide, min((self._x + seen) / wide, 1.0))
 
     def scrolled_sideways(self) -> int:
         """Return how many pixels both texts are scrolled sideways."""
         return self._x
 
     def _place_sideways(self) -> bool:
-        """Show the sideways scroll bars if a line is wider than the panes. Return whether they show."""
+        """Show the sideways scroll bar if a line is wider than the panes. Return whether it shows."""
         self.update_idletasks()
         wide = self._wide()
         seen = self.now.clip.winfo_width()
         needed = wide > seen > 1
-        for column, bar in enumerate(self._sideways):
-            if needed:
-                bar.grid(row=4, column=column, sticky="ew", padx=(0, 0))
-            else:
-                bar.grid_remove()
+        if needed:
+            self._sideways.grid(row=1, column=0, columnspan=2, sticky="ew")
+        else:
+            self._sideways.grid_remove()
         self._move_sideways(self._x)
         return needed
 
@@ -827,19 +853,19 @@ class RungPanesView(tk.Frame):
     def set_body_height(self, height: int) -> None:
         """Make both panes *height* pixels high. Hide them if that is 0."""
         if height > 0:
-            for column, pane in enumerate((self.now, self.after_pane)):
-                pane.body.configure(height=height)
-                pane.body.grid(row=3, column=column, sticky="ew")
-            self._up_down_box.configure(height=height)
-            self._up_down_box.grid(row=3, column=2, sticky="ns")
-        else:
             for widget in (self.now.body, self.after_pane.body, self._up_down_box):
-                widget.grid_remove()
+                widget.configure(height=height)
+            self._sides.grid(row=3, column=0, sticky="ew")
+        else:
+            self._sides.grid_remove()
 
     def body_height(self) -> int:
         """Return how high the panes are, or 0 if they are hidden."""
-        body = self.now.body
-        return body.winfo_height() if body.winfo_manager() else 0
+        return self.now.body.winfo_height() if self._sides.winfo_manager() else 0
+
+    def _sideways_height(self) -> int:
+        """Return how high the sideways scroll bar is, or 0 if it is hidden."""
+        return self._sideways.winfo_reqheight() if self._sideways.winfo_manager() else 0
 
     def show(self, content: PanesContent, *, keep_scroll: bool = False) -> None:
         """Draw *content*. Scroll to its difference unless *keep_scroll* is set.
@@ -926,7 +952,7 @@ class RungPanesView(tk.Frame):
             row = int(child.grid_info()["row"])
             if row != 3:
                 rows[row] = max(rows.get(row, 0), child.winfo_reqheight())
-        used = sum(rows.values())
+        used = sum(rows.values()) + self._sideways_height()
         return max(self.winfo_height() - 2 - used - self.body_height(), 0)
 
     def destroy(self) -> None:
@@ -1055,8 +1081,7 @@ class RungPanesView(tk.Frame):
         height = self.tools.winfo_reqheight() + self._heading_height()
         if self._note.winfo_manager():
             height += self._note.winfo_reqheight() + 2
-        if self._sideways[0].winfo_manager():
-            height += self._sideways[0].winfo_reqheight()
+        height += self._sideways_height()
         return height + lines * self.now.row_height() + 4
 
     def _heading_height(self) -> int:
@@ -1088,10 +1113,10 @@ class RungPanesView(tk.Frame):
             (self.after_pane, content.after_heading),
         ):
             pane.heading.configure(text=heading, wraplength=half)
-            pane.heading.grid()  # _scroll may have removed it
+        self.headings.grid()  # _scroll may have removed them
         if content.note:
             self._note.configure(text=content.note, wraplength=max(width - 8, 100))
-            self._note.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(0, 2))
+            self._note.grid(row=2, column=0, sticky="ew", pady=(0, 2))
         else:
             self._note.grid_remove()
         # The panes must be shown for the text to have its width when it is measured
@@ -1103,7 +1128,7 @@ class RungPanesView(tk.Frame):
         if content.note:
             room -= self._note.winfo_reqheight() + 2
         if sideways:
-            room -= self._sideways[0].winfo_reqheight()
+            room -= self._sideways.winfo_reqheight()
         if not now:
             self.set_body_height(0)
             return
@@ -1151,8 +1176,7 @@ class RungPanesView(tk.Frame):
         if left < two_rows:
             left += self._heading_height()
             # An empty label keeps the height of a line of text, so the headings go
-            for pane in (self.now, self.after_pane):
-                pane.heading.grid_remove()
+            self.headings.grid_remove()
         if left < self.now.row_height() + 2:
             left = 0
         if strip and now > left + strip:
@@ -1161,7 +1185,7 @@ class RungPanesView(tk.Frame):
             self.strip.configure(
                 text=self._strip_text(1, 1), wraplength=max(self.winfo_width() - 16, 100)
             )
-            self.strip.grid(row=5, column=0, columnspan=3, sticky="ew")
+            self.strip.grid(row=5, column=0, sticky="ew")
         else:
             left += strip
         self._now_height = min(now, left)
@@ -1178,7 +1202,7 @@ class RungPanesView(tk.Frame):
         if bool(hidden) != self._strip_shown:
             self._strip_shown = bool(hidden)
             if hidden:
-                self.strip.grid(row=5, column=0, columnspan=3, sticky="ew")
+                self.strip.grid(row=5, column=0, sticky="ew")
                 self.set_body_height(self._now_height)
             else:
                 self.strip.grid_remove()

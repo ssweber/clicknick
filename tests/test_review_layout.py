@@ -291,6 +291,43 @@ def test_a_long_rung_scrolls_sideways_and_keeps_every_condition(review, tmp_path
         assert pane.numbers(line).strip()
 
 
+@pytest.mark.parametrize("size", ["760x480", "900x600", "1280x800"])
+def test_both_panes_have_the_same_width_and_share_one_sideways_bar(
+    review, tmp_path: Path, size: str
+) -> None:
+    names = [f"X{n:03d}" for n in range(1, 17)] + [f"C{n}" for n in range(101, 113)]
+    click = [_coil("Y001"), _series(tmp_path, names), _coil("Y003")]
+    window = review(size, click, [click[0], _coil("C40"), click[-1]])
+    panes = window._panes
+    now, after = panes.now, panes.after_pane
+
+    def check() -> None:
+        assert now.body.winfo_width() == after.body.winfo_width()
+        assert now.clip.winfo_width() == after.clip.winfo_width()
+        # Each heading starts over its own pane
+        assert now.heading.winfo_rootx() == now.body.winfo_rootx()
+        assert after.heading.winfo_rootx() == after.body.winfo_rootx() + 4
+        # One bar runs under both panes, and the panes fill the view's width
+        bar = panes._sideways
+        right = after.body.winfo_rootx() + after.body.winfo_width()
+        assert bar.winfo_ismapped()
+        assert bar.winfo_rootx() == now.body.winfo_rootx()
+        assert bar.winfo_rootx() + bar.winfo_width() == right
+        assert right <= panes.winfo_rootx() + panes.winfo_width()
+        # At the far right, the end of the longest line is at the right edge of the text
+        panes._xview("moveto", "1.0")
+        _settle(window)
+        for pane in (now, after):
+            assert pane.text.winfo_x() + pane.text.winfo_width() == pane.clip.winfo_width()
+
+    check()
+    # The panes stay the same width when the window gets narrower or wider
+    for other in ("761x481", "1001x600"):
+        _hide(window, other)
+        _settle(window)
+        check()
+
+
 def test_the_next_difference_starts_at_the_left(review, tmp_path: Path) -> None:
     names = [f"X{n:03d}" for n in range(1, 17)]
     long = _series(tmp_path, names)
