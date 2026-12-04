@@ -399,6 +399,13 @@ def test_nicknames_never_print_on_top_of_each_other(instruction, cells, names):
     _assert_apart(lay_out_rung(one_rung(instruction, *cells), M, nicknames=names))
 
 
+def test_a_range_coil_gives_its_first_nickname_half_a_column():
+    name = "Tank_Level_R"
+    assert M.width(name, "nick") < M.cell / 2 - 4
+    drawing = lay_out_rung(one_rung("out(C6..C9)", "X001"), M, nicknames={"C6": name})
+    assert name in texts(drawing)
+
+
 def test_a_compare_nickname_uses_the_whole_cell_when_the_other_side_is_a_number():
     name = "Tank_Level_Rdg"
     drawing = lay_out_rung(one_rung("out(Y001)", "DS1>=100"), M, nicknames={"DS1": name})

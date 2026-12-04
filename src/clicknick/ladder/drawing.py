@@ -590,6 +590,11 @@ class _Layout:
             )
         rx = max(3, round(0.35 * m.line))
         ry = m.bar + 2
+        if range_end:
+            # The first nickname of a range gets the space from the wire's start to the coil's middle.
+            # A longer wire before the coil makes that space half a column, as CLICK does.
+            coil_w = inner + 2 * rx + round(0.6 * m.line)
+            lead = max(lead, m.cell / 2 + 4 - coil_w / 2)
         left = x + lead
         right = left + inner + 2 * rx + round(0.6 * m.line)
         cx = (left + right) / 2
