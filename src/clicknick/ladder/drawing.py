@@ -818,13 +818,17 @@ class _Layout:
 
         # The box's width
         title = spec.title(token)
+        # CLICK draws the name in bold and the part in brackets in the plain font: Timer(ON Delay).
+        cut = title.find("(")
+        bold, plain = (title, "") if cut < 0 else (title[:cut], title[cut:])
+        title_w = m.width(bold, "bold") + m.width(plain, "addr")
         corner = spec.corner(token)
         name_w, cols = self.box_columns(lines)
         pad = 3
         col_gap = round(0.8 * m.line)
         fields_w = name_w + col_gap + sum(cols) + col_gap * max(0, len(cols) - 1)
         widths = [
-            m.width(title, "bold")
+            title_w
             + (m.badge + 4 if spec.oneshot and getattr(token, "oneshot", False) else 0)
             + m.line
             + m.width(corner, "addr"),
@@ -852,9 +856,11 @@ class _Layout:
 
         # Title line
         ty = top + 1
-        out.append(Text(bx + pad, ty, title, "bold", "ink", "nw"))
+        out.append(Text(bx + pad, ty, bold, "bold", "ink", "nw"))
+        if plain:
+            out.append(Text(bx + pad + m.width(bold, "bold"), ty, plain, "addr", "ink", "nw"))
         if spec.oneshot and getattr(token, "oneshot", False):
-            self.pulse(out, bx + pad + m.width(title, "bold") + 3, ty + (m.line - m.badge) / 2)
+            self.pulse(out, bx + pad + title_w + 3, ty + (m.line - m.badge) / 2)
         if corner:
             out.append(Text(bx + w - pad, ty, corner, "addr", "ink", "ne"))
 

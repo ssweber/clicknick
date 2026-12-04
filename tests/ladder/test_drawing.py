@@ -40,6 +40,23 @@ def texts(drawing) -> list[str]:
     return [s.text for s in drawing.shapes if isinstance(s, Text)]
 
 
+def box_title(drawing) -> str:
+    """Return a box's whole title: the bold name, then the plain part on the same line, if any."""
+    shown = [s for s in drawing.shapes if isinstance(s, Text)]
+    i = next(i for i, s in enumerate(shown) if s.font == "bold")
+    title = shown[i].text
+    if i + 1 < len(shown) and shown[i + 1].font == "addr" and shown[i + 1].y == shown[i].y:
+        title += shown[i + 1].text
+    return title
+
+
+def test_a_box_title_draws_its_name_in_bold_and_its_brackets_plain():
+    drawing = lay_out_rung(one_rung("on_delay(T1,TD1,preset=3000,unit=Tms)", "C40"), M)
+    fonts = {s.text: s.font for s in drawing.shapes if isinstance(s, Text)}
+    assert fonts["Timer"] == "bold"
+    assert fonts["(ON Delay)"] == "addr"
+
+
 def test_the_layout_and_the_box_table_never_import_tkinter():
     for name in ("drawing.py", "boxes.py"):
         tree = ast.parse((SRC / name).read_text(encoding="utf-8"))
@@ -151,7 +168,7 @@ def test_every_box_row_with_a_csv_form_draws_its_title(kind):
     assert type(token).__name__ == kind
     drawing = lay_out_rung(rung, M)
     shown = texts(drawing)
-    assert any(t.startswith(title) for t in shown), shown
+    assert box_title(drawing).startswith(title), shown
     assert any(isinstance(s, Rect) and s.outline == "ink" for s in drawing.shapes)
 
 
@@ -232,7 +249,8 @@ def test_the_timer_box_lists_its_fields_and_output():
     rung = one_rung("on_delay(T1,TD1,preset=3000,unit=Tms)", "C40")
     shown = set(texts(lay_out_rung(rung, M)))
     assert {
-        "Timer(ON Delay)",
+        "Timer",
+        "(ON Delay)",
         "T1",
         "Not Retained",
         "ms",
