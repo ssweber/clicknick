@@ -21,6 +21,7 @@ from .project_workspace import (
     record_generated_plc_source,
     workspace_writing,
 )
+from .workspace_guide import GUIDE_FILES
 
 SIDECAR_NAME = ".clicknick.toml"
 
@@ -30,9 +31,10 @@ MIRROR_OWNED_FILES = (
     Path("nicknames.csv"),
     Path("project_to_csv.py"),
     Path("run.py"),
-    # pyrung's guidance. ClickNick writes it again on every build, with ClickNick's guide last.
+    # pyrung's guidance and ClickNick's. ClickNick writes all four again on every build.
     Path("AGENTS.pyrung.md"),
     Path("README.pyrung.md"),
+    *(Path(name) for name in GUIDE_FILES),
 )
 
 # Everything else is copied only when absent. This seeds a new mirror while

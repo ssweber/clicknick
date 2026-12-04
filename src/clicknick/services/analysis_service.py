@@ -29,7 +29,12 @@ from pyclickplc.addresses import (
 from pyrung.click import OldCommentFormError, SystemNicknameRepair, SystemNicknameRepairRequired
 
 from ..utils.click_temp import scr_files
-from .workspace_guide import WorkspaceKind, allow_clicknick_cli, workspace_guide
+from .workspace_guide import (
+    GUIDE_FILES,
+    WorkspaceKind,
+    allow_clicknick_cli,
+    write_guides,
+)
 
 if TYPE_CHECKING:
     from pyclickplc import UnknownModule
@@ -375,9 +380,10 @@ _GENERATED_FILE_NAMES = {
     "nicknames.csv",
     "project_to_csv.py",
     "run.py",
-    # pyrung's own guidance, rewritten with the program on every save.
+    # pyrung's guidance and ClickNick's, rewritten with the program on every save.
     "AGENTS.pyrung.md",
     "README.pyrung.md",
+    *GUIDE_FILES,
 }
 #: The user's guidance files. ClickNick changes them only to put back a missing line that
 #: points to pyrung's guidance. There is one exception. A file that an older pyrung wrote in
@@ -613,8 +619,8 @@ def _regenerate_persisted_project(
     If *import_warnings* is a list, each warning that pyrung issues while it reads the CSVs
     is added to it (``_import_warnings``). Otherwise those warnings are passed on.
 
-    *workspace_kind* picks the text about where the folder lives in ClickNick's guide
-    (``workspace_guide``).
+    *workspace_kind* picks the text about where the folder lives in ClickNick's guide files
+    (``write_guides``).
     """
     from pyrung.click import ladder_to_pyrung_project
 
@@ -628,6 +634,7 @@ def _regenerate_persisted_project(
         csv_persist.mkdir()
         _copy_missing(csv_dir, csv_persist)
         _write_analog_inputs(csv_persist, analog_inputs)
+        write_guides(staged_dir, workspace_kind)
 
         with _import_warnings(import_warnings):
             ladder_to_pyrung_project(
@@ -636,7 +643,6 @@ def _regenerate_persisted_project(
                 analog_inputs=analog_inputs,
                 output_dir=staged_dir,
                 index=True,
-                additional_guide=workspace_guide(workspace_kind),
             )
         # pyrung no longer allows clicknick-cli. A workspace that has this file keeps its own.
         allow_clicknick_cli(staged_dir / ".claude" / "settings.json")

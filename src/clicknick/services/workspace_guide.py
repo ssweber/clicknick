@@ -1,8 +1,8 @@
-"""ClickNick's part of the workspace guide, and its permission in ``.claude/settings.json``.
+"""ClickNick's guide files in the workspace, and its permission in ``.claude/settings.json``.
 
-pyrung writes the guide files without a word about ClickNick. The workspace build passes
-``workspace_guide()`` to pyrung as ``additional_guide``, and pyrung puts it at the end of
-``AGENTS.pyrung.md``. The build then adds ``CLICKNICK_CLI_PERMISSION`` to the
+pyrung writes its guide files without a word about ClickNick. Each workspace build writes
+``AGENTS.clicknick.md`` for an AI assistant and ``README.clicknick.md`` for the engineer
+(``write_guides``). The build then adds ``CLICKNICK_CLI_PERMISSION`` to the
 ``.claude/settings.json`` that pyrung wrote.
 """
 
@@ -19,12 +19,41 @@ WorkspaceKind = Literal["temporary", "persistent"]
 #: The permission that lets Claude Code run ``clicknick-cli`` in the workspace without asking.
 CLICKNICK_CLI_PERMISSION = "Bash(clicknick-cli *)"
 
-_INTRO = """\
-## ClickNick
+#: The guide for an AI assistant, at the workspace root.
+AGENTS_GUIDE = "AGENTS.clicknick.md"
+#: The guide for the engineer, at the workspace root.
+README_GUIDE = "README.clicknick.md"
+#: Both guides. The build will pass this to pyrung as ``host_guides`` once pyrung accepts it.
+GUIDE_FILES = (AGENTS_GUIDE, README_GUIDE)
 
-ClickNick built this folder from the engineer's CLICK project. This folder is
-ClickNick's workspace for that project. This section changes some steps above.
-Where the two differ, follow this section.
+_NOTICE = "ClickNick writes this file again on every build, so do not edit it."
+
+_AGENTS_TITLE = f"""\
+# ClickNick
+
+This file tells you how to work with ClickNick. ClickNick built this folder from
+the engineer's CLICK project. This folder is ClickNick's workspace for that
+project.
+
+{_NOTICE}
+
+## First
+"""
+
+_FIRST_TEMPORARY = """\
+- When CLICK closes, it deletes this whole folder. To keep your work, copy the
+  folder somewhere else first.
+"""
+
+_FIRST = """\
+- Each time the engineer saves in CLICK, ClickNick builds this folder again. The
+  build replaces `src/plc/`. It backs up your edits there first.
+- To run the program, ask the engineer to click **Simulate** in ClickNick.
+- To change the program, edit `src/plc/`. Then propose the change with
+  `clicknick-cli tag apply` and `clicknick-cli rung apply`. The engineer takes it
+  into CLICK.
+
+## Reach ClickNick
 
 You reach ClickNick with `clicknick-cli`. It works only while ClickNick is open
 and connected to the project. If a command says
@@ -34,7 +63,7 @@ open ClickNick and connect it. Then run the command again.
 `clicknick-cli help` lists every command. ClickNick's help is at
 https://pyrung.com/clicknick/help/.
 
-### This folder
+## This folder
 """
 
 _TEMPORARY = """\
@@ -42,12 +71,9 @@ This folder is inside CLICK's temporary folder. When CLICK closes, it deletes th
 whole folder, with your tests, the backups and `.venv/`. To keep your work, copy
 the whole folder somewhere else before CLICK closes.
 
-A copy of this folder works offline. You can run `uv run pytest`, `run.py`, the
-VS Code debugger and `project_to_csv.py` in it. But every `clicknick-cli`
-command works on the workspace, whatever folder your terminal is in. Before
-`tag apply` or `rung apply`, copy your edits back into the workspace. Or run
-`project_to_csv.py` in the copy, and ask the engineer to open the copy's
-`csv_output/` with **Ladder > Compare with > Folder...** in ClickNick.
+You can run `uv run pytest` in a copy without ClickNick. But every
+`clicknick-cli` command works on the workspace, whatever folder your terminal is
+in. Before `tag apply` or `rung apply`, copy your edits back into the workspace.
 """
 
 _PERSISTENT = """\
@@ -59,10 +85,10 @@ the workspace, whatever folder your terminal is in.
 _REST = """\
 Each time the engineer saves in CLICK, ClickNick builds this folder again. The
 build replaces `src/plc/`, `csv/`, `nicknames.csv`, `run.py`,
-`project_to_csv.py` and the two `*.pyrung.md` files. It deletes `csv_output/`.
-It keeps your other files, such as `backup/`, `tests/`, `pyproject.toml`,
-`uv.lock` and `.venv/`. The build backs up your edits in `src/plc/` first. See
-"Backups" at the end of this section.
+`project_to_csv.py`, the two `*.pyrung.md` files and the two `*.clicknick.md`
+files. It deletes `csv_output/`. It keeps your other files, such as `backup/`,
+`tests/`, `pyproject.toml`, `uv.lock` and `.venv/`. The build backs up your
+edits in `src/plc/` first. See "Backups" at the end of this file.
 
 If the engineer has never saved the CLICK project, ask them to save it before
 you edit `src/plc/`.
@@ -73,17 +99,12 @@ built `src/plc/tags.py` from it. Read both, but do not edit them. To change a
 tag, edit `src/plc/tags.py`. Do not edit `run.py` either. The next build
 replaces it.
 
-### Simulation
+## Simulation
 
 Before you run `uv run pyrung live`, ask the engineer to click **Simulate** in
-ClickNick. Do not start a session with F5 in VS Code. Simulate starts a session
-on `run.py`, and ClickNick's Simulator and its Console show that session.
-Clicking Simulate is also how the engineer agrees to the session.
-
-An F5 session is a second simulation, and ClickNick does not show it. While both
-run, `uv run pyrung live` refuses a command until you name the session. Run
-`uv run pyrung live list` to see both. ClickNick's session has a name that
-starts with `clicknick-`. Pass that name with `--session`.
+ClickNick. Simulate starts a session on `run.py`, and ClickNick's Simulator and
+its Console show that session. Clicking Simulate is also how the engineer agrees
+to the session.
 
 The simulation keeps running after the Simulator window closes. **Stop** beside
 the Test heading in ClickNick's main window ends it. `clicknick-cli` still works
@@ -106,7 +127,7 @@ and how long the device takes to answer. The second says that the output
 `Clamp_Out` drives it. `clicknick-cli help` lists the other options of
 `tag set-physical`.
 
-### Propose changes
+## Propose changes
 
 First run `clicknick-cli rung list`, to check that ClickNick sees this project.
 It lists the programs. `rung list main` lists the main program's rungs and their
@@ -167,7 +188,7 @@ pastes, do this:
    that rung in `src/plc/` first.
 3. Run `rung apply` again.
 
-### After the save
+## After the save
 
 Run `clicknick-cli rung verify`, not `rung diff`. It says how many of the staged
 rungs CLICK has, and lists the missing ones. It exits with code 1 if a rung is
@@ -190,7 +211,7 @@ The count can be too low, for example if the engineer edited another rung of the
 same program. `rung verify` does not check that a whole subroutine was deleted.
 ClickNick forgets the staged rungs when it closes or connects to another project.
 
-### Backups
+## Backups
 
 Before a build replaces `src/plc/` that holds edits, ClickNick copies it to
 `backup/src/plc/`. The backup that was there moves to
@@ -204,10 +225,48 @@ from `src/plc/`, never from `backup/`.
 """
 
 
-def workspace_guide(kind: WorkspaceKind) -> str:
-    """Return ClickNick's guide for a workspace of *kind*, as Markdown."""
-    where = _TEMPORARY if kind == "temporary" else _PERSISTENT
-    return f"{_INTRO}\n{where}\n{_REST}"
+_README_TITLE = f"""\
+# ClickNick
+
+ClickNick builds this folder from your CLICK project.
+{_NOTICE}
+"""
+
+_README_TEMPORARY = """\
+- When CLICK closes, it deletes this folder. Copy it first to keep your tests.
+- Each time you save in CLICK, ClickNick builds this folder again.
+"""
+
+_README_PERSISTENT = """\
+- This folder stays when CLICK closes.
+- Each time you save in CLICK, ClickNick builds this folder again.
+"""
+
+_README_REST = """\
+- To run the program, click **Simulate** in ClickNick.
+- Changes go into CLICK through [Review Changes](https://pyrung.com/clicknick/help/#review-changes).
+- Save in CLICK last. A save drops every change that you have not pasted or synced.
+"""
+
+
+def agents_guide(kind: WorkspaceKind) -> str:
+    """Return ``AGENTS.clicknick.md`` for a workspace of *kind*, as Markdown."""
+    if kind == "temporary":
+        return f"{_AGENTS_TITLE}\n{_FIRST_TEMPORARY}{_FIRST}\n{_TEMPORARY}\n{_REST}"
+    return f"{_AGENTS_TITLE}\n{_FIRST}\n{_PERSISTENT}\n{_REST}"
+
+
+def readme_guide(kind: WorkspaceKind) -> str:
+    """Return ``README.clicknick.md`` for a workspace of *kind*, as Markdown."""
+    where = _README_TEMPORARY if kind == "temporary" else _README_PERSISTENT
+    return f"{_README_TITLE}\n{where}{_README_REST}"
+
+
+def write_guides(folder: Path, kind: WorkspaceKind) -> None:
+    """Write each file in ``GUIDE_FILES`` for a workspace of *kind* into *folder*."""
+    texts = {AGENTS_GUIDE: agents_guide(kind), README_GUIDE: readme_guide(kind)}
+    for name in GUIDE_FILES:
+        (folder / name).write_text(texts[name], encoding="utf-8")
 
 
 def allow_clicknick_cli(settings: Path) -> None:

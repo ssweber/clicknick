@@ -46,9 +46,13 @@ from clicknick.services.project_workspace import (
     plc_source_is_modified,
 )
 from clicknick.services.workspace_guide import (
+    AGENTS_GUIDE,
     CLICKNICK_CLI_PERMISSION,
+    README_GUIDE,
+    agents_guide,
     allow_clicknick_cli,
-    workspace_guide,
+    readme_guide,
+    write_guides,
 )
 
 
@@ -1583,13 +1587,13 @@ def test_a_build_reads_clicks_files_once_and_publishes_every_file(tmp_path, monk
     expected = tmp_path / "expected"
     (expected / "csv").mkdir(parents=True)
     program.program_save(scr, expected / "csv", index=True)
+    write_guides(expected, "temporary")
     ladder_to_pyrung_project(
         expected / "csv",
         nickname_csv=_write_nicknames_csv(expected / "csv", rows),
         analog_inputs=frozenset(),
         output_dir=expected,
         index=True,
-        additional_guide=workspace_guide("temporary"),
     )
     allow_clicknick_cli(expected / ".claude" / "settings.json")
     (expected / "csv" / "analog_inputs.json").write_text("[]\n", encoding="utf-8")
@@ -1614,7 +1618,7 @@ def test_a_build_reads_clicks_files_once_and_publishes_every_file(tmp_path, monk
         ("persistent", "When CLICK closes, the folder stays", "deletes the whole folder"),
     ],
 )
-def test_a_build_ends_pyrungs_guidance_with_clicknicks(
+def test_a_build_writes_clicknicks_guides_beside_pyrungs(
     tmp_path, monkeypatch, kind, shown, left_out
 ) -> None:
     scr, _rows = _two_programs(tmp_path, monkeypatch)
@@ -1622,14 +1626,30 @@ def test_a_build_ends_pyrungs_guidance_with_clicknicks(
 
     assert AnalysisService().build(scr, scr / "made_up.mdb", workspace, kind)
 
-    guidance = (workspace / "AGENTS.pyrung.md").read_text(encoding="utf-8")
-    assert guidance.endswith(f"\n{workspace_guide(kind)}")
-    assert guidance.count("## ClickNick") == 1
-    words = " ".join(guidance.split())
+    agents = (workspace / AGENTS_GUIDE).read_text(encoding="utf-8")
+    readme = (workspace / README_GUIDE).read_text(encoding="utf-8")
+    assert agents == agents_guide(kind)
+    assert readme == readme_guide(kind)
+    words = " ".join(agents.split())
     assert shown in words
     assert left_out not in words
-    readme = (workspace / "README.pyrung.md").read_text(encoding="utf-8")
-    assert "[AGENTS.pyrung.md](AGENTS.pyrung.md) ends with guidance" in readme
+    # pyrung's own files say nothing about ClickNick
+    for name in ("AGENTS.pyrung.md", "README.pyrung.md"):
+        assert "ClickNick" not in (workspace / name).read_text(encoding="utf-8")
+
+
+def test_a_build_replaces_clicknicks_guides_and_another_kind_rewrites_them(
+    tmp_path, monkeypatch
+) -> None:
+    scr, _rows = _two_programs(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    assert AnalysisService().build(scr, scr / "made_up.mdb", workspace, "temporary")
+    (workspace / AGENTS_GUIDE).write_text("an edit\n", encoding="utf-8")
+
+    assert AnalysisService().build(scr, scr / "made_up.mdb", workspace, "persistent")
+
+    assert (workspace / AGENTS_GUIDE).read_text(encoding="utf-8") == agents_guide("persistent")
+    assert (workspace / README_GUIDE).read_text(encoding="utf-8") == readme_guide("persistent")
 
 
 def test_a_build_lets_claude_code_run_clicknick_cli(tmp_path, monkeypatch) -> None:

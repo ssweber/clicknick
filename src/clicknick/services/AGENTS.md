@@ -73,10 +73,14 @@ and the nicknames from its database, and generates the workspace again.
 - pyrung's generated files say nothing about ClickNick. Everything that an AI assistant needs to know about
   ClickNick is in `services/workspace_guide.py`. When ClickNick's commands, menus or workspace rules change,
   change that text too.
-- The workspace build passes `workspace_guide(workspace_kind)` to pyrung as `additional_guide`. pyrung puts the
-  text at the end of `AGENTS.pyrung.md` and adds a line to `README.pyrung.md` that points to it. No other call to
-  `ladder_to_pyrung_project` passes it, and no call passes `workspace_kind` to pyrung. A mirror replaces both
-  files on every sync (`MIRROR_OWNED_FILES`).
+- The workspace build writes `AGENTS.clicknick.md` (for an AI assistant) and `README.clicknick.md` (for the
+  engineer) at the workspace root, before it calls `ladder_to_pyrung_project` (`write_guides(staged_dir,
+  workspace_kind)`). Nothing passes `additional_guide` or `workspace_kind` to pyrung. A build replaces both files,
+  and so does a mirror on every sync (`_GENERATED_FILE_NAMES`, `MIRROR_OWNED_FILES`). pyrung's own files do not
+  link to them yet. Once pyrung accepts `host_guides`, the build passes `GUIDE_FILES` to it, and pyrung links
+  both files.
+- The guides say nothing about starting a session without **Simulate**, or exporting without `rung apply`.
+  pyrung plans to drop its own text on both once the build passes `host_guides`.
 - pyrung's `.claude/settings.json` allows only `uv run pyrung live`. The build adds `Bash(clicknick-cli *)` to it
   (`allow_clicknick_cli`) before it publishes the folder. A workspace that already has the file keeps its own.
 - ClickNick finds pyrung's pointer line in the user's `AGENTS.md` and `README.md` by its marker,

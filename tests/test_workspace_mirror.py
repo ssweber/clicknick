@@ -373,6 +373,21 @@ def test_sync_replaces_pyrungs_guidance_and_keeps_the_users(tmp_path: Path) -> N
     assert (mirror / "AGENTS.md").read_text(encoding="utf-8") == "user notes\n"
 
 
+def test_sync_replaces_clicknicks_guides(tmp_path: Path) -> None:
+    source = _write_workspace(tmp_path / "active", main="proposal\n")
+    (source / "AGENTS.clicknick.md").write_text("agent guide\n", encoding="utf-8")
+    (source / "README.clicknick.md").write_text("engineer note\n", encoding="utf-8")
+    mirror = tmp_path / "Example Workspace"
+    mirror.mkdir()
+    (mirror / "AGENTS.clicknick.md").write_text("old agent guide\n", encoding="utf-8")
+    (mirror / "README.clicknick.md").write_text("old engineer note\n", encoding="utf-8")
+
+    sync_workspace_to_mirror(source, mirror)
+
+    assert (mirror / "AGENTS.clicknick.md").read_text(encoding="utf-8") == "agent guide\n"
+    assert (mirror / "README.clicknick.md").read_text(encoding="utf-8") == "engineer note\n"
+
+
 def test_keeping_a_mirrors_edited_source_keeps_its_earlier_backup(tmp_path: Path) -> None:
     source = _write_workspace(tmp_path / "active", main="generated\n")
     record_generated_plc_source(source)
