@@ -185,7 +185,8 @@ def _fit_comment(
     """Return *shapes*, with each line of the rung's comment cut to end within *room* pixels.
 
     A cut line ends in "…". A comment may always reach as far as the condition columns do.
-    With *room* None, nothing is cut.
+    The mark behind a changed comment ends where the comment ends. With *room* None, nothing
+    is cut.
     """
     if room is None:
         return shapes
@@ -194,6 +195,12 @@ def _fit_comment(
     cut: set[float] = set()  # The lines that end in "…", by their height
     for shape in shapes:
         if (
+            isinstance(shape, Rect)
+            and shape.fill.startswith("mark.")
+            and shape.y2 <= drawing.first_wire
+        ):
+            shape = replace(shape, x2=min(shape.x2, end))
+        elif (
             isinstance(shape, Text)
             and shape.font in ("comment", "comment_bold")
             and shape.y < drawing.first_wire

@@ -185,9 +185,9 @@ stages them in the store instead.
   leaves the condition columns at least 40 px of the pane (`_CONDITIONS_LEAST`). Tk hides a Canvas with no
   width.
 - The output column's width counts only a rung's instructions (`_output_width`), not its comment. A comment
-  line that would reach past the grey line ends in "…" (`_fit_comment`). `_draw_rows` gives each pane the
-  room for a comment once it knows the output column's width (`_Pane.measure`). `_paint_entry` cuts the
-  comment when it paints the rung.
+  line that would reach past the grey line ends in "…" (`_fit_comment`). The mark behind a changed comment
+  ends at the same point. `_draw_rows` gives each pane the room for a comment once it knows the output column's
+  width (`_Pane.measure`). `_paint_entry` cuts the comment when it paints the rung.
 - Every read of how wide the condition columns are goes through `_Pane.seen_width`. It returns 0 when Tk does
   not show the Canvas, and `marks_in_view` then counts no mark as seen.
 - Both panes draw their condition columns from one table of widths (`_measure_columns`). Each column is as wide

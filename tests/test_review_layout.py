@@ -625,6 +625,36 @@ def test_a_long_comment_ends_in_an_ellipsis_before_the_grey_line(review) -> None
             assert pane.canvas.bbox(item)[2] <= pane.seen_width()
 
 
+def test_the_mark_behind_a_changed_long_comment_ends_where_the_comment_ends(review) -> None:
+    before = "Fill the main tank until the high level switch closes, then wait for the mixer " * 3
+    after = "Fill the spare tank until the high level switch closes, then wait for the mixer " * 3
+    click = [_coil("Y001"), _coil("Y002", comment=before), _coil("Y003")]
+    window = review("760x480", click, [click[0], _coil("Y002", comment=after), click[2]])
+    panes = window._panes
+
+    # The rung is no wider than the panes, so nothing scrolls sideways
+    assert not panes._sideways.winfo_ismapped()
+    for pane in (panes.now, panes.after_pane):
+        canvas = pane.canvas
+        (comment,) = [
+            item
+            for item in canvas.find_withtag("rung")
+            if canvas.type(item) == "text" and "tank" in canvas.itemcget(item, "text")
+        ]
+        assert canvas.itemcget(comment, "text").endswith("…")
+        left, top, right, bottom = canvas.bbox(comment)
+        # The rectangles behind the comment, but not the band across the whole rung
+        behind = [
+            item
+            for item in canvas.find_overlapping(left, top, right, bottom)
+            if canvas.type(item) == "rectangle" and canvas.coords(item)[0] > 0
+        ]
+        # The mark is behind the comment
+        assert any(canvas.coords(item)[0] <= left + 2 for item in behind)
+        for item in behind:
+            assert canvas.coords(item)[2] <= pane.seen_width()
+
+
 def test_the_columns_fit_only_the_rungs_that_the_step_can_show(review, tmp_path: Path) -> None:
     # A contact in column A, wider than a wire
     contact = _series(tmp_path, ["X001"])
