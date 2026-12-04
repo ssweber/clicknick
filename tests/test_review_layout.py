@@ -921,6 +921,38 @@ def test_a_low_window_folds_the_unchanged_rungs_into_the_bars(review) -> None:
     assert _strip(window) == ""
 
 
+def test_a_fold_keeps_the_nearest_unchanged_rungs_that_fit(review) -> None:
+    click = _coils(1, 40)
+    window = review("900x600", click, [*click[:16], *_coils(90, 91), *click[19:]])
+    panes = window._panes
+    pane = panes.now
+    numbers = [number for number in _numbers(pane) if number is not None]
+
+    # The panes fold: bars stand for the unchanged rungs that are left out
+    assert [text[0] for text, _label in _bars(pane)] == ["▲", "▼"]
+    # The rungs in the pane are one run around rungs 17 to 19, which go. The unchanged rungs
+    # take turns above and below, so one side has at most one more than the other.
+    assert numbers == list(range(numbers[0], numbers[-1] + 1))
+    above, below = 17 - numbers[0], numbers[-1] - 19
+    assert above >= 1
+    assert above - below in (0, 1)
+    # The room under the rungs is too low for one more rung
+    assert pane.height() - pane.needed() < panes.row_height()
+    # Each bar counts only the rungs that the pane leaves out
+    for place, dropped in panes._dropped.items():
+        shown = above if place[1] == "above" else below
+        assert dropped == len(_run(panes, place)) - shown
+    _assert_told_of_every_red_rung(window)
+
+
+def _run(panes, place) -> list:
+    """Return the unchanged rows on the side *place* of the change, as the window gives them."""
+    rows = list(panes._content.panes.rows)
+    changed = [i for i, row in enumerate(rows) if row.now and row.now[0].state != "same"]
+    side = rows[: changed[0]] if place[1] == "above" else rows[changed[-1] + 1 :]
+    return [row for row in side if row.now and row.now[0].more is None]
+
+
 def test_a_press_in_the_second_pane_shows_the_rungs_in_both(review) -> None:
     click = _coils(1, 40)
     window = review("900x720", click, [*click[:20], *_coils(90, 91), *click[23:]])

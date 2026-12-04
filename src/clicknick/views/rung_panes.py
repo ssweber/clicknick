@@ -131,6 +131,36 @@ def _bar_of(row: PaneRow) -> MoreRungs | None:
     return side[0].more if len(side) == 1 else None
 
 
+def _stay(rows: Sequence[PaneRow], back: int) -> dict[int, int]:
+    """Return how many rungs stay in each run of unchanged rungs, by the run's first row.
+
+    The *back* rungs nearest to a difference stay. The first is the rung just above the
+    difference, the second the rung just below it, the third the next rung above, and so on.
+    """
+    # Each run of unchanged rungs: its first row, its length, and whether a difference is
+    # under it
+    runs: list[tuple[int, int, bool]] = []
+    start = 0
+    while start < len(rows):
+        if not _unchanged(rows[start]):
+            start += 1
+            continue
+        end = start
+        while end < len(rows) and _unchanged(rows[end]):
+            end += 1
+        runs.append((start, end - start, end < len(rows) and _bar_of(rows[end]) is None))
+        start = end
+    stay = {first: 0 for first, _length, _above in runs}
+    # In each round, a run above a difference takes its rung before a run below one
+    runs.sort(key=lambda run: not run[2])
+    while back > 0 and any(stay[first] < length for first, length, _above in runs):
+        for first, length, _above in runs:
+            if back > 0 and stay[first] < length:
+                stay[first] += 1
+                back -= 1
+    return stay
+
+
 def _band(rung: ShownRung) -> str:
     """Return the name of the background of *rung*: goes, new, skipped, kept or same."""
     if rung.state != "same":
@@ -740,6 +770,9 @@ class RungPanesView(tk.Frame):
         self._drawn_names: list[Mapping[str, str]] = [{}, {}]
         # How many unchanged rungs the panes leave out next to each bar
         self._dropped: dict[MorePlace, int] = {}
+        # How many of the unchanged rungs nearest to the change stay when the panes leave
+        # out the others (_trim)
+        self._back = 0
         # Whether the panes leave out the unchanged rungs next to the change
         self._folded = False
         # The bars that the user pressed. The view leaves out no rung next to them.
@@ -1146,7 +1179,7 @@ class RungPanesView(tk.Frame):
         self._dropped = {}
         self._folded = trim
         if trim:
-            rows = self._trim(rows)
+            rows, self._dropped = self._trim(rows, self._back)
         if bare:
             rows = [row for row in rows if _bar_of(row) is None]
         return rows
@@ -1190,13 +1223,22 @@ class RungPanesView(tk.Frame):
             return 0
         return self.now.needed()
 
-    def _trim(self, rows: Sequence[PaneRow]) -> list[PaneRow]:
-        """Return *rows* without the unchanged rungs beside a difference.
+    def _trim(
+        self, rows: Sequence[PaneRow], back: int = 0
+    ) -> tuple[list[PaneRow], dict[MorePlace, int]]:
+        """Return *rows* without the unchanged rungs beside a difference, and what is left out.
 
         The bar next to the rungs that are left out counts them too. Where there is no bar, a
-        bar for them alone takes their place.
+        bar for them alone takes their place. The second value is how many rungs each bar
+        stands for that *rows* has.
+
+        *back* is how many unchanged rungs stay in all the same. They are the ones nearest to
+        a difference: first the rung above it, then the rung below it, then the next rung
+        above, and so on. A bar does not count a rung that stays.
         """
         kept: list[PaneRow] = []
+        dropped_by_bar: dict[MorePlace, int] = {}
+        stay = _stay(rows, back)
         start = 0
         while start < len(rows):
             if not _unchanged(rows[start]):
@@ -1206,10 +1248,13 @@ class RungPanesView(tk.Frame):
             end = start
             while end < len(rows) and _unchanged(rows[end]):
                 end += 1
-            dropped = end - start
             # A difference's bar comes before the unchanged rungs above it, and after those
             # below it
             above = end < len(rows) and _bar_of(rows[end]) is None
+            # The rungs that stay are the ones next to the difference
+            near = stay.get(start, 0)
+            staying = rows[end - near : end] if above else rows[start : start + near]
+            dropped = end - start - near
             bar = None
             if above and kept and (last := _bar_of(kept[-1])) and last.place[1] == "above":
                 kept.pop()
@@ -1231,10 +1276,15 @@ class RungPanesView(tk.Frame):
                 start = end
                 continue
             bar = replace(bar, count=min(bar.count + dropped, MORE_RUNGS))
-            self._dropped[bar.place] = dropped
-            kept.append(PaneRow((more_bar(bar),), (more_bar(bar),)))
+            dropped_by_bar[bar.place] = dropped
+            if not above:
+                kept.extend(staying)
+            if bar.count:
+                kept.append(PaneRow((more_bar(bar),), (more_bar(bar),)))
+            if above:
+                kept.extend(staying)
             start = end
-        return kept
+        return kept, dropped_by_bar
 
     def fit(self) -> None:
         """Choose how much to draw for the height and width that the view has.
@@ -1272,12 +1322,7 @@ class RungPanesView(tk.Frame):
             return self.least()
         rows = list(self._content.panes.rows)
         if self._content.trim:
-            # _trim notes the rungs that it leaves out. Keep the notes of what is drawn now.
-            dropped = self._dropped
-            try:
-                rows = self._trim(rows)
-            finally:
-                self._dropped = dropped
+            rows, _dropped = self._trim(rows)
         else:
             rows = [row for row in rows if not _unchanged(row) and _bar_of(row) is None]
         self.update_idletasks()
@@ -1352,9 +1397,12 @@ class RungPanesView(tk.Frame):
             # Each entry is (leave out the unchanged rungs, leave out the bars). The bars
             # count the unchanged rungs that are left out. The bars go last: the rungs to
             # check come first, and a taller window brings the bars back.
+            self._back = 0
             for trim, bare in ((True, False), (True, True)):
                 now = self._draw_rows(trim=trim, bare=bare)
                 if now <= room:
+                    if not bare and self._add_back(room):
+                        now = self._draw_rows(trim=True)
                     self._place_sideways()
                     self.set_body_height(max(bare_room - self._sideways_height(), now))
                     return
@@ -1362,6 +1410,26 @@ class RungPanesView(tk.Frame):
             now = self._draw_rows(trim=True)
         self._place_sideways()
         self._scroll(room, now)
+
+    def _add_back(self, room: int) -> bool:
+        """Keep as many of the unchanged rungs nearest to the change as fit in *room*.
+
+        Return whether any rung comes back. The panes then hold the rungs to check, the bars,
+        and the nearest unchanged rungs, which take turns above and below the change.
+        """
+        rows = list(self._content.panes.rows)
+        back = 0
+        # How many unchanged rungs are still left out
+        left = sum(self._trim(rows)[1].values())
+        while left:
+            trimmed, dropped = self._trim(rows, back + 1)
+            # The panes are 2 pixels higher than their rows (_Pane.needed)
+            if sum(self._row_height(row) for row in trimmed) + 2 > room:
+                break
+            back += 1
+            left = sum(dropped.values())
+        self._back = back
+        return back > 0
 
     def _scroll(self, room: int, now: int) -> None:
         """Place the panes when they scroll.
