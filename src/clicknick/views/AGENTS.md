@@ -86,10 +86,11 @@ stages them in the store instead.
 - A flip is refused, with a message, while CLICK may hold unsaved pastes or a step or copy is under way
   (`_flip_refusal`). The option keeps its old setting until the flip happens, because a CLICK save can be
   compared while the question is open.
-- pyrung source does not show all spacing. Below a difference, `render_diff` adds a line that starts with a
-  backslash for each proposed rung that changes the spacing of CLICK's comment. `_respaced` matches the comments
+- pyrung source does not show all spacing. The card's `_spacing_note` names each rung whose paste changes the
+  spacing of CLICK's comment, by the number that CLICK shows after the paste (`respaced_comments`). For
+  `rung apply`, `render_diff` adds a line that starts with a backslash for each. `_respaced` matches the comments
   one to one, so two comments with the same text do not hide each other. When it cannot tell which of CLICK's
-  comments a rung replaces, it adds the line.
+  comments a rung replaces, it counts the rung.
 - `ProgramChange.merged` returns CLICK's rungs for each run of equal rungs. A whole paste then writes CLICK's
   own text there: its formulas, hex constants and comments. The exception is a program that ClickNick cannot
   fully read in CLICK, which is pasted as the folder has it. A step pastes the folder's rungs of a
@@ -97,34 +98,57 @@ stages them in the store instead.
   folder's text of that formula.
 - ClickNick reads the folder once (`load_bundle`) and compares and copies from memory. A CLICK save generates
   the workspace again and deletes `csv_output/`, and the window must still know whether what it pasted landed.
-- Given the workspace source (`source_dir`), the diff shows that source through the exporter's
+- Given the workspace source (`source_dir`), the panes show that source through the exporter's
   `rung_sources.json`. There is no nicknames step. Workspace tags go through `tag apply`.
 - ClickNick shows any other folder by converting its CSVs with pyrung. When pyrung refuses the conversion, the
-  diff says why (`BundleSources.error`).
+  panes say why (`BundleSources.error`).
 - ClickNick reads that folder's `nicknames.csv` with the reader that pyrung uses (pyclickplc's `read_csv`,
   through `CsvDataSource`). So staging refuses a bad Address, a bad Data Type or an extra cell too. A nickname
   used twice loads, and the store flags it, though pyrung refuses the file.
 
+## The card and the panes
+
+- `_step_card` describes the current step as a `StepCard`: a title, notes and numbered lines. `StepCardView`
+  draws it. The title and the lines are never cut. In a low window only the notes shrink, and they scroll.
+- If the panes show another row or difference than the current step, the window shows `_look_card` instead. That
+  card has no Copy and no Next, so the user cannot click Copy or Next while the panes show another step.
+- A rung number on the card, in a pane heading or beside a rung is the number that CLICK shows when the user
+  reaches the step. A rung that CLICK has no number for shows none. A note that counts rungs of CLICK's last save
+  says so when CLICK may hold pastes. The refusals for a folder that holds an empty rung or an UNDECODED marker
+  also name the folder's own rungs, and say "in this folder".
+- `difference_panes` and `program_panes` in `services/rung_diff.py` return the rungs of each pane (`RungPanes`).
+  Each rung has its number and whether it goes away, is new or is unchanged. `RungPanesView` is the only code that
+  draws them.
+- The user checks the red rungs before a paste or a delete (`PanesContent.check`). With too little room, the view
+  closes the After pane, then leaves out the unchanged rungs, then draws each rung without line breaks, and then
+  scrolls. A long rung wraps, so no condition or output is left out. A yellow strip then counts the red rungs that
+  are not fully in view. A row that is cut in half counts as out of view, and Tk reports only the drawn part of
+  such a row's height (`out_of_view`).
+- In a window of 600 pixels or less, the yellow notice at the top shows its first sentence, and a click, Enter or
+  Space opens it. An open notice that has too little room scrolls.
+- A layout calls `update_idletasks`, which runs idle callbacks. So `LayoutTimer` starts each layout from a timer,
+  and no layout runs inside another.
+- `_fit` shares the height. The panes first get the height of their strip and two rows (`RungPanesView.least`), and
+  the card gets its title and lines. Then the list, the card's notes and the notice give up height. So the strip
+  is always in view when a red rung is not.
+- After a plain folder's files change, the After pane shows no source from them, because Copy uses the rungs that
+  the window read (`_proposed_sources`).
+- `tests/test_review_layout.py` measures all of this with real widgets that the user does not see.
+
 ## Steps
 
-- A paste in CLICK replaces the selected rungs. That is assumed if the paste has more or fewer rungs than are
+- A paste in CLICK replaces the selected rungs, also if the paste has more or fewer rungs than are
   selected. Each difference is one step (`ProgramChange.steps`). A step does
   one of three things. It pastes over all the CLICK rungs that the difference replaces, it pastes over a new
   empty rung, or it deletes rungs. No delete follows a paste. The steps run from the top, so each step's rung
   numbers are the ones that CLICK shows.
-- Sam pasted over several selected rungs in CLICK by hand: "you can Shift + Down to select multiple rungs, and
-  then paste over them." These are assumed, and the roadmap's "Open user checks" asks Sam to try them:
-  - A paste of more or fewer rungs than are selected replaces all the selected rungs.
-  - A paste over several rungs erases the comment of each one. Comments were read for one selected rung only, in
-    CLICK 4.00, and the paste erased that rung's comment.
-  - A selection can include the main program's last rung, such as its End, or a subroutine's Return. A paste then
-    replaces that rung like any other. No one has checked what CLICK does if the paste holds no End or Return.
+- Sam tried these by hand in CLICK:
+  - "You can Shift + Down to select multiple rungs, and then paste over them."
+  - A paste of more or fewer rungs than are selected replaces all the selected rungs. He pasted 2 over 3, 3 over 2
+    and 2 over 1.
+  - A paste over several rungs erases the comment of each one.
   - A paste over every rung of a program leaves only the pasted rungs.
-- A step that deletes rungs, or pastes over several, lists them (`_rungs_in_step`). Each line shows the rung's
-  number and its text (`rung_text`), with the nicknames in the `nicknames.csv` of CLICK's last save
-  (`click_nicknames`). pyrung reads the same file for the diff. The user can then see that the wrong rungs are
-  selected. `_RUNGS_LISTED` limits the list. The list comes last, so a window that is too small cuts the list
-  first. `rung_text` cuts the middle of a very long instruction.
+  - A selected End, or a subroutine's selected Return, is gone if the paste has none.
 - If the user repeats a paste or a delete of several rungs, CLICK can lose good rungs. So the window does not
   forget that a step was copied (`_maybe_pasted`):
   - If the user leaves the step without **Next**, ask whether its work is in CLICK (`_settle_copy`).
@@ -135,12 +159,17 @@ stages them in the store instead.
   - If `rung apply` asks for other rungs and the copied step is still there, stay on the step and say why
     (`_say_why_kept`).
   - Closing the window does not ask. The window then forgets the copy.
-- A plain delete step has no copy, so only its list warns the user.
+- A plain delete step has no copy, so only the check against the red rungs warns the user.
 - A click on a rung's number selects the rung, and CLICK shades it. If the user only clicks into the rung's
   logic, CLICK inserts the paste above that rung and keeps the rung. Insert Rung After Cursor leaves the cursor
   on the new empty rung without selecting it, so a paste there also goes above the empty rung. CLICK 4.00 was
   observed to do both. The status bar shows the same cursor position whether the rung is selected or not. Each
   step that pastes over a rung says to click the rung's number (`_where_to_paste`).
+- The Insert key opens a box in CLICK with What? (Rung, Row or Column, at first Rung), Where? (Before Cursor or
+  After Cursor, at first Before Cursor), How Many? (at first 1) and OK. Sam said on 2026-12-03 that it is the same
+  in all CLICK versions, with a screenshot of the box in CLICK 3.71. The step that adds rungs names the rung to
+  click and these choices. For rungs after the last rung, it names that rung and After Cursor (`PasteStep.last`).
+  A program with no rungs needs no Insert, because a click on rung 1's number is enough.
 - Delete in CLICK also acts on the selection. With a rung selected, it deletes the rung. With only the cursor in
   the rung's logic, it deletes the instruction under the cursor, and the rung stays. From a selected rung, each
   Shift+Down adds the next rung. From the cursor in the logic, the first Shift+Down selects only the cursor's
@@ -149,6 +178,13 @@ stages them in the store instead.
   same. In a program with no rungs, a click lower down the number column can select empty rung 2 or 3. A paste
   there keeps the empty rungs above it. CLICK 4.00 was observed to do all of this, with keys and clicks that the
   runner sent.
+- A step that replaces several rungs or deletes rungs says to check the shaded rungs against the red rungs in the
+  first pane. Without pyrung source, a pane shows `rung_text` with the nicknames in the `nicknames.csv` of
+  CLICK's last save (`click_nicknames`). pyrung reads the same file for its source.
+- A selected End or Return goes away if the paste does not bring it back (`lost_ends`). ClickNick counts those with
+  a condition and those without one separately. `_end_notes` warns before a step and before a whole copy if the
+  paste has fewer of one kind. pyrung's export always ends a program with one, so this takes a folder of edited
+  CSVs, a conditional Return that was removed, or a skipped difference.
 - Each step that deletes rungs says to click the first rung's number and press Shift+Down until the last rung is
   shaded too (`delete_rungs` in `ladder/program.py`). A step that pastes over several rungs says the same
   (`select_rungs`). For one rung, the text says to click its number and press

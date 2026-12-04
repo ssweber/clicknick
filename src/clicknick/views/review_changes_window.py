@@ -2,9 +2,10 @@
 
 This is the one window for getting ladder into CLICK. The Ladder menu opens it on any
 folder of CSVs. The Workspace's Review Changes button (``clicknick-cli rung apply``)
-opens it on the workspace's ``csv_output/``. Each row is a program. The pane below
-shows how the selected program differs from CLICK's last save. The step copies either
-the whole program or just the rungs that differ.
+opens it on the workspace's ``csv_output/``. Each row is a program. The card says
+what the current step does, as numbered lines. The two panes under it show the rungs in CLICK
+before and after the paste. A step copies either the whole program or just the rungs that
+differ.
 
 You can take or skip each difference. CLICK keeps a skipped difference as it is. The
 choices, and how far each program's steps have got, belong to the program, so you can
@@ -16,12 +17,14 @@ from __future__ import annotations
 import json
 import os
 import tkinter as tk
-from collections.abc import Callable, Hashable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from tkinter import messagebox, ttk
 
+import win32api
+import win32con
 from laddercodec import Rung
 from tksheet import Sheet
 
@@ -34,6 +37,7 @@ from ..ladder.program import (
     delete_rungs,
     delete_subroutine,
     describe_legacy_encoding,
+    list_csv_folder,
     paste_again,
     prepare_rungs_load,
     select_rungs,
@@ -50,20 +54,26 @@ from ..services.rung_diff import (
     PasteStep,
     ProgramChange,
     ProposedProgram,
-    RenderedDiff,
+    RungPanes,
     carry_skipped,
     click_nicknames,
     compare_bundle,
     compare_key,
-    format_group,
+    difference_panes,
     load_bundle,
+    lost_ends,
     paste_groups,
+    program_panes,
     recompare,
-    render_diff,
-    rung_text,
+    respaced_comments,
+    rungs_above,
 )
 from ..utils.win32_utils import WIN32
+from ..widgets.long_message import work_area
 from ..widgets.tooltip import bind_tooltip
+from .review_notice import LayoutTimer, NoticeBar
+from .review_step_card import CardLine, StepCard, StepCardView
+from .rung_panes import PanesContent, RungPanesView
 
 # Column layout
 COL_STATUS = 0
@@ -113,17 +123,29 @@ _BG_LEGACY = "#f8d7da"
 _FG_LEGACY = "#842029"
 # A note lists this many of a program's legacy-encoded rungs and counts the rest
 _LEGACY_LISTED = 5
-# A step lists the rungs to select in this many lines at most
-_RUNGS_LISTED = 5
 # The "vs CLICK" column's word for a legacy encoding (False) and for a rung it cannot read (True)
 _LEGACY_LABELS = {False: "old encoding", True: "unreadable"}
 
-# Colours of the diff pane's text, from GitHub Desktop's light theme. _create_widgets
-# configures the colours of the diff's tags.
-_DIFF_TEXT = "#24292e"
-_DIFF_MUTED = "#586069"
-_MARGIN = 5  # Pixels left of the +/- gutter, where the current difference's bar goes
-_DIFF_LINE_TAGS = {"+": "added", "-": "removed"}
+_MUTED = "#586069"
+# Heights in pixels at 96 DPI. The list gives room to the card and the panes, down to its minimum.
+_LIST_HEIGHT = 150
+_LIST_MIN = 60
+_PANES_MIN = 140
+# At or below this height, a long notice shows one line, and a click shows the rest
+_LOW_WINDOW = 600
+_REFRESH_CHARS = 24
+_PASTE_INTO_NO_RUNGS = "click rung 1's number in the program's ladder. Then paste (Ctrl+V)"
+_FILES_CHANGED = (
+    "The files in the folder changed after Review Changes read them. Copy still uses the rungs "
+    "as read, and they are listed by their instructions. To read the files again, click Restart."
+)
+_FILES_GONE = (
+    "The files in the folder are gone. Copy still uses the rungs that Review Changes read, and "
+    "they are listed by their instructions."
+)
+_LAST_SAVE_NUMBERS = "The rung numbers in this note are those of CLICK's last save."
+_PADDED_BORDER = 92  # Windows' SM_CXPADDEDBORDER
+_MORE = " (click to read the rest)"
 
 # The Copy switch chooses what a step copies for a program that CLICK already has
 _COPY_CHANGED = "Changed rungs"
@@ -153,6 +175,7 @@ _KEEP_DIFFERENCE = (
 _NICKNAMES_NAME = "nicknames.csv"
 _DESC_NICKNAMES = "Nicknames, staged in the Address Editor for you to Sync"
 _STAGE = "Stage nicknames"
+_COMPARED = "Compared with CLICK's last save"
 _OPEN_EDITOR = "Open Address Editor"
 # The pane lists this many of the nickname changes and counts the rest
 _NICKNAMES_LISTED = 200
@@ -164,13 +187,13 @@ _FIRST_TIME_TIPS = (
     "Review Changes\n\n"
     "Each step copies rungs to the clipboard. If CLICK does not have the program yet, the "
     "step copies the whole program. If CLICK has it, the Copy buttons at the bottom choose "
-    "between Changed rungs and Whole program. The pane "
-    "under the list shows the difference. Work down each program in order. A step's rung "
-    "numbers are the ones CLICK shows once the steps before it are done. "
+    "between Changed rungs and Whole program. The card under the list says what to do in CLICK. "
+    "The panes under the card show the rungs in CLICK now and after the paste, with the numbers "
+    "that CLICK shows. Work down each program in order. "
     "Paste into CLICK with Ctrl+V. Then wait until the rungs appear before you do anything "
     "else. A big paste can take a while, and CLICK may look frozen until it finishes.\n\n"
-    "To leave a difference out, untick Take this difference above the pane, or click its "
-    "+/- gutter. CLICK keeps what it has there. Alt+Down and Alt+Up (or F7 and Shift+F7) "
+    "To leave a difference out, untick Take this difference above the card, or click the "
+    "rung's number in a pane. CLICK keeps what it has there. Alt+Down and Alt+Up (or F7 and Shift+F7) "
     "go through every difference, program by program.\n\n"
     "Subroutines come before main. Create each one in CLICK (New Subroutine does this "
     "for you), then paste into it."
@@ -229,18 +252,18 @@ def _rungs_in_click(numbers: Sequence[int]) -> str:
 def _where_to_paste(step: PasteStep) -> str:
     """Say where in CLICK a step's rungs go.
 
-    A paste replaces the selected rungs. That is assumed if the paste has more or fewer rungs
-    than are selected. A click on a rung's number selects the rung. If the user only clicks
-    into the rung's logic, CLICK inserts the paste above the rung and keeps that rung.
+    A paste replaces the selected rungs. A click on a rung's number selects the rung. If the
+    user only clicks into the rung's logic, CLICK inserts the paste above the rung and keeps
+    that rung.
 
     If the user repeats a paste over several rungs, the selection can hold rungs that the step
-    does not replace. The text for several rungs therefore says to check the selection. Show
-    ``_rungs_in_step`` with it.
+    does not replace. The text for several rungs therefore says to check the selection against
+    the first pane.
     """
     if len(step.over) > 1:
         return (
             f"In CLICK, {select_rungs(step.over[0], step.over[-1])}. Check that the shaded "
-            "rungs match the list. If they do not match, do not paste. The paste may already be "
+            "rungs match the red rungs below. If they do not match, do not paste. The paste may already be "
             f"in CLICK. If they match, paste over all {len(step.over)} rungs (Ctrl+V)"
         )
     if step.over:
@@ -248,50 +271,32 @@ def _where_to_paste(step: PasteStep) -> str:
             f"In CLICK, click rung {step.over[0]}'s number to select the rung, "
             "and paste over it (Ctrl+V)"
         )
-    where = "after the last rung" if step.above is None else f"above rung {step.above}"
+    if step.above is None and not step.last:
+        return f"In CLICK, {_PASTE_INTO_NO_RUNGS}"
+    rung, where = (step.last, "After") if step.above is None else (step.above, "Before")
     return (
-        f"In CLICK, insert an empty rung {where}. "
-        "Click the empty rung's number to select it, and paste over it (Ctrl+V)"
+        f"In CLICK, click rung {rung}'s number and press the Insert key. Choose Rung and {where} "
+        "Cursor, set How Many to 1, then click OK. Click the new empty rung's number, then paste "
+        "over it (Ctrl+V)"
     )
 
 
 def _delete_step_rungs(step: PasteStep) -> str:
     """Say how to check and then delete the rungs of a step that only deletes.
 
-    The step has no copy, so only the check warns a user who repeats it. Show
-    ``_rungs_in_step`` with it.
+    The step has no copy, so only the check warns a user who repeats it. The first pane shows
+    the rungs to check against.
     """
     if len(step.delete) == 1:
         select = f"click rung {step.delete[0]}'s number"
-        match, fails, matches = "rung matches", "it does not match", "it matches"
+        match, fails, matches = "rung matches the red rung", "it does not match", "it matches"
     else:
         select = select_rungs(step.delete[0], step.delete[-1])
-        match, fails, matches = "rungs match", "they do not match", "they match"
+        match, fails, matches = "rungs match the red rungs", "they do not match", "they match"
     return (
-        f"In CLICK, {select}. Check that the shaded {match} the list. If {fails}, do not "
+        f"In CLICK, {select}. Check that the shaded {match} below. If {fails}, do not "
         f"delete. The delete may already be done. If {matches}, press Delete"
     )
-
-
-def _rungs_in_step(
-    change: ProgramChange, step: PasteStep, nicknames: Mapping[str, str] | None = None
-) -> str:
-    """Return a heading and one line for each of CLICK's rungs that *step* pastes over or deletes.
-
-    Each line shows the rung's number and its text, with the addresses' *nicknames*. The user
-    can then tell whether the selected rungs are the right ones. If the user selects one rung
-    too many or too few, the first or last rung is wrong. So a long list keeps both ends and
-    leaves out rungs before the last one.
-    """
-    lines = [
-        f"  Rung {shown}: {rung_text(change.before[saved - 1], nicknames)}"
-        for saved, shown in change.numbers_at(step).items()
-    ]
-    heading = "CLICK's rung:" if len(lines) == 1 else "CLICK's rungs:"
-    if len(lines) > _RUNGS_LISTED:
-        hidden = len(lines) - (_RUNGS_LISTED - 1)
-        lines[_RUNGS_LISTED - 2 : -1] = [f"  ...{hidden} more rungs"]
-    return "\n".join([heading, *lines])
 
 
 def _fault(found: Sequence[LegacyEncoding]) -> str:
@@ -570,12 +575,55 @@ def _whole_replaces(rung_count: int) -> str:
     return f"the whole program replaces what CLICK has. The program has {rung_count} {rungs}"
 
 
-def _what_skipping_keeps(opcode: Opcode) -> str:
-    """Say what a skipped difference leaves in CLICK."""
-    _tag, i1, i2, _j1, _j2 = opcode
+def _what_skipping_keeps(change: ProgramChange, block: int, above: int) -> str:
+    """Say what the skipped difference *block* leaves in CLICK, below *above* rungs."""
+    _tag, i1, i2, _j1, _j2 = _differences_of(change)[block]
     if i1 == i2:
         return "Skipped: the new rungs are not added"
-    return f"Skipped: CLICK keeps its {_rungs_in_click(range(i1 + 1, i2 + 1))}"
+    return f"Skipped: CLICK keeps its {_rungs_in_click(range(above + 1, above + 1 + i2 - i1))}"
+
+
+def _csv_files(folder: Path) -> dict[Path, tuple[int, int]]:
+    """Return the time and size of each file that the window reads, to tell if one changed."""
+    found = {}
+    for path in [*(path for _name, path in list_csv_folder(folder)), folder / _NICKNAMES_NAME]:
+        try:
+            stat = path.stat()
+        except OSError:
+            continue  # Deleted meanwhile
+        found[path] = (stat.st_mtime_ns, stat.st_size)
+    return found
+
+
+def _most_size(parent: tk.Misc) -> tuple[int, int]:
+    """Return the largest size that fits the screen, without the taskbar and a title bar."""
+    left, top, right, bottom = work_area(parent)
+    edge = win32api.GetSystemMetrics(win32con.SM_CXSIZEFRAME) + win32api.GetSystemMetrics(
+        _PADDED_BORDER
+    )
+    title = win32api.GetSystemMetrics(win32con.SM_CYCAPTION)
+    return right - left - 2 * edge, bottom - top - title - 2 * edge
+
+
+def _count_rungs(count: int) -> str:
+    return f"{count} rung" if count == 1 else f"{count} rungs"
+
+
+def _new_rungs(count: int) -> str:
+    return f"{count} new rung" if count == 1 else f"{count} new rungs"
+
+
+def _step_title(step: PasteStep) -> str:
+    """Return what the step does in CLICK, as the card's title."""
+    if not step.rungs:
+        return f"Delete {_rungs_in_click(step.delete)} in CLICK"
+    if step.over:
+        title = f"Replace {_rungs_in_click(step.over)} in CLICK"
+        if len(step.over) == len(step.rungs) == 1:
+            return title
+        return f"{title} with {_new_rungs(len(step.rungs))}"
+    where = "after the last rung" if step.above is None else f"above rung {step.above}"
+    return f"Add {_count_rungs(len(step.rungs))} {where} in CLICK"
 
 
 # CLICK's Ctrl+U dialog, and its subroutine name box
@@ -599,7 +647,7 @@ class ProposalSource:
     nicknames and those deletions start out skipped. Differences always start out taken.
     """
 
-    label: str  # Shown as "from <label>" in the title, and in the diff's +++ header
+    label: str  # Shown as "from <label>" in the title, and in the step card
     takes_nicknames: bool = True
     deletes_only_in_click: bool = True
 
@@ -665,10 +713,12 @@ class ReviewChangesWindow(tk.Toplevel):
         If the folder has since been emptied, keep what was read. A CLICK save
         regenerates the workspace and removes its ``csv_output/``.
         """
+        files = _csv_files(self._folder)
         programs = load_bundle(self._folder)
         if not programs and self._programs:
             return
         self._programs = {program.name: program for program in programs}
+        self._read_files = files
         self._read_at = datetime.now().strftime("%H:%M")
         self._folder_items = []
         # A workspace's tags reach CLICK through the Address Editor (tag apply),
@@ -854,7 +904,7 @@ class ReviewChangesWindow(tk.Toplevel):
                 ignore_spacing=self._ignore_spacing_var.get(),
             )
             compared = comparison.changes or comparison.only_in_click
-            self._compare_note = "Compared with CLICK's last save" if compared else ""
+            self._compare_note = _COMPARED if compared else ""
         self._changes = comparison.changes
         self._only_in_click = comparison.only_in_click
         self._missing_in_click = comparison.missing_in_click
@@ -951,29 +1001,56 @@ class ReviewChangesWindow(tk.Toplevel):
             plan = unsynced
         return "\n".join([head, *plan.describe(_NICKNAMES_LISTED)])
 
-    def _nicknames_prompt(self) -> str:
+    def _nicknames_card(self) -> StepCard:
         """Return what the user should do on the nicknames row."""
         plans = self._nickname_plans
-        if self._nickname_rows is None:
-            return (
-                f"{_NICKNAMES_NAME} could not be read: {self._nickname_error}\n"
-                "Untick Take these nicknames to go on without them"
+        sync = 'In the Address Editor, check them under Changed and click "Sync and Close".'
+        go_without = "Untick Take these nicknames to go on without them."
+        notes: tuple[str, ...] = ()
+        if self._nicknames_skipped:
+            title, notes = "The nicknames are skipped", ("CLICK keeps its own nicknames.",)
+            lines = (
+                self._next_line(
+                    "to go on. To stage the nicknames, tick Take these nicknames.", current=True
+                ),
             )
-        if plans is None:
-            return (
-                "The nicknames are staged as edits to CLICK's database. Connect to the "
-                "CLICK project, or untick Take these nicknames to go on without them"
+        elif self._nickname_rows is None or plans is None:
+            title = "Stage the nicknames"
+            if self._nickname_rows is None:
+                title = f"{_NICKNAMES_NAME} could not be read"
+                notes = (self._nickname_error, go_without)
+            else:
+                notes = (
+                    "The nicknames are staged as edits to CLICK's database. Connect to the "
+                    f"CLICK project. {go_without}",
+                )
+            lines = (
+                CardLine(button=_STAGE, command="action", current=True),
+                self._next_line("after the Sync", enabled=self._copied),
             )
-        if self._nicknames_staged():
-            return (
-                f"The nicknames are staged ({plans[1].summary()}). Check them in the Address "
-                'Editor under Changed and click "Sync and Close" there, then "Next" here'
+        else:
+            staged = self._nicknames_staged()
+            button = _OPEN_EDITOR if staged else _STAGE
+            if staged:
+                title = f"Sync the staged nicknames ({plans[1].summary()})"
+            else:
+                title = f"Stage the nicknames: {_NICKNAMES_NAME} sets {plans[0].summary()}"
+            text = "" if staged else "in the Address Editor"
+            lines = (
+                CardLine(
+                    text,
+                    button,
+                    "" if self._copied else "action",
+                    not self._copied,
+                    not self._copied,
+                ),
+                CardLine(
+                    f"{sync} Sync before pasting, so the pasted rungs show the names.",
+                    current=self._copied,
+                ),
+                self._next_line("after the Sync", enabled=self._copied),
             )
-        return (
-            f'{_NICKNAMES_NAME} sets {plans[0].summary()}. Click "{_STAGE}" to stage them in '
-            'the Address Editor, then "Sync and Close" there.\n'
-            "Sync before pasting, so the pasted rungs show the names"
-        )
+        return StepCard(title, _NICKNAMES_NAME, self._message, notes, lines)
 
     def _has_legacy(self, name: str) -> bool:
         """Return whether some of CLICK's rungs of the program are legacy or unreadable."""
@@ -1002,7 +1079,7 @@ class ReviewChangesWindow(tk.Toplevel):
         named = all(item.rung is not None for item in stale)
         numbers = self._changes[name].numbers_at(step)
         of = f" of {_named_rungs([numbers[rung] for rung in saved])}" if named else ""
-        line = f"\nCLICK's copy{of} {_fault(stale)}. {found}"
+        line = f"CLICK's copy{of} {_fault(stale)}. {found}"
         if not step.rungs or not step.over:
             return line
         # The folder may leave the rung out, so the note does not say to paste it again
@@ -1012,6 +1089,20 @@ class ReviewChangesWindow(tk.Toplevel):
             # No rung number is known, so name the step's rungs
             replaced = _rungs_in_click(step.over)
         return f"{line} The paste replaces {replaced}."
+
+    def _other_legacy_note(self, name: str, step: PasteStep) -> str:
+        """Return the program's note if rungs of other steps have an old encoding too.
+
+        The rungs that the user already pasted over or deleted do not count.
+        """
+        change = self._changes[name]
+        known = self._legacy_in_step(name, step)
+        for other in self._program_steps(name):
+            if self._pasted_already(name, other.block):
+                known += self._legacy_in_step(name, other)
+        if all(item in known for item in change.legacy):
+            return ""
+        return self._program_legacy_note(name, change)
 
     def _unread_comments(
         self, name: str, step: PasteStep | None
@@ -1271,23 +1362,28 @@ class ReviewChangesWindow(tk.Toplevel):
             f"skipped {which}."
         )
 
-    def _program_steps(
-        self, name: str, *, pasted: frozenset[DifferenceKey] = frozenset()
-    ) -> list[PasteStep]:
+    def _stepped_change(self, name: str) -> ProgramChange | None:
+        """Return the program's change if the program is stepped through, not copied whole."""
         if name in self._unplaced:
-            return []  # Steps cannot be numbered from what CLICK holds, so copy it whole
+            return None  # Steps cannot be numbered from what CLICK holds, so copy it whole
         if (
             self._copy_whole_var.get()
             and not self._skipped_legacy(name)
             and not self._has_unread_comments(name)
         ):
-            return []
+            return None
         if self._copied_whole_for_steps(name):
-            return []
+            return None
         change = self._changes.get(name)
-        if change is None or name in self._missing_in_click:
-            return []
-        return list(change.steps(self._skipped_of(name), pasted))
+        if change is None or change.unreadable or name in self._missing_in_click:
+            return None
+        return change
+
+    def _program_steps(
+        self, name: str, *, pasted: frozenset[DifferenceKey] = frozenset()
+    ) -> list[PasteStep]:
+        change = self._stepped_change(name)
+        return [] if change is None else list(change.steps(self._skipped_of(name), pasted))
 
     # ------------------------------------------------------------------
     # Steps
@@ -1420,7 +1516,7 @@ class ReviewChangesWindow(tk.Toplevel):
             asked = f"This step deletes {what}. Have you deleted {them} in CLICK?"
             undone = "the delete"
         else:
-            what = name if step is None else f"{format_group(step.rungs)} of {name}"
+            what = name if step is None else f"{_count_rungs(len(step.rungs))} of {name}"
             them = "them" if step is not None and len(step.rungs) > 1 else "it"
             asked = f"You copied {what}. Have you pasted {them} into CLICK?"
             undone = "the paste"
@@ -1503,13 +1599,13 @@ class ReviewChangesWindow(tk.Toplevel):
         line = f'{_KEPT_STEP} Finish the step and click "Next"'
         if wanted.casefold() != name.casefold():
             line += f". Then click the row of {wanted}"
-        self._status_var.set(f"{line}\n{self._status_var.get()}")
+        self._say(f"{line}\n{self._message}".rstrip("\n"))
 
     def _drop_kept_line(self) -> None:
-        """Remove the line that _say_why_kept added to the instructions."""
-        first, _, rest = self._status_var.get().partition("\n")
+        """Remove the line that _say_why_kept added to the card's message."""
+        first, _, rest = self._message.partition("\n")
         if first.startswith(_KEPT_STEP):
-            self._status_var.set(rest)
+            self._say(rest)
 
     def _note_unplaced(self, name: str) -> None:
         """Copy the program whole until CLICK saves, because CLICK may hold pastes of it.
@@ -1535,7 +1631,7 @@ class ReviewChangesWindow(tk.Toplevel):
         if not (change.before or change.unreadable) or name in self._missing_in_click:
             # In a program with no rungs, a click lower down the ladder can select an empty
             # rung below rung 1. CLICK then keeps the empty rungs above the paste.
-            return "In CLICK, click rung 1's number in the program's ladder. Then paste (Ctrl+V)"
+            return f"In CLICK, {_PASTE_INTO_NO_RUNGS}"
         return clear_first
 
     def _click_label(self, name: str) -> str:
@@ -1593,15 +1689,12 @@ class ReviewChangesWindow(tk.Toplevel):
             self._before_sources = BundleSources.round_trip(csv_dir)
         return self._before_sources
 
-    def _listed(self, name: str, step: PasteStep) -> str:
-        """Return the list of CLICK's rungs that *step* pastes over or deletes.
-
-        Its nicknames are those of CLICK's last save, as in the diff.
-        """
+    def _nicknames(self) -> dict[str, str]:
+        """Return the nickname of each address in CLICK's last save, for rungs without source."""
         csv_dir = self._saved_program.csv_dir
         if self._click_nicknames is None and csv_dir is not None:
             self._click_nicknames = click_nicknames(csv_dir)
-        return _rungs_in_step(self._changes[name], step, self._click_nicknames)
+        return self._click_nicknames or {}
 
     def _proposed_sources(self) -> BundleSources:
         """Return the folder's programs as pyrung source.
@@ -1609,103 +1702,157 @@ class ReviewChangesWindow(tk.Toplevel):
         Use the workspace's own source if there is one. Otherwise generate it.
         """
         if self._after_sources is None:
-            self._after_sources = BundleSources.round_trip(self._folder)
+            sources = BundleSources.round_trip(self._folder)
+            # The copy uses the rungs as read, so the panes must not show later ones
+            if _csv_files(self._folder) != self._read_files:
+                left = list_csv_folder(self._folder)
+                sources = BundleSources(error=_FILES_CHANGED if left else _FILES_GONE)
+            self._after_sources = sources
         return self._after_sources
 
-    def _describe_view(self) -> tuple[str, RenderedDiff]:
-        """Return a note about the viewed row and, if there is one, its difference from CLICK."""
+    def _describe_view(self) -> PanesContent:
+        """Return what the panes show for the viewed row."""
         name = self._view_name
         if name is None:
-            return "", RenderedDiff()
+            return PanesContent()
         if name == _NICKNAMES_NAME:
-            return self._describe_nicknames(), RenderedDiff()
+            return PanesContent(note=self._describe_nicknames())
 
         change = self._only_in_click.get(name)
         if change is None:
             program = self._programs.get(name)
             if program is not None and program.error:
-                return (
-                    f"{name} could not be read: {program.error}\n"
-                    "It is left out. CLICK keeps what it has of it.",
-                    RenderedDiff(),
+                return PanesContent(
+                    note=f"{name} could not be read: {program.error}\n"
+                    "It is left out. CLICK keeps what it has of it."
                 )
             change = self._changes.get(name)
             if change is None:
                 if self._saved_program.csv_dir is None:
-                    return self._saved_program.note, RenderedDiff()
+                    return PanesContent(note=self._saved_program.note)
                 if not self._click_compared:
-                    return (
-                        "This folder has no main.csv, so it is not compared with CLICK's program.",
-                        RenderedDiff(),
+                    return PanesContent(
+                        note="This folder has no main.csv, so it is not compared with CLICK's "
+                        "program."
                     )
-                return f"{name} could not be compared with CLICK's program.", RenderedDiff()
+                return PanesContent(note=f"{name} could not be compared with CLICK's program.")
             if not change.differs:
                 apart = ", apart from comment spacing" if change.spacing_only else ""
-                return f"{name} matches CLICK's last save{apart}.", RenderedDiff()
+                return PanesContent(note=f"{name} matches CLICK's last save{apart}.")
 
         before, after = self._click_sources(), self._proposed_sources()
-        instead = ""
-        if name in self._only_in_click:
-            instead = (
-                "This folder does not have the program. CLICK keeps it as it is."
-                if self._kept(name)
-                else "This folder does not have the program. The step is to delete it in CLICK."
-            )
-        notes = [_legacy_note(change, instead=instead)]
-        if after.error and not after.text(name) and name not in self._only_in_click:
+        note = ""
+        if after.error in (_FILES_CHANGED, _FILES_GONE):
+            note = "" if name in self._only_in_click else after.error
+        elif after.error and not after.text(name) and name not in self._only_in_click:
             # For example, pyrung may refuse a nicknames.csv. The error names the line.
-            notes.append(
+            note = (
                 f"pyrung could not convert the rungs from {self._source.label}, so they are "
                 f"listed by their instructions. The error was: {after.error}"
             )
         elif not before.text(name) and not after.text(name):
-            notes.append(
+            note = (
                 "pyrung could not show this program as text. "
                 "Each rung is listed by its instructions."
             )
-        note = "\n".join(line for line in notes if line)
-        if change is not self._expanded_change:
-            # Reset the expanded rungs. They belong to the difference they were expanded in.
-            self._expanded_change, self._expanded = change, {}
-        return note, render_diff(
+        if name in self._only_in_click or name in self._done or self._stepped_change(name) is None:
+            return self._program_content(name, change, note)
+        return self._difference_content(name, change, note)
+
+    def _difference_content(self, name: str, change: ProgramChange, note: str) -> PanesContent:
+        """Return the panes of the viewed difference, of a program that is stepped through."""
+        block = min(self._view_block, len(change.differences) - 1)
+        skipped = self._skipped_of(name)
+        panes = difference_panes(
             change,
             name,
-            before=before,
-            after=after,
-            shown=self._expanded,
-            source=self._source.label,
+            block,
+            before=self._click_sources(),
+            after=self._proposed_sources(),
+            skipped=skipped,
+            nicknames=self._nicknames(),
+        )
+        goes = sum(rung.state == "goes" for rung in panes.now)
+        adds = len(panes.after)
+        check = ""
+        red = "rung" if goes == 1 else f"{goes} rungs"
+        step = self._current_step()
+        here = (
+            self._current_idx is not None
+            and self._items[self._current_idx][0] == name
+            and step is not None
+            and step.block == block
+        )
+        if change.differences[block] in skipped:
+            now = "CLICK keeps this, because you skipped the difference" if panes.now else ""
+            then = "Skipped: these rungs are not pasted"
+        elif self._pasted_already(name, block):
+            # CLICK has no numbers any more for the rungs that the paste replaced
+            panes = RungPanes(tuple(replace(rung, number=None) for rung in panes.now), panes.after)
+            now, then = "In CLICK before the paste", "In CLICK after the steps of this program"
+        else:
+            where = "In CLICK now" if here else "In CLICK when you reach this step"
+            instead = "it" if goes == 1 else "them"
+            if not goes:
+                now, then = (
+                    f"{where}: the new rungs go in here",
+                    f"After the paste: {_new_rungs(adds)}",
+                )
+            elif adds:
+                shaded = f"the red {red}" if goes == 1 else f"the {goes} red rungs"
+                now = f"{where}: select {shaded}"
+                then = f"After the paste: {_new_rungs(adds)} in place of {instead}"
+            else:
+                shaded = f"the red {red}" if goes == 1 else f"the {goes} red rungs"
+                asks = here and self._asks_before_delete(name, step)
+                verb = "the step deletes" if asks else "delete"
+                now = f"{where}: {verb} {shaded}"
+                then = f"After the delete: nothing in place of {instead}"
+            if here:
+                check = "paste" if adds else "delete"
+        return PanesContent(
+            now, then if panes.after or check == "delete" else "", panes, note, check, trim=True
         )
 
-    def _scroll_to_view(self) -> None:
-        """Bring the difference being looked at to the top of the pane."""
-        blocks = self._shown_diff.blocks
-        if self._view_block >= len(blocks):
-            self._text.yview_moveto(0)
-            return
-        # Lines never wrap, so a line's number divided by the total is its scroll position
-        total = int(self._text.index("end-1c").split(".")[0])
-        self._text.yview_moveto((blocks[self._view_block] + self._diff_first_line - 1) / total)
-
-    def _mark_differences(self, diff: RenderedDiff) -> None:
-        """Grey out the skipped differences of the program shown, and mark the current one.
-
-        The current difference gets a solid bar in the margin left of its +/- gutter.
-        The difference bar and the Take checkbox act on that difference.
-        """
-        change = self._choosable(self._view_name)
-        if change is None or self._view_name is None:
-            return
-        skipped = self._skipped_of(self._view_name)
-        first = self._diff_first_line
-        for block, key in enumerate(change.differences):
-            if block >= len(diff.changed):
-                break
-            start, end = diff.changed[block]
-            if key in skipped:
-                self._text.tag_add("skipped", f"{start + first}.0", f"{end + first}.0")
-            if block == self._view_block:
-                for line in range(start + first, end + first):
-                    self._text.tag_add("current", f"{line}.0", f"{line}.1")
+    def _program_content(self, name: str, change: ProgramChange, note: str) -> PanesContent:
+        """Return the panes of every difference of a program that is pasted or deleted whole."""
+        done = name in self._done
+        kept = name in self._only_in_click and self._kept(name)
+        # A done row's panes show what CLICK's last save had
+        pasted = frozenset() if done else self._pasted.get(name, frozenset())
+        numbered = done or name not in self._unplaced
+        panes = program_panes(
+            change,
+            name,
+            before=self._click_sources(),
+            after=self._proposed_sources(),
+            skipped=self._skipped_of(name),
+            pasted=pasted,
+            numbered=numbered,
+            nicknames=self._nicknames(),
+        )
+        saved = done or not numbered
+        now = "In CLICK's last save" if saved else "In CLICK now"
+        check = ""
+        if name in self._only_in_click:
+            if kept:
+                panes = RungPanes(tuple(replace(rung, state="same") for rung in panes.now))
+                now = "CLICK keeps these rungs"
+            else:
+                now += ": these rungs go away with the program"
+            then = ""
+        else:
+            then = f"After the paste: what changes in {name}"
+        if not done and not kept:
+            check = "delete" if name in self._only_in_click else "paste"
+        return PanesContent(
+            now if panes.now else "",
+            then if panes.after else "",
+            panes,
+            note,
+            check,
+            block=self._view_block,
+        )
 
     def _update_difference_bar(self) -> None:
         """Say which difference is being looked at, and whether it is taken."""
@@ -1766,7 +1913,8 @@ class ReviewChangesWindow(tk.Toplevel):
         self._take_var.set(not skipped)
         self._take_chk.configure(state="disabled" if locked else "normal")
         if skipped:
-            detail = _what_skipping_keeps(_differences_of(change)[self._view_block])
+            above = rungs_above(change, self._view_block, self._skipped_of(self._view_name))
+            detail = _what_skipping_keeps(change, self._view_block, above)
         elif self._view_name not in self._done and self._pasted_already(
             self._view_name, self._view_block
         ):
@@ -1779,52 +1927,16 @@ class ReviewChangesWindow(tk.Toplevel):
         """Show how the viewed row's program differs from CLICK.
 
         Scroll to the difference being looked at. If *keep_scroll* is set, stay where the
-        pane was.
+        panes were.
         """
-        top_line = int(self._text.index("@0,0").split(".")[0]) if keep_scroll else 0
-        note, diff = self._describe_view()
-        self._text.configure(state=tk.NORMAL)
-        self._text.delete("1.0", tk.END)
-        if note:
-            self._text.insert(tk.END, f"{note}\n", "note")
-        for index, line in enumerate(diff.lines):
-            if index < 2:
-                self._text.insert(tk.END, line, "file_header")
-                continue
-            gap = diff.gaps.get(index)
-            if gap is not None:
-                for arrow in gap.arrows:
-                    self._text.insert(tk.END, arrow, ("separator", "expander"))
-                self._text.insert(tk.END, f" {line}", "separator")
-                continue
-            tag = _DIFF_LINE_TAGS.get(line[0])
-            if tag not in ("added", "removed"):
-                self._text.insert(tk.END, line, tag or ())
-                continue
-            # Colour the +/- in the gutter colour and the changed words in a darker shade
-            self._text.insert(tk.END, line[0], (tag, f"{tag}_gutter"))
-            column = 1
-            for start, end in diff.words.get(index, ()):
-                if column < start:
-                    self._text.insert(tk.END, line[column:start], tag)
-                self._text.insert(tk.END, line[start:end], (tag, f"{tag}_word"))
-                column = end
-            self._text.insert(tk.END, line[column:], tag)
-        self._shown_diff = diff
-        # The Text widget numbers lines from 1, and the diff starts below the note
-        self._diff_first_line = note.count("\n") + 2 if note else 1
-        self._text.tag_add("margin", "1.0", tk.END)
-        self._mark_differences(diff)
-        self._text.configure(state=tk.DISABLED)
+        content = self._describe_view()
         name = self._view_name
-        if name is not None and diff.lines and self._choosable(name) is not None:
-            self._viewed.add(name)
+        if name is not None and (content.panes.now or content.panes.after):
+            if self._choosable(name) is not None:
+                self._viewed.add(name)
         self._update_difference_bar()
-        if keep_scroll:
-            total = int(self._text.index("end-1c").split(".")[0])
-            self._text.yview_moveto((top_line - 1) / total)
-        else:
-            self._scroll_to_view()
+        self._update_card()
+        self._panes.show(content, keep_scroll=keep_scroll)
 
     # ------------------------------------------------------------------
     # Row highlighting
@@ -1900,68 +2012,245 @@ class ReviewChangesWindow(tk.Toplevel):
             return False
         return name not in self._only_in_click and not self._whole_program(name, program.rungs)
 
-    def _update_action_btn(self) -> None:
-        """Update the action buttons based on current state."""
-        can_add = self._can_add_subroutine(self._current_idx) and not self._adding_subroutine
-        self._add_sub_btn.configure(state="normal" if can_add else "disabled")
-        many = self._current_idx is not None and bool(
-            self._copied_whole_for_steps(self._items[self._current_idx][0])
-        )
-        if many:
-            self._step_through_btn.pack(side=tk.RIGHT, padx=(0, 5), before=self._add_sub_btn)
-        else:
-            self._step_through_btn.pack_forget()
-        if self._current_idx is None:
-            self._action_btn.configure(state="disabled", text="Done")
-            return
+    def _say(self, message: str) -> None:
+        """Show *message* on the card until the step changes."""
+        self._message = message
+        self._update_card()
 
+    def _show_step(self) -> None:
+        """Show the current step on the card, without an earlier message."""
+        self._say("")
+
+    def _update_card(self) -> None:
+        """Bring the card up to date with the current step and what is being looked at."""
+        self._card_view.show(self._card())
+        self._fit_later()
+
+    def _card(self) -> StepCard:
+        """Return the card to show.
+
+        If the panes show something other than the current step, the card only says what that
+        is. The buttons of the step then never stand beside the rungs of another one.
+        """
+        name = self._view_name
+        idx = self._current_idx
+        if name is None or idx is None:
+            return self._step_card()
         step = self._current_step()
-        name = self._items[self._current_idx][0]
-        if self._asks_before_delete(name, step):
-            state = "disabled" if self._delete_waits_for_main(name) else "normal"
-            self._action_btn.configure(state=state, text=self._delete_label(name, step))
-        elif (
-            self._copied
-            or self._nothing_to_copy(step)
-            or self._empty_whole(name, step)
-            or self._rest_skipped(name)
-            # A program only in CLICK has nothing to copy. The user deletes it there or keeps it.
-            or name in self._only_in_click
-        ):
-            self._action_btn.configure(state="normal", text="Next →")
-        elif self._is_nickname_step(self._current_idx):
-            text = _OPEN_EDITOR if self._nicknames_staged() else _STAGE
-            self._action_btn.configure(state="normal", text=text)
-        elif step is not None:
-            self._action_btn.configure(state="normal", text=f"Copy {format_group(step.rungs)}")
-        else:
-            skipped = self._skipped_in(name)
-            label = f"Copy, {skipped} skipped" if skipped else "Copy"
-            self._action_btn.configure(state="normal", text=label)
+        if name == self._items[idx][0] and (step is None or step.block == self._view_block):
+            return self._step_card()
+        return self._look_card(name)
 
-    def _only_in_click_prompt(self, name: str) -> str:
-        """Return what to do with a program that CLICK has and the folder lacks."""
-        if self._kept(name):
-            return (
-                f"{name} is not in this folder. CLICK keeps the program.\n"
-                f'Click "Next" to go on, or tick {_DELETE_IN_CLICK} to delete it there'
+    def _look_card(self, name: str) -> StepCard:
+        """Return the card for a row or difference that is not the current step."""
+        where = ""
+        change = self._choosable(name)
+        block = self._view_block
+        if name in self._done:
+            title, text = f"Done: {name}", "This row is done."
+        elif self._left_out(name):
+            title, text = f"Left out: {name}", "ClickNick could not read this file."
+        elif change is None or block >= len(change.differences):
+            title, text = f"Only a look: {name}", "This row is not the current step."
+        elif change.differences[block] in self._skipped_of(name):
+            title = f"Skipped: difference {block + 1} of {name}"
+            above = rungs_above(change, block, self._skipped_of(name))
+            text = f"{_what_skipping_keeps(change, block, above).removeprefix('Skipped: ')}."
+            text = text[0].upper() + text[1:] + " To paste it, tick Take this difference."
+        elif self._pasted_already(name, block):
+            title = f"Pasted: difference {block + 1} of {name}"
+            text = "You already pasted this difference."
+        else:
+            steps = self._program_steps(name)
+            number, step = next(
+                (
+                    (number, step)
+                    for number, step in enumerate(steps, start=1)
+                    if step.block == block
+                ),
+                (0, None),
             )
-        if self._delete_waits_for_main(name):
-            return (
-                f"{name} is in CLICK but not in this folder.\n{self._main_first()}Then come back "
-                f"to delete subroutine {Path(name).stem}. To keep the program, untick "
-                f"{_DELETE_IN_CLICK}"
+            if step is None:
+                title, text = f"Only a look: {name}", "This row is not the current step."
+            else:
+                title = f"Later: {_step_title(step)}"
+                where = f"{name}, step {number} of {len(steps)}"
+                text = "This is not the current step. Nothing to do here yet."
+        go = CardLine(text, "Go to the current step", "go", current=True, numbered=False)
+        return StepCard(title, where, self._message, self._look_notes(name), (go,))
+
+    def _end_notes(self, name: str, step: PasteStep | None) -> tuple[str, ...]:
+        """Return a warning for each End or Return that the step takes out of CLICK's program.
+
+        A whole program can leave one out too, for example in a folder with edited CSVs.
+        """
+        change = self._changes.get(name)
+        program = self._programs.get(name)
+        if change is None or program is None or program.rungs is None:
+            return ()
+        numbered = True
+        if step is not None:
+            old = [
+                (shown, change.before[saved - 1])
+                for saved, shown in change.numbers_at(step).items()
+            ]
+            new = [
+                program.rungs[number - 1] for number in step.rungs if number <= len(program.rungs)
+            ]
+        else:
+            # Where the pastes cannot be placed, CLICK's last save is the best that is known
+            numbered = name not in self._unplaced and not change.unreadable
+            held = change.before
+            if numbered:
+                left = frozenset(change.differences) - self._pasted.get(name, frozenset())
+                held = change.merged(left)
+            old = list(enumerate(held, start=1))
+            new = self._whole_program(name, program.rungs)
+        notes = []
+        for lost in lost_ends(old, new):
+            word = lost.word
+            rungs = f"CLICK's {_named_rungs(lost.numbers)}" if numbered else "CLICK's program"
+            verb = "has" if len(lost.numbers) == 1 or not numbered else "have"
+            kind = "with a condition" if lost.conditional else "without a condition"
+            it = "it" if len(lost.numbers) == 1 else "them"
+            deletes = step is not None and not step.rungs
+            then = "delete" if deletes else "paste"
+            if deletes:
+                act = f"The delete removes {it}"
+            elif lost.all_lost:
+                act = f"The paste has none, so it removes {it}"
+            else:
+                act = "The paste has fewer, so CLICK loses at least one"
+            notes.append(
+                f"{rungs} {verb} {'an' if word == 'End' else 'a'} {word} instruction {kind}. "
+                f"{act}. Check that you want to remove {it} before you {then}."
             )
-        if self._asks_before_delete(name, None):
-            return (
-                f"{name} is in CLICK but not in this folder.\n{self._delete_line(name, None)}. "
-                f"To keep the program, untick {_DELETE_IN_CLICK}"
+        return tuple(notes)
+
+    def _spacing_note(self, name: str, block: int | None) -> str:
+        """Say on which rungs the paste changes the spacing of a comment.
+
+        *block* is the difference that is pasted, or None for the whole program.
+        """
+        change = self._changes.get(name)
+        if change is None:
+            return ""
+        skipped = self._skipped_of(name)
+        left = skipped
+        if block is not None:
+            left = skipped - {change.differences[block]}
+        rungs = respaced_comments(change, block, left)
+        if not rungs:
+            return ""
+        comments = "comment" if len(rungs) == 1 else "comments"
+        lead = "The paste" if left == skipped else "If you take this difference, the paste"
+        return f"{lead} changes the spacing of the {comments} on {_named_rungs(rungs)}."
+
+    def _program_legacy_note(self, name: str, change: ProgramChange) -> str:
+        """Return the note about every old or unreadable encoding of the program."""
+        instead = ""
+        if name in self._only_in_click:
+            instead = (
+                "CLICK keeps it as it is."
+                if self._kept(name)
+                else "The step is to delete the program in CLICK."
             )
-        return (
-            f"{name} is in CLICK but not in this folder.\n{self._subroutine_delete_lead()}"
-            f"{delete_subroutine(f'subroutine {Path(name).stem}')}. "
-            f'Then click "Next". To keep the subroutine, untick {_DELETE_IN_CLICK}'
+        note = _legacy_note(change, instead=instead)
+        return f"{note}\n{_LAST_SAVE_NUMBERS}" if note else ""
+
+    def _look_notes(self, name: str) -> tuple[str, ...]:
+        """Return the notes on a row or difference that is not the current step."""
+        change = self._only_in_click.get(name) or self._changes.get(name)
+        if change is None or not change.differs:
+            return ()
+        notes = [self._program_legacy_note(name, change)]
+        if name in self._changes and change.differences:
+            stepped = self._stepped_change(name) is not None and name not in self._done
+            block = min(self._view_block, len(change.differences) - 1) if stepped else None
+            notes.append(self._spacing_note(name, block))
+        return tuple(note for note in notes if note)
+
+    def _next_line(self, text: str, *, enabled: bool = True, current: bool = False) -> CardLine:
+        return CardLine(text, "Next →", "action", enabled, current)
+
+    def _copy_lines(self, what: str, label: str, paste: str) -> tuple[CardLine, ...]:
+        """Return the lines of a step that copies *what*: copy, paste, and go on."""
+        copied = self._copied
+        copy = (
+            CardLine(
+                f"{what} on the clipboard. To copy again, click the program's row.",
+                "Copied",
+                enabled=False,
+                done=True,
+            )
+            if copied
+            else CardLine(button=label, command="action", current=True)
         )
+        return (
+            copy,
+            CardLine(f"{paste}.", current=copied),
+            self._next_line("after the rungs appear in CLICK", enabled=copied),
+        )
+
+    def _new_subroutine_lines(self, idx: int) -> tuple[CardLine, ...]:
+        """Return the line that creates the row's subroutine in CLICK, if it may be missing."""
+        if not self._can_add_subroutine(idx):
+            return ()
+        return (
+            CardLine(
+                "Create the subroutine in CLICK. Skip this line if CLICK already has it.",
+                "New Subroutine",
+                "new_subroutine",
+                enabled=not self._adding_subroutine,
+            ),
+        )
+
+    def _only_in_click_card(self, name: str) -> StepCard:
+        """Return what to do with a program that CLICK has and the folder lacks."""
+        title = f"Delete subroutine {Path(name).stem} in CLICK"
+        where = f"{name} is in CLICK but not in this folder"
+        keep = f"To keep the program, untick {_DELETE_IN_CLICK}."
+        notes = []
+        if legacy := _legacy_note(
+            self._only_in_click[name],
+            instead="CLICK keeps it as it is."
+            if self._kept(name)
+            else "The step is to delete the program in CLICK.",
+        ):
+            notes.append(legacy)
+        if self._kept(name):
+            go_on = f"to go on. To delete the program in CLICK, tick {_DELETE_IN_CLICK}."
+            return StepCard(
+                f"CLICK keeps {name}",
+                where,
+                self._message,
+                tuple(notes),
+                (self._next_line(go_on, current=True),),
+            )
+        notes.append(keep)
+        waits = self._delete_waits_for_main(name)
+        if waits or self._asks_before_delete(name, None):
+            if waits:
+                text = f"{self._main_first()}Then come back to delete subroutine {Path(name).stem}."
+            else:
+                text = f"{self._delete_line(name, None)}."
+            lines = (
+                CardLine(
+                    text,
+                    self._delete_label(name, None),
+                    "action",
+                    enabled=not waits,
+                    current=True,
+                ),
+                self._next_line("after you delete it", enabled=False),
+            )
+        else:
+            delete = delete_subroutine(f"subroutine {Path(name).stem}")
+            lines = (
+                CardLine(f"{self._subroutine_delete_lead()}{delete}.", current=True),
+                self._next_line("after you delete it"),
+            )
+        return StepCard(title, where, self._message, tuple(notes), lines)
 
     def _main_first(self) -> str:
         """Return the sentence that says to do main's steps first, or an empty string.
@@ -1999,155 +2288,197 @@ class ReviewChangesWindow(tk.Toplevel):
         if kept := self._skipped_legacy(name):
             which = f"rung {kept[0]}" if len(kept) == 1 else f"rungs {_listed_rungs(kept)}"
             return (
-                "\nClickNick steps through this program and does not copy it whole. A whole "
+                "ClickNick steps through this program and does not copy it whole. A whole "
                 f"paste would replace CLICK's {which} with ClickNick's reading of the old "
-                f"encoding. You skipped {which} to keep CLICK's own copy"
+                f"encoding. You skipped {which} to keep CLICK's own copy."
             )
         if self._has_unread_comments(name):
             return (
-                "\nClickNick steps through this program and does not copy it whole. ClickNick "
+                "ClickNick steps through this program and does not copy it whole. ClickNick "
                 "could not read some of its rung comments, and a whole paste would lose them. "
-                "The steps leave the rungs that match alone"
+                "The steps leave the rungs that match alone."
             )
         return ""
 
-    def _show_step_prompt(self, idx: int) -> None:
-        """Show the row's step in the status line, and remember the text shown."""
-        self._prompt_shown = self._step_prompt(idx)
-        self._status_var.set(self._prompt_shown)
-
-    def _refresh_step(self, idx: int) -> None:
-        """Bring the row's button and step up to date after CLICK's program changed.
-
-        A row's step can depend on other rows. The step of a program only in CLICK says to
-        do main's steps first while main has steps to do. The status line keeps any other
-        text, such as an error from a Copy.
-        """
-        self._update_action_btn()
-        if self._status_var.get() == self._prompt_shown:
-            self._show_step_prompt(idx)
-
-    def _step_prompt(self, idx: int) -> str:
-        """Return what the current step of the row does."""
+    def _step_card(self) -> StepCard:
+        """Return the card of the current step."""
+        idx = self._current_idx
+        if idx is None:
+            return self._done_card()
         name, _path, rung_count, _ = self._items[idx]
         if self._is_nickname_step(idx):
-            if self._nicknames_skipped:
-                return (
-                    "The nicknames are skipped. CLICK keeps its own.\n"
-                    'Click "Next" to go on, or tick Take these nicknames to stage them'
-                )
-            return self._nicknames_prompt()
+            return self._nicknames_card()
         if name in self._only_in_click:
-            return self._only_in_click_prompt(name)
+            return self._only_in_click_card(name)
         if self._rest_skipped(name):
             which = "Every difference" if self._all_skipped(name) else "What is left"
-            return (
-                f"{which} of {name} is skipped. CLICK keeps what it has.\n"
-                'Click "Next" to go on, or tick Take this difference to paste one'
+            return StepCard(
+                f"{which} of {name} is skipped",
+                "CLICK keeps what it has",
+                self._message,
+                (),
+                (
+                    self._next_line(
+                        "to go on. To paste a difference, tick Take this difference.", current=True
+                    ),
+                ),
             )
         step = self._current_step()
         if step is not None:
-            total = len(self._program_steps(name))
-            # The steps done are the steps of the pasted differences
-            number = total - len(self._current_steps()) + 1
-            head = f"{name}, step {number} of {total}"
-            label = format_group(step.rungs)
-            if not step.rungs:
-                old = _rungs_in_click(step.delete)
-                legacy = self._legacy_line(name, step)
-                verb = "is" if len(step.delete) == 1 else "are"
-                what = f"{old} {verb} not in the program any more"
-                if self._asks_before_delete(name, step):
-                    action = self._delete_line(name, step)
-                else:
-                    action = f'{_delete_step_rungs(step)}. Then click "Next"'
-                # The list comes last, so a window that is too small cuts only the list
-                prompt = f"{head}: {what}.\n{action}{legacy}{self._stepped_line(name)}"
-                return f"{prompt}\n{self._listed(name, step)}"
-            if step.over:
-                what = f"{label} replaces {_rungs_in_click(step.over)}"
-            else:
-                what = f"{label} is new"
-            prompt = f'{head}: {what}.\nClick "Copy {label}". {_where_to_paste(step)}'
-            prompt += self._legacy_line(name, step) + self._stepped_line(name)
-            if len(step.over) > 1:
-                prompt += f"\n{self._listed(name, step)}"
-            return prompt
-        if self._matches_click(name):
-            if self._empty_whole(name, step):
-                return (
-                    f"{name} already matches CLICK's last save. Neither has rungs.\n"
-                    'Click "Next" to go on'
-                )
-            return (
-                f"{name} already matches CLICK's last save.\n"
-                'Click "Copy" to copy it to the clipboard anyway'
-            )
-        if self._empty_whole(name, step):
+            return self._difference_card(name, step)
+        return self._whole_card(idx, name, rung_count)
+
+    def _difference_card(self, name: str, step: PasteStep) -> StepCard:
+        """Return the card of a step that pastes or deletes the rungs of one difference."""
+        total = len(self._program_steps(name))
+        # The steps done are the steps of the pasted differences
+        number = total - len(self._current_steps()) + 1
+        notes = [
+            *self._end_notes(name, step),
+            self._legacy_line(name, step),
+            self._other_legacy_note(name, step),
+            self._spacing_note(name, step.block),
+            self._stepped_line(name),
+        ]
+        if step.rungs:
+            rungs = _count_rungs(len(step.rungs))
+            lines = self._copy_lines(rungs, f"Copy {rungs}", _where_to_paste(step))
+        else:
+            them = "it" if len(step.delete) == 1 else "them"
             if self._asks_before_delete(name, step):
-                return f"{name} has no rungs in this folder.\n{self._delete_line(name, step)}"
-            if self._can_add_subroutine(idx):
-                return (
-                    f"{name} has no rungs in this folder.\n"
-                    'Click "New Subroutine" to create it in CLICK, then click "Next"'
+                lines = (
+                    CardLine(
+                        f"{self._delete_line(name, step)}.",
+                        self._delete_label(name, step),
+                        "action",
+                        current=True,
+                    ),
+                    self._next_line(f"after you delete {them}", enabled=False),
                 )
+            else:
+                lines = (
+                    CardLine(f"{_delete_step_rungs(step)}.", current=True),
+                    self._next_line(f"after you delete {them}"),
+                )
+        return StepCard(
+            _step_title(step),
+            f"{name}, step {number} of {total}",
+            self._message,
+            tuple(note for note in notes if note),
+            lines,
+        )
+
+    def _whole_card(self, idx: int, name: str, rung_count: int) -> StepCard:
+        """Return the card of a row whose program is copied whole."""
+        title, where, notes, lines = self._whole_parts(idx, name, rung_count)
+        return StepCard(title, where, self._message, tuple(notes), tuple(lines))
+
+    def _whole_parts(
+        self, idx: int, name: str, rung_count: int
+    ) -> tuple[str, str, Sequence[str], Sequence[CardLine]]:
+        """Return the title, the place, the notes and the lines of a whole program's card."""
+        create = self._new_subroutine_lines(idx)
+        if self._empty_whole(name, None):
+            return self._empty_whole_parts(name, create)
+        program = self._programs.get(name)
+        skipped = self._skipped_in(name)
+        count = rung_count
+        if skipped and program is not None and program.rungs is not None:
+            count = len(self._whole_program(name, program.rungs))
+        rungs = _count_rungs(count)
+        label = f"Copy whole program ({rungs}{f', {skipped} skipped' if skipped else ''})"
+        lines = self._copy_lines(f"The whole program ({rungs})", label, self._whole_placement(name))
+        if self._matches_click(name):
             return (
-                f"{name} has no rungs in this folder.\n"
-                f'In CLICK, {delete_rungs(1)}. Then click "Next"'
+                f"{name} already matches CLICK's last save",
+                "Copy it only to paste it again",
+                (),
+                lines,
             )
-        if self._can_add_subroutine(idx):
-            where = (
-                "is not in CLICK's last save" if self._click_compared else "may not be in CLICK yet"
+        if create:
+            place = (
+                "It is not in CLICK's last save"
+                if self._click_compared
+                else "It may not be in CLICK yet"
             )
-            return (
-                f"{name} {where}.\n"
-                'Click "New Subroutine" to create it in CLICK, or "Copy" if it already exists'
-            )
+            return f"Create {Path(name).stem} in CLICK and paste {rungs}", place, (), create + lines
         change = self._changes.get(name)
-        if change is not None and (
+        if change is None or not (
             name in self._unplaced
             or ((change.before or change.unreadable) and name not in self._missing_in_click)
         ):
-            skipped = self._skipped_in(name)
-            if skipped:
-                program = self._programs.get(name)
-                count = (
-                    len(self._whole_program(name, program.rungs))
-                    if program and program.rungs
-                    else 0
-                )
-                kept = "difference" if skipped == 1 else "differences"
-                whole = (
-                    f"{_whole_replaces(count)}. The copy leaves the {skipped} skipped {kept} "
-                    f"as CLICK has {'it' if skipped == 1 else 'them'}"
-                )
-                button = f"Copy, {skipped} skipped"
-            else:
-                whole = _whole_replaces(rung_count)
-                button = "Copy"
-            prompt = f'{name}: {whole}.\nClick "{button}". {self._whole_placement(name)}'
-            if steps := self._copied_whole_for_steps(name):
-                prompt += (
-                    f"\nStepping through the changed rungs would take {steps} steps, so it is "
-                    f'copied whole. Click "{_STEP_THROUGH}" to step through them instead'
-                )
-            if change.legacy:
-                prompt += f"\n{_legacy_note(change)}"
-            if refusal := (
-                _placeholder_refusal(name, change)
-                or _dropped_refusal(name, change)
-                or self._whole_refusal(name)
-            ):
-                prompt += f"\n{refusal}"
-            elif name in self._unplaced:
-                prompt += (
-                    f"\nCLICK may hold rungs of {name} that you pasted and that ClickNick did not "
-                    "find in CLICK's last save. ClickNick cannot number the changed rungs, so it "
-                    f"copies {name} whole. To step through the changed rungs instead, save in "
-                    "CLICK first"
-                )
-            return prompt
-        return f'Click "Copy" to copy {name} to the clipboard. {self._whole_placement(name)}'
+            return f"Paste {name} into CLICK", f"Whole program, {rungs}", (), lines
+        notes = list(self._end_notes(name, None))
+        if skipped:
+            kept = "difference" if skipped == 1 else "differences"
+            notes.append(
+                f"The copy leaves the {skipped} skipped {kept} as CLICK has "
+                f"{'it' if skipped == 1 else 'them'}."
+            )
+        counted = [_legacy_note(change)]
+        if refusal := (
+            _placeholder_refusal(name, change)
+            or _dropped_refusal(name, change)
+            or self._whole_refusal(name)
+        ):
+            counted.append(refusal)
+        elif name in self._unplaced:
+            notes.append(
+                f"CLICK may hold rungs of {name} that you pasted and that ClickNick did not "
+                "find in CLICK's last save. ClickNick cannot number the changed rungs, so it "
+                f"copies {name} whole. To step through the changed rungs instead, save in "
+                "CLICK first."
+            )
+        counted = [note for note in counted if note]
+        if counted and (name in self._unplaced or self._pasted.get(name)):
+            counted.append(_LAST_SAVE_NUMBERS)
+        notes += [*counted, self._spacing_note(name, None)]
+        if steps := self._copied_whole_for_steps(name):
+            lines += (
+                CardLine(
+                    f"Stepping through the changed rungs would take {steps} steps, so it is "
+                    f"copied whole. To step through them instead, click {_STEP_THROUGH}.",
+                    _STEP_THROUGH,
+                    "step_through",
+                    numbered=False,
+                ),
+            )
+        title = f"Replace all of {name} in CLICK with {rungs}"
+        return title, "Whole program", [note for note in notes if note], lines
+
+    def _empty_whole_parts(
+        self, name: str, create: tuple[CardLine, ...]
+    ) -> tuple[str, str, Sequence[str], Sequence[CardLine]]:
+        """Return the parts of the card of a program that has no rungs in the folder."""
+        if self._matches_click(name):
+            return (
+                f"{name} already matches CLICK's last save",
+                "Neither has rungs",
+                (),
+                (self._next_line("to go on", current=True),),
+            )
+        notes = self._end_notes(name, None)
+        title, where = f"Delete every rung of {name} in CLICK", "It has no rungs in this folder"
+        if self._asks_before_delete(name, None):
+            return (
+                title,
+                where,
+                notes,
+                (
+                    CardLine(
+                        f"{self._delete_line(name, None)}.",
+                        self._delete_label(name, None),
+                        "action",
+                        current=True,
+                    ),
+                    self._next_line("after you delete them", enabled=False),
+                ),
+            )
+        if create:
+            lines = (*create, self._next_line("after CLICK has the subroutine"))
+            return f"Create {Path(name).stem} in CLICK", where, (), lines
+        delete = CardLine(f"In CLICK, {delete_rungs(1)}.", current=True)
+        return title, where, notes, (delete, self._next_line("after you delete them"))
 
     def _toggle_kept(self, name: str) -> None:
         """Keep a program only in CLICK, or delete it there after all."""
@@ -2156,9 +2487,9 @@ class ReviewChangesWindow(tk.Toplevel):
         self._flipped_in_click ^= {name}
         idx = self._current_idx
         if idx is not None and self._items[idx][0] == name:
-            self._show_step_prompt(idx)
+            self._show_step()
         self._update_highlights()
-        self._update_action_btn()
+        self._update_card()
         self._show_diff(keep_scroll=True)
 
     def _toggle_nicknames(self) -> None:
@@ -2167,9 +2498,9 @@ class ReviewChangesWindow(tk.Toplevel):
         idx = self._current_idx
         if idx is not None and self._is_nickname_step(idx):
             self._copied = False
-            self._show_step_prompt(idx)
+            self._show_step()
         self._update_highlights()
-        self._update_action_btn()
+        self._update_card()
         self._show_diff(keep_scroll=True)
 
     def _stage_folder_nicknames(self) -> None:
@@ -2177,7 +2508,7 @@ class ReviewChangesWindow(tk.Toplevel):
         store = self._get_project_store()
         if store is None or self._nickname_rows is None:
             if self._current_idx is not None:
-                self._show_step_prompt(self._current_idx)  # The nicknames row is current
+                self._show_step()
             return
         plan = plan_nicknames(
             self._nickname_rows, store.visible_state, fields=self._nickname_fields
@@ -2185,18 +2516,15 @@ class ReviewChangesWindow(tk.Toplevel):
         try:
             stage_nicknames(store, plan, f"Nicknames from {self._folder.name}")
         except Exception as exc:
-            self._status_var.set(f"Could not stage the nicknames: {exc}")
+            self._say(f"Could not stage the nicknames: {exc}")
             return
         self._refresh_nicknames()
         self._open_staged_nicknames()
         self._copied = True
         staged = f"Staged {plan.summary()}" if plan else "The nicknames are staged"
-        self._status_var.set(
-            f'{staged} in the Address Editor. Check them under Changed and click "Sync and '
-            'Close" there, then "Next" here to paste the programs'
-        )
+        self._message = f"{staged} in the Address Editor."
         self._update_highlights()
-        self._update_action_btn()
+        self._update_card()
         self._show_diff(keep_scroll=True)
 
     def _needs_paste(self, name: str) -> bool:
@@ -2235,8 +2563,8 @@ class ReviewChangesWindow(tk.Toplevel):
         self._view_block = block if block is not None else step.block if step is not None else 0
         self._follow_in_sheet(idx)
         self._update_highlights()
-        self._update_action_btn()
-        self._show_step_prompt(idx)
+        self._update_card()
+        self._show_step()
         self._show_diff()
 
     def _all_done(self) -> None:
@@ -2244,22 +2572,31 @@ class ReviewChangesWindow(tk.Toplevel):
         self._copied = False
         self._sheet.deselect()
         self._update_highlights()
+        self._message = ""
+        self._update_card()
+
+    def _done_card(self) -> StepCard:
+        """Return the card for when no row is left to do."""
         if any(not self._kept(name) for name in self._only_in_click):
-            msg = "Every change has been made in CLICK!"
+            title = "Every change has been made in CLICK."
         elif any(self._matches_click(name) for name, *_ in self._items):
-            msg = "Every changed program has been pasted!"
+            title = "Every changed program has been pasted."
         else:
-            msg = "All CSVs have been pasted!"
+            title = "All CSVs have been pasted."
+        notes = []
+        if self._unsaved_pastes():
+            notes.append(
+                "Save in CLICK now (Ctrl+S). If the save holds every change, this window closes."
+            )
         kept = sum(1 for name in self._only_in_click if self._kept(name))
         if kept:
             programs = "program" if kept == 1 else "programs"
-            msg += f"\nCLICK keeps {kept} {programs} that this folder does not have"
+            notes.append(f"CLICK keeps {kept} {programs} that this folder does not have.")
         if left_out := self._left_out_names():
             files = "CSV file" if len(left_out) == 1 else "CSV files"
             verb = "is" if len(left_out) == 1 else "are"
-            msg += f"\n{len(left_out)} {files} could not be read and {verb} left out"
-        self._status_var.set(msg)
-        self._update_action_btn()
+            notes.append(f"{len(left_out)} {files} could not be read and {verb} left out.")
+        return StepCard(title, message=self._message, notes=tuple(notes))
 
     # ------------------------------------------------------------------
     # Navigation
@@ -2298,8 +2635,8 @@ class ReviewChangesWindow(tk.Toplevel):
                 # staging to do again
                 self._copied = False
             if not self._copied:
-                self._show_step_prompt(idx)
-            self._update_action_btn()
+                self._show_step()
+            self._update_card()
         elif idx is None and self._needs_paste(_NICKNAMES_NAME):
             self._advance_to_first_pending()
             return
@@ -2371,11 +2708,34 @@ class ReviewChangesWindow(tk.Toplevel):
                 f"{', '.join(left_out)} could not be read and {verb} left out. CLICK keeps "
                 "what it has. Fix the CSV and open the folder again to paste it."
             )
-        if not lines:
-            self._notice_lbl.pack_forget()
+        self._notice = "\n".join(lines)
+        self._show_notice()
+        self._fit_later()
+
+    def _notice_start(self) -> str:
+        """Return the start of the notice for a low window, or all of it if it is short."""
+        first = self._notice.split("\n")[0].split(". ")[0].rstrip(".")
+        return f"{first}.{_MORE}" if len(self._notice) > len(first) + 1 else self._notice
+
+    def _low(self) -> bool:
+        return self.winfo_height() <= self._px(_LOW_WINDOW)
+
+    def _show_notice(self) -> None:
+        """Show the notice, or its start if the window is low and the user did not open it."""
+        if not self._notice:
+            self._notice_bar.pack_forget()
             return
-        self._notice_lbl.configure(text="\n".join(lines))
-        self._notice_lbl.pack(fill=tk.X, pady=(0, 5), after=self._opts)
+        start = self._low() and not self._notice_open
+        self._notice_bar.show(self._notice_start() if start else self._notice)
+        self._notice_bar.pack(fill=tk.X, pady=(0, 5), after=self._header)
+
+    def _on_notice(self) -> None:
+        """Open or close the notice. A high window always shows it open."""
+        if not self._low():
+            return
+        self._notice_open = not self._notice_open
+        self._show_notice()
+        self._fit_later()
 
     def _toggle(self, name: str, block: int) -> None:
         """Take a difference that was skipped, or skip one that was taken."""
@@ -2388,7 +2748,7 @@ class ReviewChangesWindow(tk.Toplevel):
                 why = "That difference is already pasted into CLICK, so you can no longer skip it"
             else:
                 why = f"{name} is marked done, so you can no longer take or skip its differences"
-            self._status_var.set(why)
+            self._say(why)
             self._show_diff(keep_scroll=True)
             return
         flipped = self._skipped_of(name) ^ {change.differences[block]}
@@ -2414,10 +2774,10 @@ class ReviewChangesWindow(tk.Toplevel):
         self._basis[name] = change
         idx = self._current_idx
         if here and not copied_stays and idx is not None:
-            self._show_step_prompt(idx)
+            self._show_step()
         self._update_notice()
         self._update_highlights()
-        self._update_action_btn()
+        self._update_card()
         self._show_diff(keep_scroll=True)
 
     def _go_to_difference(self, offset: int) -> None:
@@ -2442,14 +2802,20 @@ class ReviewChangesWindow(tk.Toplevel):
         else:
             self._select_row(idx, block=block)
 
-    def _on_gutter(self, event: tk.Event) -> None:
-        """Take or skip the difference whose +/- gutter was clicked."""
-        position = self._text.index(f"@{event.x},{event.y}")
-        line = int(position.split(".")[0]) - self._diff_first_line
-        for block, (start, end) in enumerate(self._shown_diff.changed):
-            if start <= line < end and self._view_name is not None:
-                self._toggle(self._view_name, block)
-                return
+    def _on_gutter(self, block: int) -> None:
+        """Take or skip the difference whose rung number was clicked."""
+        if self._choosable(self._view_name) is not None and self._view_name is not None:
+            self._toggle(self._view_name, block)
+
+    def _on_go_to_step(self) -> None:
+        """Show the current step again, after a look at another difference or row."""
+        if self._current_idx is None:
+            return
+        step = self._current_step()
+        self._view_name = self._items[self._current_idx][0]
+        self._view_block = step.block if step is not None else 0
+        self._follow_in_sheet(self._current_idx)
+        self._show_diff()
 
     def _on_take(self) -> None:
         """Handle the Take checkbox for the difference shown, the nicknames, or a deletion."""
@@ -2460,16 +2826,6 @@ class ReviewChangesWindow(tk.Toplevel):
         elif self._view_name is not None:
             self._toggle(self._view_name, self._view_block)
 
-    def _on_expand(self, event: tk.Event) -> None:
-        """Show more of the unchanged rungs behind the clicked separator arrow."""
-        position = self._text.index(f"@{event.x},{event.y}")
-        gap = self._shown_diff.gaps.get(int(position.split(".")[0]) - self._diff_first_line)
-        arrow = self._text.get(position)
-        if gap is None or arrow not in gap.arrows:
-            return
-        self._expanded[gap.opcode] = gap.expand(arrow)
-        self._show_diff(keep_scroll=True)
-
     def _populate_sheet(self) -> None:
         data = []
         for name, _path, rungs, desc in self._items:
@@ -2479,10 +2835,10 @@ class ReviewChangesWindow(tk.Toplevel):
         self._sheet.set_sheet_data(data)
         self._sheet.set_column_widths([30, 250, 45, 150, 350])
         self._nick_lbl.configure(text="nicknames.csv found" if self._nickname_path else "")
-        self._compare_lbl.configure(text=self._compare_note)
+        self._show_compare_note(self._compare_note)
         self._update_notice()
         self._update_highlights()
-        self._update_action_btn()
+        self._update_card()
         if self._view_name not in {name for name, *_ in self._items}:
             self._view_name = None
         self._show_diff()
@@ -2526,7 +2882,7 @@ class ReviewChangesWindow(tk.Toplevel):
             click_hwnd = self._get_click_hwnd()
             if click_hwnd is None:
                 # The copy depends on the CLICK window it goes into and on that CLICK's version
-                self._status_var.set(
+                self._say(
                     "Not connected to CLICK. Connect to the CLICK window to paste into, "
                     "then copy again"
                 )
@@ -2543,28 +2899,22 @@ class ReviewChangesWindow(tk.Toplevel):
             copy_to_clipboard(result.payload, owner_hwnd=click_hwnd)
         except RuntimeError as exc:
             # Only ladder/clipboard.py raises RuntimeError here, and its errors name what failed
-            self._status_var.set(str(exc))
+            self._say(str(exc))
             return False
         except Exception as exc:
-            self._status_var.set(f"Could not copy {name}: {exc}")
+            self._say(f"Could not copy {name}: {exc}")
             return False
 
         self._copied = True
-        what = name if group is None else f"{format_group(group)} of {name}"
-        rung_word = "rung" if result.rung_count == 1 else "rungs"
-        msg = f"{what} copied to clipboard ({result.rung_count} {rung_word})"
+        what = name if group is None else f"{_count_rungs(len(group))} of {name}"
+        msg = ""
         if result.addresses_inserted:
             count = result.addresses_inserted
             addresses = "address" if count == 1 else "addresses"
-            msg += f"\nAdded {count} missing {addresses} to CLICK's database"
+            msg = f"Added {count} missing {addresses} to CLICK's database."
         elif result.mdb_error:
-            msg += f"\nCould not add the rungs' addresses to CLICK's database: {result.mdb_error}"
-        where = _where_to_paste(step) if step is not None else self._whole_placement(name)
-        msg += f'\n{where}, then click "Next". To copy it again, click its row, then click "Copy"'
-        if step is not None and len(step.over) > 1:
-            msg += f"\nThe paste replaces {self._listed(name, step)}"
-        self._status_var.set(msg)
-        self._update_action_btn()
+            msg = f"Could not add the rungs' addresses to CLICK's database: {result.mdb_error}"
+        self._say(msg)
         if result.rung_count >= _SLOW_PASTE_RUNGS:
             messagebox.showinfo(
                 "Large paste",
@@ -2580,8 +2930,8 @@ class ReviewChangesWindow(tk.Toplevel):
 
     def _finish_add_subroutine(self, msg: str) -> None:
         self._adding_subroutine = False
-        self._status_var.set(msg)
-        self._update_action_btn()
+        self._say(msg)
+        self._update_card()
 
     def _new_subroutine_lookup_failed(self, exc: Exception) -> None:
         self._finish_add_subroutine(
@@ -2642,11 +2992,11 @@ class ReviewChangesWindow(tk.Toplevel):
         hwnd = self._get_click_hwnd()
         pid = WIN32.get_pid(hwnd) if hwnd else ""
         if not pid:
-            self._status_var.set("No CLICK window found. Connect to CLICK first")
+            self._say("No CLICK window found. Connect to CLICK first")
             return
         sub_name = Path(self._items[idx][0]).stem
         self._adding_subroutine = True
-        self._update_action_btn()
+        self._update_card()
         try:
             dialog = WIN32.find_process_window(pid, _NEW_SUB_TITLE)
         except Exception as exc:
@@ -2665,7 +3015,7 @@ class ReviewChangesWindow(tk.Toplevel):
             if self._nicknames_staged():
                 self._open_staged_nicknames()
                 self._copied = True
-                self._update_action_btn()
+                self._update_card()
             else:
                 self._stage_folder_nicknames()
         else:
@@ -2791,7 +3141,7 @@ class ReviewChangesWindow(tk.Toplevel):
         elif program.building and self._changes:
             # CLICK saved: keep the rows until the new CSVs are ready.
             self._saved_program = program
-            self._compare_lbl.configure(text=program.note)
+            self._show_compare_note(program.note)
             return
 
         old_steps = self._current_steps()
@@ -2840,11 +3190,20 @@ class ReviewChangesWindow(tk.Toplevel):
         elif changed:
             self._select_row(idx)
         else:
-            self._refresh_step(idx)
+            self._update_card()
 
     def _watch_saved_program(self) -> None:
         if not self.winfo_exists():
             return
+        try:
+            self._follow_saved_program()
+        finally:
+            # An error must not stop the window from following CLICK
+            if self.winfo_exists():
+                self._watch = self.after(_WATCH_INTERVAL_MS, self._watch_saved_program)
+
+    def _follow_saved_program(self) -> None:
+        """Bring the window up to date if CLICK's last save or the nicknames changed."""
         # Pick up nicknames that the user staged, Synced or discarded in the Address Editor
         was_pending = self._click_compared and not self._settled()
         if self._refresh_nicknames():
@@ -2854,7 +3213,6 @@ class ReviewChangesWindow(tk.Toplevel):
         program = self._get_saved_program()
         if program != self._saved_program:
             self._on_saved_program_changed(program)
-        self.after(_WATCH_INTERVAL_MS, self._watch_saved_program)
 
     # ------------------------------------------------------------------
     # Event handlers
@@ -2918,8 +3276,8 @@ class ReviewChangesWindow(tk.Toplevel):
             # The user has not deleted the rungs in CLICK yet, so ask before they do
             if self._agrees_to_lose_comments(name, step):
                 self._copied = True
-                self._update_action_btn()
-                self._show_step_prompt(idx)
+                self._update_card()
+                self._show_step()
             return
         if (
             not self._copied
@@ -2937,8 +3295,8 @@ class ReviewChangesWindow(tk.Toplevel):
                 # The button says "Next". Go to the row's next step.
                 self._copied = False
                 self._view_name, self._view_block = name, next_step.block
-                self._update_action_btn()
-                self._show_step_prompt(idx)
+                self._update_card()
+                self._show_step()
                 self._show_diff()
                 return
         # "Next": mark the row done and advance. The nicknames are done once CLICK's
@@ -3046,6 +3404,19 @@ class ReviewChangesWindow(tk.Toplevel):
         self._go_to_difference(offset)
         return "break"
 
+    def _show_compare_note(self, note: str) -> None:
+        """Show what CLICK's program was compared with, or why there is nothing to compare.
+
+        The reason can be long. It gets its own row, so that it pushes no button and no
+        progress text out of the window.
+        """
+        if note and note != _COMPARED:
+            self._compare_lbl.grid(row=1, column=0, columnspan=6, padx=0, sticky="w")
+        else:
+            self._compare_lbl.grid(row=0, column=1, columnspan=1, padx=(10, 0), sticky="")
+        self._compare_lbl.configure(text=note)
+        self._fit_timer.start()
+
     def _show_first_time_tips(self) -> None:
         """Show how to paste, once per user."""
         seen = _tips_seen_path()
@@ -3087,7 +3458,6 @@ class ReviewChangesWindow(tk.Toplevel):
         question = self._restart_question()
         if question and not messagebox.askyesno("Restart", question, parent=self):
             return
-        self._action_btn.configure(state="normal")
         self._start()
 
     def _on_refresh_source(self) -> None:
@@ -3100,53 +3470,59 @@ class ReviewChangesWindow(tk.Toplevel):
     # ------------------------------------------------------------------
 
     def _create_widgets(self) -> None:
-        main = ttk.Frame(self, padding=10)
+        main = self._main = ttk.Frame(self, padding=10)
         main.pack(fill=tk.BOTH, expand=True)
 
         # --- header ---
-        header = ttk.Frame(main)
+        header = self._header = ttk.Frame(main)
         header.pack(fill=tk.X, pady=(0, 5))
         # Says where the proposal comes from (_show_source)
         self._title_lbl = ttk.Label(header, font=("TkDefaultFont", 10, "bold"))
-        self._title_lbl.pack(side=tk.LEFT)
+        self._title_lbl.grid(row=0, column=0, sticky="w")
+        # A long title gives way. An empty column takes the room that is left.
+        header.columnconfigure(0, weight=1)
+        header.columnconfigure(3, weight=1000)
         # _show_source shows this button when the folder is a copy that can be made again
         self._refresh_btn = ttk.Button(header, command=self._on_refresh_source)
+        self._compare_lbl = ttk.Label(header, text="", foreground="gray")
+        self._nick_lbl = ttk.Label(header, text="", foreground="gray")
+        self._nick_lbl.grid(row=0, column=2, padx=(10, 0))
         self._progress_lbl = ttk.Label(header, text="")
-        self._progress_lbl.pack(side=tk.RIGHT)
+        self._progress_lbl.grid(row=0, column=5, padx=(10, 0))
 
-        # --- options row ---
-        opts = self._opts = ttk.Frame(main)
-        opts.pack(fill=tk.X, pady=(0, 5))
+        # Shown under the header only while there is something to say (_update_notice)
+        self._notice_bar = NoticeBar(main, self._on_notice)
 
-        # Shown under the options row only while there is something to say (_update_notice)
-        self._notice_lbl = tk.Label(
-            main, background="#fff3cd", foreground="#664d03", justify=tk.LEFT, anchor="w"
-        )
-        self._notice_lbl.configure(padx=8, pady=5)
-        self._notice_lbl.bind(
-            "<Configure>",
-            lambda event: self._notice_lbl.configure(wraplength=max(event.width - 16, 200)),
+        # Pack the bottom row before the panes. The sheet and the panes ask for more height
+        # than the window has, and pack gives too little room to whatever it packs last.
+        btn_frame = self._bottom = ttk.Frame(main)
+        btn_frame.pack(side=tk.BOTTOM, fill=tk.X)
+        ttk.Button(btn_frame, text="⟳ Restart", command=self._on_restart, width=10).pack(
+            side=tk.LEFT
         )
 
-        self._nick_lbl = ttk.Label(opts, text="", foreground="gray")
-        self._nick_lbl.pack(side=tk.LEFT)
-        self._compare_lbl = ttk.Label(opts, text="", foreground="gray")
-        self._compare_lbl.pack(side=tk.LEFT, padx=(10, 0))
+        # The Copy switch chooses what a step copies for a program that CLICK already has.
+        # When it is off, the steps go through the rungs that differ. When it is on, a step
+        # copies a whole program. It opens as the user last left it.
+        self._copy_whole_var = tk.BooleanVar(value=_read_copy_whole())
+        ttk.Label(btn_frame, text="Copy:").pack(side=tk.LEFT, padx=(15, 0))
+        for label, whole in ((_COPY_CHANGED, False), (_COPY_WHOLE, True)):
+            ttk.Radiobutton(
+                btn_frame,
+                text=label,
+                variable=self._copy_whole_var,
+                value=whole,
+                command=self._on_copy_mode,
+            ).pack(side=tk.LEFT, padx=(5, 0))
 
         self._show_nicks_var = tk.BooleanVar(value=True)
-        # The Copy switch. When it is off, the steps go through the rungs that differ. When
-        # it is on, a step copies a whole program. It opens as the user last left it.
-        self._copy_whole_var = tk.BooleanVar(value=_read_copy_whole())
         ttk.Checkbutton(
-            opts,
-            text="Show nicknames in math instructions",
-            variable=self._show_nicks_var,
+            btn_frame, text="Show nicknames in math", variable=self._show_nicks_var
         ).pack(side=tk.RIGHT)
-
         # The option is on each time that the window opens
         self._ignore_spacing_var = tk.BooleanVar(value=IGNORE_COMMENT_SPACING)
         self._ignore_spacing_chk = ttk.Checkbutton(
-            opts,
+            btn_frame,
             text=_IGNORE_SPACING,
             variable=self._ignore_spacing_var,
             command=self._on_ignore_spacing,
@@ -3154,34 +3530,18 @@ class ReviewChangesWindow(tk.Toplevel):
         self._ignore_spacing_chk.pack(side=tk.RIGHT, padx=(0, 10))
         bind_tooltip(self._ignore_spacing_chk, _IGNORE_SPACING_TIP)
 
-        # Pack the buttons and the status against the bottom *before* the panes. The sheet
-        # and the diff ask for more height than the window has, and pack gives too little
-        # room to whatever it packs last. These widgets are packed from the bottom up.
-        btn_frame = ttk.Frame(main)
-        btn_frame.pack(side=tk.BOTTOM, fill=tk.X)
-
-        self._status_var = tk.StringVar(value="Loading…")
-        status_frame = ttk.LabelFrame(main, text="Instructions", padding=5)
-        status_frame.pack(side=tk.BOTTOM, fill=tk.X, pady=(0, 5))
-        ttk.Label(
-            status_frame,
-            textvariable=self._status_var,
-            wraplength=660,
-            foreground="gray",
-        ).pack(fill=tk.X)
-
-        panes = ttk.PanedWindow(main, orient=tk.VERTICAL)
-        panes.pack(fill=tk.BOTH, expand=True, pady=(0, 5))
+        split = self._split = ttk.PanedWindow(main, orient=tk.VERTICAL)
+        split.pack(fill=tk.BOTH, expand=True, pady=(0, 5))
 
         # --- tksheet ---
-        sheet_frame = tk.Frame(panes, relief=tk.SUNKEN, borderwidth=2)
-        panes.add(sheet_frame, weight=1)
+        sheet_frame = tk.Frame(split, relief=tk.SUNKEN, borderwidth=2)
+        split.add(sheet_frame, weight=0)
 
         self._sheet = Sheet(
             sheet_frame,
             headers=["", "File", "Rungs", "vs CLICK", "Description"],
             show_row_index=False,
-            height=140,
+            height=self._px(_LIST_MIN),
             width=690,
         )
         self._sheet.enable_bindings()
@@ -3213,10 +3573,10 @@ class ReviewChangesWindow(tk.Toplevel):
 
         self._sheet.extra_bindings("cell_select", self._on_cell_select)
 
-        # --- rung diff of the selected row, under the difference bar ---
-        diff_pane = ttk.Frame(panes)
-        panes.add(diff_pane, weight=3)
-        bar = ttk.Frame(diff_pane)
+        # --- the difference bar, the card and the panes ---
+        lower = self._lower = ttk.Frame(split)
+        split.add(lower, weight=1)
+        bar = self._bar = ttk.Frame(lower)
         bar.pack(fill=tk.X, pady=(0, 3))
         self._prev_btn = ttk.Button(
             bar, text="◀", width=3, command=lambda: self._go_to_difference(-1)
@@ -3235,9 +3595,9 @@ class ReviewChangesWindow(tk.Toplevel):
             bar, text="Take this difference", variable=self._take_var, command=self._on_take
         )
         self._take_chk.pack(side=tk.LEFT, padx=(12, 0))
-        self._detail_lbl = ttk.Label(bar, text="", foreground=_DIFF_MUTED)
+        self._detail_lbl = ttk.Label(bar, text="", foreground=_MUTED)
         self._detail_lbl.pack(side=tk.LEFT, padx=(8, 0))
-        self._review_lbl = ttk.Label(bar, text="", foreground=_DIFF_MUTED)
+        self._review_lbl = ttk.Label(bar, text="", foreground=_MUTED)
         self._review_lbl.pack(side=tk.RIGHT)
         for sequence, offset in (
             ("<Alt-Down>", 1),
@@ -3247,100 +3607,99 @@ class ReviewChangesWindow(tk.Toplevel):
         ):
             self.bind(sequence, lambda _e, offset=offset: self._on_difference_key(offset))
 
-        diff_frame = tk.Frame(diff_pane, relief=tk.SUNKEN, borderwidth=2)
-        diff_frame.pack(fill=tk.BOTH, expand=True)
-
-        self._text = tk.Text(
-            diff_frame,
-            font=("Consolas", 10),
-            wrap=tk.NONE,
-            height=10,
-            state=tk.DISABLED,
-            background="#ffffff",
-            foreground=_DIFF_TEXT,
+        self._card_view = StepCardView(
+            lower,
+            {
+                "action": self._on_action,
+                "new_subroutine": self._on_add_subroutine,
+                "step_through": self._on_step_through,
+                "go": self._on_go_to_step,
+            },
         )
-        scrollbar_y = ttk.Scrollbar(diff_frame, orient=tk.VERTICAL, command=self._text.yview)
-        scrollbar_x = ttk.Scrollbar(diff_frame, orient=tk.HORIZONTAL, command=self._text.xview)
-        self._text.configure(yscrollcommand=scrollbar_y.set, xscrollcommand=scrollbar_x.set)
+        self._card_view.pack(fill=tk.X, pady=(0, 3))
+        self._panes = RungPanesView(lower, self._on_gutter)
+        self._panes.pack(fill=tk.BOTH, expand=True)
+        # The panes take what is left, so their own content must not set their height
+        self._panes.pack_propagate(False)
 
-        scrollbar_y.pack(side=tk.RIGHT, fill=tk.Y)
-        scrollbar_x.pack(side=tk.BOTTOM, fill=tk.X)
-        self._text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        split.bind("<ButtonRelease-1>", self._on_sash)
+        self.bind("<Configure>", self._on_configure)
 
-        # GitHub Desktop's light diff colours. Tags configured later draw on top,
-        # so the gutter and word tags come after the line tags.
-        self._text.tag_configure("added", background="#e6ffed")
-        self._text.tag_configure("removed", background="#ffeef0")
-        self._text.tag_configure("added_gutter", background="#cdffd8")
-        self._text.tag_configure("removed_gutter", background="#ffdce0")
-        self._text.tag_configure("added_word", background="#acf2bd")
-        self._text.tag_configure("removed_word", background="#fdb8c0")
-        self._text.tag_configure("separator", background="#f1f8ff", foreground=_DIFF_MUTED)
-        self._text.tag_configure("expander", background="#dbedff", foreground="#0366d6")
-        self._text.tag_bind("expander", "<Button-1>", self._on_expand)
-        self._text.tag_bind("expander", "<Enter>", lambda _e: self._text.configure(cursor="hand2"))
-        self._text.tag_bind("expander", "<Leave>", lambda _e: self._text.configure(cursor="xterm"))
-        self._text.tag_configure(
-            "file_header", foreground=_DIFF_MUTED, font=("Consolas", 10, "bold")
-        )
-        self._text.tag_configure("note", foreground=_DIFF_MUTED, font=("TkDefaultFont", 9))
-        # The tag of a skipped difference is configured last, so it draws over the line colours
-        self._text.tag_configure("skipped", background="#f6f8fa", foreground="#959da5")
-        # The margin is a column left of the +/- gutter. The "current" tag colours it along
-        # the lines of the current difference.
-        self._text.tag_configure("margin", lmargin1=_MARGIN, lmargin2=_MARGIN)
-        self._text.tag_configure(
-            "current", lmargin1=_MARGIN, lmargin2=_MARGIN, lmargincolor="#0969da"
-        )
-        self._text.tag_raise("current")
-        for gutter in ("added_gutter", "removed_gutter"):
-            self._text.tag_bind(gutter, "<Button-1>", self._on_gutter)
-            self._text.tag_bind(gutter, "<Enter>", lambda _e: self._text.configure(cursor="hand2"))
-            self._text.tag_bind(gutter, "<Leave>", lambda _e: self._text.configure(cursor="xterm"))
+    def _px(self, pixels: int) -> int:
+        """Return *pixels* at 96 DPI as pixels of this screen."""
+        return round(pixels * max(self.winfo_fpixels("1i") / 96, 1))
 
-        # --- buttons (frame packed above, before the panes) ---
-        ttk.Button(btn_frame, text="⟳ Restart", command=self._on_restart, width=10).pack(
-            side=tk.LEFT
-        )
+    def _on_configure(self, event: tk.Event) -> None:
+        if event.widget is self:
+            self._fit_later()
 
-        # The Copy switch chooses what a step copies for a program that CLICK already has
-        ttk.Label(btn_frame, text="Copy:").pack(side=tk.LEFT, padx=(15, 0))
-        for label, whole in ((_COPY_CHANGED, False), (_COPY_WHOLE, True)):
-            ttk.Radiobutton(
-                btn_frame,
-                text=label,
-                variable=self._copy_whole_var,
-                value=whole,
-                command=self._on_copy_mode,
-            ).pack(side=tk.LEFT, padx=(5, 0))
+    def _on_sash(self, _event: tk.Event) -> None:
+        """Remember the height that the user gave the list."""
+        self._list_height = self._split.sashpos(0)
+        self._fit_later()
 
-        self._action_btn = ttk.Button(
-            btn_frame, text="Copy", command=self._on_action, width=-14, state="disabled"
-        )
-        self._action_btn.pack(side=tk.RIGHT, padx=(5, 0))
+    def _fit_later(self) -> None:
+        self._fit_timer.start()
 
-        self._add_sub_btn = ttk.Button(
-            btn_frame,
-            text="New Subroutine",
-            command=self._on_add_subroutine,
-            state="disabled",
-        )
-        self._add_sub_btn.pack(side=tk.RIGHT, padx=(0, 5))
+    def destroy(self) -> None:
+        self._fit_timer.cancel()
+        if self._watch:
+            self.after_cancel(self._watch)
+        if self._tips:
+            self.after_cancel(self._tips)
+        super().destroy()
 
-        # _update_action_btn shows this button only for a program that is copied whole
-        # because it has many steps
-        self._step_through_btn = ttk.Button(
-            btn_frame, text=_STEP_THROUGH, command=self._on_step_through
-        )
+    def _fit(self) -> None:
+        """Share the height between the list, the card and the panes.
+
+        Every red rung is in view, or the panes' strip says that one is not. So the panes get
+        RungPanesView.least before anything but the card's title and lines. The list gives up
+        its height first, then the card's notes and the notice shrink and scroll, and then the
+        panes shrink from _PANES_MIN. In the lowest window the list gives up the rest.
+        """
+        if not self.winfo_exists():
+            return
+        self._show_notice()
+        self.update_idletasks()
+        width = self._lower.winfo_width()
+        gaps = 2 * 10 + 5 + 5 + 8 + 3 + 3  # The padding, the sash and the gaps between the parts
+        fixed = (self._header, self._bottom, self._bar)
+        room = self._main.winfo_height() - gaps - sum(part.winfo_reqheight() for part in fixed)
+        rows = 0
+        if self._notice:
+            rows = self._notice_bar.needed()
+            room -= self._notice_bar.height_of(1) + 5
+        row = self._notice_bar.row
+        # An open notice keeps three rows before the card's notes get their height
+        kept = (min(rows, 3) - 1) * row if rows else 0
+        list_min = self._px(_LIST_MIN)
+        panes_least = self._panes.least()
+        panes = max(self._px(_PANES_MIN), panes_least)
+        left = room - self._card_view.fit(width, room - panes - list_min - kept)
+        extra = max(rows - 1, 0) * row
+        panes = max(min(panes, left - list_min - extra), panes_least)
+        if rows:
+            extra = max(min(extra, left - list_min - panes) // row, 0) * row
+            shown = 1 + extra // row
+            self._notice_bar.set_rows(shown, scrolls=shown < rows)
+        wanted = self._list_height
+        if wanted is None:
+            listed = self._sheet.MT.row_positions[-1] + self._sheet.CH.current_height + 24
+            wanted = min(self._px(_LIST_HEIGHT), int(listed))
+        self.update_idletasks()
+        self._split.sashpos(0, max(min(wanted, left - extra - panes), 0))
 
     def _show_source(self) -> None:
         self.title(self._source.title)
         self._title_lbl.configure(text=self._source.title)
         if self._refresh_source is None:
-            self._refresh_btn.pack_forget()
+            self._refresh_btn.grid_forget()
         else:
-            self._refresh_btn.configure(text=f"↻ Refresh from {self._source.label}")
-            self._refresh_btn.pack(side=tk.LEFT, padx=(10, 0))
+            label = self._source.label
+            if len(label) > _REFRESH_CHARS:
+                label = f"{label[:_REFRESH_CHARS]}…"
+            self._refresh_btn.configure(text=f"↻ Refresh from {label}")
+            self._refresh_btn.grid(row=0, column=4, padx=(10, 0))
 
     def __init__(
         self,
@@ -3362,7 +3721,7 @@ class ReviewChangesWindow(tk.Toplevel):
 
         *source* says where the folder's proposal comes from, which decides what starts
         out taken. *source_dir* is the workspace ``src/plc`` that the folder was just
-        exported from. The diff then shows that source as written, and the Address
+        exported from. The panes then show that source as written, and the Address
         Editor handles the nicknames. *refresh_source* copies the folder again from where
         it came from, such as another CLICK window's last save. The window shows a button
         that calls it.
@@ -3377,8 +3736,10 @@ class ReviewChangesWindow(tk.Toplevel):
         the staged nicknames so that the user can Sync.
         """
         super().__init__(parent)
-        self.geometry("900x720")
-        self.minsize(760, 480)
+        # A scaled screen draws larger text, so the smallest size grows with it
+        most_wide, most_high = _most_size(parent)
+        self.geometry(f"{min(900, most_wide)}x{min(720, most_high)}")
+        self.minsize(min(self._px(760), most_wide), min(self._px(480), most_high))
 
         self._folder = folder
         self._source_dir = source_dir
@@ -3397,6 +3758,8 @@ class ReviewChangesWindow(tk.Toplevel):
         # The folder's ladder CSVs as read, by name, and the time they were read
         self._programs: dict[str, ProposedProgram] = {}
         self._read_at = ""
+        # The folder's CSV files as they were just before ClickNick read them (_csv_files)
+        self._read_files: dict[Path, tuple[int, int]] = {}
         # (display_name, path, rung_count, description)
         self._folder_items: list[tuple[str, Path, int, str]] = []
         # The sheet rows: the folder's items, then programs only in CLICK
@@ -3406,8 +3769,16 @@ class ReviewChangesWindow(tk.Toplevel):
         self._copied: bool = False
         # The Copy switch's setting that the current step is shown under
         self._copy_whole_shown = _read_copy_whole()
-        # The last step that the status line showed (_show_step_prompt)
-        self._prompt_shown = ""
+        # What just happened, such as why a copy failed. The card shows it until the step changes.
+        self._message = ""
+        # The notice above the list (_update_notice), and whether a click opened it in full
+        self._notice = ""
+        self._notice_open = False
+        # The height of the list that the user dragged to, or None
+        self._list_height: int | None = None
+        self._fit_timer = LayoutTimer(self, self._fit)
+        self._watch = ""  # The timer of _watch_saved_program
+        self._tips = ""  # The timer of _show_first_time_tips
         # Program name -> the rung numbers asked for. After the comparison, the differences
         # that hold those rungs are taken and the others are skipped.
         self._selection: dict[str, list[int]] = {}
@@ -3455,20 +3826,14 @@ class ReviewChangesWindow(tk.Toplevel):
         self._click_compared = False
         self._adding_subroutine = False
         self._compare_note = ""
-        # The row whose difference the pane shows (the current step, or a row clicked
+        # The row whose difference the panes show (the current step, or a row clicked
         # to read), and which of its differences is being looked at
         self._view_name: str | None = None
         self._view_block = 0
-        self._shown_diff = RenderedDiff()
-        self._diff_first_line = 1
-        # Unchanged rungs shown behind each separator (render_diff's *shown*), for the
-        # difference the pane shows
-        self._expanded: dict[int, tuple[int, int]] = {}
-        self._expanded_change: ProgramChange | None = None
         # pyrung source of CLICK's program and the folder's, generated when first shown
         self._before_sources: BundleSources | None = None
         self._after_sources: BundleSources | None = None
-        # The nickname of each address in CLICK's last save, read when a step first lists rungs
+        # The nickname of each address in CLICK's last save, read when the panes first show rungs
         self._click_nicknames: dict[str, str] | None = None
         self._saved_program = SavedProgram()
         # CLICK's save count as last seen (SavedProgram.save_count). A different count means
@@ -3484,8 +3849,9 @@ class ReviewChangesWindow(tk.Toplevel):
         # The session of the project being pasted into. It is kept through a brief
         # disconnect.
         self._project_session = self._saved_program.session
-        self.after(_WATCH_INTERVAL_MS, self._watch_saved_program)
-        self.after_idle(self._show_first_time_tips)
+        self._watch = self.after(_WATCH_INTERVAL_MS, self._watch_saved_program)
+        # A box that opened from an idle callback could open inside a layout (LayoutTimer)
+        self._tips = self.after(1, self._show_first_time_tips)
 
     def reload(
         self,

@@ -1,0 +1,740 @@
+"""Check the layout of Review Changes with real Tk widgets that the user does not see.
+
+A user checks CLICK's rungs against the first pane before a paste or a delete, so these tests
+measure what is in view.
+"""
+
+from __future__ import annotations
+
+import tkinter as tk
+from collections.abc import Callable, Iterator, Sequence
+from pathlib import Path
+
+import pytest
+from laddercodec import Coil, Rung, read_csv, write_csv
+
+from clicknick.connection_session import SavedProgram
+from clicknick.services.rung_diff import RungPanes, ShownRung
+from clicknick.views.review_changes_window import ProposalSource, ReviewChangesWindow
+from clicknick.views.review_step_card import CardLine, StepCard, StepCardView
+from clicknick.views.rung_panes import PanesContent, RungPanesView
+
+MODULE = "clicknick.views.review_changes_window"
+_SIZES = ("760x480", "900x480", "900x720")
+
+
+def _hide(window: tk.Toplevel, size: str) -> None:
+    """Map *window* outside the screen, see-through and without a taskbar button."""
+    window.overrideredirect(True)
+    window.attributes("-alpha", 0)
+    tk.Wm.geometry(window, f"{size}+-9000+-9000")
+
+
+def _settle(window: tk.Misc) -> None:
+    for _ in range(6):
+        window.update()
+
+
+def _coil(out: str, *conditions: str, comment: str | None = None) -> Rung:
+    row = [*conditions, *(["-"] * (31 - len(conditions)))]
+    return Rung(conditions=[row], instructions=[Coil(out)], comment=comment)
+
+
+def _coils(first: int, last: int) -> list[Rung]:
+    return [_coil(f"C{n}") for n in range(first, last + 1)]
+
+
+# ---------------------------------------------------------------------------
+# The whole window
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def review(tk_root, monkeypatch, tmp_path: Path) -> Iterator[Callable[..., ReviewChangesWindow]]:
+    """Return a function that opens Review Changes on CLICK's rungs and the folder's."""
+    made: list[ReviewChangesWindow] = []
+    errors: list[object] = []
+    monkeypatch.setattr(
+        tk_root, "report_callback_exception", lambda _kind, error, _trace: errors.append(error)
+    )
+    # Tk reports an error outside a Python callback here
+    tk_root.tk.createcommand("bgerror", lambda *error: errors.append(error))
+    monkeypatch.setattr(ReviewChangesWindow, "_show_first_time_tips", lambda _self: None)
+
+    def _open(
+        size: str, click: Sequence[Rung], folder: Sequence[Rung], **programs: Sequence[Rung]
+    ) -> ReviewChangesWindow:
+        class Hidden(ReviewChangesWindow):
+            def geometry(self, newGeometry=None):  # noqa: N803 - Tk's name
+                _hide(self, size)
+                return size
+
+        before, after = tmp_path / "click", tmp_path / "folder"
+        for place, rungs in ((before, click), (after, folder)):
+            (place / "subroutines").mkdir(parents=True)
+            write_csv(place / "main.csv", list(rungs))
+        for name, rungs in programs.items():
+            write_csv(after / "subroutines" / f"{name}.csv", list(rungs))
+        saved = SavedProgram(object(), generation=1, csv_dir=before, note="")
+        window = Hidden(
+            tk_root,
+            after,
+            get_mdb_path=lambda: None,
+            get_click_hwnd=lambda: None,
+            get_saved_program=lambda: saved,
+            get_project_store=lambda: None,
+            open_staged_nicknames=lambda: None,
+            source=ProposalSource("bundle"),
+        )
+        made.append(window)
+        _settle(window)
+        return window
+
+    yield _open
+    for window in made:
+        window.destroy()
+    _settle(tk_root)
+    tk_root.tk.deletecommand("bgerror")
+    assert errors == []
+
+
+def _bottom(widget: tk.Misc) -> int:
+    return widget.winfo_rooty() + widget.winfo_height()
+
+
+def _assert_card_uncut(window: ReviewChangesWindow) -> None:
+    """Check that the card, and every label and button on it, is drawn in full."""
+    card = window._card_view
+    assert card.winfo_height() >= card.winfo_reqheight()
+    assert _bottom(card) <= _bottom(window._lower)
+    left = list(card._lines.winfo_children()) + [card._title]
+    while left:
+        widget = left.pop()
+        left += widget.winfo_children()
+        if isinstance(widget, tk.Label) or widget.winfo_class() == "TButton":
+            assert widget.winfo_height() >= widget.winfo_reqheight(), widget.cget("text")
+            assert widget.winfo_width() >= widget.winfo_reqwidth(), widget.cget("text")
+
+
+def _in_full_rows(window: ReviewChangesWindow) -> set[int | None]:
+    """Return the numbers of the red rungs whose every row is inside the window."""
+    pane = window._panes.now
+    shown = set()
+    low = min(_bottom(pane.text), _bottom(window._panes), _bottom(window._lower))
+    for rung, (first, last) in zip(pane._rungs, pane._lines, strict=True):
+        if rung.state != "goes":
+            continue
+        row = pane.text.dlineinfo(f"{last}.end")
+        top = pane.text.dlineinfo(f"{first}.0")
+        # Tk gives a row that is cut the height of the part that it draws
+        if not row or not top or top[1] < 0 or top[3] < pane.row_height():
+            continue
+        if pane.text.winfo_rooty() + row[1] + pane.row_height() <= low:
+            shown.add(rung.number)
+    return shown
+
+
+def _strip(window: ReviewChangesWindow) -> str:
+    """Return the yellow strip's text, or an empty string if it is not shown."""
+    strip = window._panes.strip
+    if not strip.winfo_ismapped():
+        return ""
+    assert _bottom(strip) <= _bottom(window._lower)
+    assert strip.winfo_height() >= strip.winfo_reqheight()
+    return strip.cget("text")
+
+
+def _assert_told_of_every_red_rung(window: ReviewChangesWindow) -> None:
+    """Check that each red rung is in view, or that the strip counts it as out of view."""
+    goes = [rung.number for rung in window._panes._content.panes.now if rung.state == "goes"]
+    shown = _in_full_rows(window)
+    out = len(goes) - len(shown)
+    if not out:
+        return
+    text = _strip(window)
+    if len(goes) == 1:
+        assert text.startswith(f"Scroll to see all of rung {goes[0]} before you ")
+    else:
+        assert text.startswith(f"{out} of {len(goes)} rungs to check ")
+        assert f"Scroll to see all of rungs {goes[0]} to {goes[-1]} before you " in text
+
+
+@pytest.mark.parametrize("size", _SIZES)
+@pytest.mark.parametrize("count", [1, 2, 4, 9, 25])
+@pytest.mark.parametrize("new", [0, 1, 3])
+def test_every_rung_to_check_is_in_view_or_counted(review, size, count: int, new: int) -> None:
+    click = _coils(1, count + 2)
+    folder = [click[0], *_coils(40, 39 + new), click[-1]]
+    window = review(size, click, folder)
+
+    _assert_card_uncut(window)
+    _assert_told_of_every_red_rung(window)
+    if new:
+        window._copied = True  # The paste's line is the current one
+        window._update_card()
+        _settle(window)
+        _assert_card_uncut(window)
+        _assert_told_of_every_red_rung(window)
+
+
+@pytest.mark.parametrize("size", ["760x480", "900x480"])
+def test_a_low_window_shows_three_rungs_to_replace_in_full(review, size) -> None:
+    """The size of the approved layout: three rungs that a paste of two replaces."""
+    click = _coils(1, 5)
+    window = review(size, click, [click[0], *_coils(40, 41), click[-1]])
+
+    assert _in_full_rows(window) == {2, 3, 4}
+    assert _strip(window) == ""
+
+
+def test_scrolling_to_the_end_keeps_the_count_right(review) -> None:
+    click = _coils(1, 30)
+    window = review("760x480", click, [click[0], click[-1]])
+    assert _in_full_rows(window) < set(range(2, 30))
+
+    for place in (0.2, 0.5, 1.0):
+        window._panes.now.text.yview_moveto(place)
+        _settle(window)
+        _assert_told_of_every_red_rung(window)
+    assert 29 in _in_full_rows(window)
+
+
+def test_the_strip_names_the_rungs_and_the_delete(review) -> None:
+    click = _coils(1, 30)
+    window = review("760x480", click, [click[0], click[-1]])
+
+    out = 28 - len(_in_full_rows(window))
+    assert _strip(window) == (
+        f"{out} of 28 rungs to check are not fully in view. "
+        "Scroll to see all of rungs 2 to 29 before you delete."
+    )
+
+
+def _series(folder: Path, names: list[str]) -> Rung:
+    """Return a rung with the contacts *names* in series."""
+    path = folder / "series.csv"
+    write_csv(path, [_coil("Y002")])
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace(",-" * len(names), "," + ",".join(names), 1), encoding="utf-8")
+    (rung,) = read_csv(path)
+    return rung
+
+
+def test_a_long_rung_wraps_and_keeps_every_condition(review, tmp_path: Path) -> None:
+    names = [f"X{n:03d}" for n in range(1, 17)] + [f"C{n}" for n in range(101, 113)]
+    click = [_coil("Y001"), _series(tmp_path, names), _coil("Y003")]
+    window = review("760x480", click, [click[0], _coil("C40"), click[-1]])
+
+    text = window._panes.now.text.get("1.0", "end")
+    for name in names:
+        assert name in text
+    assert window._panes.now.text.cget("wrap") == tk.WORD
+    _assert_told_of_every_red_rung(window)
+
+
+@pytest.mark.parametrize("size", _SIZES)
+def test_the_notice_and_many_files_leave_the_step_uncut(review, size) -> None:
+    click = _coils(1, 12)
+    subs = {name: _coils(1, 2) for name in ("Pump", "Tank", "Motor", "Fill", "Drain", "Reset")}
+    window = review(size, click, [click[0], *_coils(40, 41), click[-1]], **subs)
+    window._select_row(len(subs))  # main.csv
+    window._notice = "Two lines of notice. The first one is long. " * 6
+    window._show_notice()
+    window._fit_later()
+    _settle(window)
+
+    _assert_card_uncut(window)
+    _assert_told_of_every_red_rung(window)
+    bar = window._notice_bar
+    if size.endswith("480"):
+        assert bar.shown == "Two lines of notice. (click to read the rest)"
+        window._on_notice()
+        _settle(window)
+        assert bar.shown == window._notice
+        _assert_card_uncut(window)
+        _assert_told_of_every_red_rung(window)
+    else:
+        assert bar.shown == window._notice
+
+
+_NOTICE = (
+    "ClickNick rebuilt the workspace because CLICK saved the project. Check the steps again.\n"
+    "ClickNick left out Pump.csv, Tank.csv and Motor.csv because it cannot read them. Open "
+    "each file in ClickNick and correct it."
+)
+_NOTES = (
+    "CLICK's rung 9 has an End instruction without a condition. Check that you want to remove it.",
+    "The paste changes the spacing of the comments on rungs 3 and 4.",
+)
+_MESSAGE = (
+    "Could not add the addresses X001, C40 and C41 to the project. Close the Address Picker in "
+    "CLICK and try again."
+)
+
+
+# 760x420 stands for the smallest size on a scaled screen that is too low for 480
+@pytest.mark.parametrize("size", ["760x420", "760x480", "760x520", "900x480", "900x720"])
+@pytest.mark.parametrize("new", [0, 2])
+@pytest.mark.parametrize("length", [1, 12])
+@pytest.mark.parametrize("notice", ["none", "closed", "open"])
+def test_no_text_hides_a_rung_to_check_without_a_warning(
+    review, monkeypatch, size, new: int, length: int, notice: str
+) -> None:
+    click = _coils(1, 10)
+    window = review(size, click, [click[0], *_coils(40, 39 + new), click[-1]])
+    if notice != "none":
+        window._notice = "\n".join([_NOTICE] * length)
+        window._notice_open = notice == "open"
+        window._show_notice()
+    monkeypatch.setattr(window, "_update_notice", lambda: None)
+    for notes, message in (((), ""), (_NOTES, ""), ((), _MESSAGE), (_NOTES, _MESSAGE)):
+        monkeypatch.setattr(window, "_end_notes", lambda *_a, notes=notes: notes * length)
+        window._message = " ".join([message] * length).strip()
+        window._update_card()
+        window._fit_later()
+        _settle(window)
+        _assert_card_uncut(window)
+        _assert_told_of_every_red_rung(window)
+        assert _bottom(window._bottom) <= _bottom(window)
+        assert window._notice_bar.winfo_ismapped() == (notice != "none")
+
+
+def test_no_layout_runs_inside_another_while_the_size_changes(review, monkeypatch) -> None:
+    """Change the size and the notice before the last layout is drawn, as a drag does."""
+    running: list[str] = []
+    nested: list[list[str]] = []
+
+    def _watch(owner: type, name: str) -> None:
+        real = getattr(owner, name)
+
+        def _run(self, *args, **options):
+            # show calls fit, which is one layout
+            if running and not (name == "fit" and running[-1] == "show"):
+                nested.append([*running, name])
+            running.append(name)
+            try:
+                return real(self, *args, **options)
+            finally:
+                running.pop()
+
+        monkeypatch.setattr(owner, name, _run)
+
+    _watch(RungPanesView, "fit")
+    _watch(RungPanesView, "show")
+    _watch(ReviewChangesWindow, "_fit")
+    click = _coils(1, 10)
+    window = review("760x480", click, [click[0], *_coils(40, 41), click[-1]])
+    monkeypatch.setattr(window, "_update_notice", lambda: None)
+    window._notice = _NOTICE
+    sizes = [
+        f"{width}x{height}" for height in (440, 480, 520, 620, 720) for width in (760, 900, 1300)
+    ]
+    for size in [*sizes, *reversed(sizes), *sizes[::4]]:
+        _hide(window, size)
+        window.update_idletasks()
+        window._on_notice()
+        window._panes.show(window._describe_view(), keep_scroll=True)
+        window.update()
+        _hide(window, sizes[7])
+        window._panes.fit()
+        _hide(window, size)
+        _settle(window)
+        _assert_card_uncut(window)
+        _assert_told_of_every_red_rung(window)
+
+    assert nested == []
+
+
+def test_the_notice_scrolls_when_it_is_too_long(review) -> None:
+    click = _coils(1, 10)
+    window = review("760x480", click, [click[0], click[-1]])
+    window._notice = "\n".join([_NOTICE] * 12)
+    window._notice_open = True
+    window._show_notice()
+    window._fit_later()
+    _settle(window)
+
+    assert window._notice_bar._scroll.winfo_ismapped()
+    assert window._notice_bar.text.bind("<Next>")
+    _assert_card_uncut(window)
+
+
+def test_a_click_on_the_notice_of_a_high_window_changes_nothing(review) -> None:
+    window = review("900x720", _coils(1, 3), _coils(1, 2))
+    window._notice = _NOTICE
+    window._show_notice()
+
+    window._on_notice()
+
+    assert not window._notice_open
+    assert window._notice_bar.shown == _NOTICE
+
+
+def test_a_long_title_does_not_cut_refresh(review) -> None:
+    window = review("760x480", _coils(1, 3), _coils(1, 2))
+    window._source = ProposalSource("Tank and Pump and Motor " * 8)
+    window._refresh_source = lambda: None
+    window._show_source()
+    _settle(window)
+
+    button = window._refresh_btn
+    assert button.winfo_width() >= button.winfo_reqwidth()
+    assert button.winfo_rootx() + button.winfo_width() <= window.winfo_rootx() + 760
+    for label in (window._progress_lbl, window._compare_lbl):
+        assert label.cget("text")
+        assert label.winfo_width() >= label.winfo_reqwidth()
+        assert label.winfo_rootx() + label.winfo_width() <= window.winfo_rootx() + 760
+
+
+def test_a_long_compare_note_pushes_nothing_out_of_the_window(review) -> None:
+    window = review("760x480", _coils(1, 3), _coils(1, 2))
+    window._source = ProposalSource("Plant North Filling Line 2 Backup")
+    window._refresh_source = lambda: None
+    window._show_source()
+    window._nick_lbl.configure(text="nicknames.csv found")
+    window._show_compare_note(
+        "Could not build the workspace. Help > About CLICK Project shows why."
+    )
+    _settle(window)
+
+    for part in (window._refresh_btn, window._progress_lbl, window._compare_lbl):
+        assert part.winfo_width() >= part.winfo_reqwidth()
+        assert part.winfo_rootx() + part.winfo_width() <= window.winfo_rootx() + 760
+
+
+@pytest.mark.parametrize("height", [120, 180])
+def test_a_resize_keeps_the_scroll_position(hidden, height: int) -> None:
+    view = _panes(hidden, f"600x{height}", _content(30, 3))
+    view.now.text.yview("20.0")
+    _settle(view)
+    top = view.now.text.index("@0,0")
+
+    _hide(view.master, f"600x{height + 5}")
+    _settle(view)
+
+    assert top != "1.0"
+    assert view.now.text.index("@0,0") == top
+
+
+def test_the_list_takes_less_room_so_that_the_panes_have_theirs(review) -> None:
+    """The user can drag the list larger. The card still comes first."""
+    click = _coils(1, 12)
+    window = review("760x480", click, [click[0], *_coils(40, 41), click[-1]])
+    window._list_height = 400
+    window._fit_later()
+    _settle(window)
+
+    assert window._panes.winfo_height() >= 100
+    _assert_card_uncut(window)
+    _assert_told_of_every_red_rung(window)
+
+
+def test_a_step_after_next_is_drawn_again(review, monkeypatch) -> None:
+    """The button that the user clicks is drawn again while its click runs."""
+    monkeypatch.setattr(ReviewChangesWindow, "_copy_rungs", lambda self, *_a: True)
+    click = _coils(1, 6)
+    window = review("900x720", click, [_coil("C40"), *click[:3], _coil("C41"), *click[3:]])
+    first = window._card_view._title.cget("text")
+
+    window._card_view._buttons["action"].invoke()
+    _settle(window)
+    window._copied = True
+    window._update_card()
+    _settle(window)
+    window._card_view._buttons["action"].invoke()  # Next
+    _settle(window)
+
+    assert first == "Add 1 rung above rung 1 in CLICK"
+    assert window._card_view._title.cget("text") != first
+    _assert_card_uncut(window)
+
+
+# ---------------------------------------------------------------------------
+# The panes and the card alone
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def hidden(tk_root) -> Iterator[Callable[[str], tk.Toplevel]]:
+    made: list[tk.Toplevel] = []
+
+    def _make(size: str) -> tk.Toplevel:
+        window = tk.Toplevel(tk_root)
+        _hide(window, size)
+        made.append(window)
+        return window
+
+    yield _make
+    for window in made:
+        window.destroy()
+
+
+def _shown(number: int, text: str, state="goes") -> ShownRung:
+    block = None if state == "same" else 0
+    return ShownRung(number, _coil("Y001"), state, text, text.replace("\n", " "), {}, block)
+
+
+def _panes(hidden, size: str, content: PanesContent) -> RungPanesView:
+    window = hidden(size)
+    view = RungPanesView(window, lambda _block: None)
+    view.pack(fill=tk.BOTH, expand=True)
+    view.pack_propagate(False)
+    _settle(window)
+    view.show(content)
+    _settle(window)
+    return view
+
+
+def _content(now: int, after: int, *, lines: int = 1, trim: bool = True) -> PanesContent:
+    text = "\n".join(f"out(Motor{n})" for n in range(lines))
+    return PanesContent(
+        "In CLICK now",
+        "After the paste",
+        RungPanes(
+            (
+                _shown(1, "out(Start)", "same"),
+                *(_shown(n + 2, text) for n in range(now)),
+                _shown(now + 2, "out(Tank)", "same"),
+            ),
+            tuple(_shown(n + 2, "out(Pump)", "new") for n in range(after)),
+        ),
+        check="paste",
+        trim=trim,
+    )
+
+
+def test_with_room_both_panes_are_open(hidden) -> None:
+    view = _panes(hidden, "600x400", _content(3, 2))
+
+    assert view.after_pane.text.winfo_ismapped()
+    assert view.after_pane.heading.cget("text") == "After the paste"
+    assert not view.strip.winfo_ismapped()
+
+
+def test_with_less_room_the_second_pane_closes_first(hidden) -> None:
+    view = _panes(hidden, "600x180", _content(5, 6))
+
+    assert not view.after_pane.text.winfo_ismapped()
+    assert view.after_pane.heading.cget("text") == "After the paste (hidden: click to show)"
+    assert "out(Start)" in view.now.text.get("1.0", "end")
+    assert not view.strip.winfo_ismapped()
+
+
+def test_a_click_on_the_closed_pane_opens_it(hidden) -> None:
+    view = _panes(hidden, "600x180", _content(5, 6))
+
+    view._flip_after()
+    _settle(view)
+
+    assert view.after_pane.text.winfo_ismapped()
+    hidden_rungs, _count = view.now.out_of_view()
+    assert view.strip.winfo_ismapped() == bool(hidden_rungs)
+    view._flip_after()
+    _settle(view)
+    assert not view.after_pane.text.winfo_ismapped()
+
+
+def test_then_the_unchanged_rungs_go_and_then_each_rung_takes_one_line(hidden) -> None:
+    view = _panes(hidden, "600x140", _content(2, 1, lines=3))
+    assert "out(Start)" not in view.now.text.get("1.0", "end")
+    assert "out(Motor2)" in view.now.text.get("1.0", "end")
+
+    view = _panes(hidden, "600x120", _content(3, 1, lines=3))
+    text = view.now.text.get("1.0", "end")
+    assert "out(Motor0) out(Motor1) out(Motor2)" in text
+
+
+def test_a_row_that_is_cut_in_half_is_not_in_view(hidden) -> None:
+    view = _panes(hidden, "600x400", _content(6, 0))
+    row = view.now.row_height()
+    view.now.draw(view._content.panes.now)
+    for pixels in range(row, row * 6):
+        view.now.set_height(pixels)
+        _settle(view)
+        inside = view.now.text.winfo_height() // row
+        hidden_rungs, count = view.now.out_of_view()
+        # One unchanged rung is above the rungs that go away
+        assert (count, 6 - len(hidden_rungs)) == (6, min(max(inside - 1, 0), 6))
+
+
+@pytest.mark.parametrize("width", [300, 450, 600, 900])
+@pytest.mark.parametrize("height", [60, 75, 90, 120, 160, 240])
+@pytest.mark.parametrize("trim", [True, False])
+def test_the_strip_is_never_cut(hidden, width: int, height: int, trim: bool) -> None:
+    view = _panes(hidden, f"{width}x{height}", _content(30, 3, trim=trim))
+
+    assert view.strip.winfo_ismapped()
+    assert _bottom(view.strip) <= _bottom(view)
+    assert view.strip.winfo_height() >= view.strip.winfo_reqheight()
+
+
+def test_the_keyboard_can_open_the_closed_pane(hidden) -> None:
+    view = _panes(hidden, "600x180", _content(5, 6))
+
+    assert str(view.after_pane.heading.cget("takefocus")) == "1"
+    assert view.after_pane.heading.bind("<Return>")
+    assert view.now.text.bind("<Next>")
+    assert str(view.now.text.cget("takefocus")) == "1"
+
+
+def test_the_numbers_stay_apart_from_the_rungs_text(hidden) -> None:
+    view = _panes(hidden, "600x300", _content(2, 1))
+
+    assert view.now.text.get("2.0", "2.end") == "    2 - out(Motor0)"
+    assert view.after_pane.text.get("1.0", "1.end") == "    2 + out(Pump)"
+
+
+def _draw_card(hidden, card: StepCard, *, width: int = 600) -> StepCardView:
+    window = hidden(f"{width}x500")
+    view = StepCardView(window, {"action": lambda: None})
+    view.pack(fill=tk.X)
+    view.show(card)
+    _settle(window)
+    return view
+
+
+_LINES = (
+    CardLine(button="Copy 2 rungs", command="action", current=True),
+    CardLine("In CLICK, click rung 2's number to select the rung, and paste over it. " * 3),
+    CardLine("after the rungs appear in CLICK", "Next →", "action", enabled=False),
+)
+
+
+def test_a_card_with_too_little_room_shrinks_only_its_notes(hidden) -> None:
+    notes = tuple(f"Note {n} about the Motor and the Pump. " * 3 for n in range(8))
+    view = _draw_card(hidden, StepCard("Replace rung 2 in CLICK", "main.csv", "", notes, _LINES))
+    lines = view._lines.winfo_reqheight
+
+    full = view.fit(600, 1000)
+    whole = lines()
+    assert not view._notes_more.winfo_ismapped()
+    small = view.fit(600, full - 60)
+    _settle(view)
+
+    assert small <= full - 60
+    assert lines() == whole
+    assert view._lines.winfo_height() >= whole
+    assert view._notes_more.winfo_ismapped()
+
+
+def test_the_focus_stays_on_the_button_when_the_card_is_drawn_again(hidden) -> None:
+    view = _draw_card(hidden, StepCard("Step 1", lines=_LINES))
+    view._buttons["action"].focus_set()
+    _settle(view)
+    if view.focus_get() is None:
+        pytest.skip("another program has the keyboard focus")
+
+    view.show(StepCard("Step 2", lines=_LINES))
+    _settle(view)
+
+    assert view.focus_get() is view._buttons["action"]
+
+
+def test_the_card_is_drawn_while_a_combobox_list_has_the_focus(hidden, monkeypatch) -> None:
+    view = _draw_card(hidden, StepCard("Step 1", lines=_LINES))
+
+    def _focus_get():
+        # Python 3.13.5 does this. Python 3.13.18 returns None.
+        raise KeyError("popdown")
+
+    monkeypatch.setattr(view, "focus_get", _focus_get)
+
+    view.show(StepCard("Step 2", lines=_LINES))
+
+    assert view._title.cget("text") == "Step 2"
+
+
+def test_the_window_follows_click_after_an_error(review, monkeypatch) -> None:
+    window = review("900x720", _coils(1, 3), _coils(1, 2))
+    window.after_cancel(window._watch)
+    again = []
+    monkeypatch.setattr(window, "after", lambda _ms, call: again.append(call))
+
+    def _fail():
+        raise RuntimeError("Tank")
+
+    monkeypatch.setattr(window, "_get_saved_program", _fail)
+    with pytest.raises(RuntimeError, match="Tank"):
+        window._watch_saved_program()
+
+    assert again == [window._watch_saved_program]
+
+
+def test_the_smallest_size_fits_the_screen(review, monkeypatch) -> None:
+    monkeypatch.setattr(f"{MODULE}.work_area", lambda _parent: (0, 0, 700, 400))
+    window = review("700x360", _coils(1, 3), _coils(1, 2))
+
+    wide, high = window.minsize()
+    assert wide < 700
+    assert high < 400
+
+
+def test_a_word_wider_than_the_card_counts_its_rows(hidden) -> None:
+    note = "Motor" * 100
+    view = _draw_card(hidden, StepCard("Replace rung 2", notes=(note,), lines=_LINES))
+
+    view.fit(600, 1000)
+    _settle(view)
+
+    assert view._notes.dlineinfo("end-1c") is not None
+    assert view._notes.yview() == (0.0, 1.0)
+
+
+def _press(text: tk.Text, key: str, **options) -> None:
+    text.event_generate(key, **options)
+    text.update()
+
+
+def test_shift_selects_and_alt_moves_to_another_difference(review, monkeypatch) -> None:
+    click = _coils(1, 30)
+    window = review("760x480", click, [click[0], click[-1]])
+    moved: list[int] = []
+    monkeypatch.setattr(window, "_on_difference_key", lambda way: moved.append(way) or "break")
+    text = window._panes.now.text
+    # The window's bindings come before Tk's own for a text
+    assert text.bindtags()[1:3] == (str(window), "Text")
+    text.focus_set()
+    text.update()
+    if text.focus_get() is not text:
+        pytest.skip("another program has the keyboard focus")
+    text.mark_set("insert", "3.0")
+    _press(text, "<Shift-Next>")
+    assert text.tag_ranges("sel")
+
+    text.tag_remove("sel", "1.0", "end")
+    text.mark_set("insert", "3.0")
+    _press(text, "<Down>", state=0x20000)
+    assert moved == [1]
+    assert text.index("insert") == "3.0"
+
+
+def test_files_that_changed_after_the_window_read_them_are_not_shown(review) -> None:
+    window = review("900x720", _coils(1, 3), _coils(1, 2))
+    assert not window._proposed_sources().error
+    window._after_sources = None
+    write_csv(window._folder / "main.csv", _coils(1, 7))
+
+    window._view_name = "main.csv"
+    note = window._describe_view().note
+    assert "click Restart" in note
+    assert "pyrung" not in note
+    assert not window._proposed_sources().texts
+
+
+def test_restart_is_not_named_when_the_files_are_gone(review) -> None:
+    window = review("900x720", _coils(1, 3), _coils(1, 2))
+    window._after_sources = None
+    (window._folder / "main.csv").unlink()
+
+    note = window._describe_view().note
+    assert "are gone" in note
+    assert "Restart" not in note
+
+
+def test_a_csv_that_the_window_does_not_read_changes_nothing(review) -> None:
+    window = review("900x720", _coils(1, 3), _coils(1, 2))
+    window._after_sources = None
+    (window._folder / "notes").mkdir()
+    (window._folder / "notes" / "tank.csv").write_text("x", encoding="utf-8")
+
+    assert not window._proposed_sources().error
