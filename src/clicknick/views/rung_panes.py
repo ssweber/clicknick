@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import bisect
 import tkinter as tk
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from tkinter import font as tkfont
 from tkinter import ttk
@@ -22,6 +22,7 @@ from ..services.rung_diff import (
     PaneRow,
     RungPanes,
     ShownRung,
+    compare_key,
     more_bar,
 )
 from ..widgets.rung_canvas import FontSet, paint
@@ -66,9 +67,11 @@ _SHIFT, _CONTROL, _ALT = 0x1, 0x4, 0x20000
 
 # The drawings of one pane, by the rung's id: the rung, its marks and its drawing
 type _Drawings = dict[int, tuple[Rung, CellMarks | None, RungDrawing]]
-# A mark that the user may have seen: its pane (0 or 1), its rung, and where it starts and
-# ends. The rung is its number in the pane, or its place in the pane if it has no number.
-type _MarkKey = tuple[int, int | tuple[str, int], tuple[float, float]]
+# A mark that the user may have seen: its pane (0 or 1), its rung, what the rung holds, and
+# where the mark starts and ends. The rung is its number in the pane, or its place in the
+# pane if it has no number. What the rung holds is its compare_key, so a rung that changed
+# in CLICK, or a rung that moved onto a seen rung's number, has to be seen again.
+type _MarkKey = tuple[int, int | tuple[str, int], tuple[Hashable, ...], tuple[float, float]]
 
 
 @dataclass(frozen=True)
@@ -778,9 +781,10 @@ class _Pane:
                 continue  # Out of view up or down
             number = entry.shown.number
             rung = number if number is not None else ("place", place)
+            holds = compare_key(entry.shown.rung)
             for left, right in _cell_marks(entry.drawing):
                 inside = (left >= x and right <= x + wide) or (left <= x and right >= x + wide)
-                marks.append(((side, rung, (left, right)), inside))
+                marks.append(((side, rung, holds, (left, right)), inside))
         return marks
 
     def has_marks(self) -> bool:
