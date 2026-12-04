@@ -7,10 +7,10 @@ measure what is in view.
 from __future__ import annotations
 
 import re
-from dataclasses import replace
 import time
 import tkinter as tk
 from collections.abc import Callable, Iterator, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -287,7 +287,9 @@ def test_a_long_rung_scrolls_sideways_and_keeps_every_condition(review, tmp_path
     for pane in (panes.now, panes.after_pane):
         assert pane.gutter.winfo_x() == int(pane.body.cget("highlightthickness"))
         assert pane.gutter.winfo_ismapped()
-        line = next(first for rung, (first, _l) in zip(pane._rungs, pane._lines) if rung.number)
+        line = next(
+            first for rung, (first, _l) in zip(pane._rungs, pane._lines, strict=True) if rung.number
+        )
         assert pane.gutter.bbox(f"{line}.0") is not None
         assert pane.numbers(line).strip()
 
@@ -1595,7 +1597,10 @@ def test_the_toolbar_row_keeps_its_height_and_its_mark_in_every_state(review, si
         ("wait", ""),
         ("match", ""),
         ("differs", long),
-        ("elsewhere", "Same rungs also at rungs [4] and [30]. Check that you selected rungs [21] to [23]."),
+        (
+            "elsewhere",
+            "Same rungs also at rungs [4] and [30]. Check that you selected rungs [21] to [23].",
+        ),
         ("pasted", "You copied the new rungs. CLICK may already hold the paste."),
         ("unknown", "ClickNick cannot read this copy. Check the selection by eye."),
     ]
