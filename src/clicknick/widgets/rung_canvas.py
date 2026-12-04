@@ -59,6 +59,8 @@ class FontSet:
         for role in FONTS:
             size, weight = FONT_SPECS[role]
             self.fonts[role] = tkfont.Font(root, family=FAMILY, size=max(5, round(size * scale)), weight=weight)
+        # The painter passes Tk the font's name. Tk then skips the conversion of a Font object on every item.
+        self.names = {role: f.name for role, f in self.fonts.items()}
         self.heights = {role: f.metrics("linespace") for role, f in self.fonts.items()}
         self._widths: dict[tuple[str, str], int] = {}
 
@@ -77,12 +79,13 @@ def paint(canvas: tk.Canvas, drawing: RungDrawing, fonts: FontSet, x: float = 0,
           tags: str | tuple[str, ...] = ()) -> None:
     """Draw *drawing* on *canvas* with its top left corner at (*x*, *y*)."""
     colors = COLORS
+    names = fonts.names
     for s in drawing.shapes:
         if isinstance(s, Line):
             canvas.create_line(s.x1 + x, s.y1 + y, s.x2 + x, s.y2 + y, fill=colors.get(s.color, s.color),
                                width=s.width, tags=tags)
         elif isinstance(s, Text):
-            canvas.create_text(s.x + x, s.y + y, text=s.text, font=fonts.fonts[s.font],
+            canvas.create_text(s.x + x, s.y + y, text=s.text, font=names[s.font],
                                fill=colors.get(s.color, s.color), anchor=s.anchor, tags=tags)
         elif isinstance(s, Rect):
             canvas.create_rectangle(s.x1 + x, s.y1 + y, s.x2 + x, s.y2 + y,

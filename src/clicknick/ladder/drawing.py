@@ -777,7 +777,8 @@ class _Layout:
 
     def output(self, out: list[Shape], output: Any, x: float, y: float, icon: str) -> None:
         m = self.m
-        stub = round(2.4 * m.line)
+        # The label sits under the wire, so the wire is at least as long as the label.
+        stub = max(round(2.4 * m.line), m.width(output.label, "small") + 4)
         out.append(Line(x, y, x + stub, y))
         out.append(Text(x + 2, y + 1, output.label, "small", "label", "nw"))
         if isinstance(output, Bit):

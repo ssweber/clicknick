@@ -1,0 +1,259 @@
+"""The rung layout as plain data: a laddercodec rung in, shapes out, with a fixed-width fake font."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import laddercodec as lc
+import pytest
+
+from clicknick.ladder.boxes import BOXES, box_spec
+from clicknick.ladder.drawing import (
+    Arc,
+    CellMarks,
+    Line,
+    Oval,
+    Rect,
+    Text,
+    badge_letter,
+    comment_runs,
+    lay_out_rung,
+    used_columns,
+)
+
+from .drawing_samples import BOX_RUNGS, PIN_ROWS, fake_metrics, one_rung, read_rungs, rung_lines, wired
+
+M = fake_metrics()
+SRC = Path(__file__).resolve().parents[2] / "src" / "clicknick" / "ladder"
+
+
+def texts(drawing) -> list[str]:
+    return [s.text for s in drawing.shapes if isinstance(s, Text)]
+
+
+def test_the_layout_and_the_box_table_never_import_tkinter():
+    for name in ("drawing.py", "boxes.py"):
+        tree = ast.parse((SRC / name).read_text(encoding="utf-8"))
+        imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+        imported |= {n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+        assert not any(m.split(".")[0] == "tkinter" for m in imported), name
+
+
+def test_columns_end_after_the_last_used_column():
+    rung = one_rung("out(Y001)", "X001", "X002")
+    assert used_columns(rung) == 2
+
+
+def test_a_t_counts_as_a_used_column():
+    # An OR at the rail: the T in column B is the only token after column A.
+    rung = read_rungs(rung_lines([(wired("X001", "T"), "out(C1)"), (["X002", "|"], ""), (["X003"], "")]))[0]
+    assert used_columns(rung) == 2
+
+
+def test_the_instruction_starts_after_the_used_columns():
+    narrow = lay_out_rung(one_rung("out(Y001)", "X001"), M)
+    wide = lay_out_rung(one_rung("out(Y001)", "X001", "X002", "X003"), M)
+    assert wide.width - narrow.width == pytest.approx(2 * M.cell)
+
+
+def test_a_long_rung_draws_on_one_line():
+    rung = one_rung("out(C200)", *[f"C{n}" for n in range(1, 32)])
+    drawing = lay_out_rung(rung, M)
+    assert drawing.used == 31
+    assert drawing.width > 31 * M.cell
+    assert len(drawing.row_tops) == 1
+
+
+def test_contacts_draw_their_addresses_with_badges():
+    drawing = lay_out_rung(one_rung("out(Y001)", "~X001", "DS1==5"), M)
+    assert {"X001", "DS1", "5", "OUT", "Y001"} <= set(texts(drawing))
+    # The badge letters: B for the bits, I for DS1 and for 5, which takes DS1's badge.
+    badges = [s.text for s in drawing.shapes if isinstance(s, Text) and s.font == "badge"]
+    assert badges.count("B") == 2
+    assert badges.count("I") == 2
+
+
+@pytest.mark.parametrize(
+    ("cell", "sign"),
+    [("DS1==5", "="), ("DS1!=5", "≠"), ("DS1>5", ">"), ("DS1<5", "<"), ("DS1>=5", "≥"), ("DS1<=5", "≤")],
+)
+def test_a_compare_contact_draws_its_sign(cell, sign):
+    drawing = lay_out_rung(one_rung("out(Y001)", cell), M)
+    assert sign in texts(drawing)
+
+
+def test_the_coil_kinds_draw_their_words():
+    assert "SET" in texts(lay_out_rung(one_rung("latch(C1)", "X001"), M))
+    assert "RST" in texts(lay_out_rung(one_rung("reset(C1)", "X001"), M))
+    toggle = lay_out_rung(one_rung("toggle(C5)", "X001"), M)
+    assert {"OUT", "Toggle"} <= set(texts(toggle))
+    coil = [s for s in toggle.shapes if isinstance(s, Arc)]
+    assert len(coil) == 2
+
+
+def test_an_immediate_coil_draws_the_blue_badge():
+    drawing = lay_out_rung(one_rung("out(immediate(Y002))", "X001"), M)
+    assert any(isinstance(s, Rect) and s.fill == "badge.immediate" for s in drawing.shapes)
+
+
+def test_a_range_coil_draws_both_addresses():
+    drawing = lay_out_rung(one_rung("reset(C30..C37)", "X001"), M)
+    assert {"C30", "C37", "RST"} <= set(texts(drawing))
+
+
+@pytest.mark.parametrize(("token", "word"), [("end()", "END"), ("return()", "RET"), ("next()", "NEXT"),
+                                             ("break()", "BREAK"), ("continue()", "CONTINUE")])
+def test_the_program_stops_draw_their_words(token, word):
+    rung = read_rungs(rung_lines([(wired("C1"), token)]))[0] if token != "end()" else read_rungs(
+        rung_lines([([""] * 31, "end()")]))[0]
+    assert word in texts(lay_out_rung(rung, M))
+
+
+def test_a_call_draws_the_subroutine_name():
+    drawing = lay_out_rung(one_rung('call("Rinse")', "C71"), M)
+    assert {"Call", "Rinse"} <= set(texts(drawing))
+
+
+@pytest.mark.parametrize("kind", sorted(BOX_RUNGS))
+def test_every_box_row_with_a_csv_form_draws_its_title(kind):
+    text, title = BOX_RUNGS[kind]
+    rung = one_rung(text, "C1", extra=PIN_ROWS.get(kind, []))
+    token = next(t for t in rung.instructions if t)
+    assert type(token).__name__ == kind
+    drawing = lay_out_rung(rung, M)
+    shown = texts(drawing)
+    assert any(t.startswith(title) for t in shown), shown
+    assert any(isinstance(s, Rect) and s.outline == "ink" for s in drawing.shapes)
+
+
+@pytest.mark.parametrize("kind", ["Email", "Home", "VelocityMove", "PositionMove"])
+def test_the_boxes_with_no_csv_form_draw_their_titles(kind):
+    token = getattr(lc, kind)()
+    rung = lc.Rung([["-"] * 31], [token], None)
+    assert box_spec(token).title(token) in texts(lay_out_rung(rung, M))
+
+
+def test_every_box_table_row_has_a_test():
+    covered = set(BOX_RUNGS) | {"Email", "Home", "VelocityMove", "PositionMove", "UnknownInstruction", "Undecoded"}
+    assert {cls.__name__ for cls in BOXES} <= covered
+
+
+def test_a_type_with_no_row_still_draws_as_a_named_box():
+    class Gadget:
+        pass
+
+    rung = lc.Rung([["-"] * 31], [Gadget()], None)
+    assert "Gadget" in texts(lay_out_rung(rung, M))
+
+
+def test_unknown_instructions_draw_a_named_box():
+    rung = lc.Rung([["-"] * 31], [lc.UnknownInstruction(b"\x01\x02")], None)
+    assert "Unknown instruction" in texts(lay_out_rung(rung, M))
+
+
+def test_the_timer_box_lists_its_fields_and_output():
+    rung = one_rung("on_delay(T1,TD1,preset=3000,unit=Tms)", "C40")
+    shown = set(texts(lay_out_rung(rung, M)))
+    assert {"Timer(ON Delay)", "T1", "Not Retained", "ms", "SetPoint", "3000", "Current", "TD1", "Output",
+            "Enable"} <= shown
+
+
+def test_a_pinned_box_labels_its_pin_rows():
+    rung = one_rung("count_up(CT1,CTD1,preset=100)", "C44", extra=[(wired("C45"), ".down()"),
+                                                                   (wired("C46"), ".reset()")])
+    shown = set(texts(lay_out_rung(rung, M)))
+    assert {"Up", "Down", "Reset", "Complete"} <= shown
+
+
+def test_a_one_shot_copy_draws_the_pulse_mark():
+    plain = lay_out_rung(one_rung("copy(1,DS21)", "C51"), M)
+    pulse = lay_out_rung(one_rung("copy(1,DS21,oneshot=1)", "C51"), M)
+    assert len(pulse.shapes) > len(plain.shapes)
+
+
+def test_nicknames_draw_above_their_addresses():
+    drawing = lay_out_rung(one_rung("out(Y001)", "X001"), M, nicknames={"X001": "Start_Button", "Y001": "Pump"})
+    by_text = {s.text: s for s in drawing.shapes if isinstance(s, Text)}
+    assert by_text["Start_Button"].color == "nick"
+    assert by_text["Start_Button"].y < by_text["X001"].y
+    assert by_text["Pump"].y < by_text["Y001"].y
+
+
+def test_a_long_nickname_is_cut_and_keeps_its_full_text():
+    name = "A_Very_Long_Nickname_For_A_Small_Cell_Indeed"
+    drawing = lay_out_rung(one_rung("out(Y001)", "X001"), M, nicknames={"X001": name})
+    cut = next(s for s in drawing.shapes if isinstance(s, Text) and s.color == "nick")
+    assert cut.text.endswith("…")
+    assert cut.full == name
+
+
+def test_without_nicknames_no_nickname_is_drawn():
+    drawing = lay_out_rung(one_rung("copy(DS1,DS20)", "C50"), M)
+    assert not any(isinstance(s, Text) and s.color == "nick" for s in drawing.shapes)
+
+
+def test_marks_put_the_side_colour_behind_the_changed_cells():
+    rung = one_rung("out(Y001)", "X001", "X002")
+    marks = CellMarks("goes", frozenset({(0, 1)}), frozenset({0}))
+    drawing = lay_out_rung(rung, M, marks=marks)
+    rects = [s for s in drawing.shapes if isinstance(s, Rect) and s.fill == "mark.goes"]
+    assert len(rects) == 2
+    # The marks come first, so every other shape draws on top of them.
+    assert drawing.shapes[: len(rects)] == rects
+    # The marked cell is column B, not column A.
+    cell_rect = min(rects, key=lambda r: r.x1)
+    assert cell_rect.x1 >= M.cell - 4
+
+
+def test_no_marks_no_mark_rectangles():
+    drawing = lay_out_rung(one_rung("out(Y001)", "X001"), M)
+    assert not any(isinstance(s, Rect) and s.fill.startswith("mark.") for s in drawing.shapes)
+
+
+def test_a_comment_draws_its_bold_runs_in_the_bold_font():
+    assert comment_runs("plain **bold** end") == [[("plain ", False), ("bold", True), (" end", False)]]
+    drawing = lay_out_rung(one_rung("out(Y001)", "X001", comment="Line one\nwith **bold** text"), M)
+    fonts = {s.text: s.font for s in drawing.shapes if isinstance(s, Text)}
+    assert fonts["bold"] == "comment_bold"
+    assert fonts["Line one"] == "comment"
+
+
+def test_the_rail_runs_the_full_height():
+    drawing = lay_out_rung(one_rung("out(Y001)", "X001", comment="A comment"), M)
+    rail = [s for s in drawing.shapes if isinstance(s, Line) and s.x1 == s.x2 == 1]
+    assert rail
+    assert rail[0].y1 == 0
+    assert rail[0].y2 == drawing.height
+
+
+def test_an_empty_rung_with_a_nop_draws_one_wire():
+    rung = lc.Rung([[""] * 31], ["NOP"], None)
+    drawing = lay_out_rung(rung, M)
+    assert "NOP" in texts(drawing)
+
+
+def test_a_down_counter_draws_no_wire_into_its_empty_first_row():
+    # laddercodec gives a down counter an empty first row, above the row of its Down input.
+    rung = one_rung("count_down(CT2,CTD2,preset=50)", "C47", extra=[(wired("C48"), ".reset()")])
+    assert all(t in ("", "-") for t in rung.conditions[0])
+    drawing = lay_out_rung(rung, M)
+    wires = [s for s in drawing.shapes if isinstance(s, Line) and s.y1 == s.y2 == drawing.first_wire]
+    assert wires == []
+
+
+def test_bit_outputs_draw_circles():
+    rung = one_rung("search(DS100..DS109 == DS99,result=DS110,found=C80)", "C58")
+    drawing = lay_out_rung(rung, M)
+    assert any(isinstance(s, Oval) for s in drawing.shapes)
+    assert {"Result", "Found", "DS110", "C80"} <= set(texts(drawing))
+
+
+def test_badge_letters_follow_the_bank():
+    assert badge_letter("X001") == "B"
+    assert badge_letter("DS1") == "I"
+    assert badge_letter("DD1") == "D"
+    assert badge_letter("DF1") == "F"
+    assert badge_letter("DH1") == "H"
+    assert badge_letter("TXT1") == "T"
+    assert badge_letter("1.5", "DF1") == "F"
