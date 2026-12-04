@@ -64,7 +64,10 @@ class PanesContent:
 def _unchanged(row: PaneRow) -> bool:
     """Return whether *row* is an unchanged rung beside a difference, which the panes may leave out."""
     return all(
-        len(side) == 1 and side[0].more is None and side[0].state == "same" and side[0].block is None
+        len(side) == 1
+        and side[0].more is None
+        and side[0].state == "same"
+        and side[0].block is None
         for side in (row.now, row.after)
     )
 
@@ -1019,7 +1022,11 @@ class RungPanesView(tk.Frame):
             # Each entry is (leave out the unchanged rungs, one line per rung, leave out the
             # bars). The bars count the unchanged rungs that are left out. The bars go last:
             # the rungs to check come first, and a taller window brings the bars back.
-            for trim, short, bare in ((True, False, False), (True, True, False), (True, True, True)):
+            for trim, short, bare in (
+                (True, False, False),
+                (True, True, False),
+                (True, True, True),
+            ):
                 now = self._draw_rows(trim=trim, short=short, bare=bare)
                 if now <= room:
                     self._place_sideways()

@@ -289,23 +289,47 @@ def test_a_program_with_unknown_rungs_keeps_too_many_and_too_few() -> None:
     ("check", "selected", "line"),
     [
         (CopyCheck(Outcome.MATCH, 2, (2, 3)), [2, 3], ""),
-        (CopyCheck(Outcome.DIFFERS, 3, (2, 4)), [2, 3], "You copied rungs [2] to [4]: one rung "
-         "too many. Select rungs [2] to [3]."),
-        (CopyCheck(Outcome.DIFFERS, 1, (2, 2)), [2, 3], "You copied rung [2]: one rung too "
-         "few. Select rungs [2] to [3]."),
-        (CopyCheck(Outcome.DIFFERS, 1, (7, 7)), [2, 3], "You copied rung [7]. Select rungs "
-         "[2] to [3]."),
+        (
+            CopyCheck(Outcome.DIFFERS, 3, (2, 4)),
+            [2, 3],
+            "You copied rungs [2] to [4]: one rung too many. Select rungs [2] to [3].",
+        ),
+        (
+            CopyCheck(Outcome.DIFFERS, 1, (2, 2)),
+            [2, 3],
+            "You copied rung [2]: one rung too few. Select rungs [2] to [3].",
+        ),
+        (
+            CopyCheck(Outcome.DIFFERS, 1, (7, 7)),
+            [2, 3],
+            "You copied rung [7]. Select rungs [2] to [3].",
+        ),
         (CopyCheck(Outcome.DIFFERS, 1), [2], "The copy is not rung [2]. Select rung [2]."),
-        (CopyCheck(Outcome.DIFFERS, 1, has_logic=True), [], "You copied a rung that is not "
-         "empty. Select the new empty rung [5]."),
-        (CopyCheck(Outcome.SAME_ELSEWHERE, 1, elsewhere=(4,)), [2], "Same rungs also at rung "
-         "[4]. Check that you selected rung [2]."),
-        (CopyCheck(Outcome.SAME_ELSEWHERE, 1, unknown=("a.csv",)), [2], "The same rungs may "
-         "be in another program. Check that you selected rung [2]."),
-        (CopyCheck(Outcome.PASTED, 1), [2], "You copied the new rungs. CLICK may already "
-         "hold the paste."),
-        (CopyCheck(Outcome.UNKNOWN), [2], "ClickNick cannot read this copy. Check the "
-         "selection by eye."),
+        (
+            CopyCheck(Outcome.DIFFERS, 1, has_logic=True),
+            [],
+            "You copied a rung that is not empty. Select the new empty rung [5].",
+        ),
+        (
+            CopyCheck(Outcome.SAME_ELSEWHERE, 1, elsewhere=(4,)),
+            [2],
+            "Same rungs also at rung [4]. Check that you selected rung [2].",
+        ),
+        (
+            CopyCheck(Outcome.SAME_ELSEWHERE, 1, unknown=("a.csv",)),
+            [2],
+            "The same rungs may be in another program. Check that you selected rung [2].",
+        ),
+        (
+            CopyCheck(Outcome.PASTED, 1),
+            [2],
+            "You copied the new rungs. CLICK may already hold the paste.",
+        ),
+        (
+            CopyCheck(Outcome.UNKNOWN),
+            [2],
+            "ClickNick cannot read this copy. Check the selection by eye.",
+        ),
     ],
 )
 def test_the_toolbar_line_says_the_result_in_one_line(check, selected, line) -> None:

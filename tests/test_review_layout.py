@@ -528,11 +528,13 @@ def test_the_two_panes_line_up_row_by_row(review) -> None:
     assert now.text.index("end") == after.text.index("end")
     # Rung 12 in CLICK is rung 11 after the paste, on the same line of each pane
     lines = {
-        number: first for rung, (first, _last) in zip(now._rungs, now._lines, strict=True)
+        number: first
+        for rung, (first, _last) in zip(now._rungs, now._lines, strict=True)
         if (number := rung.number)
     }
     after_lines = {
-        number: first for rung, (first, _last) in zip(after._rungs, after._lines, strict=True)
+        number: first
+        for rung, (first, _last) in zip(after._rungs, after._lines, strict=True)
         if (number := rung.number)
     }
     assert lines[12] == after_lines[11]

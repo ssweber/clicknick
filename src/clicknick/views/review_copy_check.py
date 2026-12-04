@@ -234,7 +234,9 @@ def short_check_text(check: CopyCheck, selected: Sequence[int], *, empty: int = 
     if check.outcome is Outcome.SAME_ELSEWHERE:
         if check.elsewhere:
             places = _joined([rung(number) for number in check.elsewhere])
-            also = f"Same rungs also at {'rung' if len(check.elsewhere) == 1 else 'rungs'} {places}."
+            also = (
+                f"Same rungs also at {'rung' if len(check.elsewhere) == 1 else 'rungs'} {places}."
+            )
         elif check.programs:
             also = f"Same rungs also in {_joined(check.programs)}."
         else:

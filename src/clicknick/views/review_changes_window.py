@@ -3986,9 +3986,7 @@ class ReviewChangesWindow(tk.Toplevel):
             )
         self._options.add_separator()
         self._show_nicks_var = tk.BooleanVar(value=True)
-        self._options.add_checkbutton(
-            label="Show nicknames in math", variable=self._show_nicks_var
-        )
+        self._options.add_checkbutton(label="Show nicknames in math", variable=self._show_nicks_var)
         # The option is on each time that the window opens
         self._ignore_spacing_var = tk.BooleanVar(value=IGNORE_COMMENT_SPACING)
         self._options.add_checkbutton(
