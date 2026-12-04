@@ -65,6 +65,21 @@ PROBE_NICKNAMES = {
         "C10": "Conveyor_Motor_Start",
         "C12": "Conveyor_Motor_Stop_X",
     },
+    # Written by shoot5.py for probe5.csv
+    "probe5": {
+        "DS1": "Mixer_Speed_Setpoint",
+        "DS20": "Mixer_Speed_Feedback",
+        "T1": "Oven_Heat_Timer_Done",
+        "TD1": "Oven_Heat_Timer_Accum",
+        "DS6": "Oven_Heat_Time_Preset",
+        "C141": "Conveyor_Send_Active",
+        "C142": "Conveyor_Send_Success",
+        "C143": "Conveyor_Send_Failed_X",
+        "DS160": "Return_Flow_Total_Gal",
+        "DS99": "Batch_Target_Value_X",
+        "DS110": "Batch_Search_Result_X",
+        "C80": "Batch_Search_Found_X",
+    },
 }
 
 
@@ -121,6 +136,11 @@ def editor3(page: int, y1: int, y2: int) -> dict:
 def editor4(y1: int, y2: int) -> dict:
     """Return the picture of a rung of probe4.csv in CLICK's editor (the shots of ``shoot4.py``)."""
     return editor(1, y1, y2, 1210, left=250, right=1460, folder="screens4")
+
+
+def editor5(page: int, y1: int, y2: int) -> dict:
+    """Return the picture of a rung of probe5.csv in CLICK's editor (the shots of ``shoot5.py``)."""
+    return editor(page, y1, y2, 1075, left=250, right=1470, folder="screens5")
 
 
 def preview(page: str, x2: int, y1: int, y2: int) -> dict:
@@ -236,6 +256,13 @@ ROWS = [
     Row("Copy: a number to text", "probe4", 2, **editor4(327, 481), nicknames=False),
     Row("Copy: a number to text, suppress zero", "probe4", 3, **editor4(481, 635), nicknames=False),
     Row("Copy: text to a number as ASCII", "probe4", 4, **editor4(635, 789), nicknames=False),
+    Row("Copy with long nicknames", "probe5", 0, **editor5(1, 20, 157)),
+    Row("Timer with long nicknames", "probe5", 1, **editor5(1, 157, 325)),
+    Row("Send with long output nicknames", "probe5", 2, **editor5(1, 325, 539)),
+    Row("Search with long nicknames", "probe5", 3, **editor5(1, 539, 693)),
+    Row("Copy: DD to text", "probe5", 4, **editor5(1, 693, 847)),
+    Row("Copy: DH to text", "probe5", 5, **editor5(2, 327, 481)),
+    Row("Copy: DD to text, suppress zero", "probe5", 6, **editor5(2, 481, 635)),
 ]
 
 # ---------------------------------------------------------------- capture
@@ -449,7 +476,8 @@ def build(click_dirs: list[Path], out: Path) -> Path:
                 )
                 continue
             png = out / "drawn" / f"{i:03}.png"
-            names = {**NICKNAMES, **PROBE_NICKNAMES.get(row.probe, {})} if row.nicknames else {}
+            # A probe with its own list uses only that list: the names its CLICK project had.
+            names = PROBE_NICKNAMES.get(row.probe, NICKNAMES) if row.nicknames else {}
             painter.draw(rungs[row.rung], names, row.marks, png, row.rung + 1)
             parts.append(
                 f'{head}<div class="pair"><div><div class="side">CLICK</div>{click_part(row, click_dirs, out)}</div>'
