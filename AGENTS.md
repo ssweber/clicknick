@@ -107,7 +107,7 @@ src/clicknick/
 ├── services/              # Business logic (pure Python, no tkinter)
 ├── utils/                 # Utilities (filters, MDB, Win32)
 ├── ladder/                # Clipboard I/O, the clicknick-rung CLI, and program.py (the ladder program code
-│                          #   that the app and the services share)
+│                          #   that the app and the services share), and the rung drawing (drawing.py, boxes.py)
 ├── live/                  # clicknick-cli and the server it talks to in the app
 ├── views/                 # Windows and panels (passive observers)
 │   ├── address_editor/    # Address Editor views
@@ -139,7 +139,7 @@ touches.
 | `src/clicknick/live/` | `src/clicknick/services/AGENTS.md` (`clicknick-cli` backup, restore, `rung apply`, `rung diff` and `rung verify`). `src/clicknick/views/AGENTS.md` for `rung apply`. `src/clicknick/data/AGENTS.md` for `dispatch.py` and `tag_commands.py` (they open edit sessions). |
 | `src/clicknick/utils/` | `src/clicknick/CONNECTION.md` for `click_temp.py` and `dialog_queue.py`. |
 | `src/clicknick/ladder/` | `src/clicknick/ladder/AGENTS.md`. |
-| `src/clicknick/widgets/` | `src/clicknick/SIMULATION.md` for `console_input.py` (the Console). `src/clicknick/CONNECTION.md` for `nickname_combobox.py` (the autocomplete popup). Only this file for the others. |
+| `src/clicknick/widgets/` | `src/clicknick/SIMULATION.md` for `console_input.py` (the Console). `src/clicknick/CONNECTION.md` for `nickname_combobox.py` (the autocomplete popup). `src/clicknick/ladder/AGENTS.md` for `rung_canvas.py` (the rung drawing). Only this file for the others. |
 | `src/clicknick/detection/` | `src/clicknick/CONNECTION.md` for `window_detector.py` (the list of CLICK windows) and `dataview_windows.py` (CLICK's Data View windows). Only this file for the others. |
 | `src/clicknick/resources/` | Only this file. |
 | `tests/` | `tests/AGENTS.md`, and the file for the code that the test covers. |

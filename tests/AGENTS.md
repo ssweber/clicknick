@@ -59,6 +59,15 @@ random programs with repeated rungs, pastes some of the differences and edits CL
 the count with one made by counting copies. `test_live_rung_verify.py` covers the replies of `rung diff` and
 `rung verify`.
 
+## Rung drawing tests
+
+- `ladder/test_drawing.py` tests the layout without Tk. It uses a fake font in which every character has the
+  same width. Each instruction type in the box table has a test. So do marks, nicknames, comments and the
+  column trim.
+- `ladder/test_rung_canvas.py` paints drawings on a hidden Tk root. It also checks that 600 rungs lay out and
+  paint in under 5 seconds.
+- `ladder/drawing_samples.py` holds no tests. It builds rungs from CSV text for the two test files.
+
 ## User checks
 
 The checks in `tests/user_checks` walk items of the roadmap's "Open user checks" that need no CLICK. A check
