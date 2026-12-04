@@ -936,6 +936,23 @@ class RungPanesView(tk.Frame):
         height = self.tools.winfo_reqheight() + self._heading_height()
         return height + self._strip_height() + 2 * self.now.row_height() + 4
 
+    def wanted(self) -> int:
+        """Return the height that shows every rung to check in full, with the headings.
+
+        It is ``least`` if the panes show nothing to check.
+        """
+        goes = [rung for rung in self._content.panes.now if rung.state == "goes"]
+        if not goes or not self._content.check:
+            return self.least()
+        lines = sum(_lines_of(rung, False) for rung in goes)
+        self.update_idletasks()
+        height = self.tools.winfo_reqheight() + self._heading_height()
+        if self._note.winfo_manager():
+            height += self._note.winfo_reqheight() + 2
+        if self._sideways[0].winfo_manager():
+            height += self._sideways[0].winfo_reqheight()
+        return height + lines * self.now.row_height() + 4
+
     def _heading_height(self) -> int:
         return max(self.now.heading.winfo_reqheight(), self.after_pane.heading.winfo_reqheight())
 

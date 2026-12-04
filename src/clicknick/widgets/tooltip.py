@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import tkinter as tk
+from collections.abc import Callable
 
 
-def bind_tooltip(widget: tk.Widget, text: str) -> None:
-    """Bind a hover tooltip to a widget."""
+def bind_tooltip(widget: tk.Widget, text: str | Callable[[], str]) -> None:
+    """Bind a hover tooltip to a widget.
+
+    *text* can be a function. The tooltip then calls it each time it shows, and shows
+    nothing if it returns an empty string.
+    """
     tip: tk.Toplevel | None = None
 
     def show(event: tk.Event) -> None:
         nonlocal tip
-        if tip is not None:
+        shown = text() if callable(text) else text
+        if tip is not None or not shown:
             return
         tip = tk.Toplevel(widget)
         tip.overrideredirect(True)
@@ -19,7 +25,7 @@ def bind_tooltip(widget: tk.Widget, text: str) -> None:
         tip.attributes("-disabled", True)
         label = tk.Label(
             tip,
-            text=text,
+            text=shown,
             bg="#ffffe0",
             fg="black",
             font=("Segoe UI", 9),

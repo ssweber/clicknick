@@ -179,6 +179,13 @@ def _bare_window(folder_names: list[str] = NAMES):
     window._replaced_at = None
     window._questions = 0
     window._copy_dropped = False
+    window._checked = None
+    window._card_choice = None
+    window._kind_counts = {}
+    window._card_wanted = False
+    window._card_closed_at = None
+    window._card_squeeze_off_at = None
+    window._card_kept = None
     return window
 
 

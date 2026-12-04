@@ -218,6 +218,44 @@ def _same_elsewhere(
     return " ".join(sentences)
 
 
+def short_check_text(check: CopyCheck, selected: Sequence[int], *, empty: int = 0) -> str:
+    """Return one short line that says what the check found, for the toolbar row.
+
+    It is empty after a match, because the step's title then stays in view. *selected* and
+    *empty* are as for ``check_text``.
+    """
+    target = named(selected[0], selected[-1]) if selected else f"the new empty rung {rung(empty)}"
+    if check.outcome is Outcome.MATCH:
+        return ""
+    if check.outcome is Outcome.PASTED:
+        return "You copied the new rungs. CLICK may already hold the paste."
+    if check.outcome is Outcome.UNKNOWN:
+        return "ClickNick cannot read this copy. Check the selection by eye."
+    if check.outcome is Outcome.SAME_ELSEWHERE:
+        if check.elsewhere:
+            places = _joined([rung(number) for number in check.elsewhere])
+            also = f"Same rungs also at {'rung' if len(check.elsewhere) == 1 else 'rungs'} {places}."
+        elif check.programs:
+            also = f"Same rungs also in {_joined(check.programs)}."
+        else:
+            also = "The same rungs may be in another program."
+        return f"{also} Check that you selected {target}."
+    if not selected:
+        what = "a rung that is not empty" if check.has_logic else _count(check.count)
+        return f"You copied {what}. Select {target}."
+    if check.at is None:
+        return f"The copy is not {target}. Select {target}."
+    low, high = check.at
+    got, wanted = high - low + 1, selected[-1] - selected[0] + 1
+    if got > wanted and low <= selected[0] and high >= selected[-1]:
+        how = f": {_count(got - wanted)} too many"
+    elif got < wanted and low >= selected[0] and high <= selected[-1]:
+        how = f": {_count(wanted - got)} too few"
+    else:
+        how = ""
+    return f"You copied {named(low, high)}{how}. Select {target}."
+
+
 def check_text(
     check: CopyCheck,
     selected: Sequence[int],

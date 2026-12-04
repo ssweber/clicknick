@@ -77,9 +77,17 @@ from ..services.rung_diff import (
 from ..utils.win32_utils import WIN32
 from ..widgets.long_message import work_area
 from ..widgets.tooltip import bind_tooltip
-from .review_copy_check import CopyWatch, check_text
+from .review_copy_check import CopyWatch, check_text, short_check_text
 from .review_notice import LayoutTimer, NoticeBar
-from .review_step_card import CardLine, StepCard, StepCardView, key, rung
+from .review_step_card import (
+    CardLine,
+    CheckMark,
+    StepCard,
+    StepCardView,
+    first_sentence,
+    key,
+    rung,
+)
 from .rung_panes import PanesContent, RungPanesView
 
 # Column layout
@@ -138,6 +146,16 @@ _MUTED = "#586069"
 _LIST_HEIGHT = 150
 _LIST_MIN = 60
 _PANES_MIN = 140
+# The full card shows for this many steps of each kind, until the user chooses
+_CARD_TIMES = 3
+# The toolbar row's mark for each result of the Ctrl+C check
+_CHECK_MARKS: dict[Outcome, CheckMark] = {
+    Outcome.MATCH: "match",
+    Outcome.DIFFERS: "differs",
+    Outcome.SAME_ELSEWHERE: "elsewhere",
+    Outcome.PASTED: "pasted",
+    Outcome.UNKNOWN: "unknown",
+}
 # The widths of the list's columns but Description, in pixels at 96 DPI
 _FIXED_COLUMNS = (30, 250, 45, 150)
 _DESCRIPTION_MIN = 120
@@ -222,27 +240,36 @@ def _preferences_path() -> Path:
     return base / "ClickNick" / "guided-paste.json"
 
 
-def _read_copy_whole() -> bool:
-    """Return True if the user chose to copy whole programs. The default is changed rungs."""
+def _read_preferences() -> dict[str, Any]:
+    """Return what the user chose in earlier Review Changes windows, or nothing if unreadable."""
     try:
         payload = json.loads(_preferences_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return False
-    return isinstance(payload, dict) and payload.get("copy_whole_program") is True
+        return {}
+    return payload if isinstance(payload, dict) else {}
 
 
-def _save_copy_whole(whole: bool) -> None:
-    """Remember the user's Copy switch choice for the next Review Changes window."""
+def _save_preferences(**values: Any) -> None:
+    """Save *values* in the preferences file, and keep the other values in it."""
     path = _preferences_path()
     staging = path.with_suffix(".json.staging")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        staging.write_text(
-            json.dumps({"copy_whole_program": whole}, indent=2) + "\n", encoding="utf-8"
-        )
+        payload = {**_read_preferences(), **values}
+        staging.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         staging.replace(path)
     except OSError:
         pass  # The choice still holds for this window
+
+
+def _read_copy_whole() -> bool:
+    """Return True if the user chose to copy whole programs. The default is changed rungs."""
+    return _read_preferences().get("copy_whole_program") is True
+
+
+def _save_copy_whole(whole: bool) -> None:
+    """Remember the user's Copy setting for the next Review Changes window."""
+    _save_preferences(copy_whole_program=whole)
 
 
 def _compared(
@@ -2146,7 +2173,9 @@ class ReviewChangesWindow(tk.Toplevel):
 
         Watch for a copy in CLICK only while the card asks for one (_check_step).
         """
-        self._card_view.show(self._card())
+        card = self._card()
+        self._card_view.show(card)
+        self._card_wanted = self._card_open(card)
         if self._check_step() is None:
             self._copy_watch.stop()
         else:
@@ -2154,7 +2183,7 @@ class ReviewChangesWindow(tk.Toplevel):
         self._fit_later()
 
     def _card(self) -> StepCard:
-        """Return the card to show.
+        """Return the card to show, with the state of the Ctrl+C check for the toolbar row.
 
         If the panes show something other than the current step, the card only says what that
         is. The buttons of the step then never stand beside the rungs of another one.
@@ -2162,11 +2191,107 @@ class ReviewChangesWindow(tk.Toplevel):
         name = self._view_name
         idx = self._current_idx
         if name is None or idx is None:
-            return self._step_card()
+            return self._toolbar_card(self._step_card())
         step = self._current_step()
         if name == self._items[idx][0] and (step is None or step.block == self._view_block):
-            return self._step_card()
-        return self._look_card(name)
+            return self._toolbar_card(self._step_card())
+        return self._toolbar_card(self._look_card(name), looking=True)
+
+    def _toolbar_card(self, card: StepCard, *, looking: bool = False) -> StepCard:
+        """Add what the toolbar row shows to *card*: the check's mark, the status and the kind.
+
+        A check's result shows its short words in the title's place. Any other message shows
+        its first sentence there.
+        """
+        check: CheckMark = ""
+        status = first_sentence(card.message) if card.message else ""
+        if not looking and self._check_step() is not None:
+            check = "wait"
+            checked = self._checked
+            if checked is not None and checked[0] == self._place():
+                _place, mark, short, message = checked
+                if card.message.startswith(message):
+                    check, status = mark, short
+        idx = self._current_idx
+        if looking or idx is None:
+            return replace(card, check=check, status=status)
+        name = self._items[idx][0]
+        step = self._current_step()
+        return replace(
+            card,
+            check=check,
+            status=status,
+            kind=self._step_kind(name, step),
+            decision=self._asks_to_decide(name, step),
+        )
+
+    def _step_kind(self, name: str, step: PasteStep | None) -> str:
+        """Return the kind of the current step. The full card shows for the first of a kind."""
+        if self._is_nickname_step(self._current_idx):
+            return "nicknames"
+        if name in self._only_in_click:
+            return "delete_program"
+        if step is None:
+            return "whole"
+        if not step.rungs:
+            return "delete"
+        return "replace" if step.over else "add"
+
+    def _asks_to_decide(self, name: str, step: PasteStep | None) -> bool:
+        """Return whether a note of the current step asks the user to decide something.
+
+        That is a lost End or Return, or a Copy or a Delete that asks first about a comment
+        that ClickNick could not read.
+        """
+        if self._is_nickname_step(self._current_idx):
+            return False
+        if name in self._only_in_click:
+            return self._asks_before_delete(name, None)
+        if name not in self._changes:
+            return False
+        return (
+            bool(self._end_notes(name, step))
+            or any(self._unread_comments(name, step))
+            or self._asks_before_delete(name, step)
+        )
+
+    def _card_open(self, card: StepCard) -> bool:
+        """Return whether the full card shows under the toolbar row for *card*.
+
+        A note that asks for a decision opens it, unless the user closed it at this step.
+        Then the user's own choice holds, if they made one. Until they do, it shows for the
+        first steps of each kind. The result of a check never opens or closes it.
+        """
+        if card.decision and self._card_closed_at != self._place():
+            return True
+        if self._card_choice is not None:
+            return self._card_choice
+        if not card.kind:
+            return False
+        return self._kind_counts.get(card.kind, 0) < _CARD_TIMES
+
+    def _on_toggle_card(self) -> None:
+        """Open or close the full card, and remember the choice for the next steps."""
+        is_open = not self._card_view.is_open
+        self._card_choice = self._card_wanted = is_open
+        self._card_closed_at = None if is_open else self._place()
+        # The user asked for the card, so a low window does not close it at this step
+        self._card_squeeze_off_at = self._place() if is_open else None
+        _save_preferences(full_card=is_open)
+        self._card_view.set_open(is_open)
+        self._card_kept = None
+        self._fit_later()
+
+    def _count_step_kind(self) -> None:
+        """Count one more step of the current step's kind, as the user goes on with Next."""
+        idx = self._current_idx
+        if idx is None:
+            return
+        name = self._items[idx][0]
+        kind = self._step_kind(name, self._current_step())
+        self._kind_counts[kind] = self._kind_counts.get(kind, 0) + 1
+        if self._kind_counts[kind] <= _CARD_TIMES:
+            _save_preferences(card_steps=self._kind_counts)
 
     def _look_card(self, name: str) -> StepCard:
         """Return the card for a row or difference that is not the current step."""
@@ -3250,6 +3375,12 @@ class ReviewChangesWindow(tk.Toplevel):
             by_eye=by_eye,
         )
         self._matched_at = self._place() if matched else None
+        self._checked = (
+            self._place(),
+            _CHECK_MARKS[check.outcome],
+            short_check_text(check, selected, empty=_new_empty_rung(step)),
+            message,
+        )
         if matched and step.rungs and not asks:
             # _copy_rungs says why if the copy fails
             self._copy_rungs(idx, step, checked=message)
@@ -3628,6 +3759,7 @@ class ReviewChangesWindow(tk.Toplevel):
             # The button says "Copy" or "Stage nicknames"
             self._perform_action(idx)
             return
+        self._count_step_kind()
         if step is not None:
             self._finish_step(name, step)
             next_step = self._current_step()
@@ -3830,7 +3962,7 @@ class ReviewChangesWindow(tk.Toplevel):
         self._nick_lbl.grid(row=0, column=2, padx=(10, 0))
         self._progress_lbl = ttk.Label(header, text="")
         self._progress_lbl.grid(row=0, column=5, padx=(10, 0))
-        self._options_btn = ttk.Menubutton(header, text="Options ▾")
+        self._options_btn = ttk.Menubutton(header, text="Options")
         self._options_btn.grid(row=0, column=6, padx=(10, 0))
         ttk.Button(header, text="⟳ Restart", command=self._on_restart, width=10).grid(
             row=0, column=7, padx=(6, 0)
@@ -3921,9 +4053,11 @@ class ReviewChangesWindow(tk.Toplevel):
                 "new_subroutine": self._on_add_subroutine,
                 "step_through": self._on_step_through,
                 "go": self._on_go_to_step,
+                "toggle": self._on_toggle_card,
             },
         )
         self._card_view.pack(fill=tk.X, pady=(0, 3))
+        self.bind("<F1>", lambda _event: self._on_toggle_card())
         self._panes = RungPanesView(lower, self._on_gutter, self._on_more)
         self._panes.pack(fill=tk.BOTH, expand=True)
         # The arrows and Take this difference go in the panes' heading
@@ -4010,7 +4144,7 @@ class ReviewChangesWindow(tk.Toplevel):
         list_min = self._px(_LIST_MIN)
         panes_least = self._panes.least()
         panes = max(self._px(_PANES_MIN), panes_least)
-        left = room - self._card_view.fit(width, room - panes - list_min - kept)
+        left = room - self._fit_card(width, room - panes - list_min - kept, room - list_min)
         extra = max(rows - 1, 0) * row
         panes = max(min(panes, left - list_min - extra), panes_least)
         if rows:
@@ -4024,6 +4158,38 @@ class ReviewChangesWindow(tk.Toplevel):
         self.update_idletasks()
         self._split.sashpos(0, max(self._whole_rows(min(wanted, left - extra - panes)), 0))
         self._stretch_columns()
+
+    def _fit_card(self, width: int, limit: int, room: int) -> int:
+        """Fit the toolbar row and the full card, and return the height that they take.
+
+        *limit* is the height that the full card may take before its notes shrink. *room* is
+        the height of the card and the panes together. If the full card leaves the panes too
+        little room to show every rung to check, only the toolbar row shows, unless the user
+        opened the card at this step.
+
+        At the same step and the same window size, the card keeps its height and the choice.
+        So a check's message never moves the panes while the user compares them with CLICK.
+        """
+        view = self._card_view
+        place = self._place()
+        size = (place, self._card_wanted, width, self._main.winfo_height(), self._notice)
+        if self._card_kept is not None and self._card_kept[0] == size:
+            _size, height, squeezed = self._card_kept
+            view.set_open(self._card_wanted and not squeezed, squeezed=squeezed)
+            return view.fit(width, min(limit, height))
+        view.set_open(self._card_wanted)
+        needed = view.fit(width, limit)
+        squeezed = False
+        if (
+            self._card_wanted
+            and self._card_squeeze_off_at != place
+            and room - needed < self._panes.wanted()
+        ):
+            squeezed = True
+            view.set_open(False, squeezed=True)
+            needed = view.fit(width, limit)
+        self._card_kept = (size, needed, squeezed)
+        return needed
 
     def _stretch_columns(self) -> None:
         """Give the list's Description column the width that the other columns leave."""
@@ -4144,6 +4310,30 @@ class ReviewChangesWindow(tk.Toplevel):
         self._questions = 0
         # True if the user copied CLICK's rungs while a box was open. Nothing checked them.
         self._copy_dropped = False
+        # The last check of a copy in CLICK: the step's _place, the mark, the short words for
+        # the toolbar row and the whole message. None before the first check.
+        self._checked: tuple[tuple[object, ...] | None, CheckMark, str, str] | None = None
+        preferences = _read_preferences()
+        # Whether the user chose to show the full card (Steps ▾), or None if they never chose
+        choice = preferences.get("full_card")
+        self._card_choice: bool | None = choice if isinstance(choice, bool) else None
+        # How many steps of each kind the user went on from with Next
+        counts = preferences.get("card_steps")
+        self._kind_counts: dict[str, int] = {
+            str(kind): count
+            for kind, count in (counts.items() if isinstance(counts, dict) else ())
+            if isinstance(count, int)
+        }
+        # Whether the full card shows for the current card (_card_open)
+        self._card_wanted = False
+        # The _place where the user closed the full card, so a note there does not open it
+        self._card_closed_at: tuple[object, ...] | None = None
+        # The _place where the user opened the full card, so a low window does not close it
+        self._card_squeeze_off_at: tuple[object, ...] | None = None
+        # What the last fit of the card was for, its height, and whether the window was too
+        # low for the full card. The same step at the same size keeps them, so the panes do
+        # not move when a check's message comes.
+        self._card_kept: tuple[tuple[object, ...], int, bool] | None = None
         self._watch = ""  # The timer of _watch_saved_program
         self._tips = ""  # The timer of _show_first_time_tips
         # Program name -> the rung numbers asked for. After the comparison, the differences
