@@ -1453,3 +1453,31 @@ def test_the_lists_first_column_has_no_heading(review) -> None:
     window = review("900x600", _coils(1, 3), _coils(1, 2))
 
     assert window._sheet.CH.cell_str(0) == ""
+
+
+@pytest.mark.parametrize("size", ["760x480", "900x480"])
+def test_a_low_window_counts_the_taller_side_of_the_red_rungs(
+    review, tmp_path: Path, size: str
+) -> None:
+    """The new rungs take more lines than the red ones. A row is as tall as its taller side."""
+
+    def coil(out: str, names: list[str], comment: str | None = None) -> Rung:
+        rung = _series(tmp_path, names)
+        return Rung(conditions=rung.conditions, instructions=[Coil(out)], comment=comment)
+
+    click = [coil(f"C{n}", ["X001", "X002"]) for n in range(1, 30)]
+    click[19] = coil("C20", ["X001", "X002"], comment="Step 20: open the valve")
+    long = [f"X{n:03d}" for n in range(1, 13)]
+    folder = [
+        *click[:18],
+        coil("Y009", long, comment="Step 19: run the pump"),
+        coil("Y010", long, comment="Step 20: run the pump"),
+        *click[21:],
+    ]
+    window = review(size, click, folder)
+    panes = window._panes
+
+    # The full card closes, so the panes can show every rung to check in full
+    assert window._card_wanted
+    assert not window._card_view.is_open
+    assert not panes.now.short

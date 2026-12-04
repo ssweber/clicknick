@@ -120,7 +120,8 @@ stages them in the store instead.
   4. else for the first `_CARD_TIMES` steps of each kind (`card_steps`).
 
   A check's result never opens or closes it. In a low window, `_fit_card` keeps it closed unless the user opened
-  it at this step. `_card_kept` holds its height while the step, the window size and the notice stay the same,
+  it at this step. A window is low when the card leaves the panes less than `RungPanesView.wanted()`: the
+  changed rows and the bars, each row as tall as its taller side. `_card_kept` holds its height while the step, the window size and the notice stay the same,
   so the message of a check never moves the panes. The title and the lines are never cut. Only the notes shrink,
   and they scroll.
 - `_save_preferences` reads `guided-paste.json` and writes it back with the new values, so each choice keeps the

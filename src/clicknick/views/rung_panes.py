@@ -413,6 +413,10 @@ class _Pane:
     def row_height(self) -> int:
         return self._font.metrics("linespace")
 
+    def bar_height(self) -> int:
+        """Return how high a bar's line is: the height of its label, or of a line of text."""
+        return max(self._bar_font.metrics("linespace"), self.row_height())
+
     def _pixels(self, start: str, end: str) -> int:
         rows = self.text.tk.call(self.text, "count", "-update", "-ypixels", start, end)
         return int(rows[0] if isinstance(rows, tuple) else rows)
@@ -1071,18 +1075,37 @@ class RungPanesView(tk.Frame):
     def wanted(self) -> int:
         """Return the height that shows every rung to check in full, with the headings.
 
-        It is ``least`` if the panes show nothing to check.
+        It counts what the panes draw first when the window is too low for every rung: the
+        changed rows and the bars, with no unchanged rung. It is ``least`` if the panes show
+        nothing to check.
         """
         goes = [rung for rung in self._content.panes.now if rung.state == "goes"]
         if not goes or not self._content.check:
             return self.least()
-        lines = sum(_lines_of(rung, False) for rung in goes)
+        rows = list(self._content.panes.rows)
+        if self._content.trim:
+            # _trim notes the rungs that it leaves out. Keep the notes of what is drawn now.
+            dropped = self._dropped
+            try:
+                rows = self._trim(rows)
+            finally:
+                self._dropped = dropped
+        else:
+            rows = [row for row in rows if not _unchanged(row) and _bar_of(row) is None]
         self.update_idletasks()
+        # The rows line up, so each row is as tall as its taller side
+        rows_height = sum(
+            self.now.bar_height()
+            if _bar_of(row) is not None
+            else max(sum(_lines_of(rung, False) for rung in side) for side in (row.now, row.after))
+            * self.now.row_height()
+            for row in rows
+        )
         height = self.tools.winfo_reqheight() + self._heading_height()
         if self._note.winfo_manager():
             height += self._note.winfo_reqheight() + 2
         height += self._sideways_height()
-        return height + lines * self.now.row_height() + 4
+        return height + rows_height + 4
 
     def _heading_height(self) -> int:
         return max(self.now.heading.winfo_reqheight(), self.after_pane.heading.winfo_reqheight())
