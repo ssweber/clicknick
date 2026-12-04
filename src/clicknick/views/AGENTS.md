@@ -173,6 +173,12 @@ stages them in the store instead.
   (`RungDrawing.outputs`) go there, and the rest of the rung goes on the Canvas between (`_conditions`). Both
   output columns are as wide as the widest output in either pane. Only the condition columns scroll sideways.
   So a mark in the output column is always in view sideways, and `_cell_marks` leaves it out.
+- `_fit_boxes` sets how wide an instruction may be: 40% of a pane, but at least 210 px (`_BOX_LEAST`). A wider
+  box puts its fields on more lines (`box_max` in `src/clicknick/ladder/AGENTS.md`). `_draw_rows` always
+  leaves the condition columns at least 40 px of the pane (`_CONDITIONS_LEAST`). Tk hides a Canvas with no
+  width.
+- Every read of how wide the condition columns are goes through `_Pane.seen_width`. It returns 0 when Tk does
+  not show the Canvas, and `marks_in_view` then counts no mark as seen.
 - Both panes draw their condition columns from one table of widths (`_measure_columns`). Each column is as wide
   as the widest thing that any rung of the step puts in it, in either pane (`column_widths`). The table counts
   every rung of the program on both sides, those behind the bars too (`PanesContent.rungs`). `show` measures

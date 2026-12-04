@@ -56,6 +56,10 @@ _RUNG_EDGE = "#d8dee4"
 # The grey line before the output column, as in CLICK
 _DIVIDER = "#b4b4b4"
 _DIVIDER_WIDTH = 3
+# A box may take 40% of a pane's width, but never less than this many pixels (ladder/AGENTS.md)
+_BOX_LEAST = 210
+# The output column never takes the last pixels of a pane: the condition columns keep these
+_CONDITIONS_LEAST = 40
 # The edge at the left of the gutter that marks the current difference
 _CURRENT = "#0969da"
 _MARGIN = 5  # Pixels left of the numbers, where the current difference's edge goes
@@ -834,6 +838,10 @@ class _Pane:
                 hidden.append(place)
         return hidden, count
 
+    def seen_width(self) -> int:
+        """Return how many pixels of the condition columns are in view. 0 if Tk does not show them."""
+        return self.canvas.winfo_width() if self.canvas.winfo_ismapped() else 0
+
     def marks_in_view(self, side: int) -> list[tuple[_MarkKey, bool]]:
         """Return each mark of the changed rungs in view up and down, and whether it is in view.
 
@@ -843,7 +851,7 @@ class _Pane:
         """
         if not self.height():
             return []
-        x, wide = self._view.x(), self.canvas.winfo_width()
+        x, wide = self._view.x(), self.seen_width()
         y, high = self._view.y(), self.seen()
         marks = []
         for place, entry in enumerate(self._entries):
@@ -855,7 +863,9 @@ class _Pane:
             rung = number if number is not None else ("place", place)
             holds = compare_key(entry.shown.rung)
             for left, right in _cell_marks(entry.drawing):
-                inside = (left >= x and right <= x + wide) or (left <= x and right >= x + wide)
+                inside = wide > 1 and (
+                    (left >= x and right <= x + wide) or (left <= x and right >= x + wide)
+                )
                 marks.append(((side, rung, holds, (left, right)), inside))
         return marks
 
@@ -933,6 +943,9 @@ class RungPanesView(tk.Frame):
         # its own drawings.
         self._drawings: tuple[_Drawings, _Drawings] = ({}, {})
         self._drawn_names: list[Mapping[str, str]] = [{}, {}]
+        # How wide a box may be, with its labels and outputs. _fit_boxes sets it from the
+        # pane's width.
+        self._box_max = _BOX_LEAST
         # The width of each condition column, the same in both panes. show() measures it.
         self._columns: list[float] = []
         # How many unchanged rungs the panes leave out next to each bar
@@ -1071,7 +1084,12 @@ class RungPanesView(tk.Frame):
         if found is not None and found[0] is rung and found[1] == shown.marks:
             return found[2]
         drawing = lay_out_rung(
-            rung, self._metrics, nicknames=names, marks=shown.marks, columns=self._columns
+            rung,
+            self._metrics,
+            nicknames=names,
+            marks=shown.marks,
+            columns=self._columns,
+            box_max=self._box_max,
         )
         drawings[id(rung)] = (rung, shown.marks, drawing)
         return drawing
@@ -1103,6 +1121,21 @@ class RungPanesView(tk.Frame):
         )
         if columns != self._columns:
             self._columns = columns
+            for drawings in self._drawings:
+                drawings.clear()
+
+    def _fit_boxes(self) -> None:
+        """Set how wide a box may be: 40% of a pane, at least _BOX_LEAST pixels.
+
+        The width moves in steps of 10 pixels, so a small resize does not lay out every rung
+        again. If the width changes, the drawings are laid out again.
+        """
+        pane = self.now.body.winfo_width()
+        if pane <= 1:
+            pane = self.winfo_width() // 2
+        box_max = max(_BOX_LEAST, 10 * round(0.04 * pane))
+        if box_max != self._box_max:
+            self._box_max = box_max
             for drawings in self._drawings:
                 drawings.clear()
 
@@ -1198,7 +1231,7 @@ class RungPanesView(tk.Frame):
     def _xview(self, *args: str) -> None:
         """Scroll both panes sideways, as the scroll bar asks."""
         wide = self._wide()
-        seen = self.now.canvas.winfo_width()
+        seen = self.now.seen_width()
         if args[0] == "moveto":
             x = round(float(args[1]) * wide)
         else:
@@ -1231,12 +1264,12 @@ class RungPanesView(tk.Frame):
     def _wide(self) -> int:
         """Return how wide the rungs are: the widest drawing of either side, or the panes' width."""
         widest = max(self.now.widest, self.after_pane.widest)
-        return max(widest + 2 * _PAD if widest else 0, self.now.canvas.winfo_width(), 1)
+        return max(widest + 2 * _PAD if widest else 0, self.now.seen_width(), 1)
 
     def _move_sideways(self, x: int) -> None:
         """Show both panes from *x* pixels in, as far as there are rungs to show."""
         wide = self._wide()
-        seen = max(self.now.canvas.winfo_width(), 1)
+        seen = max(self.now.seen_width(), 1)
         self._x = max(min(x, wide - seen), 0)
         for pane in (self.now, self.after_pane):
             pane.canvas.configure(scrollregion=(0, 0, wide, max(self._total, 1)))
@@ -1249,7 +1282,7 @@ class RungPanesView(tk.Frame):
         """Show the sideways scroll bar if a rung is wider than the panes. Return whether it shows."""
         self.update_idletasks()
         wide = self._wide()
-        seen = self.now.canvas.winfo_width()
+        seen = self.now.seen_width()
         needed = wide > seen > 1
         if needed:
             self._sideways.grid(row=1, column=0, columnspan=2, sticky="ew")
@@ -1324,7 +1357,7 @@ class RungPanesView(tk.Frame):
         if span is None:
             return
         left, right = span
-        seen = self.now.canvas.winfo_width()
+        seen = self.now.seen_width()
         if right > self._x + seen:
             # Up to one cell stays in view left of the mark, while all of the mark fits
             spare = max(min(seen - (right - left), self._metrics.cell), 0)
@@ -1466,8 +1499,13 @@ class RungPanesView(tk.Frame):
         block = self._content.block
         self.now.draw([(row.top, row.height, row.now) for row in laid], block=block)
         self.after_pane.draw([(row.top, row.height, row.after) for row in laid], block=block)
-        # Both output columns are as wide as the widest output on either side
+        # Both output columns are as wide as the widest output on either side. They leave
+        # the condition columns some width, so that Tk always shows them.
         output = max(self.now.widest_output, self.after_pane.widest_output, 1)
+        body = self.now.body.winfo_width()
+        if body > 1:
+            room = body - 2 - self.now.gutter_width - _DIVIDER_WIDTH - _CONDITIONS_LEAST
+            output = max(min(output, room), 1)
         for pane in (self.now, self.after_pane):
             if int(pane.output.cget("width")) != output:
                 pane.output.configure(width=output)
@@ -1685,6 +1723,7 @@ class RungPanesView(tk.Frame):
             self._note.grid_remove()
         # The panes must be shown for the rungs to have their width when it is measured
         self.set_body_height(20)
+        self._fit_boxes()
         now = self._draw_rows(trim=self._asked and self._folded)
         sideways = self._place_sideways()
         self.update_idletasks()

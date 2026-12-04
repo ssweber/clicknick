@@ -74,6 +74,36 @@ The layout follows these rules:
 - `RungDrawing.output_x` is where the output column (AF) starts. `RungDrawing.outputs` holds the shapes of
   the instructions, which are in `shapes` too. Review Changes draws them in a pane of their own that does not
   scroll sideways.
+- `box_max` limits how wide an instruction is, from the start of the output column to the drawing's right
+  edge. Review Changes passes 40% of a pane's width, but never less than 210 px. When a box would be wider,
+  it changes the way CLICK does:
+  - A field with several values puts each value on a line of its own, under the field's name.
+  - A name and its text, such as Timer's `Unit  ms`, go on two lines.
+  - A Math formula wraps after an operator.
+  - The Drum's output list takes fewer columns.
+  - The Drum's step grid keeps the squares that fit and ends each row with "…".
+  - A name, a nickname or a title that still does not fit ends in "…". Its `Text` keeps the whole text in
+    `full`. Review Changes shows no tooltip for `full` yet. Its tooltip shows the rung's pyrung code, which
+    has the whole formula and every address.
+
+  Without `box_max`, a box is as wide as CLICK draws it.
+- At the smallest Review Changes window, 760x480, each pane is 361 px wide and the limit is 210 px. Without
+  a limit, these are the widths of the instructions in the output column, in Segoe UI 9:
+
+  | Instruction | Width (px) |
+  |---|---|
+  | A coil | 72 |
+  | For | 162 |
+  | Copy, Fill, Pack, Unpack, a raw box | 207 |
+  | Shift | 220 |
+  | Timer, Counter | 280 to 286 |
+  | Search, Send, Receive | 294 to 319 |
+  | Out with a mode, Math | 326 to 333 |
+  | Drum | 389 |
+  | Math with a 12-term formula | 526 |
+
+  With the limit, each of these is at most 210 px wide, and the condition columns keep about 80 px of the
+  pane.
 - Each address gets a type badge before it: B, I, D, F, H or T. The bank's data type in pyclickplc picks the
   letter. A number gets the badge of the address beside it. In `DF1 >= 1.5`, both sides show F.
 - A nickname from *nicknames* draws in blue above its address. A nickname that is too wide ends in "…", and

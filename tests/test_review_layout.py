@@ -317,6 +317,55 @@ def test_the_output_column_stays_at_the_right_while_the_conditions_scroll(
         assert pane.output.canvasx(0) == 0
 
 
+_DRUM = (
+    "event_drum(outputs=[C101,C102],events=[C111,C112],pattern=[[1,0],[0,1]],current_step=DS120,"
+    "completion_flag=C120)"
+)
+_LONG_MATH = "math(DS1 + DS2 + DS3 + DS4 + DS5 + DS6 + DS7 + DS8 + DS9 + DS10 + DS11 + DS12,DS100)"
+
+
+def _box_rung(folder: Path, contact: str, box: str, *pins: tuple[str, str]) -> Rung:
+    """Return a rung with *contact* in column A and *box* in the output column.
+
+    Each pin is a contact and the pin's name, on a row of its own under the box.
+    """
+    path = folder / f"box-{contact}-{len(pins)}.csv"
+    wires = ",".join(["-"] * 30)
+    rows = [f'R,{contact},{wires},"{box}"']
+    rows += [f",{pin},{wires},{name}" for pin, name in pins]
+    path.write_text("\n".join(["marker," + ",".join(_COLUMNS), *rows]) + "\n", encoding="utf-8")
+    (rung,) = read_csv(path)
+    return rung
+
+
+@pytest.mark.parametrize(("box", "pins"), [(_DRUM, [("C1", ".reset()")]), (_LONG_MATH, [])])
+def test_a_wide_box_leaves_the_changed_contact_in_view(
+    review, tmp_path: Path, box: str, pins: list[tuple[str, str]]
+) -> None:
+    click = [_coil("Y001"), _box_rung(tmp_path, "X001", box, *pins), _coil("Y003")]
+    # Only the contact in column A changes
+    changed = _box_rung(tmp_path, "X002", box, *pins)
+    window = review("760x480", click, [click[0], changed, click[-1]])
+    panes = window._panes
+    assert panes._box_max == 210
+    for pane in (panes.now, panes.after_pane):
+        # The output column is at most as wide as a box may be. The conditions stay in view.
+        assert pane.output.winfo_width() <= panes._box_max
+        assert pane.canvas.winfo_ismapped()
+        assert pane.seen_width() > 1
+        # The box is drawn whole: nothing reaches past the output column
+        for entry in pane._entries:
+            if entry.drawing is not None:
+                assert entry.drawing.width - entry.drawing.output_x <= pane.output.winfo_width()
+    seen = panes.now.seen_width()
+    spans = _marked_spans(panes.now)
+    assert spans
+    assert all(panes._x <= left and right <= panes._x + seen for left, right in spans)
+    # A narrow Drum box is taller than these panes, so the strip may ask for a scroll up
+    # and down, but never sideways
+    assert "side" not in _strip(window)
+
+
 _ASIDE = "Some changes are out of view to the side. Scroll sideways to see them before you paste."
 
 

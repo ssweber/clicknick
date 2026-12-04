@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from laddercodec import (
@@ -250,6 +250,9 @@ def badge_letter(text: str, partner: str = "") -> str:
 
 # ---------------------------------------------------------------- the layout
 
+# The space between a box's edge and its text, in pixels
+_BOX_PAD = 3
+
 
 class _Layout:
     """Builds the shapes of one rung. One instance lays out one rung."""
@@ -261,12 +264,17 @@ class _Layout:
         nicknames: Mapping[str, str],
         marks: CellMarks | None,
         columns: Sequence[float] | None = None,
+        box_max: float | None = None,
     ) -> None:
         self.rung = rung
         self.m = m
         self.nicknames = nicknames
         self.marks = marks
         self.columns = columns
+        # How wide an instruction may be, with its input labels and its outputs (fit_lines)
+        self.box_max = box_max
+        # The lines of each box, fitted to box_max, by the token's id
+        self._fitted: dict[int, list] = {}
         self.shapes: list[Shape] = []
         # Where each condition column starts, and how wide it is (run)
         self.lefts: list[float] = []
@@ -281,6 +289,13 @@ class _Layout:
         while text and self.m.width(text + "…", font) > room:
             text = text[:-1]
         return text + "…"
+
+    def fitted_text(
+        self, x: float, y: float, text: str, font: str, anchor: str, room: float
+    ) -> Text:
+        """Return *text* in black, cut to fit in *room*. A cut text keeps the whole text for its tooltip."""
+        shown = self.fit(text, font, room)
+        return Text(x, y, shown, font, "ink", anchor, text if shown != text else "")
 
     def operand_width(self, text: str) -> float:
         return self.m.badge + 3 + self.m.width(text, "addr")
@@ -865,10 +880,134 @@ class _Layout:
     # ------------------------------------------------------------ boxes
 
     def _lines(self, token: Any, spec: BoxSpec) -> list:
-        return list(spec.lines(token))
+        """Return the lines of a box, fitted to the room that ``box_max`` leaves it."""
+        lines = self._fitted.get(id(token))
+        if lines is None:
+            lines = list(spec.lines(token))
+            room = self.box_room(token, spec)
+            if room is not None:
+                lines = self.fit_lines(lines, room - 2 * _BOX_PAD)
+            self._fitted[id(token)] = lines
+        return lines
 
-    def box_columns(self, lines: Sequence[Any]) -> tuple[float, list[float]]:
-        """Return the width of the name column and of each value column of a box's `Field` lines."""
+    def box_labels(self, token: Any, spec: BoxSpec) -> list[str | None]:
+        """Return the label of each input of a box, from the top. None for an input with no label."""
+        labels: list[str | None] = list(spec.inputs(token))
+        if hasattr(token, "pin_rows"):
+            for name, text in zip(token.pin_names(), token.pin_labels(), strict=False):
+                labels.append(
+                    PIN_LABELS.get(name, name.strip(".").capitalize()) if text is not None else None
+                )
+        return labels
+
+    def box_lead(self, labels: Sequence[str | None]) -> float:
+        """Return how far a box sits right of its column's start: room for its input labels."""
+        m = self.m
+        return max([m.width(label or "", "small") for label in labels] + [round(0.6 * m.line)]) + 4
+
+    def outputs_width(self, token: Any, spec: BoxSpec) -> float:
+        """Return how far the outputs of a box reach right of its right edge."""
+        drawn: list[Shape] = []
+        self.outputs(drawn, token, spec, 0, 0)
+        return bbox(drawn, self.m)[2] if drawn else 0
+
+    def box_room(self, token: Any, spec: BoxSpec) -> float | None:
+        """Return how wide the box itself may be, or None if any width is fine."""
+        if self.box_max is None:
+            return None
+        lead = self.box_lead(self.box_labels(token, spec))
+        # The drawing ends half a line after its last shape (run)
+        margin = round(0.5 * self.m.line)
+        return self.box_max - lead - self.outputs_width(token, spec) - margin
+
+    def fit_lines(self, lines: Sequence[Any], room: float) -> list:
+        """Return a box's *lines*, changed so that each one fits in *room* pixels where it can.
+
+        - A line with a name and a text puts the text on a line of its own, under the name.
+        - When the value columns are too wide, each value goes on a line of its own, under its
+          field's name, with the heading of its column.
+        - A formula wraps after an operator, as CLICK wraps it.
+        - Numbered slots take fewer columns and more lines.
+        - A Drum's steps keep the squares that fit, and end in "…".
+        """
+        m = self.m
+        gap = round(0.8 * m.line)
+        # A narrow box draws each nickname across the box's width, so only the values count here
+        name_w, cols = self.box_columns(lines, nicknames=False)
+        stack = name_w + gap + sum(cols) + gap * max(0, len(cols) - 1) > room
+        heads: tuple[str, ...] = ()
+        fitted: list = []
+        for line in lines:
+            if isinstance(line, Columns):
+                heads = line.names
+                if not stack:
+                    fitted.append(line)
+            elif isinstance(line, Field) and stack:
+                if line.name:
+                    fitted.append(Info(line.name, ""))
+                for i, value in enumerate(line.values):
+                    head = heads[i] if i < len(heads) else ""
+                    fitted.append(Field(head, (value,), line.partner))
+            elif isinstance(line, Info) and line.name and line.text:
+                badge = m.badge + 3 if line.badge else 0
+                wide = m.width(line.name, "bold") + m.line + badge + m.width(line.text, "addr")
+                if wide > room:
+                    fitted += [Info(line.name, ""), Info("", line.text, line.badge)]
+                else:
+                    fitted.append(line)
+            elif isinstance(line, Plain):
+                fitted += [Plain(text) for text in self.wrap_formula(line.text, room)]
+            elif isinstance(line, Numbered) and self.numbered_width(line) > room:
+                slot = self.numbered_slot_width(line)
+                if self.numbered_indent(line) + slot > room:
+                    # Not even one column fits beside the name, so the slots go under it
+                    fitted.append(Info(line.name, ""))
+                    line = replace(line, name="")
+                columns = max(int((room - self.numbered_indent(line)) // slot), 1)
+                fitted.append(replace(line, per_column=-(-len(line.items) // columns)))
+            elif isinstance(line, Pattern) and self.pattern_width(line) > room:
+                square = m.badge + 4
+                spare = room - (self.pattern_width(replace(line, rows=())) + m.width("…", "small"))
+                keep = max(int(spare // square), 1)
+                rows = tuple(row[:keep] for row in line.rows)
+                fitted.append(replace(line, rows=rows, cut=True))
+            else:
+                fitted.append(line)
+        return fitted
+
+    def wrap_formula(self, text: str, room: float) -> list[str]:
+        """Return *text* as lines that each fit in *room*, broken after an operator or a comma.
+
+        An operator stays at the end of a line, as in CLICK. A piece too wide for a line of its own
+        is cut with "…".
+        """
+        m = self.m
+        # The pieces that a line may end after, each with the spaces that follow it: a break
+        # comes after an operator, or at a space that no operator follows
+        parts = re.split(r"((?<=[-+*/^,])\s*|\s+(?=[^-+*/^,\s]))", text)
+        lines: list[str] = []
+        line = space = ""
+        for i in range(0, len(parts), 2):
+            piece = parts[i]
+            if not piece:
+                continue
+            joined = line + space + piece
+            if line and m.width(joined, "addr") > room:
+                lines.append(line)
+                joined = piece
+            line = joined
+            space = parts[i + 1] if i + 1 < len(parts) else ""
+        if line:
+            lines.append(line)
+        return [self.fit(line, "addr", room) for line in lines] or [""]
+
+    def box_columns(
+        self, lines: Sequence[Any], nicknames: bool = True
+    ) -> tuple[float, list[float]]:
+        """Return the width of the name column and of each value column of a box's `Field` lines.
+
+        With *nicknames* False, a column leaves out the nicknames above its values.
+        """
         m = self.m
         name_w = 0.0
         cols: list[float] = []
@@ -877,7 +1016,7 @@ class _Layout:
                 name_w = max(name_w, m.width(line.name, "bold"))
                 for i, value in enumerate(line.values):
                     w = self.operand_width(value)
-                    nick = self.nicknames.get(value, "")
+                    nick = self.nicknames.get(value, "") if nicknames else ""
                     w = max(w, min(m.width(nick, "nick"), m.line * 10.5))
                     if i >= len(cols):
                         cols.append(0.0)
@@ -908,15 +1047,18 @@ class _Layout:
         return max(m.width(s, "addr") for s in slots) + m.line
 
     def numbered_width(self, line: Numbered) -> float:
-        m = self.m
         columns = -(-len(line.items) // line.per_column)
-        return m.width(line.name, "bold") + m.line + columns * self.numbered_slot_width(line)
+        return self.numbered_indent(line) + columns * self.numbered_slot_width(line)
+
+    def numbered_indent(self, line: Numbered) -> float:
+        """Return how far the first column of slots sits right of the name's start."""
+        return self.m.width(line.name, "bold") + self.m.line if line.name else 0
 
     def numbered(self, out: list[Shape], line: Numbered, x: float, y: float) -> None:
         """Draw the bold name, then the slots in columns, numbered down each column from 1."""
         m = self.m
         out.append(Text(x, y, line.name, "bold", "ink", "nw"))
-        left = x + m.width(line.name, "bold") + m.line
+        left = x + self.numbered_indent(line)
         step = self.numbered_slot_width(line)
         for i, item in enumerate(line.items):
             column, row = divmod(i, line.per_column)
@@ -957,38 +1099,48 @@ class _Layout:
 
         # Input slots: the rows and their labels
         slot_rows = [r0]
-        labels: list[str | None] = list(spec.inputs(token))
         if hasattr(token, "pin_rows"):
             slot_rows += [r0 + p for p in token.pin_rows]
-            used_pins = token.pin_labels()
-            for name, text in zip(token.pin_names(), used_pins, strict=False):
-                labels.append(
-                    PIN_LABELS.get(name, name.strip(".").capitalize()) if text is not None else None
-                )
-        lead = max([m.width(label or "", "small") for label in labels] + [round(0.6 * m.line)]) + 4
+        labels = self.box_labels(token, spec)
+        lead = self.box_lead(labels)
 
         bx = x + lead
         top = wires[r0] - round(1.4 * m.line)
         bottom = tops[r1] + heights[r1] - round(0.3 * m.line)
 
         # The box's width
+        room = self.box_room(token, spec)
+        pad = _BOX_PAD
         title = spec.title(token)
         # CLICK draws the name in bold and the part in brackets in the plain font: Timer(ON Delay).
         cut = title.find("(")
         bold, plain = (title, "") if cut < 0 else (title[:cut], title[cut:])
-        title_w = m.width(bold, "bold") + m.width(plain, "addr")
         corner = spec.corner(token)
+        pulse_w = m.badge + 4 if spec.oneshot and getattr(token, "oneshot", False) else 0
+        beside = pulse_w + m.line + m.width(corner, "addr")
+        if (
+            room is not None
+            and m.width(bold, "bold") + m.width(plain, "addr") + beside > room - 2 * pad
+        ):
+            # A narrow box cuts the part in brackets first, then the name
+            left = room - 2 * pad - beside
+            bold = self.fit(bold, "bold", left)
+            plain = self.fit(plain, "addr", left - m.width(bold, "bold")) if plain else ""
+            plain = "" if plain == "…" and bold.endswith("…") else plain
+        title_w = m.width(bold, "bold") + m.width(plain, "addr")
         name_w, cols = self.box_columns(lines)
-        pad = 3
         col_gap = round(0.8 * m.line)
         fields_w = name_w + col_gap + sum(cols) + col_gap * max(0, len(cols) - 1)
+        # A narrow box draws each nickname across its whole width, not only over its value's column
+        narrow = room is not None and fields_w > room - 2 * pad
+        if narrow:
+            name_w, cols = self.box_columns(lines, nicknames=False)
+            fields_w = name_w + col_gap + sum(cols) + col_gap * max(0, len(cols) - 1)
+        least = m.line * spec.min_lines
         widths = [
-            title_w
-            + (m.badge + 4 if spec.oneshot and getattr(token, "oneshot", False) else 0)
-            + m.line
-            + m.width(corner, "addr"),
+            title_w + beside,
             fields_w,
-            m.line * spec.min_lines,
+            least if room is None else min(least, room - 2 * pad),
         ]
         for line in lines:
             if isinstance(line, Info):
@@ -1003,6 +1155,11 @@ class _Layout:
             elif isinstance(line, Numbered):
                 widths.append(self.numbered_width(line))
         w = max(widths) + 2 * pad
+        if room is not None and w > room:
+            # Text that still does not fit, such as one long name, is cut with "…" below
+            w = max(room, 4 * m.line)
+            rest = col_gap + sum(cols) + col_gap * max(0, len(cols) - 1)
+            name_w = min(name_w, max(w - 2 * pad - rest, 2 * m.line))
         out.append(Rect(bx, top, bx + w, bottom, outline="ink"))
 
         # Wires into the slots, and their labels
@@ -1016,7 +1173,9 @@ class _Layout:
 
         # Title line
         ty = top + 1
-        out.append(Text(bx + pad, ty, bold, "bold", "ink", "nw"))
+        out.append(
+            Text(bx + pad, ty, bold, "bold", "ink", "nw", title if bold + plain != title else "")
+        )
         if plain:
             out.append(Text(bx + pad + m.width(bold, "bold"), ty, plain, "addr", "ink", "nw"))
         if spec.oneshot and getattr(token, "oneshot", False):
@@ -1037,7 +1196,7 @@ class _Layout:
             h = self.line_height(line)
             if isinstance(line, Field):
                 mid = y + 1.5 * m.line
-                out.append(Text(bx + pad, mid, line.name, "bold", "ink", "w"))
+                out.append(self.fitted_text(bx + pad, mid, line.name, "bold", "w", name_w))
                 for i, value in enumerate(line.values):
                     if not value:
                         continue
@@ -1046,10 +1205,16 @@ class _Layout:
                     self.operand(out, cx - vw / 2, mid, value, line.partner)
                     nickname = self.nicknames.get(value, "")
                     if nickname:
-                        shown = self.fit(nickname, "nick", max(cols[i], m.line * 10.5))
+                        inside = w - 2 * pad
+                        shown = self.fit(
+                            nickname, "nick", inside if narrow else max(cols[i], m.line * 10.5)
+                        )
+                        # Keep the nickname inside the box
+                        half = m.width(shown, "nick") / 2
+                        nx = min(max(cx, bx + pad + half), bx + w - pad - half) if narrow else cx
                         out.append(
                             Text(
-                                cx,
+                                nx,
                                 mid - m.line / 2,
                                 shown,
                                 "nick",
@@ -1059,8 +1224,10 @@ class _Layout:
                             )
                         )
             elif isinstance(line, Info):
-                out.append(Text(bx + pad, y, line.name, "bold", "ink", "nw"))
-                if line.badge:
+                out.append(self.fitted_text(bx + pad, y, line.name, "bold", "nw", w - 2 * pad))
+                if not line.text:
+                    pass  # A narrow box puts the text on the next line
+                elif line.badge:
                     # The text ends at the box's right edge, with its type badge just before it.
                     start = bx + w - pad - self.operand_width(line.text)
                     self.operand(out, start, y + m.line / 2, line.text)
@@ -1089,17 +1256,18 @@ class _Layout:
                 self.numbered(out, line, bx + pad, y)
             y += h
 
-        # Outputs on the right
-        ox = bx + w
+        self.outputs(out, token, spec, bx + w, wires[r0])
+
+    def outputs(self, out: list[Shape], token: Any, spec: BoxSpec, x: float, y: float) -> None:
+        """Draw the outputs of a box whose right edge is at *x* and whose first wire is at *y*."""
+        m = self.m
         icon = spec.icon(token)
         # Like CLICK, the first output is on the box's first wire and each next one is a row lower. A
         # nickname keeps right of the label under the wire above it.
         above = ""
         for i, output in enumerate(spec.outputs(token)):
-            lo = ox + (m.width(above, "small") + 4 if above else 2)
-            self.output(
-                out, output, ox, wires[r0] + i * self.output_step(), icon if i == 0 else "", lo
-            )
+            lo = x + (m.width(above, "small") + 4 if above else 2)
+            self.output(out, output, x, y + i * self.output_step(), icon if i == 0 else "", lo)
             above = output.label
 
     def output(
@@ -1148,7 +1316,8 @@ class _Layout:
         m = self.m
         steps_w = max([m.width(s, "small") for s in line.steps] + [m.width(line.heading, "small")])
         outputs = max((len(r) for r in line.rows), default=0)
-        return m.width("Step  ", "small") + steps_w + m.line + outputs * (m.badge + 4)
+        cut = m.width("…", "small") if line.cut else 0
+        return m.width("Step  ", "small") + steps_w + m.line + outputs * (m.badge + 4) + cut
 
     def pattern(self, out: list[Shape], line: Pattern, x: float, y: float) -> None:
         """Draw a Drum's steps: the step number, its event or duration, and a square per output."""
@@ -1169,6 +1338,9 @@ class _Layout:
             out.append(Text(x, sy, str(i + 1), "small", "ink", "nw"))
             out.append(Text(x + step_w, sy, step, "small", "ink", "nw"))
             row = line.rows[i] if i < len(line.rows) else ()
+            if line.cut:
+                # The box is too narrow for every output's square
+                out.append(Text(grid_x + outputs * (m.badge + 4), sy, "…", "small", "ink", "nw"))
             for k, on in enumerate(row):
                 sx = grid_x + k * (m.badge + 4)
                 top = sy + (lh - m.badge) / 2
@@ -1281,14 +1453,17 @@ def lay_out_rung(
     nicknames: Mapping[str, str] | None = None,
     marks: CellMarks | None = None,
     columns: Sequence[float] | None = None,
+    box_max: float | None = None,
 ) -> RungDrawing:
     """Return the shapes of *rung*, drawn as CLICK's Print Preview draws it.
 
     *nicknames* maps an address to its nickname. *marks* names the cells and instruction rows that changed.
     *columns* holds the width of each condition column, from ``column_widths``. Without it, the rung draws
-    the columns that it uses, each ``metrics.cell`` wide.
+    the columns that it uses, each ``metrics.cell`` wide. *box_max* is how wide a box may be, with its
+    input labels and its outputs. A box wider than that stacks its fields and wraps its text. Without it, a
+    box is as wide as CLICK draws it.
     """
-    return _Layout(rung, metrics, nicknames or {}, marks, columns).run()
+    return _Layout(rung, metrics, nicknames or {}, marks, columns, box_max).run()
 
 
 def column_widths(rungs: Iterable[tuple[Rung, Mapping[str, str]]], metrics: Metrics) -> list[float]:

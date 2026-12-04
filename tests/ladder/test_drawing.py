@@ -880,3 +880,74 @@ def test_badge_letters_follow_the_bank():
     assert badge_letter("DH1") == "H"
     assert badge_letter("TXT1") == "T"
     assert badge_letter("1.5", "DF1") == "F"
+
+
+# ---------------------------------------------------------------- boxes with a width limit
+
+_LONG_FORMULA = "DS1 + DS2 + DS3 + DS4 + DS5 + DS6 + DS7 + DS8 + DS9 + DS10 + DS11 + DS12"
+
+
+def _output_width(drawing) -> float:
+    return drawing.width - drawing.output_x
+
+
+@pytest.mark.parametrize("kind", [*BOX_RUNGS, "LongMath"])
+def test_every_box_fits_in_its_width_limit(kind):
+    if kind == "LongMath":
+        rung = one_rung(f"math({_LONG_FORMULA},DS100)", "X001")
+    else:
+        rung = one_rung(BOX_RUNGS[kind][0], "X001", extra=PIN_ROWS.get(kind, []))
+    names = {"DS1": "Tank_Level", "C101": "Fill_Valve_Open"}
+    assert _output_width(lay_out_rung(rung, M, nicknames=names, box_max=210)) <= 210
+
+
+def test_a_box_without_a_limit_is_as_wide_as_click_draws_it():
+    rung = one_rung(f"math({_LONG_FORMULA},DS100)", "X001")
+    assert _output_width(lay_out_rung(rung, M)) > 400
+
+
+def test_a_long_formula_wraps_after_its_operators():
+    rung = one_rung(f"math({_LONG_FORMULA},DS100)", "X001")
+    drawing = lay_out_rung(rung, M, box_max=210)
+    lines = [s.text for s in drawing.outputs if isinstance(s, Text) and s.text.startswith("DS")]
+    lines = [line for line in lines if line != "DS100"]
+    assert len(lines) > 1
+    assert all(line.endswith("+") for line in lines[:-1])
+    assert " ".join(lines) == _LONG_FORMULA
+
+
+def test_a_narrow_box_stacks_its_fields_under_their_names():
+    rung = one_rung("blockcopy(DS30..DS33,DS40..DS43)", "X001")
+    wide = lay_out_rung(rung, M)
+    narrow = lay_out_rung(rung, M, box_max=150)
+    assert _output_width(narrow) <= 150
+    # Every value is still drawn, one under the other
+    assert {"DS30", "DS33", "DS40", "DS43"} <= set(texts(narrow))
+    assert narrow.height > wide.height
+
+
+def test_a_nickname_too_long_for_its_box_is_cut_and_keeps_the_whole_name():
+    long_name = "Main_Tank_Inlet_Valve_Open_Feedback_Timer"
+    rung = one_rung("copy(DS1,DS20)", "X001")
+    drawing = lay_out_rung(rung, M, nicknames={"DS1": long_name}, box_max=210)
+    (shown,) = [s for s in drawing.shapes if isinstance(s, Text) and s.font == "nick"]
+    assert shown.text.endswith("…")
+    assert shown.full == long_name
+    assert _output_width(drawing) <= 210
+
+
+def test_a_drum_too_wide_for_its_limit_keeps_the_steps_that_fit():
+    outputs = ",".join(f"C{n}" for n in range(101, 117))
+    steps = ",".join(["[" + ",".join(["1"] * 16) + "]"] * 2)
+    rung = one_rung(
+        f"event_drum(outputs=[{outputs}],events=[C111,C112],pattern=[{steps}],current_step=DS120,"
+        "completion_flag=C120)",
+        "X001",
+        extra=[(wired("C1"), ".reset()")],
+    )
+    whole = lay_out_rung(rung, M)
+    cut = lay_out_rung(rung, M, box_max=210)
+    squares = [s for s in cut.shapes if isinstance(s, Rect) and s.x2 - s.x1 == M.badge]
+    assert _output_width(cut) <= 210
+    assert "…" in texts(cut)
+    assert 0 < len(squares) < len([s for s in whole.shapes if isinstance(s, Rect)])
