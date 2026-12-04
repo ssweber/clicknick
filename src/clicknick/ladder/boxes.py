@@ -179,14 +179,12 @@ PORT_NAMES = {
     "slot1_1": "Slot1 Port:1",
     "slot1_2": "Slot1 Port:2",
 }
-# The word on a Copy's Option line, for each laddercodec convert. CLICK 4.00 was observed to show "Character"
-# for to_value, "Binary" for to_binary, and "Suppress" for to_text with suppress_zero. The other words are
-# guesses that no one has checked in CLICK.
+# The word on a Copy's Option line, for each laddercodec convert. Every word here was seen in CLICK 4.00.
+# A copy to text has its own words, which _copy_option picks.
 COPY_CONVERT = {
     "to_value": "Character",
-    "to_text": "Unsuppress",
     "to_binary": "Binary",
-    "to_ascii": "ASCII",
+    "to_ascii": "ASCII Code",
 }
 
 
@@ -195,12 +193,29 @@ def _copy_option(token: Any) -> list[Line]:
     convert = getattr(token, "convert", None)
     if not convert:
         return []
-    word = COPY_CONVERT.get(convert, convert)
-    if convert == "to_text" and getattr(token, "suppress_zero", False):
+    if convert != "to_text":
+        word = COPY_CONVERT.get(convert, convert)
+    elif getattr(token, "exponential", False):
+        word = "Exp."
+    elif (
+        _bank_type(getattr(token, "source", None) or getattr(token, "source_start", None))
+        == DataType.FLOAT
+    ):
+        word = "Real"
+    elif getattr(token, "suppress_zero", False):
         word = "Suppress"
-    if getattr(token, "exponential", False):
-        word = "Exponential"
+    else:
+        word = "Not Suppress"
     return [Info("Option", word)]
+
+
+def _bank_type(address: object) -> DataType | None:
+    """Return the data type of the bank of *address*, such as FLOAT for DF1, or None for anything else."""
+    try:
+        bank, _number = parse_address(str(address))
+    except ValueError:
+        return None
+    return BANKS[bank].data_type
 
 
 def _remote(token: Send | Receive) -> str:
@@ -231,11 +246,7 @@ def _modbus_lines(token: Send | Receive) -> list[Line]:
 def _moves_bits(token: Send | Receive) -> bool:
     """Return True if the master addresses of *token* are bits, such as C180."""
     master = token.source if isinstance(token, Send) else token.dest
-    try:
-        bank, _number = parse_address(str(master))
-    except ValueError:
-        return False
-    return BANKS[bank].data_type == DataType.BIT
+    return _bank_type(master) == DataType.BIT
 
 
 def _modbus_title(name: str) -> Callable[[Any], str]:

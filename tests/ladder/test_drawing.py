@@ -548,7 +548,11 @@ def test_an_empty_rung_draws_its_wire_from_the_rail(token):
     ("convert", "word"),
     [
         ("copy(DS1,TXT1,convert=to_text(suppress_zero=1,termination_code=none))", "Suppress"),
+        ("copy(DS1,TXT1,convert=to_text(termination_code=none))", "Not Suppress"),
+        ("copy(DF1,TXT1,convert=to_text(termination_code=none))", "Real"),
+        ("copy(DF1,TXT1,convert=to_text(exponential=1,termination_code=none))", "Exp."),
         ("copy(TXT1,DS2,convert=to_value)", "Character"),
+        ("copy(TXT1,DS2,convert=to_ascii)", "ASCII Code"),
         ("copy(DS1,TXT1,convert=to_binary)", "Binary"),
     ],
 )
