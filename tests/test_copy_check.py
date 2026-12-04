@@ -268,6 +268,14 @@ def test_a_selection_with_one_rung_too_few_says_which() -> None:
     assert "That is one rung too few. This step also replaces rung [3]." in _say(check, [2, 3])
 
 
+def test_the_toolbar_line_keeps_the_doubt_of_an_unknown_program() -> None:
+    check = _check(_copied(*HELD[1:4]), [2, 3], others={"subroutines/a.csv": None})
+
+    assert plain(short_check_text(check, [2, 3])) == (
+        "You may have copied rungs [2] to [4]: one rung too many. Select rungs [2] to [3]."
+    )
+
+
 def test_a_program_with_unknown_rungs_keeps_too_many_and_too_few() -> None:
     unknown = {"subroutines/a.csv": None}
 

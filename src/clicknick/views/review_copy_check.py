@@ -255,7 +255,9 @@ def short_check_text(check: CopyCheck, selected: Sequence[int], *, empty: int = 
         how = f": {_count(wanted - got)} too few"
     else:
         how = ""
-    return f"You copied {named(low, high)}{how}. Select {target}."
+    # A program whose rungs ClickNick does not know may hold the copy instead
+    copied = "You may have copied" if check.unknown else "You copied"
+    return f"{copied} {named(low, high)}{how}. Select {target}."
 
 
 def check_text(
