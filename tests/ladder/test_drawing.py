@@ -484,6 +484,24 @@ def test_a_short_nickname_sits_on_the_lower_line():
     assert one.full == ""
 
 
+def test_rows_are_as_far_apart_as_in_click():
+    # In CLICK's editor, with 15 px text, the wires of a rung's rows are 61 px apart. Each wire is 15 px
+    # above the bottom of its row.
+    rung = read_rungs(rung_lines([(wired("X001", "T"), "out(C1)"), (["X002", "|"], "")]))[0]
+    drawing = lay_out_rung(rung, M)
+    top, second = drawing.row_tops
+    assert second - top == 61
+    assert drawing.first_wire == top + 46
+
+
+def test_a_two_line_nickname_on_the_first_row_stays_inside_the_rung():
+    drawing = lay_out_rung(
+        one_rung("out(Y001)", "X001"), M, nicknames={"X001": "Conveyor_Motor_Start"}
+    )
+    top_line = _nick_lines(drawing)[0]
+    assert top_line.y - M.height("nick") >= 0
+
+
 def test_without_nicknames_no_nickname_is_drawn():
     drawing = lay_out_rung(one_rung("copy(DS1,DS20)", "C50"), M)
     assert not any(isinstance(s, Text) and s.color == "nick" for s in drawing.shapes)

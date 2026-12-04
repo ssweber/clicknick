@@ -147,9 +147,10 @@ class Metrics:
         badge = max(7, round(0.62 * line))
         gap = max(4, round(0.5 * line))
         bar = max(5, round(0.6 * line))
-        # Above each wire: two lines of nickname, one line of address, and the contact's top half
-        wire = 3 * line + bar + 2
-        row = wire + bar + max(4, round(0.6 * line))
+        # CLICK's rows are 61 px apart with 15 px text, and each wire is one line above the row's bottom.
+        # A nickname on two lines then reaches into the row above, as it does in CLICK.
+        row = round(61 / 15 * line)
+        wire = row - line
         one = badge + 3 + measure("DS0000", "addr")
         # CLICK's columns are about 13.5 lines of address text wide: 204 px for 15 px text.
         cell = max(2 * one + line, measure("Start_Button__", "nick"), round(13.5 * line))
@@ -350,7 +351,9 @@ class _Layout:
         comment_h = len(comment_lines) * m.height("comment") + (
             round(0.3 * m.line) if comment_lines else 0
         )
-        top = round(0.3 * m.line) + comment_h
+        # A two-line nickname on the first row reaches above it, so the rung leaves room for that line.
+        reach = max(0, m.bar + 2 + 3 * m.line - m.wire)
+        top = round(0.3 * m.line) + comment_h + reach
         rows = len(rung.conditions)
         used = max(1, used_columns(rung))
         x_af = 1 + used * m.cell
