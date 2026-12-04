@@ -76,15 +76,24 @@ and the nicknames from its database, and generates the workspace again.
 - The workspace build writes `AGENTS.clicknick.md` (for an AI assistant) and `README.clicknick.md` (for the
   engineer) at the workspace root, before it calls `ladder_to_pyrung_project` (`write_guides(staged_dir,
   workspace_kind)`). Nothing passes `additional_guide` or `workspace_kind` to pyrung. A build replaces both files,
-  and so does a mirror on every sync (`_GENERATED_FILE_NAMES`, `MIRROR_OWNED_FILES`). pyrung's own files do not
-  link to them yet. Once pyrung accepts `host_guides`, the build passes `GUIDE_FILES` to it, and pyrung links
-  both files.
+  and so does a mirror on every sync (`_GENERATED_FILE_NAMES`, `MIRROR_OWNED_FILES`). The build passes
+  `GUIDE_FILES` to pyrung as `host_guides`. pyrung then links both files, and leaves out its own text on
+  starting a session and on getting changes into CLICK.
 - The guides say nothing about starting a session without **Simulate**, or exporting without `rung apply`.
-  pyrung plans to drop its own text on both once the build passes `host_guides`.
 - pyrung's `.claude/settings.json` allows only `uv run pyrung live`. The build adds `Bash(clicknick-cli *)` to it
   (`allow_clicknick_cli`) before it publishes the folder. A workspace that already has the file keeps its own.
-- ClickNick finds pyrung's pointer line in the user's `AGENTS.md` and `README.md` by its marker,
-  `<!-- pyrung:guidance -->`, never by its words. pyrung may change the words.
+- The user owns `AGENTS.md`, `README.md` and `CLAUDE.md`. pyrung updates only the line in each that holds
+  `<!-- pyrung:guidance -->`, and only in a file that is already in its output folder. So the build copies
+  the workspace's three files into the staging folder first (`_stage_user_seeds`), and pyrung updates them
+  there. ClickNick never edits that line itself. pyrung's rule decides every case: a file with no marked line
+  stays as it is, an old one-line `CLAUDE.md` gets the new seed, and a file that is not UTF-8 stays as it is.
+- The publish step writes a seed back only if the workspace's file still holds the bytes that were copied in
+  (`_publish_user_seed`). If the user changed it during the build, the next build updates it.
+- A file that an older pyrung wrote in full holds `<!-- pyrung:workspace-lifecycle:start -->` and no marked
+  line. pyrung would leave its old guidance in place, so the build does not copy it in. The publish step
+  renames it to `*.previous.md` and writes pyrung's new seed in its place.
+- A mirror sync copies these three files only when the mirror has none. The next build into the mirror updates
+  the marked line in the user's own copies.
 
 ## rung diff and rung verify
 

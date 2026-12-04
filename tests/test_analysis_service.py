@@ -48,6 +48,7 @@ from clicknick.services.project_workspace import (
 from clicknick.services.workspace_guide import (
     AGENTS_GUIDE,
     CLICKNICK_CLI_PERMISSION,
+    GUIDE_FILES,
     README_GUIDE,
     agents_guide,
     allow_clicknick_cli,
@@ -1225,37 +1226,6 @@ def test_regeneration_rewrites_pyrungs_guidance_and_keeps_the_users(tmp_path):
     assert (persist / "AGENTS.pyrung.md").read_text(encoding="utf-8") == "fresh guidance\n"
 
 
-def test_regeneration_finds_the_pointer_by_its_marker_not_its_words(tmp_path):
-    """pyrung changed the words of the pointer line. A user's file with the old words stays."""
-    persist = tmp_path / "Example Workspace"
-    persist.mkdir()
-    old = "# Line 1\n\n<!-- pyrung:guidance --> Read @AGENTS.pyrung.md first. Old words.\n"
-    (persist / "AGENTS.md").write_text(old, encoding="utf-8")
-    staged = _staged_project(tmp_path / "staged", "generated\n")
-    new = "<!-- pyrung:guidance --> Read @AGENTS.pyrung.md first. New words."
-    (staged / "AGENTS.md").write_text(f"# Machine: Line1\n\n{new}\n", encoding="utf-8")
-
-    _publish_generated_project(staged, persist)
-
-    assert (persist / "AGENTS.md").read_text(encoding="utf-8") == old
-
-
-def test_regeneration_puts_a_missing_pointer_back(tmp_path):
-    persist = tmp_path / "Example Workspace"
-    persist.mkdir()
-    (persist / "AGENTS.md").write_text("My own notes.\n", encoding="utf-8")
-
-    _publish_generated_project(_staged_guidance(tmp_path / "staged"), persist)
-
-    assert (persist / "AGENTS.md").read_text(encoding="utf-8") == f"{_POINTER}\n\nMy own notes.\n"
-
-    (persist / "AGENTS.md").write_text("# Line 1\n\nMy own notes.\n", encoding="utf-8")
-    _publish_generated_project(_staged_guidance(tmp_path / "staged-again"), persist)
-    assert (persist / "AGENTS.md").read_text(encoding="utf-8") == (
-        f"# Line 1\n\n{_POINTER}\n\nMy own notes.\n"
-    ), "under the user's title"
-
-
 def test_guidance_written_whole_by_an_older_pyrung_moves_aside(tmp_path):
     persist = tmp_path / "Example Workspace"
     persist.mkdir()
@@ -1296,16 +1266,103 @@ def test_an_ansi_guidance_file_does_not_stop_the_build(tmp_path):
     assert (persist / "src" / "plc" / "main.py").read_text(encoding="utf-8") == "generated two\n"
 
 
-def test_a_guidance_file_with_a_bom_gets_the_pointer_under_its_title(tmp_path):
+_MARKER = "<!-- pyrung:guidance -->"
+_SEEDS = ("AGENTS.md", "README.md", "CLAUDE.md")
+
+
+def _marked_line(text: str) -> str:
+    return next(line for line in text.splitlines() if _MARKER in line)
+
+
+def _fresh_seeds(tmp_path, monkeypatch):
+    """Return the CLICK files of an invented project, and the seeds of a new workspace."""
+    scr, _rows = _two_programs(tmp_path, monkeypatch)
+    fresh = tmp_path / "fresh"
+    assert AnalysisService().build(scr, scr / "made_up.mdb", fresh)
+    return scr, {name: (fresh / name).read_text(encoding="utf-8") for name in _SEEDS}
+
+
+@pytest.mark.parametrize(
+    ("bom", "newline"), [(b"", "\n"), (b"", "\r\n"), (b"\xef\xbb\xbf", "\r\n")]
+)
+def test_a_build_rewrites_only_the_marked_line_of_the_users_seeds(
+    tmp_path, monkeypatch, bom, newline
+) -> None:
+    """An older workspace gets the links to ClickNick's guides. The user's notes stay."""
+    scr, fresh = _fresh_seeds(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    old_line = f"{_MARKER} Read [AGENTS.pyrung.md](AGENTS.pyrung.md) first."
+    notes = ["## Notes", "", "Station 3 prox is flaky."]
+
+    def seed(line: str) -> bytes:
+        return bom + newline.join(["# Machine: Line1", "", line, "", *notes, ""]).encode("utf-8")
+
+    for name in ("AGENTS.md", "README.md"):
+        (workspace / name).write_bytes(seed(old_line))
+
+    assert AnalysisService().build(scr, scr / "made_up.mdb", workspace)
+
+    for name, guide in [("AGENTS.md", AGENTS_GUIDE), ("README.md", README_GUIDE)]:
+        new_line = _marked_line(fresh[name])
+        assert f"[{guide}]({guide})" in new_line
+        assert (workspace / name).read_bytes() == seed(new_line)
+
+
+def test_a_build_adds_the_guides_to_an_old_one_line_claude_md(tmp_path, monkeypatch) -> None:
+    scr, fresh = _fresh_seeds(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+
+    assert AnalysisService().build(scr, scr / "made_up.mdb", workspace)
+
+    claude = (workspace / "CLAUDE.md").read_text(encoding="utf-8")
+    assert claude == fresh["CLAUDE.md"]
+    assert f"@{AGENTS_GUIDE}" in _marked_line(claude)
+
+
+@pytest.mark.parametrize("marked", [True, False])
+def test_a_build_changes_a_users_claude_md_only_on_its_marked_line(
+    tmp_path, monkeypatch, marked
+) -> None:
+    """pyrung's rule: a file with a marked line gets the new line, and any other stays."""
+    scr, fresh = _fresh_seeds(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    old_line = f"@AGENTS.pyrung.md {_MARKER}" if marked else "@AGENTS.pyrung.md"
+    user = ["@AGENTS.md", "@notes/line1.md", old_line, "Ask before you change a timer.", ""]
+    (workspace / "CLAUDE.md").write_text("\n".join(user), encoding="utf-8")
+
+    assert AnalysisService().build(scr, scr / "made_up.mdb", workspace)
+
+    if marked:
+        user[2] = _marked_line(fresh["CLAUDE.md"])
+    assert (workspace / "CLAUDE.md").read_text(encoding="utf-8") == "\n".join(user)
+
+
+def test_a_build_leaves_an_ansi_seed_as_it_is(tmp_path, monkeypatch) -> None:
+    scr, _fresh = _fresh_seeds(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    ansi = f"# Line 1\r\n\r\n{_MARKER} Old words.\r\n\r\nOven at 180\N{DEGREE SIGN}C.\r\n"
+    (workspace / "AGENTS.md").write_bytes(ansi.encode("cp1252"))
+
+    assert AnalysisService().build(scr, scr / "made_up.mdb", workspace)
+
+    assert (workspace / "AGENTS.md").read_bytes() == ansi.encode("cp1252")
+    assert (workspace / "src" / "plc").is_dir()
+
+
+def test_a_seed_that_the_user_changed_during_the_build_stays(tmp_path):
     persist = tmp_path / "Example Workspace"
     persist.mkdir()
-    (persist / "AGENTS.md").write_bytes(b"\xef\xbb\xbf# Line 2\r\n\r\nMy own notes.\r\n")
+    (persist / "AGENTS.md").write_text("edited during the build\n", encoding="utf-8")
+    staged = _staged_guidance(tmp_path / "staged")
 
-    _publish_generated_project(_staged_guidance(tmp_path / "staged"), persist)
+    _publish_generated_project(staged, persist, {"AGENTS.md": b"as copied in\n"})
 
-    assert (persist / "AGENTS.md").read_bytes() == (
-        b"\xef\xbb\xbf# Line 2\r\n\r\n" + _POINTER.encode() + b"\r\n\r\nMy own notes.\r\n"
-    )
+    assert (persist / "AGENTS.md").read_text(encoding="utf-8") == "edited during the build\n"
 
 
 def test_a_folder_that_cannot_be_copied_leaves_the_last_one(tmp_path, monkeypatch):
@@ -1594,6 +1651,7 @@ def test_a_build_reads_clicks_files_once_and_publishes_every_file(tmp_path, monk
         analog_inputs=frozenset(),
         output_dir=expected,
         index=True,
+        host_guides=list(GUIDE_FILES),
     )
     allow_clicknick_cli(expected / ".claude" / "settings.json")
     (expected / "csv" / "analog_inputs.json").write_text("[]\n", encoding="utf-8")

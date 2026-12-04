@@ -23,7 +23,7 @@ CLICKNICK_CLI_PERMISSION = "Bash(clicknick-cli *)"
 AGENTS_GUIDE = "AGENTS.clicknick.md"
 #: The guide for the engineer, at the workspace root.
 README_GUIDE = "README.clicknick.md"
-#: Both guides. The build will pass this to pyrung as ``host_guides`` once pyrung accepts it.
+#: Both guides. The build passes this to pyrung as ``host_guides``, and pyrung links each file.
 GUIDE_FILES = (AGENTS_GUIDE, README_GUIDE)
 
 _NOTICE = "ClickNick writes this file again on every build, so do not edit it."

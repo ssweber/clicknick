@@ -22,6 +22,8 @@
 
 - ClickNick writes two guides into the workspace. `README.clicknick.md` is a short note for you. `AGENTS.clicknick.md` tells an AI assistant how to work with ClickNick. It covers the `clicknick-cli` commands, Review Changes, the Simulator, the backups, and what happens to the folder when CLICK saves or closes. ClickNick writes both files again on every build. pyrung's `AGENTS.pyrung.md` and `README.pyrung.md` no longer talk about ClickNick. When you pick an existing folder as the workspace, ClickNick now replaces all four files there too.
 
+  Your own `AGENTS.md`, `README.md` and `CLAUDE.md` each have one line that links these guides. Each build now updates that line, and the rest of the file stays as you wrote it. A `CLAUDE.md` that holds only `@AGENTS.md` also gets a line that loads the guides. If you delete the line, the build no longer adds it back. 0.28.0 added it back to `AGENTS.md` and `README.md`.
+
 - `clicknick-cli rung verify` says, after you save in CLICK, how many of the rungs that `rung apply`, or the Workspace's **Review Changes** button, staged are in CLICK. It lists the missing rungs and the rungs that CLICK still has. It exits with code 1 if a rung is missing, if CLICK has extra rungs in a program that you exported, or if ClickNick cannot tell. A program that only CLICK has does not change the exit code.
 
 ### Behaviour changes
