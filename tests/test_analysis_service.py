@@ -28,6 +28,7 @@ from clicknick.models.address_row import AddressRow
 from clicknick.services.analysis_service import (
     AnalysisResult,
     AnalysisService,
+    WORKSPACE_GUIDE,
     AnalysisStatus,
     UndecodedRung,
     _build_tag_addr_key_map,
@@ -1568,6 +1569,7 @@ def test_a_build_reads_clicks_files_once_and_publishes_every_file(tmp_path, monk
         analog_inputs=frozenset(),
         output_dir=expected,
         index=True,
+        additional_guide=WORKSPACE_GUIDE,
     )
     (expected / "csv" / "analog_inputs.json").write_text("[]\n", encoding="utf-8")
     save = MagicMock(side_effect=program.program_save)
@@ -1582,6 +1584,19 @@ def test_a_build_reads_clicks_files_once_and_publishes_every_file(tmp_path, monk
     assert published == _files(expected)
     assert program.read_legacy_encodings(workspace / "csv")
     assert program.read_unread_comments(workspace / "csv")
+
+
+def test_a_build_ends_pyrungs_guidance_with_clicknicks(tmp_path, monkeypatch) -> None:
+    scr, _rows = _two_programs(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+
+    assert AnalysisService().build(scr, scr / "made_up.mdb", persist_dir=workspace)
+
+    guidance = (workspace / "AGENTS.pyrung.md").read_text(encoding="utf-8")
+    assert guidance.endswith(f"\n{WORKSPACE_GUIDE}")
+    assert guidance.count("## ClickNick") == 1
+    readme = (workspace / "README.pyrung.md").read_text(encoding="utf-8")
+    assert "[AGENTS.pyrung.md](AGENTS.pyrung.md) ends with guidance" in readme
 
 
 def _lose_scr2(monkeypatch, scr, when: str) -> None:

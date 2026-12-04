@@ -70,6 +70,9 @@ and the nicknames from its database, and generates the workspace again.
   at them. `AnalysisService.run_validation()` returns the findings together with the rungs from the same
   result. If a build finishes during the check, the rungs still describe the program that was checked.
   `clicknick-cli check` checks `src/plc/main.py`, so it reads the markers from that file.
+- The workspace build passes `WORKSPACE_GUIDE` to pyrung as `additional_guide`. pyrung puts the text at the end
+  of `AGENTS.pyrung.md` and adds a line to `README.pyrung.md` that points to it. No other call to
+  `ladder_to_pyrung_project` passes it. A mirror replaces both files on every sync (`MIRROR_OWNED_FILES`).
 
 ## rung diff and rung verify
 

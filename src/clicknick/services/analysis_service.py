@@ -595,6 +595,21 @@ def _pyrung_warning_text(texts: list[str]) -> str:
     return f"pyrung warned about CLICK's program while it built the workspace:\n{listed}"
 
 
+#: ClickNick's part of the workspace's AGENTS.pyrung.md. pyrung puts it after its own sections.
+WORKSPACE_GUIDE = """\
+## ClickNick
+
+- If ClickNick's last build of this folder warned about the program,
+  `clicknick-cli check` prints each warning first, in a `NOTE:` line. Read the
+  notes before you edit the rungs that they name.
+- `clicknick-cli help` lists every command, including some that this file does
+  not cover. For example, `tag set-physical` and `tag set-link` write how an
+  input answers the machine's outputs into the tag's comment. The Simulator
+  reads it there.
+- ClickNick's help is at https://pyrung.com/clicknick/help/.
+"""
+
+
 def _regenerate_persisted_project(
     csv_dir: Path,
     nickname_csv: Path | None,
@@ -635,6 +650,7 @@ def _regenerate_persisted_project(
                 output_dir=staged_dir,
                 index=True,
                 workspace_kind=workspace_kind,
+                additional_guide=WORKSPACE_GUIDE,
             )
         _publish_generated_project(staged_dir, persist_dir)
     return persist_dir
