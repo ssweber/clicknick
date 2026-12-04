@@ -54,7 +54,8 @@ stages them in the store instead.
 - `services/rung_diff.py` is the one comparison of a CSV bundle with CLICK's last save (`csv/`). It finds which
   programs differ, which rungs differ, and the diff text. It compares rungs by `compare_key`. The window
   calls the same function wherever it asks whether two rungs are the same. The diff text shows the rungs
-  that differ as pyrung source. Pyrung source plays no part in the comparison.
+  that differ as pyrung source. The panes show that text as the tooltip of each drawn rung. Pyrung source
+  plays no part in the comparison.
 - `compare_key` compares the fields that laddercodec's `Rung ==` compares, except a Math formula, some hex
   constants and, if the option is on, comment spacing. A Math formula compares as pyrung's parse of it
   (`parse_click_formula`) and as its tokens without brackets. The parse groups the formula so that it gives
@@ -98,10 +99,10 @@ stages them in the store instead.
   folder's text of that formula.
 - ClickNick reads the folder once (`load_bundle`) and compares and copies from memory. A CLICK save generates
   the workspace again and deletes `csv_output/`, and the window must still know whether what it pasted landed.
-- Given the workspace source (`source_dir`), the panes show that source through the exporter's
-  `rung_sources.json`. There is no nicknames step. Workspace tags go through `tag apply`.
-- ClickNick shows any other folder by converting its CSVs with pyrung. When pyrung refuses the conversion, the
-  panes say why (`BundleSources.error`).
+- Given the workspace source (`source_dir`), each rung's tooltip in the panes shows that source, read from the
+  exporter's `rung_sources.json`. There is no nicknames step. Workspace tags go through `tag apply`.
+- For any other folder, ClickNick converts its CSVs with pyrung to get the tooltips' source. When pyrung
+  refuses the conversion, the panes say why (`BundleSources.error`).
 - ClickNick reads that folder's `nicknames.csv` with the reader that pyrung uses (pyclickplc's `read_csv`,
   through `CsvDataSource`). So staging refuses a bad Address, a bad Data Type or an extra cell too. A nickname
   used twice loads, and the store flags it, though pyrung refuses the file.
@@ -137,47 +138,54 @@ stages them in the store instead.
   sides, or the rungs that go across from the rungs that arrive. Each rung has its number and whether it goes away,
   is new or is unchanged. `RungPanes.now` and `RungPanes.after` list each side's rungs. `RungPanesView` is the
   only code that draws them.
-- The two panes sit side by side. A row is as tall as its taller side, and grey filler lines (`filler`) make up
+- Each pane draws its rungs as CLICK draws them. `lay_out_rung` in `ladder/drawing.py` lays out each rung, and
+  `paint` in `widgets/rung_canvas.py` turns the layout into items on a Tk Canvas. The view lays out every rung
+  when it draws the panes, so it knows each rung's height. It paints a row's items only when the row comes
+  near the view (`_Pane.paint`). So a program of 600 rungs opens quickly.
+- `rung_diff` marks the cells that differ in a pair of rungs (`ShownRung.marks`, a `CellMarks`). The drawing
+  puts a darker red behind each marked cell in the left pane, and a darker green in the right pane. The pale
+  red or green behind the whole rung comes from the pane.
+- The pyrung text of a rung (`ShownRung.text`) shows in a tooltip when the pointer rests on the rung
+  (`_RungTip`).
+- The two panes sit side by side. A row is as tall as its taller side, and grey (`filler`) fills the rest of
   the shorter side. So each rung sits across from its place on the other side.
 - The headings (`headings`) and the panes (`_sides`) are in two frames with the same three columns: one for each
   pane, then the up and down scroll bar. The two pane columns are always the same width (`_even_out`). One
   sideways scroll bar runs under both panes.
-- The panes scroll together. A scroll of one Text moves the other to the same line (`_scrolled`). Tk measures a
-  Text's sideways width from the lines in view only, so the view does not use Tk's sideways scroll. It makes each
-  Text as wide as the longer side's longest line, and places it in a clip frame at `x=-offset`
-  (`_move_sideways`). Both sides share that offset. Text never wraps. Each new difference or step starts at the
-  left (`show`).
-- Each pane has a gutter at its left, a second Text with the same lines, that never scrolls sideways. It holds
-  the rung numbers, the - and + marks, the bars' labels, the current-difference margin and the number clicks.
-  The rung Text holds only the rungs' text. On a bar's line, the rung Text holds a spacer as tall as the label,
-  so both Texts' lines stay the same height. The gutter follows the rung Text's scroll up and down (`_follow`).
+- The panes scroll together. The view keeps one place up and down (`_y`) and one place sideways (`_x`).
+  `move_to` and `_move_sideways` move every canvas of both panes to that place. Each new difference or step
+  starts at the left (`show`).
+- Each pane has a gutter at its left. The gutter is a second Canvas that scrolls up and down with the rungs but
+  never sideways. It holds the rung numbers, the - and + marks, the bars' labels, the current-difference edge
+  and the number clicks.
 - A bar such as "▲ 5 more" is a `ShownRung` with `more` set. Its `state` is "same" and its `block` is None. Code
-  that counts the rungs of a pane must leave these bars out. The bar is a grey line across the whole pane, with
-  its text in the gutter. Both sides show the same bars. Tab reaches the left side's bars, and Enter or Space
+  that counts the rungs of a pane must leave these bars out. The bar is a grey band across the whole pane, with
+  its label in the gutter. Both sides show the same bars. Tab reaches the left side's bars, and Enter or Space
   presses one. A click on a bar on either side does the same.
 - A press on a bar shows up to `MORE_RUNGS` more unchanged rungs, above or below, in both panes. The bars stop at
   the next difference. An end with no rungs left has no bar.
 - The window remembers how many more rungs the user asked for (`_extra_rungs`). Another difference, step, choice,
   save or comparison starts again from none. When it does, the window calls `RungPanesView.forget_presses`, so the
   view forgets the same presses. A press on a bar draws only the panes (`show_more`). The card stays as it is.
-- The panes always fill the view's height, even when their text is shorter. Then the bottom of each pane is empty.
-  Before a press, `show_more` shrinks the panes to their text, so the empty part counts as free room. After the
-  press, if the text starts at the top, the panes fill the view again. That only grows the empty part, so
-  nothing moves.
+- The panes always fill the view's height, even when their rungs are shorter. Then the bottom of each pane is
+  empty. Before a press, `show_more` shrinks the panes to their rungs, so the empty part counts as free room.
+  After the press, if the rungs start at the top, the panes fill the view again. That only grows the empty part,
+  so nothing moves.
 - A press keeps the rungs that the user sees in full view (`_Pane.anchor`, on the left pane). For a bar below
   them, they stay where they are, and the panes grow into free room. For a bar above them, the panes grow into
   free room and the rungs move down by as much (`grow_above`). The panes grow only as far as the start of a rung,
   so the top of a pane is never the middle of a rung. With no room, the panes scroll down to the next rung
-  (`start_at_a_rung`). If too little text follows for that, the panes get lower instead. Neither happens when it
+  (`start_at_a_rung`). If too few rungs follow for that, the panes get lower instead. Neither happens when it
   would hide a red rung.
-- Tk does not scroll a line to the top when too little text follows it. So `scroll_to_anchor` scrolls from the
-  top by a count of pixels.
+- `move_to` stops when the last row reaches the bottom of the panes. So `scroll_to_anchor` cannot always bring a
+  rung to the top.
 - The user checks the red rungs before a paste or a delete (`PanesContent.check`). With too little room, the view
   tries these in turn. Both panes stay open at each step.
   1. It leaves out the unchanged rungs next to the change.
-  2. It also draws each rung on one line.
-  3. It also leaves out the bars (`bare`). A taller window brings them back.
-  4. It scrolls, with the bars back in place. In less than two rows of room, it hides the headings too.
+  2. It also leaves out the bars (`bare`). A taller window brings them back.
+  3. It scrolls, with the bars back in place. With less room than one small rung, it hides the headings too.
+
+  The view never makes a drawn rung smaller, and it has no one-line form of a rung.
 - A bar's count includes the unchanged rungs that the view left out next to it (`_dropped`). A press shows those
   rungs first. The view asks the window for more rungs only when the bar's count is larger. Where the model has no
   bar, the view adds one for the rungs that it left out.
@@ -185,14 +193,14 @@ stages them in the store instead.
 - After a press, the view leaves out no more rungs than it did, and scrolls instead (`_asked`). It does so until
   the window calls `forget_presses`.
 - A yellow strip counts the red rungs that are not fully in view. The strip shows only while a red rung is out of
-  view. A row that is cut in half counts as out of view, and Tk reports only the drawn part of such a row's height
-  (`out_of_view`). A press on a bar keeps the red rungs in full view, so the press alone does not bring up the
-  strip.
+  view. A rung that is cut in half counts as out of view (`out_of_view`). A press on a bar keeps the red rungs in
+  full view, so the press alone does not bring up the strip.
 - In a window of 600 pixels or less, the yellow notice at the top shows its first sentence, and a click, Enter or
   Space opens it. An open notice that has too little room scrolls.
 - A layout calls `update_idletasks`, which runs idle callbacks. So `LayoutTimer` starts each layout from a timer,
   and no layout runs inside another.
-- `_fit` shares the height. The panes first get the height of their strip and two rows (`RungPanesView.least`),
+- `_fit` shares the height. The panes first get the height of their strip and one small rung
+  (`RungPanesView.least`),
   and the card gets its toolbar row, and its lines if it is open. Then the list, the card's notes and the notice
   give up height. So the strip is always in view when a red rung is not. The list shows only whole rows
   (`_whole_rows`), and its Description column takes the width that is left (`_stretch_columns`).
@@ -244,8 +252,9 @@ stages them in the store instead.
   there keeps the empty rungs above it. CLICK 4.00 was observed to do all of this, with keys and clicks that the
   runner sent.
 - A step that replaces rungs or deletes rungs says not to paste or delete if the selection does not match the red
-  rungs in the first pane. Without pyrung source, a pane shows `rung_text` with the nicknames in the `nicknames.csv` of
-  CLICK's last save (`click_nicknames`). pyrung reads the same file for its source.
+  rungs in the first pane. Both panes draw the nicknames in the `nicknames.csv` of CLICK's last save
+  (`click_nicknames`). Without pyrung source, a rung's tooltip shows `rung_text` with the same nicknames. pyrung
+  reads the same file for its source.
 - A selected End or Return goes away if the paste does not bring it back (`lost_ends`). ClickNick counts those with
   a condition and those without one separately. `_end_notes` warns before a step and before a whole copy if the
   paste has fewer of one kind. pyrung's export always ends a program with one, so this takes a folder of edited

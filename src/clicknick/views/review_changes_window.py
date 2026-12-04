@@ -1780,7 +1780,11 @@ class ReviewChangesWindow(tk.Toplevel):
         return self._before_sources
 
     def _nicknames(self) -> dict[str, str]:
-        """Return the nickname of each address in CLICK's last save, for rungs without source."""
+        """Return the nickname of each address in CLICK's last save.
+
+        Both panes draw these nicknames above the addresses. A rung without source also shows
+        them in its text.
+        """
         csv_dir = self._saved_program.csv_dir
         if self._click_nicknames is None and csv_dir is not None:
             self._click_nicknames = click_nicknames(csv_dir)

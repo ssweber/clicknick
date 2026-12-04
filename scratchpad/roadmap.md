@@ -112,8 +112,6 @@ Do each when a branch next touches its file.
   `views/analysis_report_window.py` (`_show_first_time_help`). A Review Changes layout calls `update_idletasks`,
   which runs the idle callbacks. So such a box can open in the middle of the layout. Open each box from a timer
   (`after`) instead.
-- Review Changes: draw the rungs of the two panes as ladder, as a user preference with text as the default. Each
-  pane already gets a list of rungs (`RungPanes`), and only `RungPanesView` draws it.
 - Open question: should closing Review Changes ask, when a copied step has not had **Next**? It does not ask. The
   next window does not know about the copy, so it can offer the same paste again.
 - Stale text: the docstring at `tests/test_analysis_service.py:126` says that pyrung refuses the row (pyclickplc's

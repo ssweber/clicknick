@@ -107,10 +107,12 @@ On every CLICK save, ClickNick refreshes `src/plc/` (your ladder as Python), `cs
 
 ## Review Changes
 
-Edits to the ladder text go back into CLICK through **Review Changes**. It lists each program that differs from CLICK's last save. Under the list, one row shows the current step: a mark for the <kbd>Ctrl</kbd>+<kbd>C</kbd> check, what to do, and the step's buttons. Click **Steps ▾**, or press <kbd>F1</kbd>, to open the full card, which says what to do as numbered lines. Under that, two panes sit side by side. **In CLICK now** on the left shows CLICK's rungs, and **After the paste** on the right shows the rungs that replace them. Each rung has the number that CLICK shows at that step.
+Edits to the ladder text go back into CLICK through **Review Changes**. It lists each program that differs from CLICK's last save. Under the list, one row shows the current step: a mark for the <kbd>Ctrl</kbd>+<kbd>C</kbd> check, what to do, and the step's buttons. Click **Steps ▾**, or press <kbd>F1</kbd>, to open the full card, which says what to do as numbered lines. Under that, two panes sit side by side. **In CLICK now** on the left shows CLICK's rungs, and **After the paste** on the right shows the rungs that replace them. Both panes draw the rungs as CLICK draws them. Each rung has the number that CLICK shows at that step.
 
 - Each rung sits across from the same rung on the other side. A grey gap sits across from a rung that only one side has.
-- Both panes scroll together. Lines do not wrap. To see the end of a long line, use the bar under the panes, <kbd>Shift</kbd> with the mouse wheel, or the left and right arrow keys.
+- In a changed rung, the contacts and instructions that differ have a darker background: red on the left and green on the right.
+- Rest the pointer on a rung to see its pyrung code.
+- Both panes scroll together. To see the right end of a wide rung, use the bar under the panes, <kbd>Shift</kbd> with the mouse wheel, or the left and right arrow keys.
 - The full card opens by itself for the first 3 steps of each kind, and for a step that asks you to decide something. Once you open or close it with **Steps ▾** or <kbd>F1</kbd>, it stays that way. A button such as **2 notes** opens it for this step only. In a low window it stays closed until you open it.
 
 1. Click **Review Changes** in the main window (or **Workspace > Review Changes**).
