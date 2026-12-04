@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import bisect
 import tkinter as tk
-from collections.abc import Callable, Hashable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from tkinter import font as tkfont
 from tkinter import ttk
@@ -22,7 +22,6 @@ from ..services.rung_diff import (
     PaneRow,
     RungPanes,
     ShownRung,
-    compare_key,
     more_bar,
 )
 from ..widgets.rung_canvas import FontSet, paint
@@ -67,9 +66,9 @@ _SHIFT, _CONTROL, _ALT = 0x1, 0x4, 0x20000
 
 # The drawings of one pane, by the rung's id: the rung, its marks and its drawing
 type _Drawings = dict[int, tuple[Rung, CellMarks | None, RungDrawing]]
-# A mark that the user may have seen: its pane (0 or 1), its rung's compare_key, and where
-# it starts and ends. A rung that is read again keeps its key.
-type _MarkKey = tuple[int, tuple[Hashable, ...], tuple[float, float]]
+# A mark that the user may have seen: its pane (0 or 1), its rung, and where it starts and
+# ends. The rung is its number in the pane, or its place in the pane if it has no number.
+type _MarkKey = tuple[int, int | tuple[str, int], tuple[float, float]]
 
 
 @dataclass(frozen=True)
@@ -763,24 +762,25 @@ class _Pane:
     def marks_in_view(self, side: int) -> list[tuple[_MarkKey, bool]]:
         """Return each mark of the changed rungs in view up and down, and whether it is in view.
 
-        A changed rung is one that goes away or one that is new. *side* is 0 for this pane if
-        it is the first pane, and 1 if it is the second. A mark counts as in view if it is in
-        view sideways, or if it is wider than the pane and fills it. This only reads the view.
+        A changed rung is one that goes away or one that is new. *side* is 0 for the first
+        pane and 1 for the second. A mark counts as in view if it is in view sideways, or if
+        it is wider than the pane and fills it. This only reads the view.
         """
         if not self.height():
             return []
         x, wide = self._view.x(), self.canvas.winfo_width()
         y, high = self._view.y(), self.seen()
         marks = []
-        for entry in self._entries:
-            rung = entry.shown.rung
-            if entry.shown.state == "same" or entry.drawing is None or rung is None:
+        for place, entry in enumerate(self._entries):
+            if entry.shown.state == "same" or entry.drawing is None or entry.shown.rung is None:
                 continue
             if entry.top + entry.height <= y or entry.top >= y + high:
                 continue  # Out of view up or down
+            number = entry.shown.number
+            rung = number if number is not None else ("place", place)
             for left, right in _cell_marks(entry.drawing):
                 inside = (left >= x and right <= x + wide) or (left <= x and right >= x + wide)
-                marks.append(((side, compare_key(rung), (left, right)), inside))
+                marks.append(((side, rung, (left, right)), inside))
         return marks
 
     def has_marks(self) -> bool:

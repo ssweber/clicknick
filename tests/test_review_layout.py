@@ -351,6 +351,7 @@ def test_the_sideways_warning_clears_once_every_change_was_in_view(review, tmp_p
 
 
 _SIDEWAYS = 40
+_STEP_DOWN = 40
 
 
 def _coil_then_contact(review, tmp_path: Path, size: str) -> ReviewChangesWindow:
@@ -391,7 +392,7 @@ def test_seen_marks_stay_seen_when_the_panes_are_drawn_again(review, tmp_path: P
     _sweep(window)
     assert _strip(window) == ""
 
-    # CLICK is read again during the step: equal rungs, but new objects
+    # CLICK is read again during the step: equal rungs with the same numbers, but new objects
     panes.show(copy.deepcopy(panes._content), keep_scroll=True)
     _settle(window)
     assert _strip(window) == ""
@@ -1965,3 +1966,32 @@ def test_the_toolbar_row_keeps_its_height_and_its_mark_in_every_state(review, si
         places.add((card._bar.winfo_height(), card._mark.winfo_rootx(), card._mark.winfo_rooty()))
         _assert_card_uncut(window)
     assert len(places) == 1
+
+
+@pytest.mark.parametrize("coil", [900, 901])
+def test_seeing_one_change_does_not_count_an_equal_change_in_another_rung(
+    review, tmp_path: Path, coil: int
+) -> None:
+    # Rungs 17 and 21 both change their coil from C500. With coil=900 the two changes are
+    # equal. With 901 they differ, as a control.
+    click = _wide(tmp_path, "X001", range(1, 41))
+    (click[16],) = (click[20],) = _wide(tmp_path, "X001", range(500, 501))
+    folder = list(click)
+    (folder[16],) = _wide(tmp_path, "X001", range(900, 901))
+    folder[17:20] = _wide(tmp_path, "X009", range(18, 21))
+    (folder[20],) = _wide(tmp_path, "X001", range(coil, coil + 1))
+    window = review("760x480", click, folder)
+    panes = window._panes
+    rung_21 = next(e for e in panes.after_pane._entries if e.shown.number == 21)
+
+    # The step opens on rung 17's coil. The user scrolls back to column A, then down to rung 21.
+    panes._move_sideways(0)
+    _settle(window)
+    while rung_21.top + rung_21.height > panes.y() + panes.seen():
+        panes.move_to(panes.y() + _STEP_DOWN)
+        _settle(window)
+    # Rung 21's coil, at the right, has not been on the screen
+    assert "out of view to the side" in _strip(window)
+
+    _sweep(window)
+    assert "out of view to the side" not in _strip(window)
