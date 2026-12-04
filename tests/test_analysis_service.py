@@ -39,16 +39,16 @@ from clicknick.services.analysis_service import (
     filter_stop_notice,
     undecoded_rungs_in,
 )
-from clicknick.services.workspace_guide import (
-    CLICKNICK_CLI_PERMISSION,
-    allow_clicknick_cli,
-    workspace_guide,
-)
 from clicknick.services.project_workspace import (
     backup_plc_source,
     generated_source_state_path,
     older_plc_backups,
     plc_source_is_modified,
+)
+from clicknick.services.workspace_guide import (
+    CLICKNICK_CLI_PERMISSION,
+    allow_clicknick_cli,
+    workspace_guide,
 )
 
 
