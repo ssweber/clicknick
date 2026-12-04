@@ -2,9 +2,9 @@
 
 The layout is laddercodec's grid. Each condition token sits in its own column, as in the CSV. Like Print
 Preview, only the columns that a rung uses are drawn, and the instruction follows them. `lay_out_rung()`
-returns plain shapes with role names for fonts and colours. It never measures text itself: `Metrics` carries
-the measuring function. So this module needs no Tk, and the tests run without a window.
-`widgets/rung_canvas.py` paints the shapes on a Tk Canvas.
+returns plain shapes. Each shape names its font and colour by a role, such as "nick", and not by a Tk value.
+The caller passes in `Metrics`, which holds the function that measures text. This module never imports Tk,
+so the tests run without a window. `widgets/rung_canvas.py` paints the shapes on a Tk Canvas.
 """
 
 from __future__ import annotations

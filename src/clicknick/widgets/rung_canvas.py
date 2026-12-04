@@ -1,7 +1,7 @@
 """Paint a laid-out rung on a Tk Canvas.
 
-`ladder/drawing.py` turns a rung into shapes with role names. This module measures Tk's fonts for the
-layout (`canvas_metrics`) and turns each shape into a Canvas item (`paint`).
+`ladder/drawing.py` turns a rung into shapes with role names. In this module, `FontSet.metrics()` measures
+the Tk fonts for that layout, and `paint` turns each shape into a Canvas item.
 """
 
 from __future__ import annotations

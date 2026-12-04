@@ -66,7 +66,8 @@ The layout follows these rules:
   `T` or a `|` counts as used.
 - A wide rung draws on one line. CLICK's Print Preview wraps it. The pane that shows the drawing scrolls
   sideways instead.
-- Each address gets a type badge before it: B, I, D, F, H or T. A constant gets its partner's badge.
+- Each address gets a type badge before it: B, I, D, F, H or T. The bank's data type in pyclickplc picks the
+  letter. A number gets the badge of the address beside it. In `DF1 >= 1.5`, both sides show F.
 - A nickname from *nicknames* draws in blue above its address. A nickname that is too wide ends in "…", and
   its `Text` keeps the full name in `full`.
 - *marks* names the condition cells and the instruction rows that changed. Each one gets a filled rectangle
