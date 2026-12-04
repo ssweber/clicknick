@@ -5,7 +5,7 @@ from __future__ import annotations
 import tkinter as tk
 from collections.abc import Callable, Sequence
 
-from ..ladder.clipboard import clipboard_sequence, holds_click_rungs
+from ..ladder.clipboard import clipboard_sequence, holds_click_rungs, holds_own_copy
 from ..services.copy_check import CopyCheck, Outcome
 from .review_step_card import key, rung
 
@@ -19,7 +19,8 @@ class CopyWatch:
     It runs only between ``start`` and ``stop``. It reads the count that Windows adds 1 to at
     each change of the clipboard (``clipboard_sequence``). When the count changes, it asks
     whether the clipboard holds CLICK's format (``holds_click_rungs``). Neither call opens
-    the clipboard. A copy of anything else is never read.
+    the clipboard. A copy of anything else is never read. Nor is a copy that ClickNick made
+    (``holds_own_copy``).
     """
 
     def __init__(self, widget: tk.Misc, on_copy: Callable[[], None]):
@@ -44,10 +45,6 @@ class CopyWatch:
             self._widget.after_cancel(self._timer)
             self._timer = ""
 
-    def skip_current(self) -> None:
-        """Take the clipboard as it is now as seen. Call it after ClickNick writes to it."""
-        self._seen = clipboard_sequence()
-
     def _tick(self) -> None:
         # Set the next tick first, so that an error in on_copy does not stop the watch.
         # on_copy can also stop the watch, and that cancels this tick.
@@ -56,7 +53,8 @@ class CopyWatch:
         if now == self._seen:
             return
         self._seen = now
-        if holds_click_rungs():
+        # A copy that ClickNick made is not the user's copy in CLICK
+        if holds_click_rungs() and not holds_own_copy():
             self._on_copy()
 
 
@@ -96,16 +94,7 @@ def _where(check: CopyCheck, selected: Sequence[int], verb: str, program: str) -
     first, last = selected[0], selected[-1]
     step = f"This step {verb} {named(first, last)}."
     if check.at is None:
-        if check.places > 1:
-            return [
-                f"The copied rungs are not {named(first, last)}.",
-                f"CLICK has the same rungs in {check.places} places.",
-            ]
-        return [
-            f"The copied rungs are not {named(first, last)}.",
-            f"ClickNick does not find them anywhere in {program}. You may have copied them "
-            "from another program.",
-        ]
+        return [f"The copied rungs are not {named(first, last)}.", *_found(check, program)]
     low, high = check.at
     sentences = [f"You selected {named(low, high)}."]
     wanted = set(range(first, last + 1))
@@ -125,6 +114,20 @@ def _where(check: CopyCheck, selected: Sequence[int], verb: str, program: str) -
         ]
     else:
         sentences.append(step)
+    return sentences
+
+
+def _found(check: CopyCheck, program: str) -> list[str]:
+    """Say where CLICK holds the copied rungs, when ClickNick cannot tell which ones they are."""
+    sentences = []
+    if check.places:
+        times = "in one place" if check.places == 1 else f"in {check.places} places"
+        sentences.append(f"{program} has the same rungs {times}.")
+    if check.programs:
+        has = "has" if len(check.programs) == 1 else "have"
+        sentences.append(f"{_joined(check.programs)} {has} the same rungs too.")
+    if not sentences:
+        sentences.append("ClickNick does not find them in any program that it compares.")
     return sentences
 
 
@@ -171,6 +174,30 @@ def differs_text(
     )
 
 
+def _same_elsewhere(
+    check: CopyCheck, selected: Sequence[int], program: str, empty: int, unsure: str
+) -> str:
+    """Say that the copy has the right content, but ClickNick cannot tell where it came from."""
+    # The other places in the step's program. They can all be in other programs instead.
+    places = _joined([rung(number) for number in check.elsewhere]) if check.elsewhere else ""
+    at = "rung" if len(check.elsewhere) == 1 else "rungs"
+    if not selected:
+        sentences = ["Selection is an empty rung, but CLICK has other empty rungs too."]
+        if check.elsewhere:
+            sentences.append(f"{program} also has an empty rung at {at} {places}.")
+        target = f"the new empty rung {rung(empty)}"
+    else:
+        sentences = ["The content matches, but CLICK has the same rungs in another place too."]
+        if check.elsewhere:
+            sentences.append(f"{program} also has them at {at} {places}.")
+        target = named(selected[0], selected[-1])
+    if check.programs:
+        has = "has" if len(check.programs) == 1 else "have"
+        sentences.append(f"{_joined(check.programs)} also {has} them.")
+    sentences += [f"Check that you selected {target} in {program}.", unsure]
+    return " ".join(sentences)
+
+
 def check_text(
     check: CopyCheck,
     selected: Sequence[int],
@@ -179,28 +206,29 @@ def check_text(
     program: str,
     empty: int = 0,
     then: str,
+    unsure: str,
     by_eye: str,
 ) -> str:
     """Return the card's message after the check of a copy in CLICK.
 
-    *then* says what to do after a match, such as ``press ⟦Ctrl+V⟧``. *by_eye* says how to go
-    on without the check, for when ClickNick cannot tell.
+    Each of these is one or more whole sentences:
+
+    - *then* says what to do after a match, such as ``Press ⟦Delete⟧.``
+    - *unsure* says what to do once the user has checked the rung numbers by eye, when CLICK
+      holds the same rungs in another place too. It starts with "Then".
+    - *by_eye* says how to go on without the check, when ClickNick cannot read the copy.
     """
     if check.outcome is Outcome.MATCH:
         if not selected:
-            return f"Selection is an empty rung. Check that it is rung {rung(empty)}. Then {then}."
-        return f"Selection matches {named(selected[0], selected[-1])}. {_first_up(then)}."
+            return f"Selection is an empty rung. Check that it is rung {rung(empty)}. {then}"
+        return f"Selection matches {named(selected[0], selected[-1])}. {then}"
     if check.outcome is Outcome.SAME_ELSEWHERE:
-        others = _joined([rung(number) for number in check.elsewhere])
-        place = "rung" if len(check.elsewhere) == 1 else "rungs"
-        return (
-            f"The content matches. CLICK has the same rungs at {place} {others} too. Check that "
-            f"you selected {named(selected[0], selected[-1])}. Then {then}."
-        )
+        return _same_elsewhere(check, selected, program, empty, unsure)
     if check.outcome is Outcome.PASTED:
         return (
-            "You copied the rungs that this step pastes. CLICK may already hold the paste, so "
-            'do not paste again. If the new rungs are in CLICK, click "Next".'
+            "You copied the rungs that this step pastes, and CLICK has them nowhere else. So "
+            "CLICK may already hold the paste. Do not paste again. If the new rungs are in CLICK, "
+            'click "Next".'
         )
     if check.outcome is Outcome.UNKNOWN:
         return (

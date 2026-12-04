@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import warnings
 
 import pytest
@@ -30,8 +31,8 @@ HELD = [_rung("Y001", "Pump"), _rung("Y002", "Fan"), _rung("Y003", "Valve"), _ru
 NEW = [_rung("Y009", "Mixer")]
 
 
-def _check(copied, selected, *, held=HELD, new=NEW, ignore_spacing=True) -> CopyCheck:
-    return check_copy(copied, held, selected, new, ignore_spacing=ignore_spacing)
+def _check(copied, selected, *, held=HELD, new=NEW, ignore_spacing=True, others=None) -> CopyCheck:
+    return check_copy(copied, held, selected, new, ignore_spacing=ignore_spacing, others=others)
 
 
 # ---------------------------------------------------------------------------
@@ -112,8 +113,40 @@ def test_one_rung_too_many_is_found_where_it_is() -> None:
     assert (check.count, check.at) == (3, (2, 4))
 
 
+def test_the_same_rungs_in_another_program_match_by_content_only() -> None:
+    check = _check(_copied(HELD[1], HELD[2]), [2, 3], others={"subroutines/a.csv": HELD[1:3]})
+
+    assert check.outcome is Outcome.SAME_ELSEWHERE
+    assert (check.elsewhere, check.programs) == ((), ("subroutines/a.csv",))
+
+
 def test_the_rungs_that_the_step_pastes_mean_the_paste_may_be_done() -> None:
     assert _check(_copied(*NEW), [2]).outcome is Outcome.PASTED
+
+
+def test_a_moved_rung_that_the_step_pastes_is_not_taken_as_pasted() -> None:
+    """CLICK holds the step's new rung at rung 4. The user copied that one, not a paste."""
+    held = [*HELD[:3], NEW[0]]
+
+    check = _check(_copied(*NEW), [], held=held)
+
+    assert (check.outcome, check.at, check.has_logic) == (Outcome.DIFFERS, (4, 4), True)
+
+
+def test_new_rungs_in_another_program_are_not_taken_as_pasted() -> None:
+    check = _check(_copied(*NEW), [2], others={"subroutines/a.csv": NEW})
+
+    assert (check.outcome, check.programs) == (Outcome.DIFFERS, ("subroutines/a.csv",))
+
+
+def test_another_empty_rung_in_click_leaves_the_add_step_unsure() -> None:
+    held = [*HELD[:2], empty_rung("")]
+
+    here = _check(_copied(empty_rung("")), [], held=held)
+    there = _check(_copied(empty_rung("")), [], others={"subroutines/a.csv": [empty_rung("")]})
+
+    assert (here.outcome, here.elsewhere) == (Outcome.SAME_ELSEWHERE, (3,))
+    assert (there.outcome, there.programs) == (Outcome.SAME_ELSEWHERE, ("subroutines/a.csv",))
 
 
 def test_an_end_that_the_step_lacks_is_named() -> None:
@@ -150,8 +183,9 @@ def _say(check: CopyCheck, selected, *, verb: str = "replaces", empty: int = 0) 
             verb=verb,
             program="main.csv",
             empty=empty,
-            then="press ⟦Ctrl+V⟧",
-            by_eye="Check the selection by eye.",
+            then="The new rungs are on the clipboard. Press ⟦Ctrl+V⟧.",
+            unsure='Then click "Copy 2 rungs" here, and press ⟦Ctrl+V⟧.',
+            by_eye="Compare the selection with the red rungs by eye.",
         )
     )
 
@@ -159,16 +193,29 @@ def _say(check: CopyCheck, selected, *, verb: str = "replaces", empty: int = 0) 
 def test_a_match_names_the_rungs_and_the_key() -> None:
     check = _check(_copied(HELD[1], HELD[2]), [2, 3])
 
-    assert _say(check, [2, 3]) == "Selection matches rungs [2] to [3]. Press [Ctrl+V]."
+    assert _say(check, [2, 3]) == (
+        "Selection matches rungs [2] to [3]. The new rungs are on the clipboard. Press [Ctrl+V]."
+    )
 
 
 def test_a_match_of_the_same_rungs_elsewhere_says_only_the_content_matches() -> None:
     held = [_rung("Y001"), _rung("Y002"), _rung("Y001"), _rung("Y002")]
-    check = _check(_copied(*held[:2]), [3, 4], held=held)
+    check = _check(_copied(*held[:2]), [3, 4], held=held, others={"subroutines/a.csv": held})
 
     assert _say(check, [3, 4]) == (
-        "The content matches. CLICK has the same rungs at rung [1] too. Check that you "
-        "selected rungs [3] to [4]. Then press [Ctrl+V]."
+        "The content matches, but CLICK has the same rungs in another place too. main.csv "
+        "also has them at rung [1]. subroutines/a.csv also has them. Check that you selected "
+        'rungs [3] to [4] in main.csv. Then click "Copy 2 rungs" here, and press [Ctrl+V].'
+    )
+
+
+def test_another_empty_rung_says_which_one_to_select() -> None:
+    check = _check(_copied(empty_rung("")), [], held=[*HELD[:2], empty_rung("")])
+
+    assert _say(check, [], empty=5) == (
+        "Selection is an empty rung, but CLICK has other empty rungs too. main.csv also has "
+        "an empty rung at rung [3]. Check that you selected the new empty rung [5] in main.csv. "
+        'Then click "Copy 2 rungs" here, and press [Ctrl+V].'
     )
 
 
@@ -199,21 +246,33 @@ def test_a_copied_return_from_elsewhere_is_named() -> None:
     check = _check(_copied(_ending(Return())), [2])
 
     said = _say(check, [2])
-    assert "ClickNick does not find them anywhere in main.csv." in said
+    assert "ClickNick does not find them in any program that it compares." in said
     assert "The copy holds a Return instruction." in said
+
+
+def test_rungs_copied_in_another_program_are_named_there() -> None:
+    check = _check(_copied(*NEW), [2], others={"subroutines/a.csv": NEW})
+
+    assert _say(check, [2]) == (
+        "The selection does not match. The copied rungs are not rung [2]. subroutines/a.csv "
+        "has the same rungs too. The clipboard holds what you copied in CLICK. Select rung "
+        "[2] and press [Ctrl+C] again."
+    )
 
 
 def test_a_rung_that_cannot_be_read_falls_back_to_the_eye() -> None:
     assert _say(_check(None, [2]), [2]) == (
         "ClickNick cannot read a rung that you copied, so it cannot check the selection. "
-        "The clipboard holds what you copied in CLICK. Check the selection by eye."
+        "The clipboard holds what you copied in CLICK. Compare the selection with the red "
+        "rungs by eye."
     )
 
 
 def test_an_add_step_says_which_empty_rung() -> None:
     match = _check(_copied(empty_rung("")), [])
     assert _say(match, [], empty=3) == (
-        "Selection is an empty rung. Check that it is rung [3]. Then press [Ctrl+V]."
+        "Selection is an empty rung. Check that it is rung [3]. The new rungs are on the "
+        "clipboard. Press [Ctrl+V]."
     )
 
     full = _check(_copied(HELD[0]), [])
@@ -223,7 +282,11 @@ def test_an_add_step_says_which_empty_rung() -> None:
 
 
 def test_a_copy_of_the_new_rungs_warns_not_to_paste_again() -> None:
-    assert "do not paste again" in _say(_check(_copied(*NEW), [2]), [2])
+    assert _say(_check(_copied(*NEW), [2]), [2]) == (
+        "You copied the rungs that this step pastes, and CLICK has them nowhere else. So CLICK "
+        "may already hold the paste. Do not paste again. If the new rungs are in CLICK, click "
+        '"Next".'
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -289,16 +352,55 @@ def test_the_watch_ignores_a_copy_of_anything_else(user32) -> None:
     assert copies == []
 
 
-def test_the_watch_ignores_clicknicks_own_copy(user32) -> None:
-    copies: list[int] = []
-    watch = CopyWatch(_Widget(), lambda: copies.append(1))
-    watch.start()
-    user32.sequence = 6
+class _FakeKernel32:
+    """Hands out a buffer of this test's own in place of global memory."""
 
-    watch.skip_current()
+    def __init__(self) -> None:
+        self.buffer = ctypes.create_string_buffer(64)
+
+    def GlobalAlloc(self, _flags: int, _size: int) -> int:  # noqa: N802
+        return 1
+
+    def GlobalLock(self, _handle: int) -> int:  # noqa: N802
+        return ctypes.addressof(self.buffer)
+
+    def GlobalUnlock(self, _handle: int) -> None:  # noqa: N802
+        pass
+
+
+class _WritableUser32(_FakeUser32):
+    """Lets copy_to_clipboard write. Each write adds 1 to the change count, as Windows does."""
+
+    def OpenClipboard(self, _owner) -> bool:  # noqa: N802
+        return True
+
+    def EmptyClipboard(self) -> bool:  # noqa: N802
+        self.sequence += 1
+        return True
+
+    def SetClipboardData(self, _format: int, _handle: int) -> int:  # noqa: N802
+        self.sequence += 1
+        return 1
+
+    def CloseClipboard(self) -> bool:  # noqa: N802
+        return True
+
+
+def test_the_watch_ignores_a_copy_that_clicknick_made(monkeypatch) -> None:
+    """Review Changes and Load Ladder CSV both write through copy_to_clipboard."""
+    user32 = _WritableUser32()
+    monkeypatch.setattr(clipboard, "_user32", user32)
+    monkeypatch.setattr(clipboard, "_kernel32", _FakeKernel32())
+    copies: list[int] = []
+    watch = CopyWatch(_Widget(), lambda: copies.append(user32.sequence))
+    watch.start()
+
+    clipboard.copy_to_clipboard(b"rungs", owner_hwnd=0)
+    watch._tick()
+    user32.sequence += 1  # Then the user copies in CLICK
     watch._tick()
 
-    assert copies == []
+    assert copies == [8]
 
 
 def test_the_watch_stops_its_timer(user32) -> None:
@@ -344,5 +446,11 @@ def test_the_card_draws_keys_and_rung_numbers_as_boxes(tk_root) -> None:
 
 
 def test_tests_never_reach_the_real_clipboard() -> None:
-    with pytest.raises(AssertionError, match="real clipboard"):
-        clipboard.read_from_clipboard()
+    def read_and_hide_errors() -> None:
+        try:
+            clipboard.read_from_clipboard()
+        except Exception:  # As _on_click_copy does
+            pass
+
+    with pytest.raises(pytest.fail.Exception, match="real clipboard"):
+        read_and_hide_errors()

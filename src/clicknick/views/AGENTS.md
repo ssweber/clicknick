@@ -257,19 +257,33 @@ stages them in the store instead.
   changes, it asks whether the clipboard holds CLICK's rungs (`holds_click_rungs`). Neither call opens the
   clipboard, so ClickNick never reads a copy of anything else. ClickNick does not use a clipboard listener,
   because the listener would run Python inside Tk's message loop.
-- After ClickNick writes to the clipboard, `_copy_rungs` calls `skip_current`. So the check never reads
-  ClickNick's own copy.
+- The check skips a copy that ClickNick made. `copy_to_clipboard` notes the clipboard's count after each write,
+  and `holds_own_copy` compares it with the count now. That covers Review Changes and Load Ladder CSV. It does
+  not cover `clicknick-rung load`, which runs in another process.
+- The check does nothing while a message box is open. Tk runs its timers inside the box, and the step can
+  change when the box closes. So every box opens through `_ask`, which counts the open boxes.
+- The card says "Selection matches" only if the copy can come from no other rungs that CLICK holds. ClickNick
+  searches the step's program and every other program that it compares, as CLICK holds them at this step
+  (`_held`). Only then is the result `Outcome.MATCH`. A step that adds rungs matches only if CLICK holds no
+  other empty rung.
 - On a match, a step that pastes copies its new rungs through `_copy_rungs`, as Copy does. That sets `_copied`.
   So the window still asks before the user leaves the step, and before Restart. One case does not copy: a step
   whose Copy asks about a comment that ClickNick could not read. A question box must not open while the user
   works in CLICK, so the card tells the user to click Copy. On a match, a delete step only says to press Delete.
-- If the copy does not match, the clipboard keeps CLICK's copy, and the card says what was copied. If ClickNick
-  cannot read a copied rung, `decode_copied` returns None, and the card says to check by eye. If CLICK has the
-  same rungs in another place too, the card says only that the content matches.
+- Every other result leaves CLICK's copy on the clipboard:
+  - The same rungs are in another place too (`SAME_ELSEWHERE`). The card says that the content matches, names
+    the other places, and asks the user to check the rung numbers and then click Copy.
+  - The copy is the step's new rungs, and CLICK holds them nowhere (`PASTED`). The paste may already be in
+    CLICK, so the card says not to paste again, and Next turns on. A rung that CLICK holds somewhere, such as
+    a moved rung, is never `PASTED`.
+  - ClickNick cannot read a copied rung (`decode_copied` returns None). The card says to compare by eye.
+  - Anything else does not match. The card says what was copied.
+- If the step was copied and then the user's copy replaced it, the Copy line says so (`_replaced_at`). Only that
+  step's card says it.
 - A program that ClickNick copies whole has no check. It replaces every rung, so there is no selection to check.
 - Tests never use the real clipboard. For every test, `tests/conftest.py` replaces `_user32` in
-  `ladder/clipboard.py` and `win32clipboard.OpenClipboard`. A test fakes `read_from_clipboard` and
-  `decode_copied`.
+  `ladder/clipboard.py` and `win32clipboard.OpenClipboard`. A call that reaches them fails the test through
+  `pytest.fail`, which `except Exception` cannot catch. A test fakes `read_from_clipboard` and `decode_copied`.
 
 ## Comments that ClickNick could not read
 

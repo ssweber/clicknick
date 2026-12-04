@@ -150,6 +150,12 @@ def copy_to_clipboard(data: bytes, owner_hwnd: int | None = None) -> None:
             raise RuntimeError(_copy_failed("SetClipboardData"))
     finally:
         _user32.CloseClipboard()
+    global _own_copy
+    _own_copy = clipboard_sequence()
+
+
+# The clipboard's change count just after this process last wrote CLICK's rungs to it
+_own_copy: int | None = None
 
 
 def clipboard_sequence() -> int:
@@ -163,6 +169,15 @@ def clipboard_sequence() -> int:
 def holds_click_rungs() -> bool:
     """Return whether the clipboard holds CLICK's own format. The clipboard stays closed."""
     return bool(_user32.IsClipboardFormatAvailable(CLICK_CLIPBOARD_FORMAT))
+
+
+def holds_own_copy() -> bool:
+    """Return whether the clipboard still holds the rungs that this process last copied.
+
+    ``copy_to_clipboard`` writes them, for Review Changes and for Load Ladder CSV. Another
+    process, such as ``clicknick-rung load``, is not seen. The clipboard stays closed.
+    """
+    return _own_copy is not None and _own_copy == clipboard_sequence()
 
 
 def read_from_clipboard() -> bytes:

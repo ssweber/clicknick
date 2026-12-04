@@ -173,7 +173,8 @@ def _bare_window(folder_names: list[str] = NAMES):
     window._get_click_hwnd = lambda: 0
     window._copy_watch = Mock()
     window._matched_at = None
-    window._copy_replaced = False
+    window._replaced_at = None
+    window._questions = 0
     return window
 
 
@@ -565,6 +566,7 @@ def test_first_time_tips_show_once(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(f"{MODULE}.messagebox.showinfo", showinfo)
     window = ReviewChangesWindow.__new__(ReviewChangesWindow)
     window.winfo_exists = lambda: True
+    window._questions = 0
 
     window._show_first_time_tips()
     window._show_first_time_tips()
@@ -903,9 +905,10 @@ def test_removed_rungs_are_a_step_with_nothing_to_copy(monkeypatch, copies) -> N
     assert _action(window) == "Next →"
     assert _status(window).startswith("Delete rungs 2 to 3 in CLICK\nmain.csv, step 1 of 1\n")
     assert _told(window) == (
-        "In CLICK, click the rung number [2]. Then press [Shift]+[↓] until [3] is selected too.\n"
-        "Press [Ctrl+C]. ClickNick checks the copy against the red rungs below. Or check them "
-        "by eye.\n"
+        "In CLICK, click the rung number [2]. Then press [Shift]+[↓] until rung [3] is "
+        "selected too.\n"
+        "Press [Ctrl+C]. ClickNick checks the copy against the red rungs below. Or compare "
+        "the selection with the red rungs by eye.\n"
         "If the selection does not match, do not delete. The delete may already be done. "
         "If it matches, press [Delete]."
     )
@@ -935,8 +938,8 @@ def test_a_delete_below_new_rungs_numbers_its_rungs_as_click_shows_them(
     assert _status(window).startswith("Delete rung 5 in CLICK\nmain.csv, step 2 of 2\n")
     assert _told(window) == (
         "In CLICK, click the rung number [5] to select the rung.\n"
-        "Press [Ctrl+C]. ClickNick checks the copy against the red rungs below. Or check them "
-        "by eye.\n"
+        "Press [Ctrl+C]. ClickNick checks the copy against the red rungs below. Or compare "
+        "the selection with the red rungs by eye.\n"
         "If the selection does not match, do not delete. The delete may already be done. "
         "If it matches, press [Delete]."
     )
@@ -962,7 +965,8 @@ def test_each_step_says_where_its_rungs_go_in_click(monkeypatch, copies) -> None
         "Replace rungs 2 to 4 in CLICK with 3 new rungs\nmain.csv, step 1 of 1"
     )
     select = (
-        "In CLICK, click the rung number [2]. Then press [Shift]+[↓] until [4] is selected too."
+        "In CLICK, click the rung number [2]. Then press [Shift]+[↓] until rung [4] is "
+        "selected too."
     )
     paste = (
         "If the selection does not match, do not paste. The paste may already be in CLICK. "
@@ -4206,8 +4210,8 @@ def test_a_step_that_deletes_a_moved_rung_asks_before_the_delete(monkeypatch, co
     assert _action(window) == "Next →"
     assert _told(window) == (
         "In CLICK, click the rung number [1] to select the rung.\n"
-        "Press [Ctrl+C]. ClickNick checks the copy against the red rungs below. Or check them "
-        "by eye.\n"
+        "Press [Ctrl+C]. ClickNick checks the copy against the red rungs below. Or compare "
+        "the selection with the red rungs by eye.\n"
         "If the selection does not match, do not delete. The delete may already be done. "
         "If it matches, press [Delete]."
     )
@@ -4823,8 +4827,9 @@ def test_a_matching_selection_puts_the_new_rungs_on_the_clipboard(monkeypatch, c
     _click_copies(monkeypatch, window, *_CLICK[1:])
 
     assert copies == [(RUNGS[1:], 2)]
-    window._copy_watch.skip_current.assert_called_once_with()
-    assert "Selection matches rungs [2] to [4]. Press [Ctrl+V]." in _status(window)
+    assert (
+        "Selection matches rungs [2] to [4]. The new rungs are on the clipboard. Press [Ctrl+V]."
+    ) in _status(window)
     assert _current_line(window).startswith("If the selection does not match, do not paste.")
     # The paste may now be in CLICK, so leaving the step and Restart both ask first
     assert window._maybe_pasted()
@@ -4853,9 +4858,74 @@ def test_a_mismatch_after_copy_says_the_copy_is_gone(monkeypatch, copies) -> Non
 
     _click_copies(monkeypatch, window, *_CLICK[1:3])
 
-    assert "Then your copy in CLICK replaced them on the clipboard." in _status(window)
+    assert (
+        "You copied 3 rungs here. Then you copied rungs in CLICK, and they replaced the new "
+        "rungs on the clipboard."
+    ) in _status(window)
     # The user may have pasted before the copy in CLICK
     assert window._maybe_pasted()
+
+
+def test_the_copy_is_gone_only_on_the_step_where_it_went(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, _rungs_differ(1, 3, 4))
+    window._on_action()  # Copy
+    _click_copies(monkeypatch, window, *RUNGS[1:3])  # Not an empty rung
+    assert "replaced the new rungs" in _status(window)
+
+    window._on_action()  # Next
+    # As when the folder is read again and the copied step stays (_keep_copy)
+    window._copied = True
+    window._update_card()
+
+    assert "2 rungs on the clipboard." in _status(window)
+    assert "replaced the new rungs" not in _status(window)
+
+
+def test_the_same_rungs_in_another_program_are_not_copied(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
+    window._changes["subroutines/a.csv"] = compare_rungs(_CLICK, _CLICK)
+
+    _click_copies(monkeypatch, window, *_CLICK[1:])
+
+    assert copies == []
+    assert "Selection matches" not in _status(window)
+    assert (
+        "The content matches, but CLICK has the same rungs in another place too. "
+        "subroutines/a.csv also has them. Check that you selected rungs [2] to [4] in "
+        'main.csv. Then click "Copy 3 rungs" here, and press [Ctrl+V].'
+    ) in _status(window)
+    assert not _next_enabled(window)
+
+
+def test_a_moved_rung_is_not_taken_as_the_paste(monkeypatch, copies) -> None:
+    """CLICK holds the new rung Y001 at rung 4. A copy of it says so, and Next stays off."""
+    window = _on_main(monkeypatch, compare_rungs([*RUNGS[1:], RUNGS[0]], RUNGS))
+    assert _status(window).startswith("Add 1 rung above rung 1 in CLICK\n")
+
+    _click_copies(monkeypatch, window, RUNGS[0])
+
+    assert copies == []
+    assert "Do not paste again" not in _status(window)
+    assert "You copied rung [4]. It is not empty." in _status(window)
+    assert not _next_enabled(window)
+
+
+def test_no_copy_is_checked_while_a_question_is_open(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
+    checked: list[str] = []
+
+    def question(*_args, **_kwargs) -> bool:
+        _click_copies(monkeypatch, window, *_CLICK[1:])
+        checked.append(_status(window))
+        return False
+
+    monkeypatch.setattr(f"{MODULE}.messagebox.askyesno", question)
+    window._copied = True  # So Restart asks
+    window._on_restart()
+
+    assert checked
+    assert copies == []
+    assert "Selection matches" not in checked[0]
 
 
 def test_a_copy_of_the_new_rungs_turns_next_on(monkeypatch, copies) -> None:
@@ -4866,7 +4936,7 @@ def test_a_copy_of_the_new_rungs_turns_next_on(monkeypatch, copies) -> None:
     _click_copies(monkeypatch, window, *RUNGS[1:])
 
     assert copies == []
-    assert "do not paste again" in _status(window)
+    assert "Do not paste again" in _status(window)
     assert _next_enabled(window)
     assert window._maybe_pasted()
 
@@ -4879,9 +4949,21 @@ def test_a_copy_that_cannot_be_read_falls_back_to_the_eye(monkeypatch, copies) -
     assert copies == []
     assert (
         "ClickNick cannot read a rung that you copied, so it cannot check the selection. "
-        "The clipboard holds what you copied in CLICK. Check the selection by eye. Then click "
-        '"Copy 3 rungs" and press [Ctrl+V].'
+        "The clipboard holds what you copied in CLICK. Compare the selection with the red "
+        'rungs by eye. Then click "Copy 3 rungs" here, and press [Ctrl+V].'
     ) in _status(window)
+
+
+def test_after_copy_the_card_says_how_to_copy_again(monkeypatch, copies) -> None:
+    """The Copy button reads "Copied" now, so the card does not name "Copy 3 rungs" alone."""
+    window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
+    window._on_action()  # Copy
+
+    _click_copies(monkeypatch, window, None)
+
+    assert ('Then click the program\'s row, then "Copy 3 rungs", and press [Ctrl+V].') in _status(
+        window
+    )
 
 
 def test_a_matching_delete_says_to_press_delete(monkeypatch, copies) -> None:
@@ -4901,9 +4983,10 @@ def test_an_add_step_checks_for_one_empty_rung(monkeypatch, copies) -> None:
     _click_copies(monkeypatch, window, empty_rung(""))
 
     assert copies == [((RUNGS[0],), 1)]
-    assert "Selection is an empty rung. Check that it is rung [1]. Then press [Ctrl+V]." in _status(
-        window
-    )
+    assert (
+        "Selection is an empty rung. Check that it is rung [1]. The new rungs are on the "
+        "clipboard. Press [Ctrl+V]."
+    ) in _status(window)
 
 
 def test_a_match_on_a_step_that_asks_about_a_comment_asks_nothing(monkeypatch, copies, ask) -> None:
@@ -4915,7 +4998,7 @@ def test_a_match_on_a_step_that_asks_about_a_comment_asks_nothing(monkeypatch, c
     assert copies == []
     assert not ask.called
     assert (
-        'Selection matches rung [3]. Click "Copy 1 rung" here and answer the question. '
+        'Selection matches rung [3]. Click "Copy 1 rung" here, and answer the question. '
         "Then press [Ctrl+V]."
     ) in _status(window)
 

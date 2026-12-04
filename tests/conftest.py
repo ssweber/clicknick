@@ -111,7 +111,8 @@ class _NoClipboard:
 
     The clipboard's change count never changes, and it never holds CLICK's rungs. So Review
     Changes never reads the clipboard in a test. A call that would open the clipboard fails
-    the test, because it would wipe what the user copied.
+    the test, because it would wipe what the user copied. ``pytest.fail`` is not an
+    ``Exception``, so code that catches errors cannot hide the failure.
     """
 
     def GetClipboardSequenceNumber(self) -> int:  # noqa: N802 - the Windows name
@@ -121,7 +122,7 @@ class _NoClipboard:
         return False
 
     def __getattr__(self, name: str):
-        raise AssertionError(f"A test called the real clipboard ({name}). Fake it.")
+        pytest.fail(f"A test called the real clipboard ({name}). Fake it.", pytrace=False)
 
 
 @pytest.fixture(autouse=True)
@@ -132,7 +133,9 @@ def _no_real_clipboard(monkeypatch):
     from clicknick.ladder import clipboard
 
     def _refuse(*_args):
-        raise AssertionError("A test opened the real clipboard. Fake it.")
+        pytest.fail("A test opened the real clipboard. Fake it.", pytrace=False)
 
     monkeypatch.setattr(clipboard, "_user32", _NoClipboard())
+    # Each test starts with no copy of ClickNick's own on record
+    monkeypatch.setattr(clipboard, "_own_copy", None)
     monkeypatch.setattr(win32clipboard, "OpenClipboard", _refuse)

@@ -6,7 +6,7 @@ delete. This module says whether that copy is the step's selection. It never imp
 
 from __future__ import annotations
 
-from collections.abc import Hashable, Sequence
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 
@@ -19,11 +19,15 @@ from .rung_diff import compare_key
 class Outcome(Enum):
     """What the check found."""
 
-    # The copy is the step's rungs, and CLICK has that run of rungs in one place only
+    # The copy can only be the step's rungs: CLICK holds those rungs in one place, in one
+    # program. For a step that adds rungs, the copy is one empty rung, and CLICK holds no
+    # other empty rung.
     MATCH = "match"
-    # The copy has the content of the step's rungs, but CLICK has the same run elsewhere too
+    # The copy has the content of the step's rungs, but CLICK holds the same rungs in another
+    # place too, in this program or another one
     SAME_ELSEWHERE = "same_elsewhere"
-    # The copy holds the rungs that the step pastes, so CLICK may already hold the paste
+    # The copy holds the rungs that the step pastes, and CLICK holds them nowhere else. So
+    # CLICK may already hold the paste.
     PASTED = "pasted"
     DIFFERS = "differs"
     # ClickNick cannot read a copied rung, or the copy holds no rungs
@@ -41,8 +45,10 @@ class CopyCheck:
     at: tuple[int, int] | None = None
     # How many places in the program hold the copied rungs, one after another
     places: int = 0
-    # For SAME_ELSEWHERE, the first number of each other place
+    # For SAME_ELSEWHERE, the first number of each other place in the step's program
     elsewhere: tuple[int, ...] = ()
+    # The other programs that hold the copied rungs, one after another
+    programs: tuple[str, ...] = ()
     # The End and Return instructions that the copy holds and the step's rungs do not, as
     # ("End", number). The number is None if the copy is not one place in the program.
     ends: tuple[tuple[str, int | None], ...] = ()
@@ -103,32 +109,59 @@ def check_copy(
     new: Sequence[Rung],
     *,
     ignore_spacing: bool,
+    others: Mapping[str, Sequence[Rung]] | None = None,
 ) -> CopyCheck:
     """Compare *copied* with the rungs that a step tells the user to select.
 
-    *held* is the program as CLICK holds it when the user reaches the step. *selected* holds
-    the numbers in *held* of the rungs that the step pastes over or deletes. It is empty for
-    a step that adds rungs, which pastes over one new empty rung. *new* holds the rungs that
-    the step pastes, and is empty for a delete. Rungs compare by ``compare_key``, under the
-    window's *ignore_spacing* setting.
+    *held* is the step's program as CLICK holds it when the user reaches the step. *others*
+    holds each other program that ClickNick knows, by name, as CLICK holds it then. *selected*
+    holds the numbers in *held* of the rungs that the step pastes over or deletes. It is
+    empty for a step that adds rungs, which pastes over one new empty rung. *new* holds the
+    rungs that the step pastes, and is empty for a delete. Rungs compare by ``compare_key``,
+    under the window's *ignore_spacing* setting.
+
+    The result is MATCH only if the copy can come from no other rungs that CLICK holds.
     """
     if copied is None or not copied.rungs:
         return CopyCheck(Outcome.UNKNOWN)
     count = len(copied.rungs)
     places = _places(copied, held, ignore_spacing=ignore_spacing)
-    at = (places[0], places[0] + count - 1) if len(places) == 1 else None
+    programs = tuple(
+        name
+        for name, rungs in (others or {}).items()
+        if _places(copied, rungs, ignore_spacing=ignore_spacing)
+    )
+    # Where the copy came from, if CLICK holds those rungs in one place only
+    at = (places[0], places[0] + count - 1) if len(places) == 1 and not programs else None
     if not selected:
         if count == 1 and _is_blank(copied.rungs[0]):
-            return CopyCheck(Outcome.MATCH, count, at, len(places))
+            if places or programs:
+                # CLICK holds another empty rung, so the copy can be that one
+                return CopyCheck(
+                    Outcome.SAME_ELSEWHERE,
+                    count,
+                    None,
+                    len(places),
+                    elsewhere=tuple(places),
+                    programs=programs,
+                )
+            return CopyCheck(Outcome.MATCH, count)
     else:
         wanted = [held[number - 1] for number in selected if number <= len(held)]
         if len(wanted) == len(selected) and _same(copied, wanted, ignore_spacing=ignore_spacing):
-            others = tuple(place for place in places if place != selected[0])
-            if others:
-                return CopyCheck(Outcome.SAME_ELSEWHERE, count, None, len(places), elsewhere=others)
+            here = tuple(place for place in places if place != selected[0])
+            if here or programs:
+                return CopyCheck(
+                    Outcome.SAME_ELSEWHERE,
+                    count,
+                    None,
+                    len(places),
+                    elsewhere=here,
+                    programs=programs,
+                )
             return CopyCheck(Outcome.MATCH, count, at, len(places))
-    if new and _same(copied, new, ignore_spacing=ignore_spacing):
-        return CopyCheck(Outcome.PASTED, count, at, len(places))
+    if new and not places and not programs and _same(copied, new, ignore_spacing=ignore_spacing):
+        return CopyCheck(Outcome.PASTED, count)
     step_ends = _end_words([held[number - 1] for number in selected if number <= len(held)])
     ends: list[tuple[str, int | None]] = []
     for index, rung in enumerate(copied.rungs):
@@ -138,4 +171,12 @@ def check_copy(
             else:
                 ends.append((word, at[0] + index if at else None))
     has_logic = not selected and count == 1
-    return CopyCheck(Outcome.DIFFERS, count, at, len(places), ends=tuple(ends), has_logic=has_logic)
+    return CopyCheck(
+        Outcome.DIFFERS,
+        count,
+        at,
+        len(places),
+        programs=programs,
+        ends=tuple(ends),
+        has_logic=has_logic,
+    )
