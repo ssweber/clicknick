@@ -218,7 +218,10 @@ def _modbus_lines(token: Send | Receive) -> list[Line]:
     lines.append(Info("Slave Addr", _remote(token)))
     if token.quantity != 1:
         lines.append(Info("NO. of Master Addresses", str(token.quantity)))
-    if token.word_swap:
+    # CLICK's Receive shows Word Swap even when it is off. Its Send was only seen without the line.
+    if isinstance(token, Receive):
+        lines.append(Info("Word Swap", "ON" if token.word_swap else "OFF"))
+    elif token.word_swap:
         lines.append(Info("Word Swap", "ON"))
     return lines
 

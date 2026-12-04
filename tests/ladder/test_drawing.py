@@ -243,6 +243,13 @@ def test_nothing_on_a_box_row_is_drawn_on_its_own():
     assert "NOP" not in texts(drawing)
 
 
+def test_a_receive_shows_word_swap_off_and_a_send_does_not():
+    receive = texts(lay_out_rung(one_rung(BOX_RUNGS["Receive"][0], "C1"), M))
+    assert {"Word Swap", "OFF"} <= set(receive)
+    send = texts(lay_out_rung(one_rung(BOX_RUNGS["Send"][0], "C1"), M))
+    assert "Word Swap" not in send
+
+
 def test_a_type_with_no_row_still_draws_as_a_named_box():
     class Gadget:
         pass
