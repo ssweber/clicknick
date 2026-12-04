@@ -114,7 +114,7 @@ ROWS = [
         "Three outputs, one with a branch contact",
         "probe",
         7,
-        **editor(1, 752, 905, 1268, left=660),
+        **editor(2, 356, 555, 1085, left=660),
     ),
     Row("Timer, on delay", "probe", 8, **editor(3, 85, 250, 1085)),
     Row("Timer, retentive with reset", "probe", 9, **editor(3, 250, 416, 1085)),
