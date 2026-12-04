@@ -38,7 +38,6 @@ from .boxes import (
     Columns,
     Field,
     Info,
-    OutCoil,
     Pattern,
     Plain,
     Word,
@@ -336,7 +335,9 @@ class _Layout:
                 tail = "-" if row and row[-1] not in ("", "|") else ""
             if tail == "-" or (r == 0 and empty):
                 reaches.add(r)
-                self.shapes.append(Line(1 + used * m.cell, wires[r], x_af, wires[r]))
+                # An empty rung has nothing in column A, so its wire starts at the rail.
+                start = 1 if empty else 1 + used * m.cell
+                self.shapes.append(Line(start, wires[r], x_af, wires[r]))
 
         # Instructions
         covered: set[int] = set()
@@ -560,9 +561,12 @@ class _Layout:
         out.append(Line(x + 3 * q - 0.5, top + b - 2, x + b - 1, top + b - 2))
         return x + b
 
+    def icon_size(self) -> int:
+        return max(10, round(1.1 * self.m.line))
+
     def icon(self, out: list[Shape], name: str, x: float, y: float) -> float:
         """Draw the small symbol of an Out mode with its left edge at *x*, centred on *y*. Return its right."""
-        s = max(8, round(0.8 * self.m.line))
+        s = self.icon_size()
         h = s / 2
         color = "icon"
         if name == "wave":
@@ -635,7 +639,7 @@ class _Layout:
                 for i, name in enumerate(line.names):
                     if i >= len(cols):
                         cols.append(0.0)
-                    cols[i] = max(cols[i], m.width(name, "small"))
+                    cols[i] = max(cols[i], m.width(name, "bold"))
         return name_w, cols
 
     def line_height(self, line: Any) -> float:
@@ -645,7 +649,7 @@ class _Layout:
         if isinstance(line, Pattern):
             return (len(line.steps) + 1) * m.height("small") + 2
         if isinstance(line, Columns):
-            return m.height("small")
+            return m.height("bold")
         return m.line
 
     def box_height(self, token: Any, spec: BoxSpec) -> float:
@@ -763,7 +767,7 @@ class _Layout:
             elif isinstance(line, Columns):
                 for i, name in enumerate(line.names):
                     if i < len(cols):
-                        out.append(Text(col_x[i] + cols[i] / 2, y, name, "small", "label", "n"))
+                        out.append(Text(col_x[i] + cols[i] / 2, y, name, "bold", "ink", "n"))
             elif isinstance(line, Pattern):
                 self.pattern(out, line, bx + pad, y)
             y += h
@@ -785,9 +789,10 @@ class _Layout:
             r = round(0.45 * m.line)
             out.append(Oval(x + stub, y - r, x + stub + 2 * r, y + r))
             self.label(out, x + stub + r, y - r - 1, output.address, m.cell)
-            end = x + stub + 2 * r
             if icon:
-                self.icon(out, icon, end + 4, y)
+                # CLICK draws the icon of an Out mode under the circle.
+                size = self.icon_size()
+                self.icon(out, icon, x + stub + r - size / 2, y + r + 2 + size / 2)
         elif isinstance(output, Word):
             bracket = round(0.5 * m.line)
             out.append(Line(x + stub, y - bracket, x + stub, y + bracket))
@@ -797,8 +802,6 @@ class _Layout:
             out.append(Line(end + 2, y - bracket, end + 2, y + bracket))
             out.append(Line(end + 2, y - bracket, end - 1, y - bracket))
             out.append(Line(end + 2, y + bracket, end - 1, y + bracket))
-        elif isinstance(output, OutCoil):
-            self.coil_shape(out, x + stub, y, output.word, 0, address=output.address, icon=icon)
 
     def pattern_width(self, line: Pattern) -> float:
         m = self.m

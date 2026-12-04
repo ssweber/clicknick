@@ -47,6 +47,9 @@ NICKNAMES = {
     "CT1": "Batch_Count",
     "C40": "_TUMBLER_Run",
     "DS20": "Tank_Level_Copy",
+    # Written by shoot2.py for probe2.csv
+    "C5": "Lamp_Toggle",
+    "TXT1": "Batch_Name",
 }
 
 
@@ -67,13 +70,18 @@ class Row:
 P1, P2, P3, P4 = (f"screens/preview-page-{n}.png" for n in (1, 2, 3, 4))
 
 
-def editor(page: int, y1: int, y2: int, af: int, left: int = 250, right: int = 1460) -> dict:
+def editor(page: int, y1: int, y2: int, af: int, left: int = 250, right: int = 1460, folder: str = "screens") -> dict:
     """Return the picture of a rung in CLICK's editor: the rail and column A, then the AF column.
 
     The editor runs every wire across the empty columns to AF at the right edge. Cutting out that middle
     puts the instruction near the contacts, as in Print Preview.
     """
-    return {"shot": f"screens/editor-page-{page:02}.png", "crops": ((0, y1, left, y2), (af, y1, right, y2))}
+    return {"shot": f"{folder}/editor-page-{page:02}.png", "crops": ((0, y1, left, y2), (af, y1, right, y2))}
+
+
+def editor2(page: int, y1: int, y2: int) -> dict:
+    """Return the picture of a rung of probe2.csv in CLICK's editor (the shots of ``shoot2.py``)."""
+    return editor(page, y1, y2, 1085, left=250, right=1455, folder="screens2")
 
 
 def preview(page: str, x2: int, y1: int, y2: int) -> dict:
@@ -117,6 +125,22 @@ ROWS = [
     Row("A long rung of 31 contacts", "probe", 31, **preview(P4, 1240, 404, 802),
         note="CLICK's Print Preview wraps it. ClickNick draws one line, and the pane scrolls sideways."),
     Row("A comment of three lines, with bold text", "probe", 32, **preview(P4, 760, 805, 975)),
+    Row("Out (Toggle)", "probe2", 0, **editor2(1, 20, 97)),
+    Row("Out, one-shot", "probe2", 1, **editor2(1, 97, 174)),
+    Row("Out of a range", "probe2", 2, **editor2(1, 174, 251)),
+    Row("Out (Debounce)", "probe2", 3, **editor2(1, 251, 494)),
+    Row("Out (Flasher)", "probe2", 4, **editor2(2, 20, 263)),
+    Row("Out (Timed)", "probe2", 5, **editor2(2, 263, 431)),
+    Row("Copy to text, Suppress", "probe2", 6, **editor2(2, 431, 585)),
+    Row("Copy text to a value", "probe2", 7, **editor2(2, 585, 739)),
+    Row("Copy binary to text", "probe2", 8, **editor2(2, 739, 893)),
+    Row("Copy text to text (the text badge)", "probe2", 9, **editor2(3, 327, 465)),
+    Row("Search on text", "probe2", 10, **editor2(3, 465, 619)),
+    Row("Copy hex to double (the H and D badges)", "probe2", 11, **editor2(3, 619, 757)),
+    Row("Break", "probe2", 13, **editor2(4, 383, 460)),
+    Row("Continue", "probe2", 14, **editor2(4, 460, 537)),
+    Row("Set, immediate", "probe2", 16, **editor2(4, 598, 675)),
+    Row("End", "probe2", 17, **editor2(4, 675, 730)),
     Row("Changed cells in a rung that goes away", "probe", 3, **preview(P1, 1160, 366, 445), marks=GOES,
         note="Column B and the coil are marked."),
     Row("Changed cells in a new rung", "probe", 13, **preview(P2, 760, 520, 655), marks=NEW,

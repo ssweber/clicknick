@@ -24,13 +24,13 @@ FONT_SPECS = {
     "comment_bold": (9, "bold"),
 }
 
-# The badge colours were read from CLICK 4.00 screenshots. The text badge's colours are a guess.
+# The badge colours were read from CLICK 4.00 screenshots.
 COLORS = {
     "ink": "#000000",
     "nick": "#1a1aff",
     "label": "#000000",
     "comment": "#000000",
-    "icon": "#1f4e9e",
+    "icon": "#000000",
     "badge.B": "#2f4a46",
     "badge_text.B": "#86e0d4",
     "badge.I": "#5ccf5c",
@@ -41,8 +41,8 @@ COLORS = {
     "badge_text.F": "#4a0838",
     "badge.H": "#e86060",
     "badge_text.H": "#4a0505",
-    "badge.T": "#f0c040",
-    "badge_text.T": "#4a3200",
+    "badge.T": "#f4f2a0",
+    "badge_text.T": "#3a3a20",
     "badge.immediate": "#3a78d8",
     "badge_text.immediate": "#ffffff",
     # The word colours of Review Changes' panes: darker than a changed rung's background.

@@ -227,10 +227,45 @@ def test_the_rail_runs_the_full_height():
     assert rail[0].y2 == drawing.height
 
 
-def test_an_empty_rung_with_a_nop_draws_one_wire():
-    rung = lc.Rung([[""] * 31], ["NOP"], None)
+@pytest.mark.parametrize("token", ["NOP", lc.End()])
+def test_an_empty_rung_draws_its_wire_from_the_rail(token):
+    rung = lc.Rung([[""] * 31], [token], None)
     drawing = lay_out_rung(rung, M)
-    assert "NOP" in texts(drawing)
+    wires = [s for s in drawing.shapes if isinstance(s, Line) and s.y1 == s.y2 == drawing.first_wire]
+    assert min(w.x1 for w in wires) == 1
+
+
+@pytest.mark.parametrize(
+    ("convert", "word"),
+    [
+        ("copy(DS1,TXT1,convert=to_text(suppress_zero=1,termination_code=none))", "Suppress"),
+        ("copy(TXT1,DS2,convert=to_value)", "Character"),
+        ("copy(DS1,TXT1,convert=to_binary)", "Binary"),
+    ],
+)
+def test_a_copy_that_converts_shows_its_option(convert, word):
+    shown = texts(lay_out_rung(one_rung(convert, "X003"), M))
+    assert "Option" in shown
+    assert word in shown
+
+
+def test_a_copy_that_does_not_convert_has_no_option_line():
+    assert "Option" not in texts(lay_out_rung(one_rung("copy(TXT1,TXT2)", "X003"), M))
+
+
+@pytest.mark.parametrize(
+    ("token", "rows"),
+    [
+        ("debounce(C7,on_acc=TD1,on_preset=DS1,off_acc=TD2,off_preset=DS2,unit=Tms)", {"On Time", "Off Time"}),
+        ("timed(C9,on_acc=TD5,on_preset=DS5,unit=Ts)", {"On Time"}),
+    ],
+)
+def test_an_out_mode_draws_its_rows_and_a_bit_output(token, rows):
+    drawing = lay_out_rung(one_rung(token, "X002"), M)
+    shown = set(texts(drawing))
+    assert {"Unit", "Setpoint", "Current", "Output", *rows} <= shown
+    assert any(isinstance(s, Oval) for s in drawing.shapes)
+    assert not any(isinstance(s, Arc) and s.extent == 140 for s in drawing.shapes)
 
 
 def test_a_down_counter_draws_no_wire_into_its_empty_first_row():

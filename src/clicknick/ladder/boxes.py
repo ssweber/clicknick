@@ -115,16 +115,7 @@ class Word:
     address: str
 
 
-@dataclass(frozen=True)
-class OutCoil:
-    """An Out coil at the end of the output wire, as the Out modes draw it."""
-
-    label: str
-    address: str
-    word: str = "OUT"
-
-
-Output = Bit | Word | OutCoil
+Output = Bit | Word
 
 # ---------------------------------------------------------------- one row of the table
 
@@ -173,24 +164,23 @@ PORT_NAMES = {
     "slot1_1": "Slot1 Port:1",
     "slot1_2": "Slot1 Port:2",
 }
-COPY_CONVERT = {"to_value": "Copy Value", "to_text": "Copy Character", "to_binary": "Copy Binary",
-                "to_ascii": "Copy ASCII"}
+# The word on a Copy's Option line, for each laddercodec convert. CLICK 4.00 was observed to show "Character"
+# for to_value, "Binary" for to_binary, and "Suppress" for to_text with suppress_zero. The other words are
+# guesses that no one has checked in CLICK.
+COPY_CONVERT = {"to_value": "Character", "to_text": "Unsuppress", "to_binary": "Binary", "to_ascii": "ASCII"}
 
 
-def _copy_options(token: Any) -> list[Line]:
-    """Return the option lines of a Copy or a Block Copy that changes the data on the way."""
-    lines: list[Line] = []
+def _copy_option(token: Any) -> list[Line]:
+    """Return the Option line of a Copy that converts its data, or no line."""
     convert = getattr(token, "convert", None)
-    if convert:
-        lines.append(Info("Option", COPY_CONVERT.get(convert, convert)))
-    if getattr(token, "suppress_zero", None):
-        lines.append(Info("Suppress Zero", "ON"))
+    if not convert:
+        return []
+    word = COPY_CONVERT.get(convert, convert)
+    if convert == "to_text" and getattr(token, "suppress_zero", False):
+        word = "Suppress"
     if getattr(token, "exponential", False):
-        lines.append(Info("Format", "Exponential"))
-    termination = getattr(token, "termination_code", "")
-    if convert == "to_ascii" and termination not in ("", "0"):
-        lines.append(Info("Termination Code", termination))
-    return lines
+        word = "Exponential"
+    return [Info("Option", word)]
 
 
 def _remote(token: Send | Receive) -> str:
@@ -248,9 +238,9 @@ def _drum_lines(token: Drum) -> list[Line]:
 
 
 def _out_mode_lines(token: OutVariant) -> list[Line]:
-    lines: list[Line] = [Columns(("Setpoint", "Current"))]
+    lines: list[Line] = [Info("Unit", TIME_UNITS.get(token.unit, token.unit)), Columns(("Setpoint", "Current"))]
     if token.kind == "timed":
-        lines.append(Field("Time", (token.on_preset, token.on_acc)))
+        lines.append(Field("On Time", (token.on_preset, token.on_acc)))
     else:
         lines.append(Field("On Time", (token.on_preset, token.on_acc)))
         lines.append(Field("Off Time", (token.off_preset, token.off_acc)))
@@ -287,16 +277,16 @@ BOXES: dict[type, BoxSpec] = {
     CopyInstruction: BoxSpec(
         title=lambda t: "Copy",
         corner=lambda t: "Single",
-        lines=lambda t: [Field("Src", (t.source,), partner=t.dest), Field("Des", (t.dest,)), *_copy_options(t)],
+        lines=lambda t: [*_copy_option(t), Field("Src", (t.source,), partner=t.dest), Field("Des", (t.dest,))],
         oneshot=True,
     ),
     BlockCopy: BoxSpec(
         title=lambda t: "Copy",
         corner=lambda t: "Block",
         lines=lambda t: [
+            *_copy_option(t),
             Field("Src", (t.source_start, t.source_end)),
             Field("Des", (t.dest_start, t.dest_end)),
-            *_copy_options(t),
         ],
         oneshot=True,
     ),
@@ -382,11 +372,10 @@ BOXES: dict[type, BoxSpec] = {
         min_cells=1.2,
     ),
     OutVariant: BoxSpec(
-        title=lambda t: f"Out ({t.kind.capitalize()})",
-        corner=lambda t: TIME_UNITS.get(t.unit, t.unit),
+        title=lambda t: f"Out({t.kind.capitalize()})",
         lines=_out_mode_lines,
         inputs=lambda t: ("Enable",),
-        outputs=lambda t: (OutCoil("Output", t.operand),),
+        outputs=lambda t: (Bit("Output", t.operand),),
         icon=lambda t: OUT_MODE_ICONS.get(t.kind, ""),
         rows=2,
         min_cells=2.0,
