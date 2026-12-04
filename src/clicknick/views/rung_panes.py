@@ -14,7 +14,16 @@ from tkinter import ttk
 
 from laddercodec import Coil, Rung
 
-from ..ladder.drawing import CellMarks, Rect, RungDrawing, lay_out_rung
+from ..ladder.drawing import (
+    CellMarks,
+    Metrics,
+    Rect,
+    RungDrawing,
+    Shape,
+    bbox,
+    column_widths,
+    lay_out_rung,
+)
 from ..services.rung_diff import (
     MORE_RUNGS,
     MorePlace,
@@ -44,6 +53,9 @@ _BAND = {"goes": "#ffeef0", "new": "#e6ffed", "skipped": "#f6f8fa"}
 _GUTTER_BAND = {"goes": "#ffdce0", "new": "#cdffd8"}
 # The line under each rung
 _RUNG_EDGE = "#d8dee4"
+# The grey line before the output column, as in CLICK
+_DIVIDER = "#b4b4b4"
+_DIVIDER_WIDTH = 3
 # The edge at the left of the gutter that marks the current difference
 _CURRENT = "#0969da"
 _MARGIN = 5  # Pixels left of the numbers, where the current difference's edge goes
@@ -97,6 +109,10 @@ class PanesContent:
     # The second shows the ones the user has after the paste.
     now_nicknames: Mapping[str, str] = field(default_factory=dict)
     after_nicknames: Mapping[str, str] = field(default_factory=dict)
+    # Every rung the panes can show at this step, those behind the bars too: CLICK's rungs,
+    # then the proposed ones. The columns are measured from them, so a press on a bar does
+    # not change how wide the columns are.
+    rungs: tuple[tuple[Rung, ...], tuple[Rung, ...]] = ((), ())
 
 
 @dataclass
@@ -143,14 +159,34 @@ def _program_of(content: PanesContent) -> object:
     return about[0] if isinstance(about, tuple) else about
 
 
-def _cell_marks(drawing: RungDrawing) -> list[tuple[float, float]]:
-    """Return where each marked cell or instruction of *drawing* starts and ends, in the pane.
+def _conditions(drawing: RungDrawing) -> list[Shape]:
+    """Return the shapes of *drawing* that are not in its output column.
 
-    The mark behind a changed comment is left out. It sits above the first wire.
+    These go on the canvas that scrolls sideways: the condition columns, the wires to the
+    output column, the left rail and the comment.
+    """
+    outputs = {id(shape) for shape in drawing.outputs}
+    return [shape for shape in drawing.shapes if id(shape) not in outputs]
+
+
+def _conditions_width(drawing: RungDrawing, metrics: Metrics) -> float:
+    """Return how wide the part of *drawing* left of its output column is.
+
+    A long comment can reach past the start of the output column.
+    """
+    return max(drawing.output_x, bbox(_conditions(drawing), metrics)[2])
+
+
+def _cell_marks(drawing: RungDrawing) -> list[tuple[float, float]]:
+    """Return where each marked cell of *drawing* starts and ends, in the pane.
+
+    Only the marks in the condition columns count, because only they scroll out of view to
+    the side. The marks in the output column are always in view. The mark behind a changed
+    comment is left out too. It sits above the first wire.
     """
     return [
         (_PAD + shape.x1, _PAD + shape.x2)
-        for shape in drawing.shapes
+        for shape in _conditions(drawing)
         if isinstance(shape, Rect)
         and shape.fill.startswith("mark.")
         and shape.y2 > drawing.first_wire
@@ -204,14 +240,15 @@ class _RungTip:
         self._entry: _Entry | None = None
         self._job = ""
         self._tip: tk.Toplevel | None = None
-        canvas = pane.canvas
-        canvas.bind("<Motion>", self._moved, add="+")
-        for sequence in ("<Leave>", "<ButtonPress>", "<MouseWheel>"):
-            canvas.bind(sequence, lambda _event: self.hide(), add="+")
+        for canvas in (pane.canvas, pane.output):
+            canvas.bind("<Motion>", self._moved, add="+")
+            for sequence in ("<Leave>", "<ButtonPress>", "<MouseWheel>"):
+                canvas.bind(sequence, lambda _event: self.hide(), add="+")
 
     def _moved(self, event: tk.Event) -> None:
         canvas = self._pane.canvas
-        entry = self._pane.entry_at(round(canvas.canvasy(event.y)))
+        # Both canvases of the rungs are scrolled to the same height
+        entry = self._pane.entry_at(round(event.widget.canvasy(event.y)))
         if entry is self._entry:
             return
         self.hide()
@@ -261,12 +298,13 @@ class _RungTip:
 
 
 class _Pane:
-    """One side's rungs, drawn on a Canvas that scrolls up, down and sideways.
+    """One side's rungs, drawn on three Canvases that scroll up and down together.
 
     A gutter on the left holds each rung's number and mark, the bars and the blue edge of
-    the current difference. It is a second Canvas that never scrolls sideways, as in
-    WinMerge. Both canvases scroll up and down together, and both panes too, because the
-    view moves them all to the same place.
+    the current difference. It never scrolls sideways, as in WinMerge. The output column
+    (AF) is on the right, behind a grey line, and never scrolls sideways either, as in CLICK.
+    Between them, the condition columns scroll sideways. All three canvases scroll up and
+    down together, and both panes too, because the view moves them all to the same place.
     """
 
     def __init__(
@@ -304,6 +342,12 @@ class _Pane:
             self.body, width=self.gutter_width, takefocus=False, cursor="arrow", **canvases
         )
         self.gutter.pack(side=tk.LEFT, fill=tk.Y)
+        # The output column, then the grey line before it. They are packed before the
+        # condition columns, so they keep their width when the pane is narrow.
+        self.output = tk.Canvas(self.body, width=1, takefocus=False, **canvases)
+        self.output.pack(side=tk.RIGHT, fill=tk.Y)
+        self._divider = tk.Frame(self.body, width=_DIVIDER_WIDTH, background=_DIVIDER)
+        self._divider.pack(side=tk.RIGHT, fill=tk.Y)
         self.canvas = tk.Canvas(self.body, width=1, takefocus=True, **canvases)
         self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         # Tab goes in stacking order, from the bottom: the rungs first, then the bars in the
@@ -317,7 +361,8 @@ class _Pane:
                 add="+",
             )
         # A click on a rung gives the pane the keyboard, as a click in a text does
-        self.canvas.bind("<Button-1>", lambda _event: self.canvas.focus_set(), add="+")
+        for canvas in (self.canvas, self.output):
+            canvas.bind("<Button-1>", lambda _event: self.canvas.focus_set(), add="+")
         self._on_gutter = on_gutter
         self._on_more = on_more
         self._bars_take_focus = bars_take_focus
@@ -332,10 +377,12 @@ class _Pane:
         # The rows whose items the canvases hold
         self._painted: set[int] = set()
         self._block: int | None = None
-        # How many pixels wide the widest drawing is
+        # How many pixels wide the widest drawing's condition columns are, and its output
         self.widest = 0
+        self.widest_output = 0
         self.tip = _RungTip(self)
-        self.canvas.bind("<Button-3>", self._open_menu, add="+")
+        for canvas in (self.canvas, self.output):
+            canvas.bind("<Button-3>", self._open_menu, add="+")
 
     def winfo_toplevel(self) -> tk.Misc:
         return self.canvas.winfo_toplevel()
@@ -357,7 +404,7 @@ class _Pane:
         for label in self._more.values():
             label.destroy()
         self._more = {}
-        for canvas in (self.gutter, self.canvas):
+        for canvas in (self.gutter, self.canvas, self.output):
             canvas.delete("all")
         self._painted = set()
         self._block = block
@@ -365,8 +412,13 @@ class _Pane:
         self._row_entries = [(top + height, entries) for top, height, entries in rows]
         self._entries = [entry for _top, _height, entries in rows for entry in entries]
         self._rungs = [entry.shown for entry in self._entries]
+        drawings = [entry.drawing for entry in self._entries if entry.drawing]
+        metrics = self._view.metrics
         self.widest = max(
-            (round(entry.drawing.width) for entry in self._entries if entry.drawing), default=0
+            (round(_conditions_width(drawing, metrics)) for drawing in drawings), default=0
+        )
+        self.widest_output = max(
+            (round(drawing.width - drawing.output_x) for drawing in drawings), default=0
         )
         for place, entry in enumerate(self._entries):
             if entry.shown.more is not None:
@@ -402,10 +454,14 @@ class _Pane:
                 used = entry.top + entry.height
             if used < row_bottom:
                 # The other side has more in this row, so grey fills the rest of it
-                for canvas, right in ((self.canvas, _FAR), (self.gutter, self.gutter_width)):
+                for canvas, right in self._across():
                     canvas.create_rectangle(
                         0, used, right, row_bottom, fill=_FILLER, outline="", tags=("filler",)
                     )
+
+    def _across(self) -> tuple[tuple[tk.Canvas, int], ...]:
+        """Return each canvas of the pane with how far right a band across a rung reaches."""
+        return ((self.canvas, _FAR), (self.output, _FAR), (self.gutter, self.gutter_width))
 
     def _paint_entry(self, entry: _Entry) -> None:
         shown, top, bottom = entry.shown, entry.top, entry.top + entry.height
@@ -414,7 +470,8 @@ class _Pane:
         if shown.block is not None:
             number_tags = (*number_tags, f"block{shown.block}")
         if band in _BAND:
-            self.canvas.create_rectangle(0, top, _FAR, bottom, fill=_BAND[band], outline="")
+            for canvas in (self.canvas, self.output):
+                canvas.create_rectangle(0, top, _FAR, bottom, fill=_BAND[band], outline="")
         # A rectangle with no fill takes no clicks, so the gutter's white is a fill too
         gutter_fill = _GUTTER_BAND.get(band, "#ffffff")
         self.gutter.create_rectangle(
@@ -433,12 +490,17 @@ class _Pane:
             )
             mark, wire = "◀", middle
         else:
-            paint(self.canvas, drawing, self._view.fonts, _PAD, top, tags=("rung",))
+            fonts = self._view.fonts
+            paint(self.canvas, drawing, fonts, _PAD, top, ("rung",), _conditions(drawing))
+            # The output column's canvas starts where the output column starts
+            left = -drawing.output_x
+            paint(self.output, drawing, fonts, left, top, ("rung",), drawing.outputs)
             if band == "skipped":
                 # The rungs that are not pasted look faded
-                self.canvas.create_rectangle(
-                    0, top, _FAR, bottom, fill=_BAND["skipped"], outline="", stipple="gray50"
-                )
+                for canvas in (self.canvas, self.output):
+                    canvas.create_rectangle(
+                        0, top, _FAR, bottom, fill=_BAND["skipped"], outline="", stipple="gray50"
+                    )
             mark, wire = _MARKS[shown.state], top + drawing.first_wire
         number = "" if shown.number is None else str(shown.number)
         self.gutter.create_text(
@@ -450,7 +512,7 @@ class _Pane:
             fill=_MUTED if band == "same" else _TEXT,
             tags=number_tags,
         )
-        for canvas, right in ((self.canvas, _FAR), (self.gutter, self.gutter_width)):
+        for canvas, right in self._across():
             canvas.create_line(0, bottom - 1, right, bottom - 1, fill=_RUNG_EDGE)
 
     def _draw_bar(self, place: int, entry: _Entry) -> None:
@@ -501,18 +563,21 @@ class _Pane:
             height=entry.height,
         )
         tag = f"press{place}"
-        self.canvas.create_rectangle(
-            0,
-            entry.top,
-            _FAR,
-            entry.top + entry.height,
-            fill=_BAR_BACKGROUND,
-            outline="",
-            tags=("bar", tag),
-        )
-        self.canvas.tag_bind(tag, "<Button-1>", _press)
-        self.canvas.tag_bind(tag, "<Enter>", lambda _e: self.canvas.configure(cursor="hand2"))
-        self.canvas.tag_bind(tag, "<Leave>", lambda _e: self.canvas.configure(cursor=""))
+        for canvas in (self.canvas, self.output):
+            canvas.create_rectangle(
+                0,
+                entry.top,
+                _FAR,
+                entry.top + entry.height,
+                fill=_BAR_BACKGROUND,
+                outline="",
+                tags=("bar", tag),
+            )
+            canvas.tag_bind(tag, "<Button-1>", _press)
+            canvas.tag_bind(
+                tag, "<Enter>", lambda _e, canvas=canvas: canvas.configure(cursor="hand2")
+            )
+            canvas.tag_bind(tag, "<Leave>", lambda _e, canvas=canvas: canvas.configure(cursor=""))
         self._more[more] = label
 
     def bar_height(self) -> int:
@@ -529,7 +594,7 @@ class _Pane:
 
     def _open_menu(self, event: tk.Event) -> None:
         """Open the menu of the drawn rung under the pointer, which copies its pyrung code."""
-        entry = self.entry_at(round(self.canvas.canvasy(event.y)))
+        entry = self.entry_at(round(event.widget.canvasy(event.y)))
         if entry is None or entry.drawing is None:
             return
         text = entry.shown.text
@@ -849,7 +914,7 @@ class RungPanesView(tk.Frame):
         self._asked = False  # The user pressed a bar
         self._on_more = on_more
         self.fonts = FontSet(self)
-        self._metrics = self.fonts.metrics()
+        self._metrics = self.metrics = self.fonts.metrics()
         small = Rung(conditions=[["-"] * 31], instructions=[Coil("Y001")], comment=None)
         self._small_rung = round(lay_out_rung(small, self._metrics).height)
         # Each rung's drawing in each pane, by the rung's id: the rung, its marks and the
@@ -858,6 +923,8 @@ class RungPanesView(tk.Frame):
         # its own drawings.
         self._drawings: tuple[_Drawings, _Drawings] = ({}, {})
         self._drawn_names: list[Mapping[str, str]] = [{}, {}]
+        # The width of each condition column, the same in both panes. show() measures it.
+        self._columns: list[float] = []
         # How many unchanged rungs the panes leave out next to each bar
         self._dropped: dict[MorePlace, int] = {}
         # How many of the unchanged rungs nearest to the change stay when the panes leave
@@ -937,7 +1004,7 @@ class RungPanesView(tk.Frame):
         )
         for pane in (self.now, self.after_pane):
             self._bind_keys(pane.canvas)
-            for canvas in (pane.canvas, pane.gutter):
+            for canvas in (pane.canvas, pane.gutter, pane.output):
                 canvas.bind("<MouseWheel>", self.wheel)
                 canvas.bind("<Shift-MouseWheel>", lambda event: self._sideways_key(event, None))
             # A pane that gets larger shows more of the rungs, and they must be painted
@@ -993,9 +1060,41 @@ class RungPanesView(tk.Frame):
         found = drawings.get(id(rung))
         if found is not None and found[0] is rung and found[1] == shown.marks:
             return found[2]
-        drawing = lay_out_rung(rung, self._metrics, nicknames=names, marks=shown.marks)
+        drawing = lay_out_rung(
+            rung, self._metrics, nicknames=names, marks=shown.marks, columns=self._columns
+        )
         drawings[id(rung)] = (rung, shown.marks, drawing)
         return drawing
+
+    def _measure_columns(self, content: PanesContent) -> None:
+        """Measure how wide each condition column is at this step, and keep it for both panes.
+
+        The table fits every rung that the panes can show, in either pane, with the nicknames
+        that it draws. If the table changes, the drawings are laid out again.
+        """
+        before, after = content.rungs
+        now_names, after_names = content.now_nicknames, content.after_nicknames
+        shown = [
+            (rung.rung, names)
+            for row in content.panes.rows
+            for side, names in ((row.now, now_names), (row.after, after_names))
+            for rung in side
+            if rung.rung is not None
+        ]
+        columns = column_widths(
+            [
+                *shown,
+                *((rung, now_names) for rung in before),
+                # The second pane shows CLICK's rungs that the step leaves alone, too
+                *((rung, after_names) for rung in before),
+                *((rung, after_names) for rung in after),
+            ],
+            self._metrics,
+        )
+        if columns != self._columns:
+            self._columns = columns
+            for drawings in self._drawings:
+                drawings.clear()
 
     def _entry_height(self, shown: ShownRung, side: int) -> int:
         if shown.more is not None:
@@ -1051,7 +1150,7 @@ class RungPanesView(tk.Frame):
         self._y = max(min(y, self._total - seen), 0)
         region = max(self._total, 1)
         for pane in (self.now, self.after_pane):
-            for canvas in (pane.gutter, pane.canvas):
+            for canvas in (pane.gutter, pane.canvas, pane.output):
                 canvas.yview_moveto(self._y / region)
             pane.tip.hide()
         if self._total:
@@ -1186,6 +1285,8 @@ class RungPanesView(tk.Frame):
             for drawings in self._drawings:
                 drawings.clear()
         self._content = content
+        # Only here: a press on a bar (show_more) keeps the columns as they are
+        self._measure_columns(content)
         if not keep_scroll:
             # A new step: the user has seen none of its marks yet
             self._x = 0
@@ -1202,7 +1303,7 @@ class RungPanesView(tk.Frame):
         """Scroll sideways so that the first marked cell of the difference is in view.
 
         The first pane's marks come first. A new rung that replaces nothing has its marks
-        only in the second pane. One cell of the rung stays in view left of the mark.
+        only in the second pane. Up to one cell stays in view left of the mark.
         """
         span = self.now.first_change() or self.after_pane.first_change()
         if span is None:
@@ -1210,7 +1311,9 @@ class RungPanesView(tk.Frame):
         left, right = span
         seen = self.now.canvas.winfo_width()
         if right > self._x + seen:
-            self._move_sideways(round(left) - self._metrics.cell)
+            # Up to one cell stays in view left of the mark, while all of the mark fits
+            spare = max(min(seen - (right - left), self._metrics.cell), 0)
+            self._move_sideways(round(left - spare))
 
     def forget_presses(self) -> None:
         """Forget the bars that the user pressed.
@@ -1348,8 +1451,16 @@ class RungPanesView(tk.Frame):
         block = self._content.block
         self.now.draw([(row.top, row.height, row.now) for row in laid], block=block)
         self.after_pane.draw([(row.top, row.height, row.after) for row in laid], block=block)
+        # Both output columns are as wide as the widest output on either side
+        output = max(self.now.widest_output, self.after_pane.widest_output, 1)
         for pane in (self.now, self.after_pane):
-            for canvas, width in ((pane.gutter, pane.gutter_width), (pane.canvas, self._wide())):
+            if int(pane.output.cget("width")) != output:
+                pane.output.configure(width=output)
+            for canvas, width in (
+                (pane.gutter, pane.gutter_width),
+                (pane.canvas, self._wide()),
+                (pane.output, output),
+            ):
                 canvas.configure(scrollregion=(0, 0, width, max(top, 1)))
         self._move_sideways(self._x)
         self.move_to(self._y)

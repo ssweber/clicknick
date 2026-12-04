@@ -1291,9 +1291,7 @@ def lay_out_rung(
     return _Layout(rung, metrics, nicknames or {}, marks, columns).run()
 
 
-def column_widths(
-    rungs: Iterable[tuple[Rung, Mapping[str, str]]], metrics: Metrics
-) -> list[float]:
+def column_widths(rungs: Iterable[tuple[Rung, Mapping[str, str]]], metrics: Metrics) -> list[float]:
     """Return how wide each condition column must be for every rung of *rungs* to fit in it.
 
     *rungs* holds each rung with the nicknames that it draws. Each column is as wide as the widest

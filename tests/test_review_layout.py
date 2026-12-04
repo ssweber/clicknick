@@ -261,13 +261,11 @@ def _marked_spans(pane) -> list[tuple[float, float]]:
 
 
 def test_a_step_scrolls_sideways_to_its_first_change(review, tmp_path: Path) -> None:
-    names = [f"X{n:03d}" for n in range(1, 17)] + [f"C{n}" for n in range(101, 113)]
-    long = _series(tmp_path, names)
+    (long,) = _wide(tmp_path, "X001", range(2, 3))
+    (changed,) = _wide(tmp_path, "X001", range(2, 3), last="C1599")
     click = [_coil("Y001"), long, _coil("Y003")]
-    # Only the coil at the right end of the long rung changes
-    window = review(
-        "760x480", click, [click[0], replace(long, instructions=[Coil("Y009")]), click[-1]]
-    )
+    # Only the contact in column AE, at the right end of the long rung, changes
+    window = review("760x480", click, [click[0], changed, click[-1]])
     panes = window._panes
     seen = panes.now.canvas.winfo_width()
 
@@ -280,6 +278,43 @@ def test_a_step_scrolls_sideways_to_its_first_change(review, tmp_path: Path) -> 
     panes._move_sideways(0)
     _settle(window)
     assert _strip(window) == ""
+
+
+def test_the_output_column_stays_at_the_right_while_the_conditions_scroll(
+    review, tmp_path: Path
+) -> None:
+    (long,) = _wide(tmp_path, "X001", range(2, 3))
+    click = [_coil("Y001"), long, _coil("Y003")]
+    # Only the coil of the long rung changes. It is in the output column, as in CLICK.
+    window = review(
+        "760x480", click, [click[0], replace(long, instructions=[Coil("Y009")]), click[-1]]
+    )
+    panes = window._panes
+    for pane in (panes.now, panes.after_pane):
+        # The output column ends at the pane's right edge, and the conditions end before it
+        assert pane.output.winfo_ismapped()
+        edge = pane.body.winfo_rootx() + pane.body.winfo_width() - 1
+        assert pane.output.winfo_rootx() + pane.output.winfo_width() == edge
+        assert pane.canvas.winfo_rootx() + pane.canvas.winfo_width() < pane.output.winfo_rootx()
+        # The coil and its mark are drawn there
+        texts = {
+            pane.output.itemcget(item, "text")
+            for item in pane.output.find_withtag("rung")
+            if pane.output.type(item) == "text"
+        }
+        assert "OUT" in texts
+    # The coil's mark is always in view, so the step does not scroll, and the strip stays quiet
+    assert panes._x == 0
+    assert _marked_spans(panes.now) == []
+    assert _strip(window) == ""
+
+    # A scroll moves the conditions only
+    panes._move_sideways(panes._wide())
+    _settle(window)
+    assert panes._x > 0
+    for pane in (panes.now, panes.after_pane):
+        assert pane.canvas.canvasx(0) == panes._x
+        assert pane.output.canvasx(0) == 0
 
 
 _ASIDE = "Some changes are out of view to the side. Scroll sideways to see them before you paste."
@@ -304,10 +339,13 @@ def test_the_strip_says_when_a_change_in_the_after_pane_is_out_of_view(
     assert _strip(window) != ""
 
 
-def _wide(folder: Path, first: str, numbers: range) -> list[Rung]:
-    """Return rungs with the contact *first* in column A, X002 in column U, then a coil."""
-    path = folder / f"wide-{first}-{numbers.start}.csv"
-    cells = ",".join([first, *(["-"] * 19), "X002", *(["-"] * 10)])
+def _wide(folder: Path, first: str, numbers: range, last: str = "C1500") -> list[Rung]:
+    """Return rungs with a contact in each of the 31 columns, then a coil C1, C2 and so on.
+
+    *first* is in column A and *last* in column AE. The rungs are much wider than a pane.
+    """
+    path = folder / f"wide-{first}-{last}-{numbers.start}.csv"
+    cells = ",".join([first, *(f"C{n}" for n in range(1001, 1030)), last])
     header = "marker," + ",".join(_COLUMNS)
     rows = [f"R,{cells},out(C{n})" for n in numbers]
     path.write_text("\n".join([header, *rows]) + "\n", encoding="utf-8")
@@ -320,11 +358,10 @@ _COLUMNS = [*"ABCDEFGHIJKLMNOPQRSTUVWXYZ", "AA", "AB", "AC", "AD", "AE", "AF"]
 
 def test_the_sideways_warning_never_cuts_off_a_rung_to_check(review, tmp_path: Path) -> None:
     click = _wide(tmp_path, "X001", range(1, 41))
-    # Three rungs change both the contact in column A and the coil. The two marks are farther
-    # apart than a pane is wide.
-    window = review(
-        "760x480", click, [*click[:16], *_wide(tmp_path, "X009", range(900, 903)), *click[19:]]
-    )
+    # Three rungs change the contacts in columns A and AE. The two marks are farther apart
+    # than a pane is wide.
+    changed = _wide(tmp_path, "X009", range(17, 20), last="C1599")
+    window = review("760x480", click, [*click[:16], *changed, *click[19:]])
 
     assert window._panes.now.out_of_view()[0] == []
     _assert_told_of_every_red_rung(window)
@@ -332,11 +369,10 @@ def test_the_sideways_warning_never_cuts_off_a_rung_to_check(review, tmp_path: P
 
 def test_the_sideways_warning_clears_once_every_change_was_in_view(review, tmp_path: Path) -> None:
     click = _wide(tmp_path, "X001", range(1, 41))
-    window = review(
-        "760x480", click, [*click[:16], *_wide(tmp_path, "X009", range(900, 901)), *click[17:]]
-    )
+    changed = _wide(tmp_path, "X009", range(17, 18), last="C1599")
+    window = review("760x480", click, [*click[:16], *changed, *click[17:]])
     panes = window._panes
-    # The step opens on the contact in column A. The coil is out of view to the right.
+    # The step opens on the contact in column A. The one in column AE is out of view.
     assert _strip(window) == _ASIDE
 
     for x in range(0, panes._wide(), _SIDEWAYS):
@@ -354,11 +390,11 @@ _SIDEWAYS = 40
 _STEP_DOWN = 40
 
 
-def _coil_then_contact(review, tmp_path: Path, size: str) -> ReviewChangesWindow:
-    """Open a step in which rung 17 changes only its coil and rung 18 only its first contact."""
+def _last_then_first(review, tmp_path: Path, size: str) -> ReviewChangesWindow:
+    """Open a step in which rung 17 changes only its last contact and rung 18 its first."""
     click = _wide(tmp_path, "X001", range(1, 41))
     folder = list(click)
-    (folder[16],) = _wide(tmp_path, "X001", range(917, 918))
+    (folder[16],) = _wide(tmp_path, "X001", range(17, 18), last="C1599")
     (folder[17],) = _wide(tmp_path, "X009", range(18, 19))
     return review(size, click, folder)
 
@@ -375,10 +411,10 @@ def _sweep(window: ReviewChangesWindow) -> None:
 def test_a_mark_counts_as_seen_only_once_it_was_on_the_screen(
     review, tmp_path: Path, size: str
 ) -> None:
-    window = _coil_then_contact(review, tmp_path, size)
+    window = _last_then_first(review, tmp_path, size)
     panes = window._panes
-    # The step opens on rung 17's coil, at the right. Rung 18's contact in column A was
-    # never on the screen, even though the panes started at the left before they scrolled.
+    # The step opens on rung 17's contact in column AE, at the right. Rung 18's contact in
+    # column A was never on the screen, though the panes started at the left before they scrolled.
     assert panes._x > 0
     assert _strip(window) == _ASIDE
 
@@ -387,7 +423,7 @@ def test_a_mark_counts_as_seen_only_once_it_was_on_the_screen(
 
 
 def test_seen_marks_stay_seen_when_the_panes_are_drawn_again(review, tmp_path: Path) -> None:
-    window = _coil_then_contact(review, tmp_path, "760x480")
+    window = _last_then_first(review, tmp_path, "760x480")
     panes = window._panes
     _sweep(window)
     assert _strip(window) == ""
@@ -1501,7 +1537,9 @@ def test_a_right_click_copies_a_rungs_pyrung_code(hidden, monkeypatch) -> None:
     entry = next(entry for entry in pane._entries if entry.shown.state == "goes")
 
     def right_click(y: int) -> None:
-        pane._open_menu(SimpleNamespace(y=y - pane.scrolled(), x_root=0, y_root=0))
+        pane._open_menu(
+            SimpleNamespace(widget=pane.canvas, y=y - pane.scrolled(), x_root=0, y_root=0)
+        )
 
     right_click(entry.top + 2)
 
@@ -1538,9 +1576,10 @@ def test_each_pane_draws_the_nicknames_of_its_own_side(hidden) -> None:
     view = _panes(hidden, "600x500", content)
 
     def drawn(pane) -> set[str]:
-        canvas = pane.canvas
+        # The coil's nickname is in the output column
         return {
             canvas.itemcget(item, "text")
+            for canvas in (pane.canvas, pane.output)
             for item in canvas.find_withtag("rung")
             if canvas.type(item) == "text"
         }
@@ -1592,9 +1631,10 @@ def test_the_changed_cells_are_marked_red_before_and_green_after(review) -> None
     panes = window._panes
 
     def fills(pane) -> set[str]:
-        canvas = pane.canvas
+        # The changed coil's mark is in the output column
         return {
             canvas.itemcget(item, "fill")
+            for canvas in (pane.canvas, pane.output)
             for item in canvas.find_withtag("rung")
             if canvas.type(item) == "rectangle"
         }
@@ -1968,29 +2008,30 @@ def test_the_toolbar_row_keeps_its_height_and_its_mark_in_every_state(review, si
     assert len(places) == 1
 
 
-@pytest.mark.parametrize("coil", [900, 901])
+@pytest.mark.parametrize("last", ["C1900", "C1901"])
 def test_seeing_one_change_does_not_count_an_equal_change_in_another_rung(
-    review, tmp_path: Path, coil: int
+    review, tmp_path: Path, last: str
 ) -> None:
-    # Rungs 17 and 21 both change their coil from C500. With coil=900 the two changes are
-    # equal. With 901 they differ, as a control.
+    # Rungs 17 and 21 are the same rung. Both change their contact in column AE from C1500.
+    # With C1900 the two changes are equal. With C1901 they differ, as a control.
     click = _wide(tmp_path, "X001", range(1, 41))
     (click[16],) = (click[20],) = _wide(tmp_path, "X001", range(500, 501))
     folder = list(click)
-    (folder[16],) = _wide(tmp_path, "X001", range(900, 901))
+    (folder[16],) = _wide(tmp_path, "X001", range(500, 501), last="C1900")
     folder[17:20] = _wide(tmp_path, "X009", range(18, 21))
-    (folder[20],) = _wide(tmp_path, "X001", range(coil, coil + 1))
+    (folder[20],) = _wide(tmp_path, "X001", range(500, 501), last=last)
     window = review("760x480", click, folder)
     panes = window._panes
     rung_21 = next(e for e in panes.after_pane._entries if e.shown.number == 21)
 
-    # The step opens on rung 17's coil. The user scrolls back to column A, then down to rung 21.
+    # The step opens on rung 17's last contact. The user scrolls back to column A, then down
+    # to rung 21.
     panes._move_sideways(0)
     _settle(window)
     while rung_21.top + rung_21.height > panes.y() + panes.seen():
         panes.move_to(panes.y() + _STEP_DOWN)
         _settle(window)
-    # Rung 21's coil, at the right, has not been on the screen
+    # Rung 21's last contact, at the right, has not been on the screen
     assert "out of view to the side" in _strip(window)
 
     _sweep(window)

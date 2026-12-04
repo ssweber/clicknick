@@ -159,10 +159,20 @@ stages them in the store instead.
 - The panes scroll together. The view keeps one place up and down (`_y`) and one place sideways (`_x`).
   `move_to` and `_move_sideways` move every canvas of both panes to that place. Each new difference or step
   starts at the left (`show`). If the first marked cell of the difference is then out of view to the right, both
-  panes scroll sideways until it is in view (`_show_first_change`).
+  panes scroll sideways until it is in view (`_show_first_change`). Up to one cell stays in view left of it.
 - Each pane has a gutter at its left. The gutter is a second Canvas that scrolls up and down with the rungs but
   never sideways. It holds the rung numbers, the - and + marks, the bars' labels, the current-difference edge
   and the number clicks.
+- Each pane has its output column (AF) at its right, behind a grey line, as CLICK has. It is a third Canvas
+  (`_Pane.output`) that scrolls up and down with the rungs but never sideways. A rung's instructions
+  (`RungDrawing.outputs`) go there, and the rest of the rung goes on the Canvas between (`_conditions`). Both
+  output columns are as wide as the widest output in either pane. Only the condition columns scroll sideways.
+  So a mark in the output column is always in view sideways, and `_cell_marks` leaves it out.
+- Both panes draw their condition columns from one table of widths (`_measure_columns`). Each column is as wide
+  as the widest thing that any rung of the step puts in it, in either pane (`column_widths`). The table counts
+  every rung of the program on both sides, those behind the bars too (`PanesContent.rungs`). `show` measures
+  it, and a press on a bar (`show_more`) keeps it. So the columns line up from rung to rung and never move
+  while the user stays on a step.
 - A bar such as "▲ 5 more" is a `ShownRung` with `more` set. Its `state` is "same" and its `block` is None. Code
   that counts the rungs of a pane must leave these bars out. The bar is a grey band across the whole pane, with
   its label in the gutter. Both sides show the same bars. Tab reaches the left side's bars, and Enter or Space
