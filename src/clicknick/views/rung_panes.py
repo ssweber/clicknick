@@ -913,12 +913,24 @@ class RungPanesView(tk.Frame):
         The panes grow into free room. For rungs below, the rungs in view stay where they are.
         For rungs above, they move down by as much as the panes grow, so they all stay in
         view. The top of a pane is never in the middle of a rung.
+
+        The panes fill the view even when their text is shorter. So first they shrink to
+        their text, and the empty part counts as free room. When the text starts at the top
+        after the press, the panes fill the view again, and only the empty part grows.
         """
         pane = self.now
         anchor = pane.anchor(more.place)
         focused = self.now.focused() or self.after_pane.focused()
-        before = pane.height()
+        full = pane.height()
         free = self._free()
+        # All the room that the panes can have
+        room = full + free
+        blank = max(full - (pane.needed() - pane.scrolled()), 0) if full else 0
+        before = full - blank
+        if blank:
+            pane.set_height(before)
+            self.update_idletasks()
+            free += blank
         self._content = content
         self._asked = True
         self._unfolded.add(more.place)
@@ -937,7 +949,12 @@ class RungPanesView(tk.Frame):
                 height = pane.grow_above(anchor, before, free)
             else:
                 height = before
-            self._now_height += height - before
+            if pane.scrolled() == 0 and height < room:
+                # The text starts at the top, so the panes can fill the view again and
+                # nothing in them moves
+                height = room
+                pane.set_height(height)
+            self._now_height += height - full
             self.update_idletasks()
         if not self._strip_room and self.now.needed() > self.now.height():
             # The panes scroll from here on, so the strip may have to show
@@ -1156,12 +1173,16 @@ class RungPanesView(tk.Frame):
             self.set_body_height(0)
             return
         goes = any(rung.state == "goes" for rung in content.panes.now)
+        # When the rungs fit, the panes still take all the room, so no empty space is left
+        # under them
         if not content.check or not any(rung.state != "same" for rung in content.panes.now):
-            self.set_body_height(max(min(now, room), 0))
+            self.set_body_height(max(room, 0))
             return
         if now <= room:
-            self.set_body_height(now)
+            self.set_body_height(room)
             return
+        # The room without the sideways bar, which can show or hide as the rows change
+        bare_room = room + (self._sideways.winfo_reqheight() if sideways else 0)
         if content.trim and not self._asked and goes:
             # Each entry is (leave out the unchanged rungs, one line per rung, leave out the
             # bars). The bars count the unchanged rungs that are left out. The bars go last:
@@ -1174,7 +1195,7 @@ class RungPanesView(tk.Frame):
                 now = self._draw_rows(trim=trim, short=short, bare=bare)
                 if now <= room:
                     self._place_sideways()
-                    self.set_body_height(now)
+                    self.set_body_height(max(bare_room - self._sideways_height(), now))
                     return
             # The panes scroll anyway, so the bars come back
             now = self._draw_rows(trim=True, short=True)
@@ -1211,7 +1232,7 @@ class RungPanesView(tk.Frame):
             self.strip.grid(row=5, column=0, sticky="ew")
         else:
             left += strip
-        self._now_height = min(now, left)
+        self._now_height = left
         self.set_body_height(self._now_height)
 
     def _check_strip(self) -> None:
@@ -1229,7 +1250,7 @@ class RungPanesView(tk.Frame):
                 self.set_body_height(self._now_height)
             else:
                 self.strip.grid_remove()
-                self.set_body_height(min(self.now.needed(), self._now_height + self._strip_room))
+                self.set_body_height(self._now_height + self._strip_room)
             self.update_idletasks()
             hidden, count = self.now.out_of_view()
         if hidden:

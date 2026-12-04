@@ -121,9 +121,9 @@ stages them in the store instead.
 
   A check's result never opens or closes it. In a low window, `_fit_card` keeps it closed unless the user opened
   it at this step. A window is low when the card leaves the panes less than `RungPanesView.wanted()`: the
-  changed rows and the bars, each row as tall as its taller side. `_card_kept` holds its height while the step, the window size and the notice stay the same,
-  so the message of a check never moves the panes. The title and the lines are never cut. Only the notes shrink,
-  and they scroll.
+  changed rows and the bars, each row as tall as its taller side. `_card_kept` holds its height while the step,
+  the window size and the notice stay the same, so the message of a check never moves the panes. The title and
+  the lines are never cut. Only the notes shrink, and they scroll.
 - `_save_preferences` reads `guided-paste.json` and writes it back with the new values, so each choice keeps the
   others.
 - If the panes show another row or difference than the current step, the window shows `_look_card` instead. That
@@ -160,6 +160,10 @@ stages them in the store instead.
 - The window remembers how many more rungs the user asked for (`_extra_rungs`). Another difference, step, choice,
   save or comparison starts again from none. When it does, the window calls `RungPanesView.forget_presses`, so the
   view forgets the same presses. A press on a bar draws only the panes (`show_more`). The card stays as it is.
+- The panes always fill the view's height, even when their text is shorter. Then the bottom of each pane is empty.
+  Before a press, `show_more` shrinks the panes to their text, so the empty part counts as free room. After the
+  press, if the text starts at the top, the panes fill the view again. That only grows the empty part, so
+  nothing moves.
 - A press keeps the rungs that the user sees in full view (`_Pane.anchor`, on the left pane). For a bar below
   them, they stay where they are, and the panes grow into free room. For a bar above them, the panes grow into
   free room and the rungs move down by as much (`grow_above`). The panes grow only as far as the start of a rung,

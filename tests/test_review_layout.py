@@ -645,19 +645,24 @@ def test_more_rungs_leave_the_others_where_they_are(review, mark: str) -> None:
         line = pane._lines[pane._rungs.index(wanted)][0]
         return pane.text.dlineinfo(f"{line}.0")[1]
 
+    def _used() -> int:
+        """Return how much of the pane the text fills. The pane fills the view, even below it."""
+        return min(pane.height(), pane.needed() - pane.scrolled())
+
     for _ in range(3):
         pane.text.yview(f"{pane._lines[pane._rungs.index(wanted)][0]}.0 - 1 lines")
         _settle(window)
         before = _where()
         end = "above" if mark == "▲" else "below"
-        grown = pane.height()
+        grown = _used()
         window._panes.press(next(more for more in pane._more if more.place[1] == end))
         _settle(window)
-        grown = pane.height() - grown
+        grown = _used() - grown
         if mark == "▼":
             assert _where() == before
         else:
-            # The rung moves down as far as the pane grows, less the part of a rung at the top
+            # The rung moves down as far as the text grows in the pane, less the part of a
+            # rung at the top
             assert before + grown - pane.row_height() * 4 < _where() <= before + grown
             assert _starts_at_a_rung(pane) or _near_the_end(pane)
 
@@ -710,18 +715,25 @@ def test_more_rungs_keep_the_red_rungs_in_view_and_bring_up_no_strip(review, siz
     assert panes.after_pane.text.winfo_ismapped() == after_open
 
 
-def test_an_upward_press_grows_the_pane_into_free_room(review) -> None:
+def test_an_upward_press_moves_the_rungs_down_into_the_empty_part_of_the_pane(review) -> None:
     click = [_coil(f"C{n}", comment=f"Step {n} of the Pump") for n in range(1, 41)]
     new = [_coil("C90", comment="Start the Motor"), _coil("C91", comment="Fill the Tank")]
-    window = review("900x760", click, [*click[:18], *new, *click[21:]])
+    window = review("900x900", click, [*click[:18], *new, *click[21:]])
     panes = window._panes
     before = panes.now.height()
-    assert panes._free() > 0
+    # The pane fills the view, and its text ends above the bottom of the pane
+    assert panes._free() == 0
+    assert panes.now.needed() < before
+    places = _red_places(window)
 
     _click(_bar(panes.now, "▲ 5 more"))
     _settle(window)
 
-    assert panes.now.height() > before
+    # The text still fits, so the pane keeps its height, and the rungs move down
+    assert panes.now.needed() <= before
+    assert panes.now.height() == before
+    moved = {_red_places(window)[n] - places[n] for n in places}
+    assert len(moved) == 1 and moved.pop() > 0
     assert _starts_at_a_rung(panes.now)
     assert _in_full_rows(window) >= {19, 20, 21}
     assert _strip(window) == ""
@@ -1481,3 +1493,18 @@ def test_a_low_window_counts_the_taller_side_of_the_red_rungs(
     assert window._card_wanted
     assert not window._card_view.is_open
     assert not panes.now.short
+
+
+@pytest.mark.parametrize("size", ["900x600", "1280x800", "900x720"])
+@pytest.mark.parametrize("count", [1, 3, 30])
+def test_the_panes_leave_no_empty_space_under_them(review, size: str, count: int) -> None:
+    click = _coils(1, 40)
+    window = review(size, click, [*click[:10], *click[10 + count :]])
+    panes = window._panes
+
+    bottom = panes.winfo_rooty() + panes.winfo_height()
+    lowest = panes._sides
+    if panes.strip.winfo_ismapped():
+        lowest = panes.strip
+    assert bottom - (lowest.winfo_rooty() + lowest.winfo_height()) <= 2
+    _assert_told_of_every_red_rung(window)
