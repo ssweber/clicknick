@@ -138,6 +138,10 @@ _MUTED = "#586069"
 _LIST_HEIGHT = 150
 _LIST_MIN = 60
 _PANES_MIN = 140
+# The widths of the list's columns but Description, in pixels at 96 DPI
+_FIXED_COLUMNS = (30, 250, 45, 150)
+_DESCRIPTION_MIN = 120
+_LIST_WIDTH = 860
 # At or below this height, a long notice shows one line, and a click shows the rest
 _LOW_WINDOW = 600
 _REFRESH_CHARS = 24
@@ -164,10 +168,6 @@ _COPY_WHOLE = "Whole program"
 _STEP_THROUGH = "Step Through"
 # The option that leaves comment spacing out of the comparison
 _IGNORE_SPACING = "Ignore comment spacing"
-_IGNORE_SPACING_TIP = (
-    "Do not count spaces and tabs at the start or end of a comment line,\n"
-    "or blank lines at the start or end of a comment, as a difference"
-)
 # The title of the question before a paste or a delete loses a comment that ClickNick
 # could not read
 _COMMENT_TITLE = "Unreadable rung comment"
@@ -3004,7 +3004,7 @@ class ReviewChangesWindow(tk.Toplevel):
             rung_str = "" if name == _NICKNAMES_NAME else str(rungs)
             data.append([icon, name, rung_str, self._click_label(name), desc])
         self._sheet.set_sheet_data(data)
-        self._sheet.set_column_widths([30, 250, 45, 150, 350])
+        self._stretch_columns()
         self._nick_lbl.configure(text="nicknames.csv found" if self._nickname_path else "")
         self._show_compare_note(self._compare_note)
         self._update_notice()
@@ -3830,46 +3830,40 @@ class ReviewChangesWindow(tk.Toplevel):
         self._nick_lbl.grid(row=0, column=2, padx=(10, 0))
         self._progress_lbl = ttk.Label(header, text="")
         self._progress_lbl.grid(row=0, column=5, padx=(10, 0))
+        self._options_btn = ttk.Menubutton(header, text="Options ▾")
+        self._options_btn.grid(row=0, column=6, padx=(10, 0))
+        ttk.Button(header, text="⟳ Restart", command=self._on_restart, width=10).grid(
+            row=0, column=7, padx=(6, 0)
+        )
+        self._options = tk.Menu(self._options_btn, tearoff=False)
+        self._options_btn.configure(menu=self._options)
 
         # Shown under the header only while there is something to say (_update_notice)
         self._notice_bar = NoticeBar(main, self._on_notice)
 
-        # Pack the bottom row before the panes. The sheet and the panes ask for more height
-        # than the window has, and pack gives too little room to whatever it packs last.
-        btn_frame = self._bottom = ttk.Frame(main)
-        btn_frame.pack(side=tk.BOTTOM, fill=tk.X)
-        ttk.Button(btn_frame, text="⟳ Restart", command=self._on_restart, width=10).pack(
-            side=tk.LEFT
-        )
-
-        # The Copy switch chooses what a step copies for a program that CLICK already has.
-        # When it is off, the steps go through the rungs that differ. When it is on, a step
-        # copies a whole program. It opens as the user last left it.
+        # The Copy setting chooses what a step copies for a program that CLICK already has.
+        # With "Changed rungs", the steps go through the rungs that differ. With "Whole
+        # program", a step copies a whole program. It opens as the user last left it.
         self._copy_whole_var = tk.BooleanVar(value=_read_copy_whole())
-        ttk.Label(btn_frame, text="Copy:").pack(side=tk.LEFT, padx=(15, 0))
         for label, whole in ((_COPY_CHANGED, False), (_COPY_WHOLE, True)):
-            ttk.Radiobutton(
-                btn_frame,
-                text=label,
+            self._options.add_radiobutton(
+                label=f"Copy: {label}",
                 variable=self._copy_whole_var,
                 value=whole,
                 command=self._on_copy_mode,
-            ).pack(side=tk.LEFT, padx=(5, 0))
-
+            )
+        self._options.add_separator()
         self._show_nicks_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(
-            btn_frame, text="Show nicknames in math", variable=self._show_nicks_var
-        ).pack(side=tk.RIGHT)
+        self._options.add_checkbutton(
+            label="Show nicknames in math", variable=self._show_nicks_var
+        )
         # The option is on each time that the window opens
         self._ignore_spacing_var = tk.BooleanVar(value=IGNORE_COMMENT_SPACING)
-        self._ignore_spacing_chk = ttk.Checkbutton(
-            btn_frame,
-            text=_IGNORE_SPACING,
+        self._options.add_checkbutton(
+            label=_IGNORE_SPACING,
             variable=self._ignore_spacing_var,
             command=self._on_ignore_spacing,
         )
-        self._ignore_spacing_chk.pack(side=tk.RIGHT, padx=(0, 10))
-        bind_tooltip(self._ignore_spacing_chk, _IGNORE_SPACING_TIP)
 
         split = self._split = ttk.PanedWindow(main, orient=tk.VERTICAL)
         split.pack(fill=tk.BOTH, expand=True, pady=(0, 5))
@@ -3882,6 +3876,9 @@ class ReviewChangesWindow(tk.Toplevel):
             sheet_frame,
             headers=["", "File", "Rungs", "vs CLICK", "Description"],
             show_row_index=False,
+            # The Description column takes the width that is left, so the list never scrolls
+            # sideways
+            show_x_scrollbar=False,
             height=self._px(_LIST_MIN),
             width=690,
         )
@@ -3917,8 +3914,20 @@ class ReviewChangesWindow(tk.Toplevel):
         # --- the difference bar, the card and the panes ---
         lower = self._lower = ttk.Frame(split)
         split.add(lower, weight=1)
-        bar = self._bar = ttk.Frame(lower)
-        bar.pack(fill=tk.X, pady=(0, 3))
+        self._card_view = StepCardView(
+            lower,
+            {
+                "action": self._on_action,
+                "new_subroutine": self._on_add_subroutine,
+                "step_through": self._on_step_through,
+                "go": self._on_go_to_step,
+            },
+        )
+        self._card_view.pack(fill=tk.X, pady=(0, 3))
+        self._panes = RungPanesView(lower, self._on_gutter, self._on_more)
+        self._panes.pack(fill=tk.BOTH, expand=True)
+        # The arrows and Take this difference go in the panes' heading
+        bar = self._panes.tools
         self._prev_btn = ttk.Button(
             bar, text="◀", width=3, command=lambda: self._go_to_difference(-1)
         )
@@ -3947,21 +3956,6 @@ class ReviewChangesWindow(tk.Toplevel):
             ("<Shift-F7>", -1),
         ):
             self.bind(sequence, lambda _e, offset=offset: self._on_difference_key(offset))
-
-        self._card_view = StepCardView(
-            lower,
-            {
-                "action": self._on_action,
-                "new_subroutine": self._on_add_subroutine,
-                "step_through": self._on_step_through,
-                "go": self._on_go_to_step,
-            },
-        )
-        self._card_view.pack(fill=tk.X, pady=(0, 3))
-        self._panes = RungPanesView(lower, self._on_gutter, self._on_more)
-        self._panes.pack(fill=tk.BOTH, expand=True)
-        # The panes take what is left, so their own content must not set their height
-        self._panes.pack_propagate(False)
 
         split.bind("<ButtonRelease-1>", self._on_sash)
         self.bind("<Configure>", self._on_configure)
@@ -4004,9 +3998,8 @@ class ReviewChangesWindow(tk.Toplevel):
         self._show_notice()
         self.update_idletasks()
         width = self._lower.winfo_width()
-        gaps = 2 * 10 + 5 + 5 + 8 + 3 + 3  # The padding, the sash and the gaps between the parts
-        fixed = (self._header, self._bottom, self._bar)
-        room = self._main.winfo_height() - gaps - sum(part.winfo_reqheight() for part in fixed)
+        gaps = 2 * 10 + 5 + 5 + 8 + 3  # The padding, the sash and the gaps between the parts
+        room = self._main.winfo_height() - gaps - self._header.winfo_reqheight()
         rows = 0
         if self._notice:
             rows = self._notice_bar.needed()
@@ -4029,7 +4022,28 @@ class ReviewChangesWindow(tk.Toplevel):
             listed = self._sheet.MT.row_positions[-1] + self._sheet.CH.current_height + 24
             wanted = min(self._px(_LIST_HEIGHT), int(listed))
         self.update_idletasks()
-        self._split.sashpos(0, max(min(wanted, left - extra - panes), 0))
+        self._split.sashpos(0, max(self._whole_rows(min(wanted, left - extra - panes)), 0))
+        self._stretch_columns()
+
+    def _stretch_columns(self) -> None:
+        """Give the list's Description column the width that the other columns leave."""
+        fixed = [self._px(width) for width in _FIXED_COLUMNS]
+        width = self._sheet.MT.winfo_width() - 2
+        if width <= 1:
+            width = self._px(_LIST_WIDTH)
+        rest = max(width - sum(fixed), self._px(_DESCRIPTION_MIN))
+        if self._sheet.get_column_widths() != [*fixed, rest]:
+            self._sheet.set_column_widths([*fixed, rest])
+
+    def _whole_rows(self, height: int) -> int:
+        """Return the list height at or under *height* that shows only whole rows."""
+        positions = self._sheet.MT.row_positions
+        # The list's frame and its headings take this much
+        border = self._sheet.CH.current_height + 4 + 2
+        if len(positions) < 2 or height <= border + positions[1]:
+            return height
+        fits = max((top for top in positions if border + top <= height), default=0)
+        return border + fits
 
     def _show_source(self) -> None:
         self.title(self._source.title)
