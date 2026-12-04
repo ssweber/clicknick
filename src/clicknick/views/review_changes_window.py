@@ -260,9 +260,8 @@ def _select(first: int, last: int | None) -> str:
     """Say how to select CLICK's rungs *first* to *last*, with the numbers and keys in boxes.
 
     The text follows "In CLICK, ". *last* is None for every rung down to the end of the
-    program. A click on a rung's number selects the rung, and each Shift+Down adds the next
-    rung. If the user only clicks into the rung's logic, CLICK inserts a paste above the
-    rung and keeps the rung. The first Shift+Down then selects only that rung.
+    program. A click on a rung's number selects the rung. If the user only clicks into the
+    rung's logic, CLICK inserts a paste above the rung and keeps the rung.
     """
     if first == last:
         return f"click the rung number {rung(first)} to select the rung"
@@ -286,8 +285,8 @@ def _offers_check(step: PasteStep) -> bool:
 def _select_line(step: PasteStep) -> str:
     """Say how to select the rungs of *step* in CLICK, or how to add the empty rung to paste over.
 
-    The Insert key opens CLICK's box with What?, Where? and How Many?. Insert Rung After Cursor
-    leaves the cursor on the new empty rung without selecting it, so the user clicks its number.
+    After the Insert box, the text says to click the new rung's number, so that the paste
+    replaces that rung.
     """
     numbers = step.over or step.delete
     if numbers:
@@ -3115,7 +3114,13 @@ class ReviewChangesWindow(tk.Toplevel):
             # _copy_rungs says why if the copy fails
             self._copy_rungs(idx, step, checked=message)
             return
-        self._copy_replaced = True
+        if check.outcome is Outcome.PASTED:
+            # CLICK copied the step's new rungs, so the clipboard holds them, and CLICK may
+            # hold the paste. As after Copy, Next is on, and leaving the step asks first.
+            self._copied = True
+            self._copy_replaced = False
+        else:
+            self._copy_replaced = True
         self._say(message)
 
     # ------------------------------------------------------------------

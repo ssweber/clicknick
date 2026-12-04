@@ -4858,6 +4858,19 @@ def test_a_mismatch_after_copy_says_the_copy_is_gone(monkeypatch, copies) -> Non
     assert window._maybe_pasted()
 
 
+def test_a_copy_of_the_new_rungs_turns_next_on(monkeypatch, copies) -> None:
+    """The user copied the step's new rungs in CLICK, so the paste may already be there."""
+    window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
+    assert not _next_enabled(window)
+
+    _click_copies(monkeypatch, window, *RUNGS[1:])
+
+    assert copies == []
+    assert "do not paste again" in _status(window)
+    assert _next_enabled(window)
+    assert window._maybe_pasted()
+
+
 def test_a_copy_that_cannot_be_read_falls_back_to_the_eye(monkeypatch, copies) -> None:
     window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
 
