@@ -46,6 +46,8 @@ from laddercodec import (
     VelocityMove,
 )
 from laddercodec import Copy as CopyInstruction
+from pyclickplc import BANKS, DataType
+from pyclickplc.addresses import parse_address
 
 # ---------------------------------------------------------------- the lines of a box
 
@@ -216,14 +218,24 @@ def _modbus_lines(token: Send | Receive) -> list[Line]:
     if token.function_code is not None:
         lines.append(Info("Modbus Function Code", f"{token.function_code:02}"))
     lines.append(Info("Slave Addr", _remote(token)))
+    # CLICK names the count by what moves. Word Swap shows only for words, as ON or OFF.
+    bits = _moves_bits(token)
     if token.quantity != 1:
-        lines.append(Info("NO. of Master Addresses", str(token.quantity)))
-    # CLICK's Receive shows Word Swap even when it is off. Its Send was only seen without the line.
-    if isinstance(token, Receive):
+        count = "NO. of Bits" if bits else "NO. of Master Addresses"
+        lines.append(Info(count, str(token.quantity)))
+    if not bits:
         lines.append(Info("Word Swap", "ON" if token.word_swap else "OFF"))
-    elif token.word_swap:
-        lines.append(Info("Word Swap", "ON"))
     return lines
+
+
+def _moves_bits(token: Send | Receive) -> bool:
+    """Return True if the master addresses of *token* are bits, such as C180."""
+    master = token.source if isinstance(token, Send) else token.dest
+    try:
+        bank, _number = parse_address(str(master))
+    except ValueError:
+        return False
+    return BANKS[bank].data_type == DataType.BIT
 
 
 def _modbus_title(name: str) -> Callable[[Any], str]:

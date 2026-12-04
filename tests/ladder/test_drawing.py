@@ -243,11 +243,44 @@ def test_nothing_on_a_box_row_is_drawn_on_its_own():
     assert "NOP" not in texts(drawing)
 
 
-def test_a_receive_shows_word_swap_off_and_a_send_does_not():
-    receive = texts(lay_out_rung(one_rung(BOX_RUNGS["Receive"][0], "C1"), M))
-    assert {"Word Swap", "OFF"} <= set(receive)
-    send = texts(lay_out_rung(one_rung(BOX_RUNGS["Send"][0], "C1"), M))
-    assert "Word Swap" not in send
+TCP = 'ModbusTcpTarget(name="tcp",ip="192.168.1.10",port=502,device_id=1)'
+RTU = 'ModbusRtuTarget(name="rtu",com_port="cpu2",device_id=5)'
+
+
+@pytest.mark.parametrize(
+    ("token", "swap"),
+    [
+        (
+            f'send(target={TCP},remote_start="DS1",source=DS160..DS161,sending=C1,success=C2,error=C3)',
+            "OFF",
+        ),
+        (
+            f'send(target={TCP},remote_start="DS1",source=DS160..DS161,sending=C1,success=C2,error=C3,'
+            "word_swap=1)",
+            "ON",
+        ),
+        (
+            f'receive(target={RTU},remote_start="DS1",dest=DS170..DS171,receiving=C1,success=C2,error=C3)',
+            "OFF",
+        ),
+    ],
+)
+def test_a_send_or_receive_of_words_shows_word_swap(token, swap):
+    shown = texts(lay_out_rung(one_rung(token, "C21"), M))
+    assert {"NO. of Master Addresses", "Word Swap", swap} <= set(shown)
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        f'send(target={TCP},remote_start="C1",source=C180..C183,sending=C1,success=C2,error=C3)',
+        f'receive(target={RTU},remote_start="C1",dest=C190..C193,receiving=C1,success=C2,error=C3)',
+    ],
+)
+def test_a_send_or_receive_of_bits_counts_bits_and_has_no_word_swap(token):
+    shown = texts(lay_out_rung(one_rung(token, "C22"), M))
+    assert "NO. of Bits" in shown
+    assert "Word Swap" not in shown
 
 
 def test_a_type_with_no_row_still_draws_as_a_named_box():
