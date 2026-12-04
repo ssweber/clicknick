@@ -18,6 +18,7 @@ from pyclickplc.addresses import get_addr_key
 from clicknick.connection_session import SavedProgram
 from clicknick.data.address_store import AddressStore
 from clicknick.data.data_source import CsvDataSource
+from clicknick.ladder.drawing import CellMarks
 from clicknick.ladder.program import STAND_IN_COMMENT, CopiedRungs, LegacyEncoding, empty_rung
 from clicknick.models.address_row import AddressRow
 from clicknick.services.rung_diff import (
@@ -1233,16 +1234,14 @@ def test_vs_click_column_counts_rungs(monkeypatch, change: ProgramChange, label:
     assert window._click_label("main.csv") == label
 
 
-def test_panes_mark_the_changed_words(monkeypatch) -> None:
+def test_panes_mark_the_changed_coil(monkeypatch) -> None:
     window = _on_main(monkeypatch, compare_rungs(_coils("Y001"), _coils("Y009")))
 
     (now,), (after,) = _content(window).panes.now, _content(window).panes.after
     assert (now.number, now.state, now.text) == (1, "goes", "# Y001\nout(Y001)")
     assert (after.number, after.state, after.text) == (1, "new", "# Y009\nout(Y009)")
-    for rung, out in ((now, "Y001"), (after, "Y009")):
-        lines = rung.text.split("\n")
-        marked = [lines[n][start:end] for n, spans in rung.words.items() for start, end in spans]
-        assert marked == [out, out]
+    assert now.marks == CellMarks("goes", frozenset(), frozenset({0}))
+    assert after.marks == CellMarks("new", frozenset(), frozenset({0}))
 
 
 def test_panes_show_the_rungs_around_the_new_one(monkeypatch) -> None:

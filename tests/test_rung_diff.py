@@ -33,6 +33,7 @@ from laddercodec import (
 )
 
 from clicknick.data.data_source import CsvDataSource
+from clicknick.ladder.drawing import CellMarks
 from clicknick.ladder.program import (
     STAND_IN_COMMENT,
     LegacyEncoding,
@@ -51,6 +52,7 @@ from clicknick.services.rung_diff import (
     ProgramChange,
     ShownRung,
     carry_skipped,
+    cell_marks,
     click_nicknames,
     compare_bundle,
     compare_rungs,
@@ -2027,7 +2029,7 @@ def test_a_rung_without_source_shows_its_whole_comment_in_the_panes() -> None:
     assert panes.after[0].text == "# Motor\n# Other note\nout(Y001)"
 
 
-def test_the_panes_show_source_without_markers_and_mark_changed_words() -> None:
+def test_the_panes_show_source_without_markers_and_mark_the_changed_instruction() -> None:
     before = _program(("9", "Pump", "copy(DS1, DS101)"))
     after = _program(("10", "Pump", "copy(DS2, DS101)"))
 
@@ -2041,7 +2043,51 @@ def test_the_panes_show_source_without_markers_and_mark_changed_words() -> None:
 
     [old], [new] = panes.now, panes.after
     assert old.text == "comment('Pump')\nwith rung(C1):\n    copy(DS1, DS101)"
-    assert (old.words, new.words) == ({2: ((9, 12),)}, {2: ((9, 12),)})
+    assert old.marks == CellMarks("goes", frozenset(), frozenset({0}))
+    assert new.marks == CellMarks("new", frozenset(), frozenset({0}))
+
+
+def _grid(*rows: tuple[list[str], str]) -> Rung:
+    """Return a rung whose rows hold the condition cells and the coil of each pair."""
+    return Rung(
+        conditions=[[*cells, *(["-"] * (31 - len(cells)))] for cells, _coil in rows],
+        instructions=[Coil(coil) if coil else "" for _cells, coil in rows],
+        comment=None,
+    )
+
+
+def test_cell_marks_name_each_changed_contact_on_both_sides() -> None:
+    old = _grid((["X001", "X002"], "Y001"))
+    new = _grid((["X001", "X003"], "Y001"))
+
+    assert cell_marks(old, new) == (
+        CellMarks("goes", frozenset({(0, 1)})),
+        CellMarks("new", frozenset({(0, 1)})),
+    )
+
+
+def test_cell_marks_mark_a_row_that_only_one_rung_has_whole() -> None:
+    old = _grid((["X001", "T"], "Y001"), (["X002", "-"], ""))
+    new = _grid((["X001", "-"], "Y001"))
+
+    goes, arrives = cell_marks(old, new)
+
+    # The tee in row 0 became a wire, and row 1 is gone with its branch
+    assert goes.cells == {(0, 1)} | {(1, column) for column in range(31)}
+    assert goes.rows == {1}
+    assert arrives == CellMarks("new", frozenset({(0, 1)}))
+
+
+def test_the_panes_pair_the_rungs_of_a_difference_in_order() -> None:
+    change = compare_rungs(_rungs("Y001", "Y002"), _rungs("Y009"))
+
+    panes = _difference(change, 0)
+
+    first, second = panes.now
+    assert first.marks == CellMarks("goes", frozenset(), frozenset({0}))
+    # The second rung that goes has no new rung opposite it, so only its band shows
+    assert second.marks is None
+    assert panes.after[0].marks == CellMarks("new", frozenset(), frozenset({0}))
 
 
 def test_the_panes_show_clicks_nicknames_on_both_sides() -> None:
