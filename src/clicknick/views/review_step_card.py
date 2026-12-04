@@ -1,4 +1,4 @@
-"""The step card of Review Changes: what to do in CLICK, as a title and numbered lines."""
+"""The step card of Review Changes: a toolbar row, and the full card with numbered lines."""
 
 from __future__ import annotations
 
@@ -10,10 +10,13 @@ from tkinter import font as tkfont
 from tkinter import ttk
 from typing import Literal
 
+from ..widgets.tooltip import bind_tooltip
 from .review_notice import bind_scroll_keys
 
 # What a line's button does. The window maps each one to a method.
 CardCommand = Literal["", "action", "new_subroutine", "step_through", "go"]
+# The state of the Ctrl+C check. Empty for a step that has no check.
+CheckMark = Literal["", "wait", "match", "differs", "elsewhere", "pasted", "unknown"]
 
 _BORDER = "#0067b8"
 _BACKGROUND = "#ffffff"
@@ -24,8 +27,21 @@ _NOTE = "#842029"
 _DONE = "#1a7f37"
 _KEY = "#eceff3"
 _RUNG = "#fff8c5"
-# When the card has too little room, the notes keep this many rows and scroll
+_AMBER = "#9a6700"
+_RED = "#cf222e"
+# The mark of each state of the Ctrl+C check, and its colour
+_MARKS: dict[str, tuple[str, str]] = {
+    "wait": ("Ctrl+C ?", _MUTED),
+    "match": ("✓", _DONE),
+    "differs": ("✗", _RED),
+    "elsewhere": ("✓", _AMBER),
+    "pasted": ("✓", _AMBER),
+    "unknown": ("?", _MUTED),
+}
+# When the full card has too little room, the notes keep this many rows and scroll
 _NOTE_ROWS_MIN = 1
+_STEPS_CLOSED = "Steps ▾"
+_STEPS_OPEN = "Hide steps ▴"
 
 # A card's text marks a key as ⟦Ctrl+V⟧ and a rung number as ⟪19⟫. The card draws each one
 # as a small box.
@@ -36,6 +52,8 @@ _MARKED = re.compile(
 )
 # A space on each side keeps the text off the box's edge. Tk never breaks a line at this space.
 _PAD = " "
+# While a step waits for a check, this line holds the place of what the check finds
+_WAIT_HINT = f"What the {_KEY_OPEN}Ctrl+C{_KEY_CLOSE} check finds shows here."
 
 
 def key(name: str) -> str:
@@ -57,6 +75,18 @@ def plain(text: str) -> str:
     return text
 
 
+def unmarked(text: str) -> str:
+    """Return *text* with each box as its word alone, such as ``Ctrl+V``, for a one-line label."""
+    return _MARKED.sub(lambda match: match.group(0)[1:-1], text)
+
+
+def first_sentence(text: str) -> str:
+    """Return the first sentence of *text*, or its first line if that is shorter."""
+    line = text.strip().split("\n", 1)[0]
+    match = re.search(r"[.!?](\s|$)", line)
+    return line[: match.start() + 1] if match else line
+
+
 def _insert_marked(text: tk.Text, content: str, *tags: str) -> None:
     """Insert *content* at the end of *text*, with each marked key or rung number in a box."""
     for part in _MARKED.split(content):
@@ -71,9 +101,10 @@ def _insert_marked(text: tk.Text, content: str, *tags: str) -> None:
 
 
 def _box_tags(text: tk.Text, bold: tkfont.Font) -> None:
-    """Set how *text* draws a key and a rung number."""
+    """Set how *text* draws a key, a rung number and the name of a button."""
     text.tag_configure("key", background=_KEY, relief=tk.RAISED, borderwidth=1, font=bold)
     text.tag_configure("rung", background=_RUNG, relief=tk.SOLID, borderwidth=1, font=bold)
+    text.tag_configure("button", background=_KEY, relief=tk.SOLID, borderwidth=1)
 
 
 def _rows(text: tk.Text) -> int:
@@ -110,6 +141,14 @@ class StepCard:
     # What to know about the step before doing it
     notes: tuple[str, ...] = ()
     lines: tuple[CardLine, ...] = ()
+    # The state of the Ctrl+C check
+    check: CheckMark = ""
+    # One short line that the toolbar shows in place of the title, such as what the check found
+    status: str = ""
+    # The kind of step, such as "replace". The full card shows for the first steps of a kind.
+    kind: str = ""
+    # Whether a note asks the user to decide something, so the full card shows
+    decision: bool = False
 
     @property
     def text(self) -> str:
@@ -117,19 +156,72 @@ class StepCard:
         parts = [self.title, self.where, self.message, *self.notes]
         for line in self.lines:
             parts += [line.button, line.text]
+        parts.append(self.status)
         return plain("\n".join(part for part in parts if part))
+
+    @property
+    def headline(self) -> str:
+        """Return what the toolbar shows in the title's place: the status, or the title."""
+        return unmarked(self.status or self.title)
 
 
 class StepCardView(tk.Frame):
-    """Draws a step card.
+    """Draws a step card as a toolbar row, and the full card under it when it is open.
 
-    The title and the numbered lines are never cut. If the card gets less height than it
-    needs (``fit``), only the notes shrink, and they scroll.
+    The toolbar row is one row that never changes height. From the left, it holds the mark of
+    the Ctrl+C check, the title (or one short line in its place), where the step is, a button
+    that opens the notes, the buttons of the card's lines, and Steps ▾, which opens and
+    closes the full card.
+
+    The full card holds the message, the notes and the numbered lines. The lines are never
+    cut. If the card gets less height than it needs (``fit``), only the notes shrink, and
+    they scroll.
     """
 
     def __init__(self, parent: tk.Misc, commands: Mapping[str, Callable[[], None]]):
-        super().__init__(
-            parent,
+        super().__init__(parent)
+        self._commands = commands
+        self._card: StepCard | None = None
+        self._open = False
+        self._buttons: dict[str, ttk.Button] = {}
+        # The text of each numbered line. Fit sets the height of each one to its rows.
+        self._line_texts: list[tk.Text] = []
+        base = self._base = tkfont.nametofont("TkDefaultFont", root=self)
+        self._bold = base.copy()
+        self._bold.configure(weight="bold")
+        self._title_font = self._bold.copy()
+        self._title_font.configure(size=base.cget("size") + 1)
+        self._row = base.metrics("linespace")
+        self._number_width = self._bold.measure("0") * 3
+
+        bar = self._bar = ttk.Frame(self)
+        bar.pack(fill=tk.X)
+        bar.columnconfigure(1, weight=1)
+        # The mark is as wide as its widest text, so the title never moves
+        width = max(self._bold.measure(text) for text, _colour in _MARKS.values()) + 8
+        self._mark_box = tk.Frame(bar, width=width, height=self._row + 4)
+        self._mark_box.grid_propagate(False)
+        self._mark_box.pack_propagate(False)
+        self._mark_box.grid(row=0, column=0, sticky="w", padx=(0, 4))
+        self._mark = tk.Label(self._mark_box, font=self._bold, anchor="w", padx=0, pady=0)
+        self._mark.pack(fill=tk.BOTH, expand=True)
+        self._title = tk.Label(
+            bar, font=self._title_font, anchor="w", justify=tk.LEFT, padx=0, pady=0, width=1
+        )
+        self._title.grid(row=0, column=1, sticky="ew")
+        self._where = tk.Label(bar, foreground=_MUTED, anchor="w", padx=0, pady=0)
+        self._notes_btn = ttk.Button(bar, command=self._open_notes)
+        self._button_row = ttk.Frame(bar)
+        self._button_row.grid(row=0, column=4, sticky="e", padx=(6, 0))
+        self._steps_btn = ttk.Button(bar, text=_STEPS_CLOSED, command=self.toggle)
+        self._steps_btn.grid(row=0, column=5, sticky="e", padx=(6, 0))
+        for widget in (self._mark, self._title):
+            bind_tooltip(widget, self._tooltip)
+        # Each title, as it was before it was cut to fit
+        self._headline = ""
+
+        full = self._full = tk.Frame(
+            self,
             background=_BACKGROUND,
             highlightbackground=_BORDER,
             highlightcolor=_BORDER,
@@ -137,26 +229,7 @@ class StepCardView(tk.Frame):
             padx=8,
             pady=4,
         )
-        self._commands = commands
-        self._card: StepCard | None = None
-        self._buttons: dict[str, ttk.Button] = {}
-        # Each label that wraps, and how many pixels its line takes beside it
-        self._wrapped: list[tuple[tk.Label, int]] = []
-        # The text of each numbered line. Fit sets the height of each one to its rows.
-        self._line_texts: list[tk.Text] = []
-        base = self._base = tkfont.nametofont("TkDefaultFont", root=self)
-        self._bold = base.copy()
-        self._bold.configure(weight="bold")
-        self._title_font = self._bold.copy()
-        self._title_font.configure(size=base.cget("size") + 2)
-        self._row = base.metrics("linespace")
-        self._number_width = self._bold.measure("0") * 3
-
-        self._title = self._label(self, font=self._title_font)
-        self._title.pack(fill=tk.X)
-        self._wrapped_always = [(self._title, 0)]
-        self._where = self._label(self, foreground=_MUTED)
-        self._notes_frame = tk.Frame(self, background=_BACKGROUND)
+        self._notes_frame = tk.Frame(full, background=_BACKGROUND)
         self._notes = tk.Text(
             self._notes_frame,
             wrap=tk.WORD,
@@ -174,6 +247,7 @@ class StepCardView(tk.Frame):
         )
         bind_scroll_keys(self._notes)
         self._notes.tag_configure("message", foreground=_TEXT, font=self._bold)
+        self._notes.tag_configure("hint", foreground=_MUTED)
         _box_tags(self._notes, self._bold)
         self._notes_scroll = ttk.Scrollbar(
             self._notes_frame, orient=tk.VERTICAL, command=self._notes.yview
@@ -182,7 +256,7 @@ class StepCardView(tk.Frame):
         self._notes_more = self._label(
             self._notes_frame, foreground=_NOTE, font=self._bold, text="Scroll to read every note"
         )
-        self._lines = tk.Frame(self, background=_BACKGROUND)
+        self._lines = tk.Frame(full, background=_BACKGROUND)
         self._lines.pack(fill=tk.X)
 
     @staticmethod
@@ -199,6 +273,69 @@ class StepCardView(tk.Frame):
             **options,
         )
 
+    def _tooltip(self) -> str:
+        """Return the whole message, or the whole title if the toolbar cuts it."""
+        card = self._card
+        if card is None:
+            return ""
+        if card.message:
+            return plain(card.message)
+        return self._headline if self._title.cget("text") != self._headline else ""
+
+    @property
+    def is_open(self) -> bool:
+        """Whether the full card shows."""
+        return self._open
+
+    def toggle(self) -> None:
+        """Open or close the full card, as the user asked with Steps ▾ or F1."""
+        command = self._commands.get("toggle")
+        if command is not None:
+            command()
+        else:
+            self.set_open(not self._open)
+
+    def _open_notes(self) -> None:
+        """Open the full card at this step only, as the "N notes" button asks."""
+        command = self._commands.get("notes")
+        if command is not None:
+            command()
+        else:
+            self.set_open(True)
+
+    def set_open(self, is_open: bool, *, squeezed: bool = False) -> None:
+        """Show or hide the full card.
+
+        *squeezed* says that the card is closed because the window is too low for it. Steps ▾
+        then looks pressed, so the user sees that there is more.
+        """
+        self._open = is_open
+        self._steps_btn.configure(text=_STEPS_OPEN if is_open else _STEPS_CLOSED)
+        self._steps_btn.state(["pressed"] if squeezed and not is_open else ["!pressed"])
+        if is_open:
+            self._full.pack(fill=tk.X, pady=(3, 0))
+        else:
+            self._full.pack_forget()
+        self._show_notes_button()
+
+    def _note_count(self) -> int:
+        card = self._card
+        if card is None:
+            return 0
+        # A check's result is not a note: the toolbar row already says it, and the tooltip on
+        # its mark shows all of it
+        checked = card.check not in ("", "wait")
+        more = bool(card.message) and plain(card.message) != plain(card.status) and not checked
+        return len(card.notes) + more
+
+    def _show_notes_button(self) -> None:
+        count = self._note_count()
+        if count and not self._open:
+            self._notes_btn.configure(text="1 note" if count == 1 else f"{count} notes")
+            self._notes_btn.grid(row=0, column=3, sticky="e", padx=(6, 0))
+        else:
+            self._notes_btn.grid_remove()
+
     def show(self, card: StepCard) -> None:
         """Draw *card*. Keep the keyboard focus on the same button if the card still has it."""
         if card == self._card:
@@ -208,36 +345,59 @@ class StepCardView(tk.Frame):
         focus = str(self.tk.call("focus"))
         focused = next((key for key, button in self._buttons.items() if str(button) == focus), None)
         self._card = card
-        self._title.configure(text=card.title)
-        if card.where:
-            self._where.configure(text=card.where)
-            self._where.pack(fill=tk.X, after=self._title)
-        else:
-            self._where.pack_forget()
+        text, colour = _MARKS.get(card.check, ("", _TEXT))
+        self._mark.configure(text=text, foreground=colour)
+        self._headline = card.headline
+        self._title.configure(text=self._headline, foreground=_TEXT)
+        self._where.configure(text=card.where)
         self._notes.configure(state=tk.NORMAL)
         self._notes.delete("1.0", tk.END)
-        for text, tag in ((card.message, "message"), ("\n".join(card.notes), "")):
-            if text:
+        # While the step waits for a check, a line holds the place of what the check finds.
+        # So the full card does not grow when the check's message comes.
+        hint = _WAIT_HINT if card.check == "wait" and not card.message else ""
+        for part, tag in (
+            (card.message, "message"),
+            (hint, "hint"),
+            ("\n".join(card.notes), ""),
+        ):
+            if part:
                 gap = "\n" if self._notes.compare("end-1c", "!=", "1.0") else ""
-                _insert_marked(self._notes, gap + text, tag)
+                _insert_marked(self._notes, gap + part, tag)
         self._notes.configure(state=tk.DISABLED)
-        if card.message or card.notes:
+        if card.message or card.notes or hint:
             self._notes_frame.pack(fill=tk.X, before=self._lines)
         else:
             self._notes_frame.pack_forget()
-        for child in self._lines.winfo_children():
+        for child in (*self._lines.winfo_children(), *self._button_row.winfo_children()):
             child.destroy()
         self._buttons = {}
-        self._wrapped = list(self._wrapped_always)
         self._line_texts = []
         number = 0
         for line in card.lines:
             number += line.numbered
             self._draw_line(line, number)
+            if line.button:
+                self._add_button(line, default=card.check == "match")
+        self._show_notes_button()
         if focused is not None:
             again = self._buttons.get(focused) or next(iter(self._buttons.values()), None)
             if again is not None:
                 again.focus_set()
+
+    def _add_button(self, line: CardLine, *, default: bool) -> None:
+        """Put the line's button in the toolbar row."""
+        shown = f"✓ {line.button}" if line.done else line.button
+        button = ttk.Button(
+            self._button_row,
+            text=shown,
+            state=tk.NORMAL if line.enabled else tk.DISABLED,
+            command=self._commands.get(line.command, lambda: None),
+        )
+        if default and line.enabled and line.button.startswith("Next"):
+            button.configure(default="active")
+        button.pack(side=tk.LEFT, padx=(4, 0))
+        if line.enabled:
+            self._buttons.setdefault(line.command, button)
 
     def _draw_line(self, line: CardLine, number: int) -> None:
         background = _CURRENT if line.current else _BACKGROUND
@@ -254,63 +414,98 @@ class StepCardView(tk.Frame):
             font=self._bold,
             text=mark,
         ).pack(fill=tk.X)
+        if not (line.text or line.button):
+            return
+        text = tk.Text(
+            row,
+            wrap=tk.WORD,
+            height=1,
+            width=1,
+            font=self._base,
+            background=background,
+            foreground=_TEXT if line.enabled or not line.button else _MUTED,
+            relief=tk.FLAT,
+            borderwidth=0,
+            highlightthickness=0,
+            padx=0,
+            pady=0,
+            spacing1=1,
+            spacing3=1,
+            cursor="arrow",
+            takefocus=False,
+        )
+        _box_tags(text, self._bold)
         if line.button:
-            button = ttk.Button(
-                row,
-                text=line.button,
-                state=tk.NORMAL if line.enabled else tk.DISABLED,
-                command=self._commands.get(line.command, lambda: None),
-            )
-            button.pack(side=tk.LEFT, padx=(0, 8))
-            if line.enabled:
-                self._buttons.setdefault(line.command, button)
-        if line.text:
-            text = tk.Text(
-                row,
-                wrap=tk.WORD,
-                height=1,
-                width=1,
-                font=self._base,
-                background=background,
-                foreground=_TEXT,
-                relief=tk.FLAT,
-                borderwidth=0,
-                highlightthickness=0,
-                padx=0,
-                pady=0,
-                spacing1=1,
-                spacing3=1,
-                cursor="arrow",
-                takefocus=False,
-            )
-            _box_tags(text, self._bold)
-            _insert_marked(text, line.text)
-            text.configure(state=tk.DISABLED)
-            text.pack(side=tk.LEFT, fill=tk.X, expand=True)
-            self._line_texts.append(text)
+            # The button is in the toolbar row. The line names it, so the user knows which one.
+            text.insert(tk.END, f"{_PAD}{line.button}{_PAD}", "button")
+            if line.text:
+                text.insert(tk.END, " ")
+        _insert_marked(text, line.text)
+        text.configure(state=tk.DISABLED)
+        text.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self._line_texts.append(text)
 
     @property
     def line_texts(self) -> list[tk.Text]:
-        """The text of each line, as drawn."""
+        """The text of each line of the full card, as drawn."""
         return list(self._line_texts)
 
-    def fit(self, width: int, height: int) -> int:
-        """Wrap the texts to *width*, and shrink the notes if the card is higher than *height*.
+    @property
+    def buttons(self) -> list[ttk.Button]:
+        """The buttons of the toolbar row, from the left, without Steps ▾."""
+        return [child for child in self._button_row.winfo_children() if child.winfo_manager()]
 
-        Return the height that the card then needs.
+    def bar_height(self) -> int:
+        """Return the toolbar row's height, which is the same for every card."""
+        self.update_idletasks()
+        return self._bar.winfo_reqheight()
+
+    def _fit_bar(self, width: int) -> None:
+        """Cut the title to the width that the toolbar row leaves it, and end it in "…".
+
+        Where the step is shows only if the title fits beside it.
         """
-        inner = max(width - 2 * (8 + 2), 100)
-        for label, beside in self._wrapped:
-            label.configure(wraplength=max(inner - beside - 4, 80))
+        self._where.grid_remove()
+        self.update_idletasks()
+        others = sum(
+            child.winfo_reqwidth() + 6
+            for child in self._bar.grid_slaves()
+            if child not in (self._title, self._where)
+        )
+        room = max(width - others - 4, 40)
+        font = self._title_font
+        where = self._where.cget("text")
+        if where and font.measure(self._headline) + self._base.measure(where) + 12 <= room:
+            self._where.grid(row=0, column=2, sticky="w", padx=(8, 0))
+            self._title.configure(text=self._headline)
+            return
+        shown = self._headline
+        if font.measure(shown) > room:
+            while shown and font.measure(f"{shown}…") > room:
+                shown = shown[:-1]
+            shown = f"{shown.rstrip()}…"
+        self._title.configure(text=shown)
+
+    def fit(self, width: int, height: int) -> int:
+        """Fit the toolbar row to *width*, and the full card to *width* and *height*.
+
+        The texts of the full card wrap to the width, and the notes shrink if the card is
+        higher than *height*. Return the height that the toolbar row and the card then need.
+        """
+        self._fit_bar(width)
+        if not self._open:
+            self.update_idletasks()
+            return self.winfo_reqheight()
         if self._line_texts:
             self.update_idletasks()  # Each text must have its width before Tk counts its rows
             for text in self._line_texts:
                 text.configure(height=_rows(text))
-        if self._card is None or not (self._card.message or self._card.notes):
+        if not self._notes_frame.winfo_manager():
             self.update_idletasks()
             return self.winfo_reqheight()
         self._notes_scroll.pack_forget()
         self._notes_more.pack_forget()
+        self._notes_frame.pack_propagate(True)
         self._notes.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self._notes.configure(height=1, takefocus=False)
         self.update_idletasks()  # The text must have its width before Tk counts its rows
@@ -323,9 +518,29 @@ class StepCardView(tk.Frame):
             self._notes_more.pack(side=tk.BOTTOM, fill=tk.X)
             self._notes_scroll.pack(side=tk.RIGHT, fill=tk.Y)
             self._notes.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+            # The scroll bar asks for more height than one row. The notes' rows set the height.
+            self._notes_frame.pack_propagate(False)
+            self._hold_notes()
             # The line that says to scroll takes height too
             over = -(-(needed - height + self._notes_more.winfo_reqheight()) // self._row)
-            self._notes.configure(height=max(rows - over, _NOTE_ROWS_MIN), takefocus=True)
-            self.update_idletasks()
-            needed = self.winfo_reqheight()
+            shown = max(rows - over, _NOTE_ROWS_MIN)
+            self._notes.configure(height=shown, takefocus=True)
+            needed = self._hold_notes()
+            # A key or a rung number in a box makes its row higher than a plain row
+            while needed > height and shown > _NOTE_ROWS_MIN:
+                shown -= 1
+                self._notes.configure(height=shown)
+                needed = self._hold_notes()
+            if needed > height:
+                # The scroll bar still shows that there is more
+                self._notes_more.pack_forget()
+                needed = self._hold_notes()
         return needed
+
+    def _hold_notes(self) -> int:
+        """Fit the notes' frame to the notes, and return the height that the card then needs."""
+        self.update_idletasks()
+        more = self._notes_more.winfo_reqheight() if self._notes_more.winfo_manager() else 0
+        self._notes_frame.configure(height=self._notes.winfo_reqheight() + more)
+        self.update_idletasks()
+        return self.winfo_reqheight()

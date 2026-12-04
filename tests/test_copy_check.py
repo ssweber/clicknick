@@ -11,7 +11,7 @@ from laddercodec import Coil, CompareContact, End, Return, Rung, UndecodedCommen
 from clicknick.ladder import clipboard
 from clicknick.ladder.program import CopiedRungs, decode_copied, empty_rung
 from clicknick.services.copy_check import CopyCheck, Outcome, check_copy
-from clicknick.views.review_copy_check import CopyWatch, check_text
+from clicknick.views.review_copy_check import CopyWatch, check_text, short_check_text
 from clicknick.views.review_step_card import CardLine, StepCard, StepCardView, key, plain, rung
 
 
@@ -268,6 +268,82 @@ def test_a_selection_with_one_rung_too_few_says_which() -> None:
     assert "That is one rung too few. This step also replaces rung [3]." in _say(check, [2, 3])
 
 
+def test_the_toolbar_line_keeps_the_doubt_of_an_unknown_program() -> None:
+    check = _check(_copied(*HELD[1:4]), [2, 3], others={"subroutines/a.csv": None})
+
+    assert plain(short_check_text(check, [2, 3])) == (
+        "You may have copied rungs [2] to [4]: one rung too many. Select rungs [2] to [3]."
+    )
+
+
+def test_a_program_with_unknown_rungs_keeps_too_many_and_too_few() -> None:
+    unknown = {"subroutines/a.csv": None}
+
+    many = _check(_copied(*HELD[1:4]), [2, 3], others=unknown)
+    few = _check(_copied(HELD[1]), [2, 3], others=unknown)
+
+    assert (many.outcome, many.at) == (Outcome.DIFFERS, (2, 4))
+    assert _say(many, [2, 3]) == (
+        "The selection does not match. You selected rungs [2] to [4]. That is one rung too "
+        "many. Rung [4] is not part of this step. ClickNick does not know the rungs of "
+        "subroutines/a.csv in CLICK. The copy may come from there. The clipboard holds what "
+        "you copied in CLICK. Select rungs [2] to [3] and press [Ctrl+C] again."
+    )
+    assert "That is one rung too few. This step also replaces rung [3]." in _say(few, [2, 3])
+    assert "ClickNick does not know the rungs of subroutines/a.csv" in _say(few, [2, 3])
+
+
+@pytest.mark.parametrize(
+    ("check", "selected", "line"),
+    [
+        (CopyCheck(Outcome.MATCH, 2, (2, 3)), [2, 3], ""),
+        (
+            CopyCheck(Outcome.DIFFERS, 3, (2, 4)),
+            [2, 3],
+            "You copied rungs [2] to [4]: one rung too many. Select rungs [2] to [3].",
+        ),
+        (
+            CopyCheck(Outcome.DIFFERS, 1, (2, 2)),
+            [2, 3],
+            "You copied rung [2]: one rung too few. Select rungs [2] to [3].",
+        ),
+        (
+            CopyCheck(Outcome.DIFFERS, 1, (7, 7)),
+            [2, 3],
+            "You copied rung [7]. Select rungs [2] to [3].",
+        ),
+        (CopyCheck(Outcome.DIFFERS, 1), [2], "The copy is not rung [2]. Select rung [2]."),
+        (
+            CopyCheck(Outcome.DIFFERS, 1, has_logic=True),
+            [],
+            "You copied a rung that is not empty. Select the new empty rung [5].",
+        ),
+        (
+            CopyCheck(Outcome.SAME_ELSEWHERE, 1, elsewhere=(4,)),
+            [2],
+            "Same rungs also at rung [4]. Check that you selected rung [2].",
+        ),
+        (
+            CopyCheck(Outcome.SAME_ELSEWHERE, 1, unknown=("a.csv",)),
+            [2],
+            "The same rungs may be in another program. Check that you selected rung [2].",
+        ),
+        (
+            CopyCheck(Outcome.PASTED, 1),
+            [2],
+            "You copied the new rungs. CLICK may already hold the paste.",
+        ),
+        (
+            CopyCheck(Outcome.UNKNOWN),
+            [2],
+            "ClickNick cannot read this copy. Check the selection by eye.",
+        ),
+    ],
+)
+def test_the_toolbar_line_says_the_result_in_one_line(check, selected, line) -> None:
+    assert plain(short_check_text(check, selected, empty=5)) == line
+
+
 def test_a_copied_end_is_named() -> None:
     held = [*HELD[:2], _ending(End())]
     check = _check(_copied(held[1], held[2]), [2], held=held)
@@ -475,6 +551,21 @@ def test_the_card_draws_keys_and_rung_numbers_as_boxes(tk_root) -> None:
         "Replace rung 19\nSelection matches. Press [Ctrl+V].\n"
         "In CLICK, click [19], then press [Shift]+[↓]."
     )
+    view.destroy()
+
+
+def test_a_check_result_is_not_a_note(tk_root) -> None:
+    opened = []
+    view = StepCardView(tk_root, {"notes": lambda: opened.append(True)})
+    message = "The selection does not match. You selected rungs [2] to [4]."
+
+    view.show(StepCard("Replace rungs 2 to 3", message=message, check="differs", status="x"))
+    assert not view._notes_btn.winfo_ismapped() and view._note_count() == 0
+
+    view.show(StepCard("Replace rungs 2 to 3", message="Click Copy first."))
+    assert view._note_count() == 1
+    view._notes_btn.invoke()
+    assert opened == [True]
     view.destroy()
 
 

@@ -1920,7 +1920,30 @@ def test_the_panes_of_a_replaced_rung_count_as_click_does() -> None:
         (5, "goes", "out(Y003)"),
         (6, "same", "out(Y004)"),
     ]
-    assert _pane(panes.after) == [(5, "new", "out(Y013)"), (6, "new", "out(Y014)")]
+    # The second pane shows the same unchanged rungs, with the numbers after the paste
+    assert _pane(panes.after) == [
+        (4, "same", "out(Y002)"),
+        (5, "new", "out(Y013)"),
+        (6, "new", "out(Y014)"),
+        (7, "same", "out(Y004)"),
+    ]
+
+
+def test_the_rows_put_each_rung_opposite_its_place_in_the_other_pane() -> None:
+    change = compare_rungs(
+        _rungs("Y001", "Y002", "Y003", "Y004"),
+        _rungs("Y001", "Y002", "Y013", "Y014", "Y004"),
+    )
+
+    panes = _difference(change, 0)
+
+    assert [_rows(row.now) + _rows(row.after) for row in panes.rows][0] == ["▲ 1 more"] * 2
+    assert [([r.number for r in row.now], [r.number for r in row.after]) for row in panes.rows] == [
+        ([None], [None]),
+        ([2], [2]),
+        ([3], [3, 4]),
+        ([4], [5]),
+    ]
 
 
 def test_a_skipped_difference_above_does_not_move_the_panes_numbers() -> None:
@@ -1934,7 +1957,7 @@ def test_a_skipped_difference_above_does_not_move_the_panes_numbers() -> None:
     panes = _difference(change, 1, skipped=skipped)
 
     assert [rung.number for rung in _real(panes.now)] == [2, 3]
-    assert [rung.number for rung in _real(panes.after)] == [3]
+    assert [rung.number for rung in _real(panes.after)] == [2, 3]
 
 
 def test_the_panes_of_every_step_agree_with_its_rung_numbers() -> None:
@@ -1966,7 +1989,11 @@ def test_the_panes_of_added_rungs_mark_the_place_for_the_empty_rung() -> None:
         (2, "same", "out(Y002)"),
     ]
     assert panes.now[1].rung is None
-    assert _pane(panes.after) == [(2, "new", "out(Y009)")]
+    assert _pane(panes.after) == [
+        (1, "same", "out(Y001)"),
+        (2, "new", "out(Y009)"),
+        (3, "same", "out(Y002)"),
+    ]
 
 
 def test_a_skipped_difference_shows_nothing_that_goes_away() -> None:
@@ -1975,7 +2002,7 @@ def test_a_skipped_difference_shows_nothing_that_goes_away() -> None:
     panes = _difference(change, 0, skipped=set(change.differences))
 
     assert _pane(panes.now) == [(1, "same", "out(Y001)"), (2, "same", "out(Y002)")]
-    assert _pane(panes.after) == [(None, "same", "out(Y009)")]
+    assert _pane(panes.after) == [(1, "same", "out(Y001)"), (None, "same", "out(Y009)")]
 
 
 def test_a_long_rung_keeps_every_condition_in_the_panes(tmp_path: Path) -> None:
@@ -2122,7 +2149,7 @@ def test_each_click_shows_five_more_rungs_with_clicks_numbers() -> None:
         "▲ 5 more", "12", "13", "14", "▼ 5 more",
     ]  # fmt: skip
     assert _rows(panes.after) == [
-        "▲ 5 more", "13", "14", "▼ 5 more",
+        "▲ 5 more", "12", "13", "14", "15", "▼ 5 more",
     ]  # fmt: skip
 
     extra = _press({}, panes.now, "▲ 5 more")
@@ -2130,8 +2157,8 @@ def test_each_click_shows_five_more_rungs_with_clicks_numbers() -> None:
     assert _rows(panes.now) == [
         "▲ 4 more", "7", "8", "9", "10", "11", "12", "13", "14", "▼ 5 more",
     ]  # fmt: skip
-    # The other pane stays as it was
-    assert _rows(panes.after)[:2] == ["▲ 5 more", "13"]
+    # The other pane shows the same rungs, so the two stay lined up
+    assert _rows(panes.after)[:7] == ["▲ 4 more", "7", "8", "9", "10", "11", "12"]
     merged = change.merged()
 
     while any(rung.more for rung in (*panes.now, *panes.after)):
@@ -2150,9 +2177,9 @@ def test_a_difference_at_the_start_or_end_has_rows_on_one_side_only() -> None:
     last = _difference(compare_rungs(rungs, [*rungs, *_rungs("Y001")]), 0)
 
     assert _rows(first.now) == ["None", "1", "▼ 2 more"]
-    assert _rows(first.after) == ["1", "▼ 3 more"]
+    assert _rows(first.after) == ["1", "2", "▼ 2 more"]
     assert _rows(last.now) == ["▲ 2 more", "3", "None"]
-    assert _rows(last.after) == ["▲ 3 more", "4"]
+    assert _rows(last.after) == ["▲ 2 more", "3", "4"]
 
 
 def test_one_hidden_rung_is_named_as_one() -> None:
@@ -2163,14 +2190,27 @@ def test_one_hidden_rung_is_named_as_one() -> None:
     assert _rows(panes.now)[0] == "▲ 1 more"
 
 
-def test_a_delete_and_a_skipped_difference_have_no_rows_under_the_second_heading() -> None:
+def test_a_delete_has_nothing_opposite_the_rungs_that_go_away() -> None:
     rungs = _numbered(1, 9)
-    assert _difference(compare_rungs(rungs, [*rungs[:4], *rungs[5:]]), 0).after == ()
+    panes = _difference(compare_rungs(rungs, [*rungs[:4], *rungs[5:]]), 0)
 
-    change = compare_rungs(rungs, [*rungs[:4], *_rungs("Y001"), *rungs[5:]])
+    assert [(_rows(row.now), _rows(row.after)) for row in panes.rows] == [
+        (["▲ 3 more"], ["▲ 3 more"]),
+        (["4"], ["4"]),
+        (["5"], []),
+        (["6"], ["5"]),
+        (["▼ 3 more"], ["▼ 3 more"]),
+    ]
+
+
+def test_a_skipped_difference_keeps_clicks_numbers_on_both_sides() -> None:
+    rungs = _numbered(1, 9)
+    change = compare_rungs(rungs, [*rungs[:4], *_rungs("Y001", "Y002"), *rungs[5:]])
+
     panes = _difference(change, 0, skipped=set(change.differences))
-    assert not any(rung.more for rung in panes.after)
-    assert any(rung.more for rung in panes.now)
+
+    assert _rows(panes.now) == ["▲ 3 more", "4", "5", "6", "▼ 3 more"]
+    assert _rows(panes.after) == ["▲ 3 more", "4", "None", "None", "6", "▼ 3 more"]
 
 
 def test_a_whole_copy_has_one_row_for_a_short_run_and_two_for_a_long_one() -> None:
