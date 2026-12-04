@@ -566,12 +566,17 @@ def _own(text: Text, stroke: Any, box: tuple[float, float, float, float]) -> boo
     coil's brackets. A badge letter is drawn in its badge's square.
     """
     if text.font == "badge":
-        return isinstance(stroke, Rect) and stroke.x1 <= text.x <= stroke.x2 and (
-            stroke.y1 <= text.y <= stroke.y2
+        return (
+            isinstance(stroke, Rect)
+            and stroke.x1 <= text.x <= stroke.x2
+            and (stroke.y1 <= text.y <= stroke.y2)
         )
     if not _sign(text):
         return False
-    near = abs((box[0] + box[2]) / 2 - text.x) <= M.cell / 2 and abs((box[1] + box[3]) / 2 - text.y) <= M.line
+    near = (
+        abs((box[0] + box[2]) / 2 - text.x) <= M.cell / 2
+        and abs((box[1] + box[3]) / 2 - text.y) <= M.line
+    )
     upright_bar = isinstance(stroke, Line) and stroke.x1 == stroke.x2 and stroke.width > 1
     slash = isinstance(stroke, Line) and stroke.x1 != stroke.x2 and stroke.y1 != stroke.y2
     return near and (isinstance(stroke, Arc) or upright_bar or slash)
