@@ -81,10 +81,49 @@ def test_immediate_contacts_round_trip(tmp_path):
     ]
 
 
-@pytest.mark.parametrize(("typed", "written"), [("Fh", "Fh"), ("Eh", "0Eh"), ("1Eh", "01Eh")])
-def test_a_hex_constant_copied_into_txt_round_trips(tmp_path, typed, written):
-    """pyrung writes a zero before a number that ends in E, which laddercodec reads the same."""
+@pytest.mark.parametrize("typed", ["Fh", "Eh", "1Eh"])
+def test_a_hex_constant_copied_into_txt_round_trips(tmp_path, typed):
+    """The export writes the hex digits that CLICK holds, with no zero added before an E."""
     code, out = _round_trip(tmp_path, [_row("-", f"copy({typed},TXT1,{_TO_TEXT})")])
 
     assert f"copy(0x{typed[:-1]}, TXT1" in code
-    assert out == [("-", f"copy({written},TXT1,{_TO_TEXT})")]
+    assert out == [("-", f"copy({typed},TXT1,{_TO_TEXT})")]
+
+
+# Each token is how laddercodec writes a Copy Binary rung that CLICK 4.00 saved.
+_COPY_BINARY = [
+    "copy(000Fh,TXT1,convert=to_binary)",
+    "copy(Fh,TXT1,convert=to_binary(termination_code=$0D))",
+    "copy(15,TXT1,convert=to_binary(termination_code=$0D))",
+]
+
+
+@pytest.mark.parametrize("token", _COPY_BINARY)
+def test_a_copy_binary_into_txt_that_click_saved_round_trips(tmp_path, token):
+    """pyrung used to drop the zeros of 000Fh and to refuse a termination code here."""
+    _code, out = _round_trip(tmp_path, [_row("X001", token)])
+
+    assert out == [("X001", token)]
+
+
+@pytest.mark.parametrize(
+    ("source", "low_byte"),
+    [("Fh", "\x0f"), ("15", "\x0f"), ("000Fh", "\x0f"), ("4142h", "\x42")],
+)
+def test_a_copy_binary_with_a_termination_code_writes_two_txts(tmp_path, source, low_byte):
+    """A PLC was observed to write the low byte, then the end character, and nothing more."""
+    token = f"copy({source},TXT1,convert=to_binary(termination_code=$0D))"
+    from pyrung import PLC
+    from pyrung.click import ladder_to_pyrung
+
+    with open(tmp_path / "main.csv", "w", encoding="utf-8", newline="") as out:
+        csv.writer(out).writerows([_HEADER, _row("X001", token), _row("-", "end()")])
+    names: dict = {}
+    exec(compile(ladder_to_pyrung(tmp_path), "main", "exec"), names)
+    plc = PLC(names["logic"])
+    plc.patch({"X001": True})
+
+    tags = plc.step().tags
+
+    written = {name: value for name, value in tags.items() if name.startswith("TXT") and value}
+    assert written == {"TXT1": low_byte, "TXT2": "\r"}
