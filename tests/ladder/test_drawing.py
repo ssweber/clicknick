@@ -230,6 +230,14 @@ def test_nicknames_draw_above_their_addresses():
     assert by_text["Pump"].y < by_text["Y001"].y
 
 
+def test_a_nickname_over_the_first_compare_starts_right_of_the_rail():
+    drawing = lay_out_rung(
+        one_rung("out(Y001)", "DS1==100"), M, nicknames={"DS1": "Tank_Level_Reading"}
+    )
+    nickname = next(s for s in drawing.shapes if isinstance(s, Text) and s.color == "nick")
+    assert nickname.x - M.width(nickname.text, "nick") / 2 > 1
+
+
 def test_a_long_nickname_is_cut_and_keeps_its_full_text():
     name = "A_Very_Long_Nickname_For_A_Small_Cell_Indeed"
     drawing = lay_out_rung(one_rung("out(Y001)", "X001"), M, nicknames={"X001": name})

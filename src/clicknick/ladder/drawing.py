@@ -295,9 +295,11 @@ class _Layout:
         nickname = self.nicknames.get(text, "")
         if nickname:
             shown = self.fit(nickname, "nick", room)
+            # Keep a wide nickname from starting left of the rail.
+            nx = max(cx, 4 + m.width(shown, "nick") / 2)
             out.append(
                 Text(
-                    cx,
+                    nx,
                     bottom - m.line,
                     shown,
                     "nick",
