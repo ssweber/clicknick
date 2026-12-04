@@ -1149,7 +1149,8 @@ def text_box(shape: Text, m: Metrics) -> tuple[float, float, float, float]:
     """Return the box that *shape* covers, from its anchor and its measured size."""
     w = m.width(shape.text, shape.font)
     h = m.height(shape.font)
-    anchor = shape.anchor
+    # Tk's "center" holds an "e", so it is checked first.
+    anchor = "" if shape.anchor == "center" else shape.anchor
     if "w" in anchor:
         x1 = shape.x
     elif "e" in anchor:

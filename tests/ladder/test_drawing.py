@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import ast
+import math
 import re
 from pathlib import Path
+from typing import Any
 
 import laddercodec as lc
 import pytest
@@ -15,6 +17,7 @@ from clicknick.ladder.drawing import (
     CellMarks,
     Line,
     Oval,
+    Poly,
     Rect,
     Text,
     badge_letter,
@@ -460,7 +463,40 @@ EVERY_SAMPLE = [
     rung_lines([(wired("X001"), "toggle(C5)")]),
     rung_lines([(wired("X001", "T"), "out(C20)"), (["X002", "|"], ""), (["X003"], "")]),
     rung_lines([(wired("X001", "X002", "T"), "out(C21)"), (["", "", "X003"], "latch(C22)")]),
+    rung_lines([(wired("DS1==DS2", "T"), "out(C1)"), (["DS3>=DS4", "|"], "")]),
+    rung_lines([(wired("X001"), "out(C1)")], "A comment above the rung, long enough to matter"),
+    rung_lines(
+        [
+            (
+                wired("X001"),
+                'send(target=ModbusTcpTarget(name="tcp",ip="192.168.1.10",port=502,device_id=1),'
+                'remote_start="DS1",source=DS160,sending=C141,success=C142,error=C143,'
+                "exception_response=DS170)",
+            )
+        ]
+    ),
 ]
+
+# One coil of each kind, each a template for its addresses.
+COIL_KINDS = {
+    "toggle": "toggle(C{n})",
+    "immediate": "out(immediate(Y{n:03}))",
+    "one-shot": "out(C{n},oneshot=1)",
+    "range": "out(C{n}..C{m})",
+    "plain": "out(C{n})",
+}
+# Two coils stacked on one rung, every kind over every kind.
+STACKED_COILS = {
+    f"{upper} over {lower}": rung_lines(
+        [
+            (wired("X001", "T"), COIL_KINDS[upper].format(n=10, m=13)),
+            (["", "-"], COIL_KINDS[lower].format(n=21, m=24)),
+        ]
+    )
+    for upper in COIL_KINDS
+    for lower in COIL_KINDS
+}
+EVERY_SAMPLE += STACKED_COILS.values()
 
 
 def _long_names(csv: str) -> dict[str, str]:
@@ -469,23 +505,66 @@ def _long_names(csv: str) -> dict[str, str]:
     return {a: f"Conveyor_Motor_{a}_Speed" for a in addresses}
 
 
-def _ink(drawing) -> list[tuple[float, float, float, float]]:
-    """Return the boxes of the shapes that text must not cross: circles, coils and contact bars."""
-    boxes = []
+def _arc_box(s: Arc) -> tuple[float, float, float, float]:
+    """Return the box of the part of *s* that is drawn, not of its whole ellipse."""
+    cx, cy = (s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2
+    rx, ry = abs(s.x2 - s.x1) / 2, abs(s.y2 - s.y1) / 2
+    angles = [math.radians(s.start + s.extent * k / 20) for k in range(21)]
+    xs = [cx + rx * math.cos(a) for a in angles]
+    ys = [cy - ry * math.sin(a) for a in angles]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _strokes(drawing) -> list[tuple[Any, tuple[float, float, float, float]]]:
+    """Return every stroke with its box: lines, the edges of rectangles, ovals, arcs and polygons."""
+    strokes = []
     for s in drawing.shapes:
-        if isinstance(s, (Oval, Arc)):
-            boxes.append((min(s.x1, s.x2), min(s.y1, s.y2), max(s.x1, s.x2), max(s.y1, s.y2)))
-        elif isinstance(s, Line) and s.x1 == s.x2 and s.width > 1:
-            boxes.append((s.x1 - s.width / 2, min(s.y1, s.y2), s.x1 + s.width / 2, max(s.y1, s.y2)))
-    return boxes
+        if isinstance(s, Line):
+            half = s.width / 2
+            box = (min(s.x1, s.x2) - half, min(s.y1, s.y2) - half)
+            strokes.append((s, (*box, max(s.x1, s.x2) + half, max(s.y1, s.y2) + half)))
+        elif isinstance(s, Rect):
+            for edge in (
+                (s.x1, s.y1, s.x2, s.y1),
+                (s.x1, s.y2, s.x2, s.y2),
+                (s.x1, s.y1, s.x1, s.y2),
+                (s.x2, s.y1, s.x2, s.y2),
+            ):
+                strokes.append((s, (edge[0] - 0.5, edge[1] - 0.5, edge[2] + 0.5, edge[3] + 0.5)))
+        elif isinstance(s, Oval):
+            strokes.append((s, (s.x1, s.y1, s.x2, s.y2)))
+        elif isinstance(s, Arc):
+            strokes.append((s, _arc_box(s)))
+        elif isinstance(s, Poly):
+            xs, ys = s.points[0::2], s.points[1::2]
+            strokes.append((s, (min(xs), min(ys), max(xs), max(ys))))
+    return strokes
 
 
 def _sign(s: Text) -> bool:
     """Return True if *s* is drawn inside a contact or coil, such as "=" in a compare or OUT in a coil.
 
-    A sign belongs inside its shape, and a Toggle coil holds two of them, OUT over Toggle.
+    A Toggle coil holds two signs, OUT over Toggle.
     """
-    return s.font in ("addr", "small") and s.color == "ink" and s.anchor in ("center", "s", "n")
+    return s.font == "addr" and s.color == "ink" and s.anchor in ("center", "s", "n")
+
+
+def _own(text: Text, stroke: Any, box: tuple[float, float, float, float]) -> bool:
+    """Return True if *stroke* is part of the shape that *text* is drawn in.
+
+    A sign is drawn in a contact or coil, near it on its wire: the contact's bars and slash, or the
+    coil's brackets. A badge letter is drawn in its badge's square.
+    """
+    if text.font == "badge":
+        return isinstance(stroke, Rect) and stroke.x1 <= text.x <= stroke.x2 and (
+            stroke.y1 <= text.y <= stroke.y2
+        )
+    if not _sign(text):
+        return False
+    near = abs((box[0] + box[2]) / 2 - text.x) <= M.cell / 2 and abs((box[1] + box[3]) / 2 - text.y) <= M.line
+    upright_bar = isinstance(stroke, Line) and stroke.x1 == stroke.x2 and stroke.width > 1
+    slash = isinstance(stroke, Line) and stroke.x1 != stroke.x2 and stroke.y1 != stroke.y2
+    return near and (isinstance(stroke, Arc) or upright_bar or slash)
 
 
 def _cross(a, b) -> bool:
@@ -497,14 +576,16 @@ def _cross(a, b) -> bool:
 def test_no_text_covers_other_text_or_ink_and_all_stays_inside_the_drawing(csv):
     drawing = lay_out_rung(read_rungs(csv)[0], M, nicknames=_long_names(csv))
     words = [s for s in drawing.shapes if isinstance(s, Text)]
+    strokes = _strokes(drawing)
     for i, a in enumerate(words):
         box_a = text_box(a, M)
         for b in words[i + 1 :]:
-            if not (_sign(a) and _sign(b)):
+            # The two words of one Toggle coil share their coil.
+            if not (_sign(a) and _sign(b) and a.x == b.x):
                 assert not _cross(box_a, text_box(b, M)), (a.text, b.text)
-        if not _sign(a):
-            for ink in _ink(drawing):
-                assert not _cross(box_a, ink), (a.text, ink)
+        for stroke, box in strokes:
+            if not _own(a, stroke, box):
+                assert not _cross(box_a, box), (a.text, stroke)
     x1, y1, x2, y2 = bbox(drawing.shapes, M)
     assert x1 >= 0 and y1 >= 0, (x1, y1)
     assert x2 <= drawing.width and y2 <= drawing.height, (x2, y2, drawing.width, drawing.height)
@@ -556,6 +637,13 @@ def test_a_long_nickname_wraps_onto_two_lines_with_nothing_cut():
     assert [s.text for s in lines] != [name]
     assert "".join(s.text for s in lines) == name
     assert all(M.width(s.text, "nick") <= 0.43 * M.cell + 1 for s in lines)
+
+
+def test_a_centred_text_is_measured_from_its_middle():
+    # Tk's "center" holds an "e", which once made it measure like an east anchor.
+    x1, y1, x2, y2 = text_box(Text(100, 50, "OUT", "addr", "ink", "center"), M)
+    assert (x1 + x2) / 2 == 100
+    assert (y1 + y2) / 2 == 50
 
 
 def test_a_short_nickname_sits_on_the_lower_line():
