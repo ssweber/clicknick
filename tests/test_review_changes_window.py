@@ -134,6 +134,9 @@ def _bare_window(folder_names: list[str] = NAMES):
     window._open_staged_nicknames = Mock()
     window._changes = {}
     window._only_in_click = {}
+    window._extra = {}
+    window._extra_change = None
+    window._extra_shown = ()
     window._missing_in_click = frozenset()
     window._click_unread = {}
     window._click_compared = False
@@ -278,8 +281,11 @@ def _content(window) -> PanesContent:
 
 
 def _pane(rungs) -> list[tuple[int | None, str, str]]:
-    """Return the (number, state, one-line text) of each rung of a pane."""
-    return [(rung.number, rung.state, rung.summary) for rung in rungs]
+    """Return the (number, state, one-line text) of each rung of a pane.
+
+    The rows that show more rungs are left out.
+    """
+    return [(rung.number, rung.state, rung.summary) for rung in rungs if rung.more is None]
 
 
 def _button(window, command: str):

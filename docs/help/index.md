@@ -124,6 +124,8 @@ Edits to the ladder text go back into CLICK through **Review Changes**. It lists
 4. Click **Next** and work down the program in order, so each step's rung numbers match what CLICK shows. If you leave a step after **Copy** without **Next**, ClickNick asks whether you pasted the rungs.
 5. Save in CLICK. Rows turn **Up to date** as CLICK saves what you pasted, and the window closes once CLICK has saved all of it.
 
+Above and below the rungs of each pane, a thin grey bar such as **▲ 5 more** shows how many unchanged rungs are hidden on that side. Click it to see up to 5 of them in that pane. The red rungs stay in full view. If the window has room, the pane grows. If not, scroll up to see the rungs added above. <kbd>Tab</kbd> moves to the bars, and <kbd>Enter</kbd> or <kbd>Space</kbd> presses one. Each new step goes back to the first view. If the window is too low for the bars and the red rungs, the bars are left out until you make the window taller.
+
 From the command line, `clicknick-cli rung diff` shows your edits to `src/plc/` and why each rung differs: logic, comment, an old encoding in CLICK or unreadable in CLICK. It opens no window and stages nothing.
 
 After you save in CLICK, `clicknick-cli rung verify` says how many of the rungs that `rung apply`, or the Workspace's **Review Changes** button, staged are in CLICK. It lists the missing rungs. It exits with code 1 if a rung is missing, if CLICK has extra rungs in a program that you exported, or if ClickNick cannot tell. A program that only CLICK has does not change the exit code. The count can be too low, for example if you edited another rung of the same program in CLICK.

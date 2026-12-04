@@ -119,11 +119,41 @@ stages them in the store instead.
 - `difference_panes` and `program_panes` in `services/rung_diff.py` return the rungs of each pane (`RungPanes`).
   Each rung has its number and whether it goes away, is new or is unchanged. `RungPanesView` is the only code that
   draws them.
+- A bar such as "▲ 5 more" is a `ShownRung` with `more` set. Its `state` is "same" and its `block` is None. Code
+  that counts the rungs of a pane must leave these bars out. The bar is a grey line across the whole pane, with
+  its text in the gutter. Tab reaches it, and Enter or Space presses it.
+- A press on a bar shows up to `MORE_RUNGS` more unchanged rungs, on that side of that pane only. The bars stop at
+  the next difference. A side with no rungs left has no bar. The After pane has no bars for a delete or a skipped
+  difference.
+- The window remembers how many more rungs the user asked for (`_extra_rungs`). Another difference, step, choice,
+  save or comparison starts again from none. When it does, the window calls `RungPanesView.forget_presses`, so the
+  view forgets the same presses. A press on a bar draws only the bar's pane (`show_more`). The card and the other
+  pane stay as they are.
+- A press keeps the rungs that the user sees in full view (`_Pane.anchor`). For a bar below them, they stay where
+  they are, and the pane grows into free room. For a bar above them, the pane grows into free room and they move
+  down by as much (`grow_above`). The pane grows only as far as the start of a rung, so the top of the pane is
+  never the middle of a rung. With no room, the pane scrolls down to the next rung (`start_at_a_rung`). If too
+  little text follows for that, the pane gets lower instead. Neither happens when it would hide a red rung.
+- Tk does not scroll a line to the top when too little text follows it. So `scroll_to_anchor` scrolls from the
+  top by a count of pixels.
 - The user checks the red rungs before a paste or a delete (`PanesContent.check`). With too little room, the view
-  closes the After pane, then leaves out the unchanged rungs, then draws each rung without line breaks, and then
-  scrolls. A long rung wraps, so no condition or output is left out. A yellow strip then counts the red rungs that
-  are not fully in view. A row that is cut in half counts as out of view, and Tk reports only the drawn part of
-  such a row's height (`out_of_view`).
+  tries these in turn:
+  1. It leaves out the unchanged rungs next to the change, and keeps both panes open.
+  2. It closes the After pane.
+  3. It closes the After pane and leaves out the unchanged rungs.
+  4. It also draws each rung without line breaks.
+  5. It also leaves out the bars (`bare`). A taller window brings them back.
+  6. It scrolls, with the bars back in place.
+- A bar's count includes the unchanged rungs that the view left out next to it (`_dropped`). A press shows those
+  rungs first. The view asks the window for more rungs only when the bar's count is larger. Where the model has no
+  bar, the view adds one for the rungs that it left out.
+- A press shows the left-out rungs on the bar's side only (`_unfolded`). The other side stays as it was.
+- After a press, the view leaves out no more rungs than it did, keeps the After pane open if it was open, and
+  scrolls instead (`_asked`). It does so until the window calls `forget_presses`.
+- A long rung wraps, so no condition or output is left out. A yellow strip counts the red rungs that are not fully
+  in view. The strip shows only while a red rung is out of view. A row that is cut in half counts as out of view, and Tk reports only
+  the drawn part of such a row's height (`out_of_view`). A press on a bar keeps the red rungs in full view, so the
+  press alone does not bring up the strip.
 - In a window of 600 pixels or less, the yellow notice at the top shows its first sentence, and a click, Enter or
   Space opens it. An open notice that has too little room scrolls.
 - A layout calls `update_idletasks`, which runs idle callbacks. So `LayoutTimer` starts each layout from a timer,
