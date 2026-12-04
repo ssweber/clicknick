@@ -747,6 +747,26 @@ def test_a_low_window_folds_the_unchanged_rungs_into_the_bars(review) -> None:
     assert _strip(window) == ""
 
 
+@pytest.mark.parametrize("height", [640, 660])
+def test_a_press_in_one_pane_leaves_the_other_pane_folded(review, height: int) -> None:
+    click = _coils(1, 40)
+    # One unchanged rung above the change, so the first pane shows it behind a bar of its own
+    window = review(f"760x{height}", click, [click[0], *_coils(90, 91), *click[4:]])
+    panes = window._panes
+    now_before = _numbers(panes.now)
+    up = [label for text, label in _bars(panes.after_pane) if text.startswith("▲")]
+    assert up and panes.after_pane.text.winfo_ismapped()
+
+    _click(up[0])
+    _settle(window)
+    _hide(window, f"760x{height + 4}")
+    _settle(window)
+    time.sleep(0.02)
+    _settle(window)
+
+    assert _numbers(panes.now) == now_before
+
+
 @pytest.mark.parametrize("size", ["760x500", "760x540", "900x720"])
 def test_a_longer_card_after_a_press_keeps_every_red_rung_told(review, size: str) -> None:
     """The check of a copy in CLICK puts its result on the card through ``_say``, as here."""

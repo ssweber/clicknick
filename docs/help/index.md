@@ -124,7 +124,7 @@ Edits to the ladder text go back into CLICK through **Review Changes**. It lists
 4. Click **Next** and work down the program in order, so each step's rung numbers match what CLICK shows. If you leave a step after **Copy** without **Next**, ClickNick asks whether you pasted the rungs.
 5. Save in CLICK. Rows turn **Up to date** as CLICK saves what you pasted, and the window closes once CLICK has saved all of it.
 
-Above and below the rungs of each pane, a thin grey bar such as **▲ 5 more** shows how many unchanged rungs are hidden on that side. Click it to see up to 5 of them in that pane. The red rungs stay in full view. If the window has room, the pane grows. If not, scroll up to see the rungs added above. <kbd>Tab</kbd> moves to the bars, and <kbd>Enter</kbd> or <kbd>Space</kbd> presses one. Each new step shows few unchanged rungs again. If the window is too low for the bars and the red rungs, the bars are left out until you make the window taller.
+Above and below the rungs of each pane, a thin grey bar such as **▲ 5 more** shows how many unchanged rungs are hidden on that side. Click it to see up to 5 of them in that pane. The red rungs stay in full view. If the window has room, the pane grows. If not, scroll up to see the rungs added above. <kbd>Tab</kbd> moves to the bars, and <kbd>Enter</kbd> or <kbd>Space</kbd> presses one. Each new step goes back to the first view. If the window is too low for the bars and the red rungs, the bars are left out until you make the window taller.
 
 From the command line, `clicknick-cli rung diff` shows your edits to `src/plc/` and why each rung differs: logic, comment, an old encoding in CLICK or unreadable in CLICK. It opens no window and stages nothing.
 

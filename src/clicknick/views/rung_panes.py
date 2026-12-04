@@ -718,7 +718,8 @@ class RungPanesView(tk.Frame):
                 bar = MoreRungs(("now", -1, "above" if above else "below"), 0)
             # Once the user shows every rung on a side, the model has no bar there
             pressed = bar.place in self._unfolded or (
-                bar.place[1] == -1 and any(p[2] == bar.place[2] for p in self._unfolded)
+                bar.place[1] == -1
+                and any(p[0] == bar.place[0] and p[2] == bar.place[2] for p in self._unfolded)
             )
             if pressed:
                 # The user pressed this bar, so its rungs stay in view
