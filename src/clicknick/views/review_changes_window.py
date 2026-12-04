@@ -1938,6 +1938,7 @@ class ReviewChangesWindow(tk.Toplevel):
             check,
             trim=True,
             about=(name, block),
+            nicknames=self._nicknames(),
         )
 
     def _program_content(self, name: str, change: ProgramChange, note: str) -> PanesContent:
@@ -1980,6 +1981,7 @@ class ReviewChangesWindow(tk.Toplevel):
             check,
             block=self._view_block,
             about=name,
+            nicknames=self._nicknames(),
         )
 
     def _update_difference_bar(self) -> None:
