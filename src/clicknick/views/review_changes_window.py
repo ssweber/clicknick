@@ -2054,13 +2054,26 @@ class ReviewChangesWindow(tk.Toplevel):
     def _ask(self, show: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         """Open the message box *show* and return its answer.
 
-        While the box is open, the Ctrl+C check does nothing (_check_step).
+        While the box is open, the Ctrl+C check does nothing (_check_step). If the user copied
+        CLICK's rungs then, the card says so once the caller is done with the answer.
         """
         self._questions += 1
         try:
             return show(*args, **kwargs)
         finally:
             self._questions -= 1
+            if not self._questions and self._copy_dropped:
+                self._copy_dropped = False
+                self.after_idle(self._say_copy_dropped)
+
+    def _say_copy_dropped(self) -> None:
+        """Say that a copy in CLICK came while a box was open, if the card still waits on one."""
+        if not self.winfo_exists() or self._check_step() is None:
+            return
+        self._say(
+            "ClickNick did not check the rungs that you copied while a question was open. "
+            f"Press {key('Ctrl+C')} in CLICK again."
+        )
 
     def _say(self, message: str) -> None:
         """Show *message* on the card until the step changes."""
@@ -3072,10 +3085,31 @@ class ReviewChangesWindow(tk.Toplevel):
         """Return whether a check of the user's copy matched the current step."""
         return self._matched_at is not None and self._matched_at == self._place()
 
-    def _held(self, name: str) -> list[Rung]:
-        """Return program *name* as CLICK holds it now: CLICK's last save and what was pasted."""
-        change = self._changes[name]
-        return change.merged(frozenset(change.differences) - self._pasted.get(name, frozenset()))
+    def _in_click(self) -> dict[str, list[Rung] | None]:
+        """Return every program that CLICK may hold now, with its rungs as CLICK holds them.
+
+        A program is None if ClickNick does not know its rungs in CLICK:
+
+        - The folder's CSV could not be read (_left_out), so ClickNick did not read CLICK's.
+        - CLICK holds pastes of it that ClickNick cannot place (_unplaced).
+        - ClickNick cannot read all of CLICK's copy (``unreadable``).
+
+        A program in the folder that CLICK lacks has no rungs until it is pasted. A program
+        only in CLICK keeps its rungs even after its row is done, because the user may keep
+        it, or may not have deleted it yet.
+        """
+        programs: dict[str, list[Rung] | None] = {}
+        for name, change in self._changes.items():
+            if name in self._unplaced or change.unreadable:
+                programs[name] = None
+            else:
+                skipped = frozenset(change.differences) - self._pasted.get(name, frozenset())
+                programs[name] = change.merged(skipped)
+        for name, change in self._only_in_click.items():
+            programs[name] = None if change.unreadable else list(change.before)
+        for name in self._left_out_names():
+            programs[name] = None
+        return programs
 
     def _copy_and_paste(self, label: str, *, question: bool = False) -> str:
         """Say how to copy the step's rungs here and paste them, after "Then " or "Then, ".
@@ -3098,6 +3132,11 @@ class ReviewChangesWindow(tk.Toplevel):
         clipboard, as Copy does. Every other result leaves the clipboard as CLICK left it.
         Say on the card what the check found.
         """
+        if self._questions:
+            # The step may change when the box closes. _ask says on the card that the copy
+            # was not checked.
+            self._copy_dropped = True
+            return
         target = self._check_step()
         if target is None or self._current_idx is None:
             return
@@ -3114,14 +3153,18 @@ class ReviewChangesWindow(tk.Toplevel):
         program = self._programs[name].rungs or ()
         new = [program[number - 1] for number in step.rungs if number <= len(program)]
         selected = step.over or step.delete
+        others = self._in_click()
+        held = others.pop(name, None)
+        if held is None:
+            return  # _check_step leaves out a program that ClickNick does not know
         check = check_copy(
             decode_copied(data),
-            self._held(name),
+            held,
             selected,
             new,
             ignore_spacing=self._ignore_spacing_var.get(),
             # The user may have copied the same rungs in another program
-            others={other: self._held(other) for other in self._changes if other != name},
+            others=others,
         )
         matched = check.outcome is Outcome.MATCH
         label = f"Copy {_count_rungs(len(step.rungs))}"
@@ -4028,6 +4071,8 @@ class ReviewChangesWindow(tk.Toplevel):
         self._replaced_at: tuple[object, ...] | None = None
         # How many message boxes are open (_ask)
         self._questions = 0
+        # True if the user copied CLICK's rungs while a box was open. Nothing checked them.
+        self._copy_dropped = False
         self._watch = ""  # The timer of _watch_saved_program
         self._tips = ""  # The timer of _show_first_time_tips
         # Program name -> the rung numbers asked for. After the comparison, the differences

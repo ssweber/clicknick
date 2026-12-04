@@ -261,21 +261,30 @@ stages them in the store instead.
   and `holds_own_copy` compares it with the count now. That covers Review Changes and Load Ladder CSV. It does
   not cover `clicknick-rung load`, which runs in another process.
 - The check does nothing while a message box is open. Tk runs its timers inside the box, and the step can
-  change when the box closes. So every box opens through `_ask`, which counts the open boxes.
-- The card says "Selection matches" only if the copy can come from no other rungs that CLICK holds. ClickNick
-  searches the step's program and every other program that it compares, as CLICK holds them at this step
-  (`_held`). Only then is the result `Outcome.MATCH`. A step that adds rungs matches only if CLICK holds no
-  other empty rung.
+  change when the box closes. So every box opens through `_ask`, which counts the open boxes. If the user
+  copied CLICK's rungs while a box was open, the card then asks for Ctrl+C again (`_say_copy_dropped`).
+- The card says "Selection matches" only if the copy can come from no other rungs that CLICK holds.
+  `_in_click` is the one list of every program that CLICK may hold at this step. It gives each program's
+  rungs as CLICK holds them, or None when ClickNick does not know them. ClickNick does not know them for:
+  - a program whose CSV in the folder could not be read (`_left_out`);
+  - a program with pastes that ClickNick cannot place (`_unplaced`);
+  - a program with rungs in CLICK that ClickNick cannot read (`unreadable`).
+
+  A program only in CLICK counts with its rungs in CLICK. The check searches every program in the list.
+  `Outcome.MATCH` and `Outcome.PASTED` need the copy to be found in one place only, and no program to be None.
+  A step that adds rungs matches only if CLICK holds no other empty rung. Any new place where CLICK can hold
+  rungs must go into `_in_click`.
 - On a match, a step that pastes copies its new rungs through `_copy_rungs`, as Copy does. That sets `_copied`.
   So the window still asks before the user leaves the step, and before Restart. One case does not copy: a step
   whose Copy asks about a comment that ClickNick could not read. A question box must not open while the user
   works in CLICK, so the card tells the user to click Copy. On a match, a delete step only says to press Delete.
 - Every other result leaves CLICK's copy on the clipboard:
-  - The same rungs are in another place too (`SAME_ELSEWHERE`). The card says that the content matches, names
-    the other places, and asks the user to check the rung numbers and then click Copy.
+  - The copy may come from another place too (`SAME_ELSEWHERE`). The card says that the content matches. It
+    names the other places, and each program whose rungs ClickNick does not know. Then it asks the user to
+    check the rung numbers and click Copy.
   - The copy is the step's new rungs, and CLICK holds them nowhere (`PASTED`). The paste may already be in
     CLICK, so the card says not to paste again, and Next turns on. A rung that CLICK holds somewhere, such as
-    a moved rung, is never `PASTED`.
+    a moved rung, is never `PASTED`. Nor is a copy while a program's rungs are unknown.
   - ClickNick cannot read a copied rung (`decode_copied` returns None). The card says to compare by eye.
   - Anything else does not match. The card says what was copied.
 - If the step was copied and then the user's copy replaced it, the Copy line says so (`_replaced_at`). Only that

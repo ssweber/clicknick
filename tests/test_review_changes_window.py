@@ -175,6 +175,7 @@ def _bare_window(folder_names: list[str] = NAMES):
     window._matched_at = None
     window._replaced_at = None
     window._questions = 0
+    window._copy_dropped = False
     return window
 
 
@@ -567,6 +568,7 @@ def test_first_time_tips_show_once(monkeypatch, tmp_path: Path) -> None:
     window = ReviewChangesWindow.__new__(ReviewChangesWindow)
     window.winfo_exists = lambda: True
     window._questions = 0
+    window._copy_dropped = False
 
     window._show_first_time_tips()
     window._show_first_time_tips()
@@ -4897,6 +4899,49 @@ def test_the_same_rungs_in_another_program_are_not_copied(monkeypatch, copies) -
     assert not _next_enabled(window)
 
 
+def _only_in_click(window) -> str:
+    """CLICK has a program that the folder lacks, and it holds the rungs of the step."""
+    window._only_in_click["subroutines/old.csv"] = compare_rungs(_CLICK[1:], [])
+    return "subroutines/old.csv also has them."
+
+
+def _left_out(window) -> str:
+    """The folder's CSV of b.csv could not be read, so ClickNick did not read CLICK's."""
+    name = "subroutines/b.csv"
+    window._programs[name] = ProposedProgram(name, Path(name), None, 0)
+    del window._changes[name]
+    return f"ClickNick does not know the rungs of {name} in CLICK."
+
+
+def _unplaced(window) -> str:
+    """CLICK holds pastes of a.csv that ClickNick cannot place."""
+    window._unplaced.add("subroutines/a.csv")
+    return "ClickNick does not know the rungs of subroutines/a.csv in CLICK."
+
+
+@pytest.mark.parametrize("other", [_only_in_click, _left_out, _unplaced])
+def test_a_program_that_may_hold_the_rungs_rules_out_a_match(monkeypatch, copies, other) -> None:
+    window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
+    said = other(window)
+
+    _click_copies(monkeypatch, window, *_CLICK[1:])
+
+    assert copies == []
+    assert "Selection matches" not in _status(window)
+    assert said in _status(window)
+    assert 'Then click "Copy 3 rungs" here, and press [Ctrl+V].' in _status(window)
+
+
+def test_an_unknown_program_rules_out_the_paste(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
+    _unplaced(window)
+
+    _click_copies(monkeypatch, window, *RUNGS[1:])
+
+    assert "Do not paste again" not in _status(window)
+    assert not _next_enabled(window)
+
+
 def test_a_moved_rung_is_not_taken_as_the_paste(monkeypatch, copies) -> None:
     """CLICK holds the new rung Y001 at rung 4. A copy of it says so, and Next stays off."""
     window = _on_main(monkeypatch, compare_rungs([*RUNGS[1:], RUNGS[0]], RUNGS))
@@ -4920,12 +4965,21 @@ def test_no_copy_is_checked_while_a_question_is_open(monkeypatch, copies) -> Non
         return False
 
     monkeypatch.setattr(f"{MODULE}.messagebox.askyesno", question)
+    idle: list = []
+    window.after_idle = idle.append  # The test window has no Tk to run it
     window._copied = True  # So Restart asks
     window._on_restart()
 
     assert checked
     assert copies == []
     assert "Selection matches" not in checked[0]
+    # Once the box is closed, the card says that the copy was not checked
+    (say,) = idle
+    say()
+    assert (
+        "ClickNick did not check the rungs that you copied while a question was open. "
+        "Press [Ctrl+C] in CLICK again."
+    ) in _status(window)
 
 
 def test_a_copy_of_the_new_rungs_turns_next_on(monkeypatch, copies) -> None:

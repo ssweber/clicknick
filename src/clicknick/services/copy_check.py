@@ -21,13 +21,13 @@ class Outcome(Enum):
 
     # The copy can only be the step's rungs: CLICK holds those rungs in one place, in one
     # program. For a step that adds rungs, the copy is one empty rung, and CLICK holds no
-    # other empty rung.
+    # other empty rung. ClickNick knows the rungs of every program in CLICK.
     MATCH = "match"
-    # The copy has the content of the step's rungs, but CLICK holds the same rungs in another
-    # place too, in this program or another one
+    # The copy has the content of the step's rungs, but it can come from another place too.
+    # CLICK holds the same rungs there, or ClickNick does not know a program's rungs.
     SAME_ELSEWHERE = "same_elsewhere"
     # The copy holds the rungs that the step pastes, and CLICK holds them nowhere else. So
-    # CLICK may already hold the paste.
+    # CLICK may already hold the paste. ClickNick knows the rungs of every program in CLICK.
     PASTED = "pasted"
     DIFFERS = "differs"
     # ClickNick cannot read a copied rung, or the copy holds no rungs
@@ -45,10 +45,14 @@ class CopyCheck:
     at: tuple[int, int] | None = None
     # How many places in the program hold the copied rungs, one after another
     places: int = 0
-    # For SAME_ELSEWHERE, the first number of each other place in the step's program
+    # The first number of each place in the step's program that holds the copied rungs. For
+    # SAME_ELSEWHERE, it leaves out the place that the step selects.
     elsewhere: tuple[int, ...] = ()
     # The other programs that hold the copied rungs, one after another
     programs: tuple[str, ...] = ()
+    # The other programs whose rungs in CLICK ClickNick does not know. Any of them may hold
+    # the copied rungs.
+    unknown: tuple[str, ...] = ()
     # The End and Return instructions that the copy holds and the step's rungs do not, as
     # ("End", number). The number is None if the copy is not one place in the program.
     ends: tuple[tuple[str, int | None], ...] = ()
@@ -109,58 +113,66 @@ def check_copy(
     new: Sequence[Rung],
     *,
     ignore_spacing: bool,
-    others: Mapping[str, Sequence[Rung]] | None = None,
+    others: Mapping[str, Sequence[Rung] | None] | None = None,
 ) -> CopyCheck:
     """Compare *copied* with the rungs that a step tells the user to select.
 
     *held* is the step's program as CLICK holds it when the user reaches the step. *others*
-    holds each other program that ClickNick knows, by name, as CLICK holds it then. *selected*
-    holds the numbers in *held* of the rungs that the step pastes over or deletes. It is
-    empty for a step that adds rungs, which pastes over one new empty rung. *new* holds the
-    rungs that the step pastes, and is empty for a delete. Rungs compare by ``compare_key``,
-    under the window's *ignore_spacing* setting.
+    holds every other program in CLICK, by name, as CLICK holds it then. A program is None if
+    ClickNick does not know its rungs. *selected* holds the numbers in *held* of the rungs
+    that the step pastes over or deletes. It is empty for a step that adds rungs, which
+    pastes over one new empty rung. *new* holds the rungs that the step pastes, and is empty
+    for a delete. Rungs compare by ``compare_key``, under the window's *ignore_spacing*
+    setting.
 
-    The result is MATCH only if the copy can come from no other rungs that CLICK holds.
+    The result is MATCH or PASTED only if the copy can come from no other rungs in CLICK. So
+    a program whose rungs ClickNick does not know rules both out.
     """
     if copied is None or not copied.rungs:
         return CopyCheck(Outcome.UNKNOWN)
     count = len(copied.rungs)
     places = _places(copied, held, ignore_spacing=ignore_spacing)
+    known = {name: rungs for name, rungs in (others or {}).items() if rungs is not None}
+    unknown = tuple(name for name, rungs in (others or {}).items() if rungs is None)
     programs = tuple(
         name
-        for name, rungs in (others or {}).items()
+        for name, rungs in known.items()
         if _places(copied, rungs, ignore_spacing=ignore_spacing)
     )
-    # Where the copy came from, if CLICK holds those rungs in one place only
-    at = (places[0], places[0] + count - 1) if len(places) == 1 and not programs else None
+    # Where the copy came from, if it can come from one place only
+    at = (
+        (places[0], places[0] + count - 1)
+        if len(places) == 1 and not programs and not unknown
+        else None
+    )
+
+    def unsure(here: Sequence[int]) -> CopyCheck:
+        """The copy has the step's content, but it can come from *here* or another program."""
+        return CopyCheck(
+            Outcome.SAME_ELSEWHERE,
+            count,
+            None,
+            len(places),
+            elsewhere=tuple(here),
+            programs=programs,
+            unknown=unknown,
+        )
+
     if not selected:
         if count == 1 and _is_blank(copied.rungs[0]):
-            if places or programs:
-                # CLICK holds another empty rung, so the copy can be that one
-                return CopyCheck(
-                    Outcome.SAME_ELSEWHERE,
-                    count,
-                    None,
-                    len(places),
-                    elsewhere=tuple(places),
-                    programs=programs,
-                )
+            if places or programs or unknown:
+                # CLICK may hold another empty rung, so the copy can be that one
+                return unsure(places)
             return CopyCheck(Outcome.MATCH, count)
     else:
         wanted = [held[number - 1] for number in selected if number <= len(held)]
         if len(wanted) == len(selected) and _same(copied, wanted, ignore_spacing=ignore_spacing):
-            here = tuple(place for place in places if place != selected[0])
-            if here or programs:
-                return CopyCheck(
-                    Outcome.SAME_ELSEWHERE,
-                    count,
-                    None,
-                    len(places),
-                    elsewhere=here,
-                    programs=programs,
-                )
+            here = [place for place in places if place != selected[0]]
+            if here or programs or unknown:
+                return unsure(here)
             return CopyCheck(Outcome.MATCH, count, at, len(places))
-    if new and not places and not programs and _same(copied, new, ignore_spacing=ignore_spacing):
+    pasted = not (places or programs or unknown)
+    if new and pasted and _same(copied, new, ignore_spacing=ignore_spacing):
         return CopyCheck(Outcome.PASTED, count)
     step_ends = _end_words([held[number - 1] for number in selected if number <= len(held)])
     ends: list[tuple[str, int | None]] = []
@@ -176,7 +188,9 @@ def check_copy(
         count,
         at,
         len(places),
+        elsewhere=tuple(places),
         programs=programs,
+        unknown=unknown,
         ends=tuple(ends),
         has_logic=has_logic,
     )

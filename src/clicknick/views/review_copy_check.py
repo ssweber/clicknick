@@ -117,18 +117,34 @@ def _where(check: CopyCheck, selected: Sequence[int], verb: str, program: str) -
     return sentences
 
 
+def _not_known(check: CopyCheck) -> list[str]:
+    """Name the programs whose rungs in CLICK ClickNick does not know."""
+    if not check.unknown:
+        return []
+    return [
+        f"ClickNick does not know the rungs of {_joined(check.unknown)} in CLICK. The copy may "
+        "come from there."
+    ]
+
+
 def _found(check: CopyCheck, program: str) -> list[str]:
     """Say where CLICK holds the copied rungs, when ClickNick cannot tell which ones they are."""
     sentences = []
-    if check.places:
-        times = "in one place" if check.places == 1 else f"in {check.places} places"
-        sentences.append(f"{program} has the same rungs {times}.")
+    if check.places == 1:
+        first = check.elsewhere[0]
+        sentences.append(
+            f"{program} has the same rungs at {named(first, first + check.count - 1)}."
+        )
+    elif check.places:
+        sentences.append(f"{program} has the same rungs in {check.places} places.")
     if check.programs:
         has = "has" if len(check.programs) == 1 else "have"
-        sentences.append(f"{_joined(check.programs)} {has} the same rungs too.")
+        too = " too" if check.places else ""
+        sentences.append(f"{_joined(check.programs)} {has} the same rungs{too}.")
     if not sentences:
-        sentences.append("ClickNick does not find them in any program that it compares.")
-    return sentences
+        where = "any program that it knows" if check.unknown else "any program in CLICK"
+        sentences.append(f"ClickNick does not find them in {where}.")
+    return sentences + _not_known(check)
 
 
 def _ends(check: CopyCheck) -> list[str]:
@@ -181,19 +197,23 @@ def _same_elsewhere(
     # The other places in the step's program. They can all be in other programs instead.
     places = _joined([rung(number) for number in check.elsewhere]) if check.elsewhere else ""
     at = "rung" if len(check.elsewhere) == 1 else "rungs"
+    # "has" when CLICK holds the same rungs elsewhere, "may have" when only a program
+    # that ClickNick does not know leaves it unsure
+    has = "has" if check.elsewhere or check.programs else "may have"
     if not selected:
-        sentences = ["Selection is an empty rung, but CLICK has other empty rungs too."]
+        sentences = [f"Selection is an empty rung, but CLICK {has} other empty rungs too."]
         if check.elsewhere:
             sentences.append(f"{program} also has an empty rung at {at} {places}.")
         target = f"the new empty rung {rung(empty)}"
     else:
-        sentences = ["The content matches, but CLICK has the same rungs in another place too."]
+        sentences = [f"The content matches, but CLICK {has} the same rungs in another place too."]
         if check.elsewhere:
             sentences.append(f"{program} also has them at {at} {places}.")
         target = named(selected[0], selected[-1])
     if check.programs:
-        has = "has" if len(check.programs) == 1 else "have"
-        sentences.append(f"{_joined(check.programs)} also {has} them.")
+        also = "has" if len(check.programs) == 1 else "have"
+        sentences.append(f"{_joined(check.programs)} also {also} them.")
+    sentences += _not_known(check)
     sentences += [f"Check that you selected {target} in {program}.", unsure]
     return " ".join(sentences)
 

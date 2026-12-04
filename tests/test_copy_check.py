@@ -139,6 +139,18 @@ def test_new_rungs_in_another_program_are_not_taken_as_pasted() -> None:
     assert (check.outcome, check.programs) == (Outcome.DIFFERS, ("subroutines/a.csv",))
 
 
+def test_a_program_with_unknown_rungs_rules_out_a_match_and_a_paste() -> None:
+    unknown = {"subroutines/a.csv": None}
+
+    match = _check(_copied(HELD[1], HELD[2]), [2, 3], others=unknown)
+    pasted = _check(_copied(*NEW), [2], others=unknown)
+    empty = _check(_copied(empty_rung("")), [], others=unknown)
+
+    assert (match.outcome, match.unknown) == (Outcome.SAME_ELSEWHERE, ("subroutines/a.csv",))
+    assert (pasted.outcome, pasted.unknown) == (Outcome.DIFFERS, ("subroutines/a.csv",))
+    assert empty.outcome is Outcome.SAME_ELSEWHERE
+
+
 def test_another_empty_rung_in_click_leaves_the_add_step_unsure() -> None:
     held = [*HELD[:2], empty_rung("")]
 
@@ -209,6 +221,27 @@ def test_a_match_of_the_same_rungs_elsewhere_says_only_the_content_matches() -> 
     )
 
 
+def test_a_program_with_unknown_rungs_is_named() -> None:
+    check = _check(_copied(HELD[1], HELD[2]), [2, 3], others={"subroutines/a.csv": None})
+
+    assert _say(check, [2, 3]) == (
+        "The content matches, but CLICK may have the same rungs in another place too. "
+        "ClickNick does not know the rungs of subroutines/a.csv in CLICK. The copy may come "
+        'from there. Check that you selected rungs [2] to [3] in main.csv. Then click "Copy 2 '
+        'rungs" here, and press [Ctrl+V].'
+    )
+
+
+def test_a_copy_in_one_place_and_another_program_names_both() -> None:
+    check = _check(_copied(*NEW), [2], held=[*HELD, *NEW], others={"subroutines/a.csv": NEW})
+
+    assert _say(check, [2]) == (
+        "The selection does not match. The copied rungs are not rung [2]. main.csv has the "
+        "same rungs at rung [5]. subroutines/a.csv has the same rungs too. The clipboard "
+        "holds what you copied in CLICK. Select rung [2] and press [Ctrl+C] again."
+    )
+
+
 def test_another_empty_rung_says_which_one_to_select() -> None:
     check = _check(_copied(empty_rung("")), [], held=[*HELD[:2], empty_rung("")])
 
@@ -246,7 +279,7 @@ def test_a_copied_return_from_elsewhere_is_named() -> None:
     check = _check(_copied(_ending(Return())), [2])
 
     said = _say(check, [2])
-    assert "ClickNick does not find them in any program that it compares." in said
+    assert "ClickNick does not find them in any program in CLICK." in said
     assert "The copy holds a Return instruction." in said
 
 
@@ -255,7 +288,7 @@ def test_rungs_copied_in_another_program_are_named_there() -> None:
 
     assert _say(check, [2]) == (
         "The selection does not match. The copied rungs are not rung [2]. subroutines/a.csv "
-        "has the same rungs too. The clipboard holds what you copied in CLICK. Select rung "
+        "has the same rungs. The clipboard holds what you copied in CLICK. Select rung "
         "[2] and press [Ctrl+C] again."
     )
 
