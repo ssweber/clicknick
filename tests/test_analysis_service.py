@@ -26,9 +26,9 @@ from pyrung.click import (
 from clicknick.live.tag_commands import _export_nicknames
 from clicknick.models.address_row import AddressRow
 from clicknick.services.analysis_service import (
+    WORKSPACE_GUIDE,
     AnalysisResult,
     AnalysisService,
-    WORKSPACE_GUIDE,
     AnalysisStatus,
     UndecodedRung,
     _build_tag_addr_key_map,
