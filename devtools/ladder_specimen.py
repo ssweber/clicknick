@@ -118,6 +118,11 @@ def editor3(page: int, y1: int, y2: int) -> dict:
     return editor(page, y1, y2, 1075, left=460, right=1470, folder="screens3")
 
 
+def editor4(y1: int, y2: int) -> dict:
+    """Return the picture of a rung of probe4.csv in CLICK's editor (the shots of ``shoot4.py``)."""
+    return editor(1, y1, y2, 1210, left=250, right=1460, folder="screens4")
+
+
 def preview(page: str, x2: int, y1: int, y2: int) -> dict:
     return {"shot": page, "crops": ((140, y1, x2, y2),)}
 
@@ -226,6 +231,11 @@ ROWS = [
     Row("Receive into bits", "probe3", 8, **editor3(3, 127, 312)),
     Row("Send of words, Word Swap on", "probe3", 9, **editor3(3, 312, 505)),
     Row("Receive into words, Word Swap on", "probe3", 10, **editor3(3, 505, 690)),
+    Row("Copy: a real to text", "probe4", 0, **editor4(20, 173), nicknames=False),
+    Row("Copy: a real to text, exponential", "probe4", 1, **editor4(173, 327), nicknames=False),
+    Row("Copy: a number to text", "probe4", 2, **editor4(327, 481), nicknames=False),
+    Row("Copy: a number to text, suppress zero", "probe4", 3, **editor4(481, 635), nicknames=False),
+    Row("Copy: text to a number as ASCII", "probe4", 4, **editor4(635, 789), nicknames=False),
 ]
 
 # ---------------------------------------------------------------- capture
