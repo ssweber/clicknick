@@ -295,20 +295,21 @@ class _Layout:
         lo: float,
         hi: float,
         partner: str = "",
+        most: int = 2,
     ) -> None:
         """Draw an operand centred on *cx*, its line ending at *bottom*, with its nickname above it.
 
         Like CLICK, a long nickname wraps onto a second line, breaking between any two characters. A
         one-line nickname sits on the lower line. The nickname stays between *lo* and *hi*, the space
         that belongs to this operand. A nickname that would cross an edge moves away from it. A nickname
-        too long for two lines is cut with "…".
+        too long for *most* lines is cut with "…".
         """
         if not text:
             return
         m = self.m
         mid = bottom - m.line / 2
         self.operand(out, cx - self.operand_width(text) / 2, mid, text, partner)
-        self.nickname(out, text, cx, bottom - m.line, lo, hi, self.nick_width())
+        self.nickname(out, text, cx, bottom - m.line, lo, hi, self.nick_width(), most)
 
     def nickname(
         self,
@@ -319,17 +320,18 @@ class _Layout:
         lo: float,
         hi: float,
         room: float,
+        most: int = 2,
     ) -> None:
         """Draw the nickname of *address* centred on *cx*, its lower line ending at *bottom*.
 
-        The nickname wraps onto two lines at *room*, and stays between *lo* and *hi*.
+        The nickname wraps onto at most *most* lines at *room*, and stays between *lo* and *hi*.
         """
         nickname = self.nicknames.get(address, "")
         if not nickname:
             return
         m = self.m
         lo = max(lo, 4)
-        lines = self.wrap(nickname, "nick", min(room, hi - lo))
+        lines = self.wrap(nickname, "nick", min(room, hi - lo), most)
         half = max(m.width(line, "nick") for line in lines) / 2
         nx = min(max(cx, lo + half), hi - half)
         # Each line keeps the whole name, for the tooltip, when the name is not on one line.
@@ -635,26 +637,39 @@ class _Layout:
         out.append(Line(x, y, left, y))
         out.append(Arc(left, y - ry, left + 2 * rx, y + ry, 110, 140))
         out.append(Arc(right - 2 * rx, y - ry, right, y + ry, -70, 140))
+        # The address sits at a contact's height, so every label on a row has the same top.
+        bottom = y - m.bar - 2
+        # A nickname may take two lines, except over a Toggle coil, as explained below.
+        most = 2
         if second:
-            # As in CLICK, OUT sits on the wire and Toggle hangs below it.
-            out.append(Text(cx, y + 2, word, "addr", "ink", "s"))
-            out.append(Text(cx, y - 2, second, "addr", "ink", "n"))
+            # As in CLICK, OUT sits on the wire and Toggle hangs below it, at the coil's bottom so it
+            # stays in its row. OUT then reaches above the coil, so the address sits on OUT, and the
+            # nickname gets one line to keep the label inside the row.
+            out.append(Text(cx, y, word, "addr", "ink", "s"))
+            out.append(Text(cx, y + ry, second, "addr", "ink", "s"))
+            bottom = y - m.height("addr")
+            most = 1
         else:
             out.append(Text(cx, y, word, "addr", "ink", "center"))
-        # The address sits at a contact's height, so every label on a row has the same top. A Toggle
-        # coil's OUT reaches higher, so its address sits on the coil's top instead.
-        bottom = y - (ry if second else m.bar) - 2
         # A coil's space starts where its wire starts, so its nickname never reaches the last contact.
         # Nothing sits right of a coil at the height of its nickname, so a long nickname runs right.
         if range_end:
             first, last = left + rx, right - rx
-            self.label(out, first, bottom, address, x + 2, cx - 2)
-            self.label(out, last, bottom, range_end, cx + 2, last + max(last - cx, m.cell / 2))
+            self.label(out, first, bottom, address, x + 2, cx - 2, most=most)
+            self.label(
+                out, last, bottom, range_end, cx + 2, last + max(last - cx, m.cell / 2), most=most
+            )
         elif address:
-            self.label(out, cx, bottom, address, x + 2, max(cx + (cx - x), x + m.cell) - 2)
+            self.label(
+                out, cx, bottom, address, x + 2, max(cx + (cx - x), x + m.cell) - 2, most=most
+            )
         end = right
         if immediate:
-            end = self.small_badge(out, right + 1, y + 1, "I", "badge.immediate") + 1
+            # The badge sits just below the wire, but its letter must end by the coil's bottom, which
+            # is the row's bottom. When the letter is taller than the badge, the badge moves up.
+            b = m.badge
+            top = min(y + 1, y + ry - (b + m.height("badge")) / 2)
+            end = self.small_badge(out, right + 1, top, "I", "badge.immediate") + 1
         if oneshot:
             # CLICK puts the one-shot mark at the coil's upper right.
             end = self.pulse(out, end + 1, y - ry)

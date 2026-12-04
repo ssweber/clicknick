@@ -132,6 +132,16 @@ def test_the_coil_kinds_draw_their_words():
     assert len(coil) == 2
 
 
+def test_a_toggle_nickname_takes_one_line_and_keeps_the_whole_name():
+    # OUT sticks out above a Toggle coil, so its label has room for one line of nickname.
+    name = "A_Very_Long_Nickname_For_A_Small_Cell_Indeed"
+    drawing = lay_out_rung(one_rung("toggle(C5)", "X001"), M, nicknames={"C5": name})
+    lines = [s for s in drawing.shapes if isinstance(s, Text) and s.font == "nick"]
+    assert len(lines) == 1
+    assert lines[0].text.endswith("…")
+    assert lines[0].full == name
+
+
 def test_an_immediate_coil_draws_the_blue_badge():
     drawing = lay_out_rung(one_rung("out(immediate(Y002))", "X001"), M)
     assert any(isinstance(s, Rect) and s.fill == "badge.immediate" for s in drawing.shapes)
