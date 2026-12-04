@@ -1822,7 +1822,7 @@ class ReviewChangesWindow(tk.Toplevel):
         return self._extra
 
     def _on_more(self, more: MoreRungs) -> None:
-        """Show more unchanged rungs, after a click on a row such as "Show 5 more rungs"."""
+        """Show more unchanged rungs, after a click on a bar such as "▲ 5 more"."""
         before = self._extra
         self._extra = {**before, more.place: before.get(more.place, 0) + more.count}
         content = self._describe_view()

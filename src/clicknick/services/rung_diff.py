@@ -1517,7 +1517,7 @@ def ignored_differences(change: ProgramChange) -> dict[str, tuple[int, ...]]:
 RungState = Literal["goes", "new", "same"]
 
 
-# One click on a row such as "Show 5 more rungs" shows this many more unchanged rungs
+# One click on a bar such as "▲ 5 more" shows this many more unchanged rungs
 MORE_RUNGS = 5
 
 
@@ -1530,7 +1530,7 @@ Extra = Mapping[MorePlace, int]
 
 @dataclass(frozen=True)
 class MoreRungs:
-    """What a click on a row such as "Show 5 more rungs" does."""
+    """What a click on a bar such as "▲ 5 more" does."""
 
     place: MorePlace
     # How many rungs the click shows
@@ -1541,12 +1541,12 @@ class MoreRungs:
 
 @dataclass(frozen=True)
 class ShownRung:
-    """One rung of a pane in Review Changes, or a row that shows more rungs."""
+    """One rung of a pane in Review Changes, or a bar that shows more rungs."""
 
     # The number that CLICK shows. None if CLICK has no number for it, or ClickNick does not
     # know the number.
     number: int | None
-    # None for the place where the user inserts an empty rung, and for a row that shows more
+    # None for the place where the user inserts an empty rung, and for a bar
     rung: Rung | None
     state: RungState
     # The rung as pyrung source. If there is no source, its comment and then its logic on one
@@ -1558,7 +1558,7 @@ class ShownRung:
     words: Mapping[int, Spans] = field(default_factory=dict)
     # Which difference the rung belongs to, counting from 0. None for a rung outside one.
     block: int | None = None
-    # Set if this is not a rung but a row that shows more rungs
+    # Set if this is not a rung but a bar that shows more rungs
     more: MoreRungs | None = None
 
 
@@ -1606,9 +1606,10 @@ class _Side:
         return ShownRung(number, rung, state, text, summary, block=block)
 
 
-def _more_row(more: MoreRungs) -> ShownRung:
+def more_bar(more: MoreRungs) -> ShownRung:
+    """Return the bar that shows the rungs of *more*, such as "▲ 5 more"."""
     arrow = "↕" if more.between else "▲" if more.place[2] == "above" else "▼"
-    text = f"{arrow} Show {more.count} more rung{'s' if more.count != 1 else ''}"
+    text = f"{arrow} {more.count} more"
     return ShownRung(None, None, "same", text, text, more=more)
 
 
@@ -1647,7 +1648,7 @@ def _unchanged(
             rows.append(MoreRungs(up, more))
     return [
         *(shown(place) for place in range(top)),
-        *(_more_row(row) for row in rows),
+        *(more_bar(row) for row in rows),
         *(shown(place) for place in range(count - bottom, count)),
     ]
 
