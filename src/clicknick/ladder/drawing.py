@@ -752,7 +752,7 @@ class _Layout:
                 for i, value in enumerate(line.values):
                     w = self.operand_width(value)
                     nick = self.nicknames.get(value, "")
-                    w = max(w, min(m.width(nick, "nick"), m.cell * 1.4))
+                    w = max(w, min(m.width(nick, "nick"), m.line * 10.5))
                     if i >= len(cols):
                         cols.append(0.0)
                     cols[i] = max(cols[i], w)
@@ -860,7 +860,7 @@ class _Layout:
             + m.line
             + m.width(corner, "addr"),
             fields_w,
-            m.cell * spec.min_cells,
+            m.line * spec.min_lines,
         ]
         for line in lines:
             if isinstance(line, Info):
@@ -915,7 +915,7 @@ class _Layout:
                     self.operand(out, cx - vw / 2, mid, value, line.partner)
                     nickname = self.nicknames.get(value, "")
                     if nickname:
-                        shown = self.fit(nickname, "nick", max(cols[i], m.cell * 1.4))
+                        shown = self.fit(nickname, "nick", max(cols[i], m.line * 10.5))
                         out.append(
                             Text(
                                 cx,

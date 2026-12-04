@@ -149,6 +149,8 @@ class BoxSpec:
     has a slot above it. The labels of the slots below the main input come from `PIN_LABELS`, by the
     pin's name in laddercodec. The box's height in grid rows comes from `box_rows`. When
     *oneshot* is True and the instruction's ``oneshot`` is set, a small pulse follows the title.
+    *min_lines* is the narrowest the box may be, counted in lines of address text, so it does not grow
+    with the column width.
     """
 
     title: Callable[[Any], str]
@@ -158,7 +160,7 @@ class BoxSpec:
     outputs: Callable[[Any], Sequence[Output]] = _nothing
     icon: Callable[[Any], str] = _blank
     oneshot: bool = False
-    min_cells: float = 1.6
+    min_lines: float = 12
 
 
 # ---------------------------------------------------------------- names CLICK shows
@@ -348,7 +350,7 @@ BOXES: dict[type, BoxSpec] = {
         lines=lambda t: [Plain(t.expression)],
         outputs=lambda t: (Word("Result", t.dest),),
         oneshot=True,
-        min_cells=2.0,
+        min_lines=15,
     ),
     Search: BoxSpec(
         title=lambda t: "Search",
@@ -370,7 +372,7 @@ BOXES: dict[type, BoxSpec] = {
         lines=_drum_lines,
         inputs=lambda t: ("Enable",),
         outputs=lambda t: (Bit("Complete", t.completion_flag),),
-        min_cells=2.4,
+        min_lines=18,
     ),
     Send: BoxSpec(
         title=_modbus_title("Send"),
@@ -382,7 +384,7 @@ BOXES: dict[type, BoxSpec] = {
             Bit("Error", t.error),
             *((Word("ErrCode", t.exception_response),) if t.exception_response else ()),
         ),
-        min_cells=2.0,
+        min_lines=15,
     ),
     Receive: BoxSpec(
         title=_modbus_title("Receive"),
@@ -394,13 +396,13 @@ BOXES: dict[type, BoxSpec] = {
             Bit("Error", t.error),
             *((Word("ErrCode", t.exception_response),) if t.exception_response else ()),
         ),
-        min_cells=2.0,
+        min_lines=15,
     ),
     ForLoop: BoxSpec(
         title=lambda t: "For",
         lines=lambda t: [Field("", (t.count,))],
         oneshot=True,
-        min_cells=1.2,
+        min_lines=9,
     ),
     OutVariant: BoxSpec(
         title=lambda t: f"Out({t.kind.capitalize()})",
@@ -408,7 +410,7 @@ BOXES: dict[type, BoxSpec] = {
         inputs=lambda t: ("Enable",),
         outputs=lambda t: (Bit("Output", t.operand),),
         icon=lambda t: OUT_MODE_ICONS.get(t.kind, ""),
-        min_cells=2.0,
+        min_lines=15,
     ),
     Email: BoxSpec(title=lambda t: "Email"),
     Home: BoxSpec(title=lambda t: "Home Search"),
