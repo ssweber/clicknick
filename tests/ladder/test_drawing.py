@@ -284,10 +284,46 @@ def test_a_drum_numbers_all_16_output_slots_down_each_column():
     assert slots["1=C101"].y == slots["5="].y
 
 
-def test_a_one_shot_copy_draws_the_pulse_mark():
+def _pulse_boxes(drawing) -> list[Rect]:
+    """Return the empty badge-sized squares: the one-shot marks."""
+    return [
+        s
+        for s in drawing.shapes
+        if isinstance(s, Rect) and s.outline == "ink" and not s.fill and s.x2 - s.x1 == M.badge
+    ]
+
+
+def test_a_one_shot_copy_draws_the_pulse_mark_after_its_title():
     plain = lay_out_rung(one_rung("copy(1,DS21)", "C51"), M)
-    pulse = lay_out_rung(one_rung("copy(1,DS21,oneshot=1)", "C51"), M)
-    assert len(pulse.shapes) > len(plain.shapes)
+    assert _pulse_boxes(plain) == []
+    drawing = lay_out_rung(one_rung("copy(1,DS21,oneshot=1)", "C51"), M)
+    (pulse,) = _pulse_boxes(drawing)
+    title = next(s for s in drawing.shapes if isinstance(s, Text) and s.text == "Copy")
+    assert pulse.x1 > title.x + M.width("Copy", "bold")
+    assert title.y <= pulse.y1 < title.y + M.line
+
+
+def _branch_rung():
+    return read_rungs(
+        rung_lines([(wired("X001", "X002", "T"), "out(C20)"), (["", "", "X003"], "latch(C21)")])
+    )[0]
+
+
+def test_a_branch_wire_drops_at_the_left_edge_of_its_column():
+    drawing = lay_out_rung(_branch_rung(), M)
+    pitch = drawing.row_tops[1] - drawing.row_tops[0]
+    x = 1 + 2 * M.cell
+    assert Line(x, drawing.first_wire, x, drawing.first_wire + pitch) in drawing.shapes
+
+
+def test_each_coil_sits_on_the_wire_of_its_own_row():
+    drawing = lay_out_rung(_branch_rung(), M)
+    pitch = drawing.row_tops[1] - drawing.row_tops[0]
+    brackets = [s for s in drawing.shapes if isinstance(s, Arc) and s.extent == 140]
+    assert {(s.y1 + s.y2) / 2 for s in brackets} == {
+        drawing.first_wire,
+        drawing.first_wire + pitch,
+    }
 
 
 def test_nicknames_draw_above_their_addresses():
