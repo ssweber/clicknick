@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import bisect
 import tkinter as tk
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from tkinter import font as tkfont
 from tkinter import ttk
@@ -22,6 +22,7 @@ from ..services.rung_diff import (
     PaneRow,
     RungPanes,
     ShownRung,
+    compare_key,
     more_bar,
 )
 from ..widgets.rung_canvas import FontSet, paint
@@ -66,6 +67,9 @@ _SHIFT, _CONTROL, _ALT = 0x1, 0x4, 0x20000
 
 # The drawings of one pane, by the rung's id: the rung, its marks and its drawing
 type _Drawings = dict[int, tuple[Rung, CellMarks | None, RungDrawing]]
+# A mark that the user may have seen: its pane (0 or 1), its rung's compare_key, and where
+# it starts and ends. A rung that is read again keeps its key.
+type _MarkKey = tuple[int, tuple[Hashable, ...], tuple[float, float]]
 
 
 @dataclass(frozen=True)
@@ -756,33 +760,28 @@ class _Pane:
                 hidden.append(place)
         return hidden, count
 
-    def unseen_aside(self, seen: set[tuple[int, tuple[float, float]]]) -> bool:
-        """Note which marks are in view, and return whether one the user has not seen is aside.
+    def marks_in_view(self, side: int) -> list[tuple[_MarkKey, bool]]:
+        """Return each mark of the changed rungs in view up and down, and whether it is in view.
 
-        Only the changed rungs that are in view up and down count. A changed rung is one that
-        goes away or one that is new. Each mark that is in view sideways goes into *seen*,
-        which holds the marks seen at this step. A mark wider than the pane counts as in view
-        if it fills the pane. The return value says whether a mark of such a rung is out of
-        view to the side and is not in *seen*.
+        A changed rung is one that goes away or one that is new. *side* is 0 for this pane if
+        it is the first pane, and 1 if it is the second. A mark counts as in view if it is in
+        view sideways, or if it is wider than the pane and fills it. This only reads the view.
         """
         if not self.height():
-            return False
+            return []
         x, wide = self._view.x(), self.canvas.winfo_width()
         y, high = self._view.y(), self.seen()
-        aside = False
+        marks = []
         for entry in self._entries:
-            if entry.shown.state == "same" or entry.drawing is None:
+            rung = entry.shown.rung
+            if entry.shown.state == "same" or entry.drawing is None or rung is None:
                 continue
             if entry.top + entry.height <= y or entry.top >= y + high:
                 continue  # Out of view up or down
             for left, right in _cell_marks(entry.drawing):
-                key = (id(entry.shown.rung), (left, right))
-                inside = left >= x and right <= x + wide
-                if inside or (left <= x and right >= x + wide):
-                    seen.add(key)
-                elif key not in seen:
-                    aside = True
-        return aside
+                inside = (left >= x and right <= x + wide) or (left <= x and right >= x + wide)
+                marks.append(((side, compare_key(rung), (left, right)), inside))
+        return marks
 
     def has_marks(self) -> bool:
         """Return whether a changed rung has a marked cell or instruction."""
@@ -864,13 +863,15 @@ class RungPanesView(tk.Frame):
         self._folded = False
         # The bars that the user pressed. The view leaves out no rung next to them.
         self._unfolded: set[MorePlace] = set()
-        # The marks that have been in view at this step: each one's rung id and where it
-        # starts and ends. The strip does not ask the user to scroll to these again.
-        self._seen_marks: set[tuple[int, tuple[float, float]]] = set()
+        # The marks that have been in view at this step (_note_seen). The strip does not ask
+        # the user to scroll to these again.
+        self._seen_marks: set[_MarkKey] = set()
         # Whether the strip's room was kept only for the sideways warning (_keep_strip_room)
         self._aside_room = False
         self._fit_timer = LayoutTimer(self, self.fit)
         self._strip_timer = LayoutTimer(self, self._check_strip)
+        # Notes the marks in view once the panes stop moving (_note_seen)
+        self._seen_timer = LayoutTimer(self, self._note_seen)
         self._strip_shown = False
         # The pixels that the strip takes from the panes when it shows. 0 if the panes do not
         # scroll, so every rung that goes away is always in view.
@@ -1055,6 +1056,7 @@ class RungPanesView(tk.Frame):
             self._up_down.set(0, 1)
         self._paint_in_view()
         self._update_strip()
+        self._seen_timer.start()
 
     def _paint_in_view(self) -> None:
         """Make the items of the rows in view, and of the rows half a pane above and below."""
@@ -1128,6 +1130,7 @@ class RungPanesView(tk.Frame):
             pane.canvas.xview_moveto(self._x / wide)
         self._sideways.set(self._x / wide, min((self._x + seen) / wide, 1.0))
         self._update_strip()
+        self._seen_timer.start()
 
     def _place_sideways(self) -> bool:
         """Show the sideways scroll bar if a rung is wider than the panes. Return whether it shows."""
@@ -1296,6 +1299,7 @@ class RungPanesView(tk.Frame):
     def destroy(self) -> None:
         self._fit_timer.cancel()
         self._strip_timer.cancel()
+        self._seen_timer.cancel()
         for pane in (self.now, self.after_pane):
             pane.tip.hide()
         super().destroy()
@@ -1430,6 +1434,7 @@ class RungPanesView(tk.Frame):
             self.now.show_goes()
         self._check_strip()
         self._spare_the_rungs_to_check()
+        self._seen_timer.start()
 
     def least(self) -> int:
         """Return the height that shows the headings, the drawing of a small rung and the strip."""
@@ -1664,10 +1669,9 @@ class RungPanesView(tk.Frame):
 
     def _update_strip(self) -> None:
         """Say again what is out of view, after the panes scroll."""
-        # Note the marks in view even while the strip has no room, so they count as seen
-        aside = self._changes_aside()
         if not self._strip_room:
             return
+        aside = self._changes_aside()
         hidden, count = self.now.out_of_view()
         if bool(hidden or aside) != self._strip_shown:
             # The strip shows or hides from a timer, because it changes the layout
@@ -1678,11 +1682,27 @@ class RungPanesView(tk.Frame):
     def _changes_aside(self) -> bool:
         """Return whether a mark the user has not seen yet is out of view to the side.
 
-        Both panes count, because the user reads both before a paste. Each pane also notes
-        the marks that are in view now (``_Pane.unseen_aside``).
+        Both panes count, because the user reads both before a paste. This only reads the
+        view. Only ``_note_seen`` adds to ``_seen_marks``.
         """
-        aside = [pane.unseen_aside(self._seen_marks) for pane in (self.now, self.after_pane)]
-        return any(aside)
+        return any(
+            not inside and key not in self._seen_marks
+            for side, pane in enumerate((self.now, self.after_pane))
+            for key, inside in pane.marks_in_view(side)
+        )
+
+    def _note_seen(self) -> None:
+        """Note the marks in view as seen, then say again what is out of view.
+
+        This is the only code that adds to ``_seen_marks``. Only ``_seen_timer`` runs it, so it
+        runs from the event loop, after the panes stop moving. A step can scroll the panes
+        several times before the user sees them. The places on the way do not count.
+        """
+        if self._fit_timer.pending:
+            return  # The fit starts this timer again when it is done
+        for side, pane in enumerate((self.now, self.after_pane)):
+            self._seen_marks.update(key for key, inside in pane.marks_in_view(side) if inside)
+        self._update_strip()
 
     def _strip_text(self, hidden: int, count: int, *, aside: bool = False) -> str:
         """Return what the strip says.

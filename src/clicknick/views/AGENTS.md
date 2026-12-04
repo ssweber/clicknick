@@ -204,7 +204,10 @@ stages them in the store instead.
 - The user must see the changes on both sides before a paste, so the strip asks them to scroll sideways. It does
   so while a marked cell of a changed rung is out of view to the side, in either pane (`_changes_aside`). Only
   rungs that are in view up and down count. A mark counts as seen once it has been in view at this step
-  (`_seen_marks`), so the strip clears once the user has seen every mark.
+  (`_seen_marks`), so the strip clears once the user has seen every mark. Only `_note_seen` adds to
+  `_seen_marks`, and only its timer runs it. So a mark counts only where the panes stop, not at a place they
+  pass through while a step opens. A mark's key is its pane, its rung's `compare_key` and its span, so marks
+  stay seen when CLICK is read again during the step.
 - When a changed rung is wider than the panes, the view keeps room for the strip, even if every rung fits up and
   down (`_keep_strip_room`). The panes use that room while nothing is out of view. The warning must never cost a
   rung to check. So if the kept room cuts off a red rung, the panes scroll to show the red rungs. If that is not

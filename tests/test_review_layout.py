@@ -6,6 +6,7 @@ measure what is in view.
 
 from __future__ import annotations
 
+import copy
 import re
 import time
 import tkinter as tk
@@ -350,6 +351,50 @@ def test_the_sideways_warning_clears_once_every_change_was_in_view(review, tmp_p
 
 
 _SIDEWAYS = 40
+
+
+def _coil_then_contact(review, tmp_path: Path, size: str) -> ReviewChangesWindow:
+    """Open a step in which rung 17 changes only its coil and rung 18 only its first contact."""
+    click = _wide(tmp_path, "X001", range(1, 41))
+    folder = list(click)
+    (folder[16],) = _wide(tmp_path, "X001", range(917, 918))
+    (folder[17],) = _wide(tmp_path, "X009", range(18, 19))
+    return review(size, click, folder)
+
+
+def _sweep(window: ReviewChangesWindow) -> None:
+    """Scroll across the panes from the left end to the right end, as a user does."""
+    panes = window._panes
+    for x in range(0, panes._wide(), _SIDEWAYS):
+        panes._move_sideways(x)
+        _settle(window)
+
+
+@pytest.mark.parametrize("size", ["760x480", "900x600"])
+def test_a_mark_counts_as_seen_only_once_it_was_on_the_screen(
+    review, tmp_path: Path, size: str
+) -> None:
+    window = _coil_then_contact(review, tmp_path, size)
+    panes = window._panes
+    # The step opens on rung 17's coil, at the right. Rung 18's contact in column A was
+    # never on the screen, even though the panes started at the left before they scrolled.
+    assert panes._x > 0
+    assert _strip(window) == _ASIDE
+
+    _sweep(window)
+    assert _strip(window) == ""
+
+
+def test_seen_marks_stay_seen_when_the_panes_are_drawn_again(review, tmp_path: Path) -> None:
+    window = _coil_then_contact(review, tmp_path, "760x480")
+    panes = window._panes
+    _sweep(window)
+    assert _strip(window) == ""
+
+    # CLICK is read again during the step: equal rungs, but new objects
+    panes.show(copy.deepcopy(panes._content), keep_scroll=True)
+    _settle(window)
+    assert _strip(window) == ""
 
 
 def _series(folder: Path, names: list[str]) -> Rung:

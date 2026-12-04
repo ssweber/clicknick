@@ -31,6 +31,11 @@ class LayoutTimer:
         if not self._pending:
             self._pending = self._widget.after(1, self._run)
 
+    @property
+    def pending(self) -> bool:
+        """Whether the layout is to run and has not run yet."""
+        return bool(self._pending)
+
     def _run(self) -> None:
         self._pending = ""
         self._layout()
