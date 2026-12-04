@@ -140,7 +140,12 @@ stages them in the store instead.
 - The panes scroll together. A scroll of one Text moves the other to the same line (`_scrolled`). Tk measures a
   Text's sideways width from the lines in view only, so the view does not use Tk's sideways scroll. It makes each
   Text as wide as the longer side's longest line, and places it in a clip frame at `x=-offset`
-  (`_move_sideways`). Both sides share that offset. Text never wraps.
+  (`_move_sideways`). Both sides share that offset. Text never wraps. Each new difference or step starts at the
+  left (`show`).
+- Each pane has a gutter at its left, a second Text with the same lines, that never scrolls sideways. It holds
+  the rung numbers, the - and + marks, the bars' labels, the current-difference margin and the number clicks.
+  The rung Text holds only the rungs' text. On a bar's line, the rung Text holds a spacer as tall as the label,
+  so both Texts' lines stay the same height. The gutter follows the rung Text's scroll up and down (`_follow`).
 - A bar such as "▲ 5 more" is a `ShownRung` with `more` set. Its `state` is "same" and its `block` is None. Code
   that counts the rungs of a pane must leave these bars out. The bar is a grey line across the whole pane, with
   its text in the gutter. Both sides show the same bars. Tab reaches the left side's bars, and Enter or Space

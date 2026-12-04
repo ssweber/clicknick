@@ -276,13 +276,38 @@ def test_a_long_rung_scrolls_sideways_and_keeps_every_condition(review, tmp_path
     x = panes.scrolled_sideways()
     assert x > 0
     for pane in (panes.now, panes.after_pane):
-        # The text is placed inside the pane's border
-        assert pane.text.winfo_x() == int(pane.body.cget("highlightthickness")) - x
+        assert pane.text.winfo_x() == -x
         assert pane.text.winfo_width() >= pane.content_width()
     # The end of the longest line is in view
     last = panes.now.text.bbox(f"{panes.now.text.search('C112', '1.0')} + 3c")
     assert last is not None
-    assert last[0] + last[2] <= x + panes.now.body.winfo_width()
+    assert last[0] + last[2] <= x + panes.now.clip.winfo_width()
+    # The gutter stays put, so the rung numbers, the marks and the bars stay in view
+    for pane in (panes.now, panes.after_pane):
+        assert pane.gutter.winfo_x() == int(pane.body.cget("highlightthickness"))
+        assert pane.gutter.winfo_ismapped()
+        line = next(first for rung, (first, _l) in zip(pane._rungs, pane._lines) if rung.number)
+        assert pane.gutter.bbox(f"{line}.0") is not None
+        assert pane.numbers(line).strip()
+
+
+def test_the_next_difference_starts_at_the_left(review, tmp_path: Path) -> None:
+    names = [f"X{n:03d}" for n in range(1, 17)]
+    long = _series(tmp_path, names)
+    click = [_coil("Y001"), long, *_coils(3, 12), long]
+    window = review("900x600", click, [click[0], _coil("C40"), *click[2:-1], _coil("C41")])
+    panes = window._panes
+    panes._xview("moveto", "1.0")
+    _settle(window)
+    assert panes.scrolled_sideways() > 0
+
+    window._go_to_difference(1)
+    _settle(window)
+
+    assert panes.scrolled_sideways() == 0
+    edge = int(panes.now.body.cget("highlightthickness"))
+    assert panes.now.text.winfo_x() == panes.after_pane.text.winfo_x() == 0
+    assert panes.now.gutter.winfo_x() == edge
 
 
 @pytest.mark.parametrize("size", _SIZES)
@@ -779,14 +804,14 @@ def test_a_bar_that_is_pressed_passes_the_focus_on(review, monkeypatch, mark: st
         more = next((more for more, label in pane._more.items() if label["text"][0] == mark), None)
         if more is None:
             break
-        pane.text.see(str(pane._more[more]))
-        pane.text.update_idletasks()
+        pane.gutter.see(str(pane._more[more]))
+        _settle(window)
         monkeypatch.setattr(pane, "focused", lambda more=more: more)
         window._panes.press(more)
         monkeypatch.undo()
         _settle(window)
         again = [label for _text, label in _bars(pane) if label["text"][0] == mark]
-        in_view = [label for label in again if pane.text.dlineinfo(str(label))]
+        in_view = [label for label in again if pane.gutter.dlineinfo(str(label))]
         # A bar that is out of view gives the focus to its pane, which the arrow keys scroll
         assert window.focus_lastfor() is (in_view[0] if in_view else pane.text)
 
@@ -1189,11 +1214,15 @@ def test_the_keyboard_reaches_and_scrolls_both_panes(hidden) -> None:
 def test_the_numbers_stay_apart_from_the_rungs_text(hidden) -> None:
     view = _panes(hidden, "600x300", _content(2, 1))
 
-    assert view.now.text.get("2.0", "2.end") == "    2 - out(Motor0)"
-    assert view.after_pane.text.get("2.0", "2.end") == "    2 + out(Pump)"
+    # The numbers and marks are in the gutter, line for line with the rungs' text
+    now, after = view.now, view.after_pane
+    assert (now.numbers(2), now.text.get("2.0", "2.end")) == ("    2 - ", "out(Motor0)")
+    assert (after.numbers(2), after.text.get("2.0", "2.end")) == ("    2 + ", "out(Pump)")
     # The second pane has one new rung opposite two that go, so a grey line fills the row
-    assert view.after_pane.text.get("3.0", "3.end").strip() == ""
-    assert view.after_pane.text.get("4.0", "4.end") == "    3   out(Tank)"
+    assert (after.numbers(3).strip(), after.text.get("3.0", "3.end").strip()) == ("", "")
+    assert (after.numbers(4), after.text.get("4.0", "4.end")) == ("    3   ", "out(Tank)")
+    for pane in (now, after):
+        assert pane.gutter.index("end") == pane.text.index("end")
 
 
 def _draw_card(hidden, card: StepCard, *, width: int = 600) -> StepCardView:

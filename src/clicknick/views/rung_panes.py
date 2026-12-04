@@ -31,7 +31,9 @@ _BAR_TEXT = "#4d5761"
 # The grey lines that keep the two sides lined up, opposite rungs that only one side has
 _FILLER = "#f3f4f6"
 _MARGIN = 5  # Pixels left of the numbers, where the current difference's bar goes
-_PREFIX = 8  # Characters before a rung's text: its number and its mark
+# Characters in the gutter: a rung's number, its mark, and a space on each side of the mark
+_GUTTER = 9
+_PAD = 4  # Pixels between the gutter and a rung's text
 _MARKS = {"goes": "-", "new": "+", "same": " "}
 _PRESS = ("<Button-1>", "<Return>", "<KP_Enter>", "<space>")
 # Pixels that one step of the sideways scroll bar's arrows, or of Shift and the wheel, moves
@@ -78,6 +80,21 @@ def _bar_of(row: PaneRow) -> MoreRungs | None:
     return side[0].more if len(side) == 1 else None
 
 
+def _where(text: tk.Text) -> tuple[int, int]:
+    """Return the line at the top of *text*, and how many of its pixels are above the top."""
+    line = int(text.index("@0,0").split(".")[0])
+    top = text.dlineinfo(f"{line}.0")
+    return line, -top[1] if top else 0
+
+
+def _go_to(text: tk.Text, where: tuple[int, int]) -> None:
+    """Scroll *text* to what ``_where`` returned for it or for a text with the same lines."""
+    line, pixels = where
+    text.yview(f"{line}.0")
+    if pixels:
+        text.yview_scroll(pixels, "pixels")
+
+
 def _lines_of(rung: ShownRung, short: bool) -> int:
     """Return how many lines *rung* takes in a pane."""
     if rung.more is not None or short:
@@ -88,8 +105,13 @@ def _lines_of(rung: ShownRung, short: bool) -> int:
 class _Pane:
     """One side's rungs, drawn as text that does not wrap.
 
-    The text is as wide as the longest line of either side. It sits in a frame of the side's
+    A gutter on the left holds each rung's number and mark, the bars and the blue edge of
+    the current difference. It never scrolls sideways, as in WinMerge. The rungs' text is as
+    wide as the longest line of either side. It sits in a frame (``clip``) of the side's
     width, and the view moves it sideways, so the two sides always scroll sideways together.
+
+    The gutter and the text hold the same lines, line for line, with the same heights. Each
+    follows the other's scroll up and down.
     """
 
     def __init__(
@@ -107,27 +129,35 @@ class _Pane:
         self.heading = tk.Label(
             view.headings, anchor="w", justify=tk.LEFT, font=self._heading_font, padx=0, pady=1
         )
-        # The frame that shows part of the text. The text moves inside it.
+        # The pane's frame, with its border: the gutter, then the frame that shows part of the
+        # text. The text moves sideways inside that frame.
         self.body = tk.Frame(parent, highlightthickness=1, highlightbackground=_EDGE)
         self._font = tkfont.Font(root=parent, family="Consolas", size=10)
         # A bar is thinner than a line of a rung, so it does not look like one
         self._bar_font = tkfont.nametofont("TkDefaultFont", root=parent).copy()
         self._bar_font.configure(size=8)
-        self.text = tk.Text(
-            self.body,
-            font=self._font,
-            wrap=tk.NONE,
-            height=1,
-            width=1,
-            state=tk.DISABLED,
-            takefocus=True,
-            background="#ffffff",
-            foreground=_TEXT,
-            borderwidth=0,
-            highlightthickness=0,
-            padx=0,
-            pady=0,
-        )
+        texts = {
+            "font": self._font,
+            "wrap": tk.NONE,
+            "height": 1,
+            "state": tk.DISABLED,
+            "background": "#ffffff",
+            "foreground": _TEXT,
+            "borderwidth": 0,
+            "highlightthickness": 0,
+            "padx": 0,
+            "pady": 0,
+        }
+        # The view sets the body's height, so what it holds does not change it
+        self.body.pack_propagate(False)
+        self.gutter = tk.Text(self.body, width=_GUTTER, takefocus=False, cursor="arrow", **texts)
+        self.gutter.pack(side=tk.LEFT, fill=tk.Y)
+        self.clip = tk.Frame(self.body, background="#ffffff")
+        self.clip.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        # Tab goes in stacking order, from the bottom: the text first, then the bars in the
+        # gutter
+        self.gutter.lift(self.clip)
+        self.text = tk.Text(self.clip, width=1, takefocus=True, **texts)
         bind_scroll_keys(self.text)
         for sequence, edge in (("<FocusIn>", _FOCUS), ("<FocusOut>", _EDGE)):
             self.text.bind(
@@ -136,23 +166,36 @@ class _Pane:
                 add="+",
             )
         self.text.place(x=0, y=0, relheight=1, width=1)
-        # Tags configured later draw on top, so the word tags come after the line tags
-        self.text.tag_configure("same", foreground=_MUTED)
-        self.text.tag_configure("kept", foreground=_TEXT)
-        self.text.tag_configure("goes", background="#ffeef0")
-        self.text.tag_configure("new", background="#e6ffed")
-        self.text.tag_configure("goes_gutter", background="#ffdce0")
-        self.text.tag_configure("new_gutter", background="#cdffd8")
-        self.text.tag_configure("goes_word", background="#fdb8c0")
-        self.text.tag_configure("new_word", background="#acf2bd")
-        self.text.tag_configure("skipped", background="#f6f8fa", foreground="#959da5")
-        self.text.tag_configure("filler", background=_FILLER)
-        self.text.tag_configure("margin", lmargin1=_MARGIN, lmargin2=_MARGIN)
-        self.text.tag_configure("current", lmargincolor="#0969da")
-        # The tag covers the bar's line break too, so the grey goes to the right edge
-        self.text.tag_configure(
-            "bar", background=_BAR_BACKGROUND, lmargincolor=_BAR_BACKGROUND, font=self._bar_font
-        )
+        # True while the gutter or the text follows the other's scroll
+        self._following = False
+        self.gutter.configure(yscrollcommand=lambda *_view: self._follow(self.gutter, self.text))
+        for text in (self.gutter, self.text):
+            # Tags configured later draw on top, so the word tags come after the line tags
+            text.tag_configure("same", foreground=_MUTED)
+            text.tag_configure("kept", foreground=_TEXT)
+            # The colour of a line also fills the margin at its left
+            text.tag_configure("goes", background="#ffeef0", lmargincolor="#ffeef0")
+            text.tag_configure("new", background="#e6ffed", lmargincolor="#e6ffed")
+            text.tag_configure("goes_gutter", background="#ffdce0")
+            text.tag_configure("new_gutter", background="#cdffd8")
+            text.tag_configure("goes_word", background="#fdb8c0")
+            text.tag_configure("new_word", background="#acf2bd")
+            text.tag_configure(
+                "skipped", background="#f6f8fa", lmargincolor="#f6f8fa", foreground="#959da5"
+            )
+            text.tag_configure("filler", background=_FILLER, lmargincolor=_FILLER)
+            # The tag covers the bar's line break too, so the grey goes to the right edge
+            text.tag_configure(
+                "bar",
+                background=_BAR_BACKGROUND,
+                lmargincolor=_BAR_BACKGROUND,
+                font=self._bar_font,
+            )
+        self.gutter.tag_configure("margin", lmargin1=_MARGIN)
+        self.gutter.tag_configure("current", lmargincolor="#0969da")
+        self.text.tag_configure("margin", lmargin1=_PAD)
+        # The spacers that make each bar's line in the text as high as the bar in the gutter
+        self._spacers: list[tk.Frame] = []
         self._on_gutter = on_gutter
         self._on_more = on_more
         self._bars_take_focus = bars_take_focus
@@ -183,15 +226,17 @@ class _Pane:
 
         If *short* is set, draw one line per rung.
         """
-        text = self.text
-        text.configure(state=tk.NORMAL)
-        for label in self._more.values():
+        both = (self.gutter, self.text)
+        for label in (*self._more.values(), *self._spacers):
             label.destroy()
         self._more = {}
-        text.delete("1.0", tk.END)
-        for tag in text.tag_names():
-            if tag.startswith(("block", "indent", "press")):
-                text.tag_delete(tag)
+        self._spacers = []
+        for text in both:
+            text.configure(state=tk.NORMAL)
+            text.delete("1.0", tk.END)
+            for tag in text.tag_names():
+                if tag.startswith(("block", "press")):
+                    text.tag_delete(tag)
         rungs: list[ShownRung] = []
         self._rungs = rungs
         self._lines = []
@@ -200,38 +245,49 @@ class _Pane:
         for items, lines in rows:
             used = 0
             for rung in items:
-                if text.compare("end-1c", "!=", "1.0"):
-                    text.insert(tk.END, "\n")
-                first = int(text.index("end-1c").split(".")[0])
+                self._new_line()
+                first = int(self.text.index("end-1c").split(".")[0])
                 if rung.more is not None:
                     self._draw_bar(rung.more, rung.text)
                 else:
                     self._draw_rung(rung, rung.summary if short else rung.text, marked=not short)
-                last = int(text.index("end-1c").split(".")[0])
+                last = int(self.text.index("end-1c").split(".")[0])
                 rungs.append(rung)
                 self._lines.append((first, last))
                 used += last - first + 1
                 if block is not None and rung.block == block:
-                    text.tag_add("current", f"{first}.0", f"{last}.end")
+                    self.gutter.tag_add("current", f"{first}.0", f"{last}.end")
             for _ in range(lines - used):
-                if text.compare("end-1c", "!=", "1.0"):
-                    text.insert(tk.END, "\n")
-                start = text.index("end-1c")
-                text.insert(tk.END, " ")
-                text.tag_add("filler", start, f"{start} lineend + 1c")
+                self._new_line()
+                for text in both:
+                    start = text.index("end-1c")
+                    text.insert(tk.END, " ")
+                    text.tag_add("filler", start, f"{start} lineend + 1c")
         for place, (rung, (first, _last)) in enumerate(zip(rungs, self._lines, strict=True)):
             if rung.more is not None:
-                text.tag_add("bar", f"{first}.0", f"{first + 1}.0")
-                text.tag_add(f"press{place}", f"{first}.0", f"{first + 1}.0")
-        text.tag_lower("margin")
-        text.tag_add("margin", "1.0", tk.END)
-        text.configure(state=tk.DISABLED)
+                for text in both:
+                    text.tag_add("bar", f"{first}.0", f"{first + 1}.0")
+                    text.tag_add(f"press{place}", f"{first}.0", f"{first + 1}.0")
+        for text in both:
+            text.tag_lower("margin")
+            text.tag_add("margin", "1.0", tk.END)
+            text.configure(state=tk.DISABLED)
+
+    def _new_line(self) -> None:
+        """Start a new line in the gutter and in the text, unless both are empty."""
+        for text in (self.gutter, self.text):
+            if text.compare("end-1c", "!=", "1.0"):
+                text.insert(tk.END, "\n")
 
     def _draw_bar(self, more: MoreRungs, shown: str) -> None:
-        """Draw a grey bar that shows more rungs. Tab reaches it, and Enter or Space presses it."""
+        """Draw a grey bar that shows more rungs. Tab reaches it, and Enter or Space presses it.
+
+        Its label is in the gutter. A spacer of the label's height makes the bar's line in the
+        text as high as in the gutter.
+        """
         text = self.text
         label = tk.Label(
-            text,
+            self.gutter,
             text=shown,
             font=self._bar_font,
             foreground=_BAR_TEXT,
@@ -265,53 +321,90 @@ class _Pane:
             lambda event: text.event_generate("<MouseWheel>", delta=event.delta),
         )
         place = len(self._lines)
-        text.tag_bind(f"press{place}", "<Button-1>", _press)
-        text.tag_bind(f"press{place}", "<Enter>", lambda _event: text.configure(cursor="hand2"))
-        text.tag_bind(f"press{place}", "<Leave>", lambda _event: text.configure(cursor="xterm"))
-        text.window_create(tk.END, window=label)
+        for widget, cursor in ((text, "xterm"), (self.gutter, "arrow")):
+            widget.tag_bind(f"press{place}", "<Button-1>", _press)
+            widget.tag_bind(
+                f"press{place}", "<Enter>", lambda _e, w=widget: w.configure(cursor="hand2")
+            )
+            widget.tag_bind(
+                f"press{place}", "<Leave>", lambda _e, w=widget, c=cursor: w.configure(cursor=c)
+            )
+        self.gutter.window_create(tk.END, window=label)
+        spacer = tk.Frame(
+            text,
+            height=label.winfo_reqheight(),
+            width=1,
+            background=_BAR_BACKGROUND,
+            takefocus=False,
+        )
+        text.window_create(tk.END, window=spacer)
+        self._spacers.append(spacer)
         self._more[more] = label
 
     def _draw_rung(self, rung: ShownRung, shown: str, *, marked: bool) -> None:
-        text = self.text
+        text, gutter = self.text, self.gutter
         if rung.state != "same":
             tag = rung.state
         elif rung.block is None:
             tag = "same"
         else:
             tag = "skipped" if rung.number is None else "kept"
-        gutter: tuple[str, ...] = (tag, f"{tag}_gutter")
+        number_tags: tuple[str, ...] = (tag, f"{tag}_gutter")
         if rung.block is not None:
             bound = f"block{rung.block}"
-            gutter = (*gutter, bound)
-            text.tag_bind(
+            number_tags = (*number_tags, bound)
+            gutter.tag_bind(
                 bound, "<Button-1>", lambda _event, block=rung.block: self._on_gutter(block)
             )
-            text.tag_bind(bound, "<Enter>", lambda _event: text.configure(cursor="hand2"))
-            text.tag_bind(bound, "<Leave>", lambda _event: text.configure(cursor="xterm"))
+            gutter.tag_bind(bound, "<Enter>", lambda _event: gutter.configure(cursor="hand2"))
+            gutter.tag_bind(bound, "<Leave>", lambda _event: gutter.configure(cursor="arrow"))
         for index, line in enumerate(shown.split("\n")):
             if index:
                 # The line break takes the line's colour, so the colour goes to the right edge
                 text.insert(tk.END, "\n", tag)
+                gutter.insert(tk.END, "\n", number_tags)
             number = str(rung.number) if rung.number is not None and not index else ""
             mark = "◀" if rung.rung is None else _MARKS[rung.state]
-            deep = _PREFIX + len(line) - len(line.lstrip(" "))
-            indent = f"indent{deep}"
-            text.tag_configure(indent, lmargin2=_MARGIN + self._font.measure("0") * deep)
-            text.insert(tk.END, f"{number:>5} {mark} ", (*gutter, indent))
+            gutter.insert(tk.END, f"{number:>5} {mark} ", number_tags)
             column = 0
             for start, end in rung.words.get(index, ()) if marked else ():
-                text.insert(tk.END, line[column:start], (tag, indent))
-                text.insert(tk.END, line[start:end], (tag, f"{tag}_word", indent))
+                text.insert(tk.END, line[column:start], tag)
+                text.insert(tk.END, line[start:end], (tag, f"{tag}_word"))
                 column = end
-            text.insert(tk.END, line[column:], (tag, indent))
-            self.longest = max(self.longest, _PREFIX + len(line))
+            text.insert(tk.END, line[column:], tag)
+            self.longest = max(self.longest, len(line))
         if tag != "same":
             # The last line's colour also goes to the right edge
             text.tag_add(tag, "end-1c")
+            gutter.tag_add(f"{tag}_gutter", "end-1c")
 
     def content_width(self) -> int:
-        """Return how many pixels wide the longest line is."""
-        return _MARGIN + self._font.measure("0") * (self.longest + 1)
+        """Return how many pixels wide the longest line of text is."""
+        return _PAD + self._font.measure("0") * (self.longest + 1)
+
+    def numbers(self, line: int) -> str:
+        """Return what the gutter shows on *line*: a rung's number and mark, or nothing."""
+        return self.gutter.get(f"{line}.0", f"{line}.end")
+
+    def follow_text(self) -> None:
+        """Scroll the gutter to the text's place, after the text scrolls."""
+        self._follow(self.text, self.gutter)
+
+    def _follow(self, source: tk.Text, target: tk.Text) -> None:
+        """Scroll *target* to the line and pixel at the top of *source*.
+
+        Both hold the same lines with the same heights, so they then show the same rows.
+        """
+        if self._following:
+            return
+        where = _where(source)
+        if _where(target) == where:
+            return
+        self._following = True
+        try:
+            _go_to(target, where)
+        finally:
+            self._following = False
 
     def set_width(self, width: int, x: int) -> None:
         """Make the text *width* pixels wide, and show it from *x* pixels in."""
@@ -343,16 +436,11 @@ class _Pane:
 
     def where(self) -> tuple[int, int]:
         """Return the line at the top of the pane, and how many of its pixels are above the top."""
-        line = int(self.text.index("@0,0").split(".")[0])
-        top = self.text.dlineinfo(f"{line}.0")
-        return line, -top[1] if top else 0
+        return _where(self.text)
 
     def go_to(self, where: tuple[int, int]) -> None:
         """Scroll to what ``where`` returned for this pane or the other one."""
-        line, pixels = where
-        self.text.yview(f"{line}.0")
-        if pixels:
-            self.text.yview_scroll(pixels, "pixels")
+        _go_to(self.text, where)
 
     def scroll_to(self, block: int | None) -> None:
         """Bring the difference *block* to the top, or go to the top if it is not drawn."""
@@ -394,8 +482,10 @@ class _Pane:
         """Focus the bar *more* after the pane is drawn again, or the pane if it is not in view."""
         if more is None:
             return
+        # The gutter follows the text's scroll at idle time, so it may not have yet
+        self.follow_text()
         for again, label in self._more.items():
-            if again.place == more.place and self.text.dlineinfo(str(label)):
+            if again.place == more.place and self.gutter.dlineinfo(str(label)):
                 label.focus_set()
                 return
         self.text.focus_set()
@@ -662,8 +752,9 @@ class RungPanesView(tk.Frame):
     # ------------------------------------------------------------------
 
     def _scrolled(self, pane: _Pane, other: _Pane, first: str, last: str) -> None:
-        """Move the scroll bar, and the other pane to the same place, after *pane* scrolls."""
+        """Move the scroll bar, the gutter and the other pane to the same place, after *pane* scrolls."""
         self._up_down.set(first, last)
+        pane.follow_text()
         if not self._following:
             where = pane.where()
             if other.where() != where:
@@ -680,7 +771,7 @@ class RungPanesView(tk.Frame):
     def _xview(self, *args: str) -> None:
         """Scroll both texts sideways, as the scroll bar asks."""
         wide = self._wide()
-        seen = self.now.body.winfo_width()
+        seen = self.now.clip.winfo_width()
         if args[0] == "moveto":
             x = round(float(args[1]) * wide)
         else:
@@ -699,12 +790,12 @@ class RungPanesView(tk.Frame):
     def _wide(self) -> int:
         """Return how wide both texts are: the longest line of either side, or the panes' width."""
         longest = max(self.now.content_width(), self.after_pane.content_width())
-        return max(longest, self.now.body.winfo_width() - 2, 1)
+        return max(longest, self.now.clip.winfo_width(), 1)
 
     def _move_sideways(self, x: int) -> None:
         """Show both texts from *x* pixels in, as far as there is text to show."""
         wide = self._wide()
-        seen = max(self.now.body.winfo_width() - 2, 1)
+        seen = max(self.now.clip.winfo_width(), 1)
         self._x = max(min(x, wide - seen), 0)
         for pane in (self.now, self.after_pane):
             pane.set_width(wide, self._x)
@@ -719,8 +810,8 @@ class RungPanesView(tk.Frame):
         """Show the sideways scroll bars if a line is wider than the panes. Return whether they show."""
         self.update_idletasks()
         wide = self._wide()
-        seen = self.now.body.winfo_width() - 2
-        needed = wide > seen > 0
+        seen = self.now.clip.winfo_width()
+        needed = wide > seen > 1
         for column, bar in enumerate(self._sideways):
             if needed:
                 bar.grid(row=4, column=column, sticky="ew", padx=(0, 0))
@@ -751,8 +842,13 @@ class RungPanesView(tk.Frame):
         return body.winfo_height() if body.winfo_manager() else 0
 
     def show(self, content: PanesContent, *, keep_scroll: bool = False) -> None:
-        """Draw *content*. Scroll to its difference unless *keep_scroll* is set."""
+        """Draw *content*. Scroll to its difference unless *keep_scroll* is set.
+
+        Without *keep_scroll*, the texts also start at the left again, as for a new step.
+        """
         self._content = content
+        if not keep_scroll:
+            self._x = 0
         self.fit()
         if not keep_scroll:
             self.now.scroll_to(content.block)
