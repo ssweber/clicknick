@@ -1,0 +1,947 @@
+"""Lay out a CLICK rung as shapes, the way CLICK's Print Preview draws it.
+
+The layout is laddercodec's grid. Each condition token sits in its own column, as in the CSV. Like Print
+Preview, only the columns that a rung uses are drawn, and the instruction follows them. `lay_out_rung()`
+returns plain shapes with role names for fonts and colours. It never measures text itself: `Metrics` carries
+the measuring function. So this module needs no Tk, and the tests run without a window.
+`widgets/rung_canvas.py` paints the shapes on a Tk Canvas.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from laddercodec import (
+    Break,
+    Call,
+    Coil,
+    CompareContact,
+    Contact,
+    Continue,
+    End,
+    Next,
+    OutVariant,
+    Return,
+    Rung,
+    Tee,
+)
+
+from .boxes import (
+    COMPARE_SIGNS,
+    OUT_MODE_ICONS,
+    PIN_LABELS,
+    Bit,
+    BoxSpec,
+    Columns,
+    Field,
+    Info,
+    OutCoil,
+    Pattern,
+    Plain,
+    Word,
+    box_spec,
+)
+
+# ---------------------------------------------------------------- shapes
+
+
+@dataclass(frozen=True, slots=True)
+class Line:
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+    color: str = "ink"
+    width: int = 1
+
+
+@dataclass(frozen=True, slots=True)
+class Rect:
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+    outline: str = ""
+    fill: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Oval:
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+    outline: str = "ink"
+    fill: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Arc:
+    """An arc of the ellipse in the box, from *start* degrees (3 o'clock is 0) through *extent*."""
+
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+    start: float
+    extent: float
+    color: str = "ink"
+
+
+@dataclass(frozen=True, slots=True)
+class Poly:
+    points: tuple[float, ...]
+    fill: str = "ink"
+
+
+@dataclass(frozen=True, slots=True)
+class Text:
+    """Text at (x, y). *anchor* is a Tk anchor. *full* is the whole text when *text* was cut short."""
+
+    x: float
+    y: float
+    text: str
+    font: str = "addr"
+    color: str = "ink"
+    anchor: str = "w"
+    full: str = ""
+
+
+Shape = Line | Rect | Oval | Arc | Poly | Text
+
+#: The font roles that `Metrics.measure` and the painter know.
+FONTS = ("addr", "nick", "bold", "small", "badge", "comment", "comment_bold")
+
+# ---------------------------------------------------------------- metrics
+
+
+@dataclass(frozen=True)
+class Metrics:
+    """The sizes that the layout uses, all derived from the measured fonts.
+
+    *measure* returns the width in pixels of a text in a font role. *heights* holds the line height of
+    each font role.
+    """
+
+    measure: Callable[[str, str], int]
+    heights: Mapping[str, int]
+    line: int
+    badge: int
+    gap: int
+    bar: int
+    wire: int
+    row: int
+    cell: int
+
+    @classmethod
+    def from_fonts(cls, measure: Callable[[str, str], int], heights: Mapping[str, int]) -> Metrics:
+        """Return the metrics for fonts whose widths *measure* returns and whose line heights are *heights*."""
+        line = heights["addr"]
+        badge = max(7, round(0.62 * line))
+        gap = max(4, round(0.5 * line))
+        bar = max(5, round(0.6 * line))
+        wire = 2 * line + bar + 2
+        row = wire + bar + max(4, round(0.6 * line))
+        one = badge + 3 + measure("DS0000", "addr")
+        cell = max(2 * one + line, measure("Start_Button__", "nick"))
+        return cls(measure, dict(heights), line, badge, gap, bar, wire, row, cell)
+
+    def width(self, text: str, font: str = "addr") -> int:
+        return self.measure(text, font) if text else 0
+
+    def height(self, font: str) -> int:
+        return self.heights.get(font, self.line)
+
+
+# ---------------------------------------------------------------- what goes in and out
+
+
+@dataclass(frozen=True)
+class CellMarks:
+    """The parts of one rung that changed, for Review Changes.
+
+    *side* is ``"goes"`` (a rung that goes away, red) or ``"new"`` (a new rung, green). *cells* holds the
+    ``(row, column)`` condition cells that changed, and *rows* the rows whose instruction changed.
+    """
+
+    side: str
+    cells: frozenset[tuple[int, int]] = frozenset()
+    rows: frozenset[int] = frozenset()
+
+
+@dataclass
+class RungDrawing:
+    """One rung, laid out: its shapes and its size in pixels.
+
+    *first_wire* is the height of the first row's wire, where a pane puts the rung number. *used* is the
+    number of condition columns that the drawing shows.
+    """
+
+    width: float
+    height: float
+    shapes: list[Shape]
+    first_wire: float
+    used: int
+    row_tops: list[float] = field(default_factory=list)
+
+
+# ---------------------------------------------------------------- addresses and their badges
+
+_ADDRESS = re.compile(r"^(CTD|CT|DS|DD|DH|DF|XD|YD|TD|SD|SC|TXT|X|Y|C|T)(\d+)(u?)(\[[A-Z]+\d+\])?$")
+_BANK_BADGE = {
+    "X": "B", "Y": "B", "C": "B", "T": "B", "CT": "B", "SC": "B",
+    "DS": "I", "TD": "I", "SD": "I",
+    "DD": "D", "CTD": "D",
+    "DF": "F",
+    "DH": "H", "XD": "H", "YD": "H",
+    "TXT": "T",
+}
+
+
+def is_address(text: str) -> bool:
+    """Return True if *text* is a CLICK address, such as ``X001``, ``DS1`` or the pointer ``DS[DS1]``."""
+    return bool(_ADDRESS.match(text)) or bool(re.match(r"^(DS|DD|DH|DF|TXT)\[DS\d+\]$", text))
+
+
+def badge_letter(text: str, partner: str = "") -> str:
+    """Return the letter of the type badge that CLICK draws before *text*.
+
+    A constant takes the badge of *partner*, the address that it goes with, when there is one. CLICK was
+    observed to do this for compares (``DF1 >= 1.5`` shows F on both) and for Copy sources.
+    """
+    match = _ADDRESS.match(text)
+    if match:
+        return _BANK_BADGE[match.group(1)]
+    pointer = re.match(r"^(DS|DD|DH|DF|TXT)\[", text)
+    if pointer:
+        return _BANK_BADGE[pointer.group(1)]
+    if partner:
+        partner_match = _ADDRESS.match(partner) or re.match(r"^(DS|DD|DH|DF|TXT)\[", partner)
+        if partner_match:
+            return _BANK_BADGE[partner_match.group(1)]
+    if text[:1] in ("'", '"'):
+        return "T"
+    if text.lower().endswith("h"):
+        return "H"
+    if "." in text or "e" in text.lower():
+        return "F"
+    return "I"
+
+
+# ---------------------------------------------------------------- the layout
+
+
+class _Layout:
+    """Builds the shapes of one rung. One instance lays out one rung."""
+
+    def __init__(self, rung: Rung, m: Metrics, nicknames: Mapping[str, str], marks: CellMarks | None) -> None:
+        self.rung = rung
+        self.m = m
+        self.nicknames = nicknames
+        self.marks = marks
+        self.shapes: list[Shape] = []
+
+    # ------------------------------------------------------------ small helpers
+
+    def fit(self, text: str, font: str, room: float) -> str:
+        """Return *text*, cut with an ellipsis to fit in *room* pixels."""
+        if self.m.width(text, font) <= room:
+            return text
+        while text and self.m.width(text + "…", font) > room:
+            text = text[:-1]
+        return text + "…"
+
+    def operand_width(self, text: str) -> float:
+        return self.m.badge + 3 + self.m.width(text, "addr")
+
+    def operand(self, out: list[Shape], x: float, mid: float, text: str, partner: str = "") -> float:
+        """Draw *text* with its type badge, starting at *x*, centred on the height *mid*. Return the end."""
+        if not text:
+            return x
+        m = self.m
+        letter = badge_letter(text, partner)
+        b = m.badge
+        out.append(Rect(x, mid - b / 2, x + b, mid + b / 2, outline="ink", fill=f"badge.{letter}"))
+        out.append(Text(x + b / 2 + 0.5, mid, letter, "badge", f"badge_text.{letter}", "center"))
+        x += b + 3
+        out.append(Text(x, mid, text, "addr", "ink", "w"))
+        return x + m.width(text, "addr")
+
+    def label(self, out: list[Shape], cx: float, bottom: float, text: str, room: float, partner: str = "") -> None:
+        """Draw an operand centred on *cx*, its line ending at *bottom*, with its nickname above it."""
+        if not text:
+            return
+        m = self.m
+        mid = bottom - m.line / 2
+        self.operand(out, cx - self.operand_width(text) / 2, mid, text, partner)
+        nickname = self.nicknames.get(text, "")
+        if nickname:
+            shown = self.fit(nickname, "nick", room)
+            out.append(Text(cx, bottom - m.line, shown, "nick", "nick", "s", nickname if shown != nickname else ""))
+
+    def mark(self, out: list[Shape]) -> list[Shape]:
+        """Return *out* with the darker mark colour behind its whole extent."""
+        if not out or self.marks is None:
+            return out
+        x1, y1, x2, y2 = bbox(out, self.m)
+        return [Rect(x1 - 2, y1 - 1, x2 + 2, y2 + 1, fill=f"mark.{self.marks.side}"), *out]
+
+    # ------------------------------------------------------------ the whole rung
+
+    def run(self) -> RungDrawing:
+        rung, m = self.rung, self.m
+        comment_lines = comment_runs(rung.comment)
+        comment_h = len(comment_lines) * m.height("comment") + (round(0.3 * m.line) if comment_lines else 0)
+        top = round(0.3 * m.line) + comment_h
+        rows = len(rung.conditions)
+        used = max(1, used_columns(rung))
+        x_af = 1 + used * m.cell
+
+        plans = self.plan_instructions(used)
+        heights = [float(m.row)] * rows
+        for r0, r1, need in ((p[0], p[1], p[2]) for p in plans.values()):
+            have = sum(heights[r0 : r1 + 1])
+            if need > have:
+                heights[r1] += need - have
+        tops = []
+        y = top
+        for h in heights:
+            tops.append(y)
+            y += h
+        bottom = y
+        wires = [t + m.wire for t in tops]
+
+        # Comment
+        cy = round(0.3 * m.line)
+        for runs in comment_lines:
+            x = 1 + round(0.6 * m.line)
+            for text, bold in runs:
+                font = "comment_bold" if bold else "comment"
+                self.shapes.append(Text(x, cy, text, font, "comment", "nw"))
+                x += m.width(text, font)
+            cy += m.height("comment")
+
+        # Conditions
+        reaches: set[int] = set()
+        # An empty rung has no tokens at all. Its first row still draws a wire to the NOP.
+        empty = not any(t for row in rung.conditions for t in row)
+        for r, row in enumerate(rung.conditions):
+            for c in range(used):
+                self.condition(row[c] if c < len(row) else "", r, c, wires, tops)
+            tail = row[used] if used < len(row) else ""
+            if used >= len(row):
+                tail = "-" if row and row[-1] not in ("", "|") else ""
+            if tail == "-" or (r == 0 and empty):
+                reaches.add(r)
+                self.shapes.append(Line(1 + used * m.cell, wires[r], x_af, wires[r]))
+
+        # Instructions
+        covered: set[int] = set()
+        for r, (r0, r1, _need, kind) in sorted(plans.items()):
+            covered.update(range(r0, r1 + 1))
+            out: list[Shape] = []
+            self.instruction(out, rung.instructions[r], kind, r0, r1, x_af, wires, tops, heights, reaches)
+            if self.marks is not None and r in self.marks.rows:
+                out = self.mark(out)
+            self.shapes.extend(out)
+
+        # The left rail runs the full height, comment included, so stacked rungs show one rail.
+        height = bottom + round(0.4 * m.line)
+        self.shapes.insert(0, Line(1, 0, 1, height))
+        if self.marks is not None:
+            # Marks go first, behind everything else.
+            marked = [s for s in self.shapes if isinstance(s, Rect) and s.fill.startswith("mark.")]
+            rest = [s for s in self.shapes if not (isinstance(s, Rect) and s.fill.startswith("mark."))]
+            self.shapes = marked + rest
+        x1, _y1, x2, _y2 = bbox(self.shapes, m)
+        return RungDrawing(
+            width=max(x2, x_af) + round(0.5 * m.line),
+            height=height,
+            shapes=self.shapes,
+            first_wire=wires[0] if wires else top,
+            used=used,
+            row_tops=tops,
+        )
+
+    # ------------------------------------------------------------ conditions
+
+    def condition(self, token: Any, r: int, c: int, wires: list[float], tops: list[float]) -> None:
+        m = self.m
+        x = 1 + c * m.cell
+        y = wires[r]
+        if isinstance(token, str):
+            if token in ("-", "T"):
+                self.shapes.append(Line(x, y, x + m.cell, y))
+            if token in ("T", "|") and r + 1 < len(wires):
+                self.shapes.append(Line(x, y, x, wires[r + 1]))
+            return
+        if isinstance(token, Tee):
+            if r + 1 < len(wires):
+                self.shapes.append(Line(x, y, x, wires[r + 1]))
+            token = token.contact
+        out: list[Shape] = []
+        self.contact(out, token, x, y)
+        if self.marks is not None and (r, c) in self.marks.cells:
+            out = self.mark(out)
+        self.shapes.extend(out)
+
+    def contact(self, out: list[Shape], token: Any, x: float, y: float) -> None:
+        m = self.m
+        cx = x + m.cell / 2
+        g, h = m.gap / 2 + 2, m.bar
+        out.append(Line(x, y, cx - g, y))
+        out.append(Line(cx + g, y, x + m.cell, y))
+        out.append(Line(cx - g, y - h, cx - g, y + h, width=2))
+        out.append(Line(cx + g, y - h, cx + g, y + h, width=2))
+        label_bottom = y - h - 2
+        if isinstance(token, CompareContact):
+            out.append(Text(cx, y, COMPARE_SIGNS.get(token.op, token.op), "addr", "ink", "center"))
+            quarter = m.cell / 4
+            # CLICK lets a nickname run past its half of the cell, so give it most of the cell.
+            self.label(out, cx - quarter, label_bottom, token.left, m.cell * 0.9, token.right)
+            self.label(out, cx + quarter, label_bottom, token.right, m.cell * 0.9, token.left)
+            return
+        if not isinstance(token, Contact):
+            out.append(Text(cx, y, "?", "bold", "ink", "center"))
+            out.append(Text(cx, label_bottom, self.fit(type(token).__name__, "addr", m.cell - 4), "addr", "ink", "s"))
+            return
+        a = max(2, round(0.2 * m.line))
+        if token.kind == "nc":
+            out.append(Line(cx - g - 2, y + h - 1, cx + g + 2, y - h + 1))
+        elif token.kind == "rise":
+            out.append(Line(cx, y + h - 2, cx, y - h + 2))
+            out.append(Poly((cx - a, y - h + 2 + 2 * a, cx + a, y - h + 2 + 2 * a, cx, y - h + 1)))
+        elif token.kind == "fall":
+            out.append(Line(cx, y - h + 2, cx, y + h - 2))
+            out.append(Poly((cx - a, y + h - 2 - 2 * a, cx + a, y + h - 2 - 2 * a, cx, y + h - 1)))
+        if token.immediate:
+            out.append(Text(cx, y, "I", "addr", "ink", "center"))
+        self.label(out, cx, label_bottom, token.operand, m.cell - 4)
+
+    # ------------------------------------------------------------ instructions
+
+    def plan_instructions(self, used: int) -> dict[int, tuple[int, int, float, str]]:
+        """Return, for each row that holds an instruction, the rows it covers, the height it needs and its kind."""
+        rung, m = self.rung, self.m
+        plans: dict[int, tuple[int, int, float, str]] = {}
+        rows = len(rung.instructions)
+        skip: set[int] = set()
+        for r, token in enumerate(rung.instructions):
+            if r in skip:
+                continue
+            if isinstance(token, str):
+                if token == "NOP" or (token == "" and r == 0 and not _has_instruction(rung)):
+                    plans[r] = (r, r, 0, "nop")
+                continue
+            kind = _kind(token)
+            if kind != "box":
+                plans[r] = (r, r, 0, kind)
+                continue
+            spec = box_spec(token)
+            if hasattr(token, "pin_rows"):
+                last = r + max(token.pin_rows, default=0)
+            else:
+                last = r + spec.rows - 1
+                for below in range(r + 1, r + spec.rows):
+                    if below >= rows or rung.instructions[below] not in ("",):
+                        last = below - 1
+                        break
+            last = min(last, rows - 1)
+            skip.update(range(r + 1, last + 1))
+            plans[r] = (r, last, self.box_height(token, spec), "box")
+        return plans
+
+    def instruction(
+        self,
+        out: list[Shape],
+        token: Any,
+        kind: str,
+        r0: int,
+        r1: int,
+        x: float,
+        wires: list[float],
+        tops: list[float],
+        heights: list[float],
+        reaches: set[int],
+    ) -> None:
+        m = self.m
+        y = wires[r0]
+        lead = round(0.6 * m.line)
+        if kind == "nop":
+            self.coil_shape(out, x, y, "NOP", lead)
+        elif kind == "coil":
+            self.coil(out, token, x, y, lead)
+        elif kind == "toggle":
+            self.coil_shape(out, x, y, "OUT", lead, address=token.operand, second="Toggle",
+                            immediate=token.immediate, icon="toggle")
+        elif kind == "end":
+            self.coil_shape(out, x, y, "END", lead)
+        elif kind == "return":
+            self.coil_shape(out, x, y, "RET", lead)
+        elif kind in ("next", "break", "continue"):
+            self.word_box(out, x + lead, tops[r0], y, kind.upper(), lead)
+        elif kind == "call":
+            self.call(out, token, x, y)
+        else:
+            self.box(out, token, r0, r1, x, wires, tops, heights, reaches)
+
+    def coil(self, out: list[Shape], token: Coil, x: float, y: float, lead: float) -> None:
+        word = {"out": "OUT", "latch": "SET", "reset": "RST"}.get(token.kind, token.kind.upper())
+        self.coil_shape(out, x, y, word, lead, address=token.operand, range_end=token.range_end or "",
+                        immediate=token.immediate, oneshot=token.oneshot)
+
+    def coil_shape(
+        self,
+        out: list[Shape],
+        x: float,
+        y: float,
+        word: str,
+        lead: float,
+        *,
+        address: str = "",
+        range_end: str = "",
+        second: str = "",
+        immediate: bool = False,
+        oneshot: bool = False,
+        icon: str = "",
+    ) -> float:
+        """Draw ``( WORD )`` with its address above it, starting at *x*. Return the right end."""
+        m = self.m
+        inner = max(m.width(word, "addr"), m.width(second, "small"), round(2.4 * m.line))
+        if range_end:
+            # The two addresses sit over the two brackets, so the coil must be as wide as both of them.
+            inner = max(inner, (self.operand_width(address) + self.operand_width(range_end)) / 2 + m.line)
+        rx = max(3, round(0.35 * m.line))
+        ry = m.bar + 2
+        left = x + lead
+        right = left + inner + 2 * rx + round(0.6 * m.line)
+        cx = (left + right) / 2
+        out.append(Line(x, y, left, y))
+        out.append(Arc(left, y - ry, left + 2 * rx, y + ry, 110, 140))
+        out.append(Arc(right - 2 * rx, y - ry, right, y + ry, -70, 140))
+        if second:
+            out.append(Text(cx, y, word, "addr", "ink", "s"))
+            out.append(Text(cx, y, second, "small", "ink", "n"))
+        else:
+            out.append(Text(cx, y, word, "addr", "ink", "center"))
+        bottom = y - ry - 2
+        if range_end:
+            self.label(out, left + rx, bottom, address, m.cell * 0.6)
+            self.label(out, right - rx, bottom, range_end, m.cell * 0.6)
+        elif address:
+            self.label(out, cx, bottom, address, max(m.cell, right - left) - 4)
+        end = right
+        if immediate:
+            end = self.small_badge(out, right + 1, y + 1, "I", "badge.immediate") + 1
+        if oneshot:
+            end = self.pulse(out, end + 1, y + 1)
+        if icon:
+            end = self.icon(out, icon, end + round(0.3 * m.line), y)
+        return end
+
+    def small_badge(self, out: list[Shape], x: float, top: float, letter: str, fill: str) -> float:
+        b = self.m.badge
+        out.append(Rect(x, top, x + b, top + b, outline="ink", fill=fill))
+        out.append(Text(x + b / 2 + 0.5, top + b / 2, letter, "badge", "badge_text.immediate", "center"))
+        return x + b
+
+    def pulse(self, out: list[Shape], x: float, top: float) -> float:
+        """Draw CLICK's one-shot mark: a small square with a pulse in it. Return its right edge."""
+        b = self.m.badge
+        out.append(Rect(x, top, x + b, top + b, outline="ink"))
+        q = b / 4
+        out.append(Line(x + 1, top + b - 2, x + q + 0.5, top + b - 2))
+        out.append(Line(x + q + 0.5, top + b - 2, x + q + 0.5, top + 2))
+        out.append(Line(x + q + 0.5, top + 2, x + 3 * q - 0.5, top + 2))
+        out.append(Line(x + 3 * q - 0.5, top + 2, x + 3 * q - 0.5, top + b - 2))
+        out.append(Line(x + 3 * q - 0.5, top + b - 2, x + b - 1, top + b - 2))
+        return x + b
+
+    def icon(self, out: list[Shape], name: str, x: float, y: float) -> float:
+        """Draw the small symbol of an Out mode with its left edge at *x*, centred on *y*. Return its right."""
+        s = max(8, round(0.8 * self.m.line))
+        h = s / 2
+        color = "icon"
+        if name == "wave":
+            pts = [(x, y + 1), (x + s * 0.2, y + 1), (x + s * 0.2, y - h + 2), (x + s * 0.45, y - h + 2),
+                   (x + s * 0.45, y + h - 2), (x + s * 0.7, y + h - 2), (x + s * 0.7, y - h + 2),
+                   (x + s * 0.85, y - h + 2), (x + s * 0.85, y + 1), (x + s, y + 1)]
+            for (ax, ay), (bx, by) in zip(pts, pts[1:], strict=False):
+                out.append(Line(ax, ay, bx, by, color))
+        elif name == "beacon":
+            out.append(Arc(x + s * 0.2, y - h + 3, x + s * 0.8, y + h + 3, 0, 180, color))
+            out.append(Line(x + s * 0.15, y + 3, x + s * 0.85, y + 3, color))
+            out.append(Line(x + s * 0.1, y + h, x + s * 0.9, y + h, color, 2))
+            out.append(Line(x + s * 0.5, y - h, x + s * 0.5, y - h + 2, color))
+            out.append(Line(x, y - h + 2, x + s * 0.15, y - 1, color))
+            out.append(Line(x + s, y - h + 2, x + s * 0.85, y - 1, color))
+        elif name == "clock":
+            out.append(Oval(x, y - h, x + s, y + h, color))
+            out.append(Line(x + h, y, x + h, y - h + 2, color))
+            out.append(Line(x + h, y, x + h + h * 0.6, y, color))
+        elif name == "toggle":
+            a = max(2, s * 0.2)
+            out.append(Line(x, y - h * 0.45, x + s, y - h * 0.45, color))
+            out.append(Poly((x + s, y - h * 0.45, x + s - a, y - h * 0.45 - a, x + s - a, y - h * 0.45 + a), color))
+            out.append(Line(x, y + h * 0.45, x + s, y + h * 0.45, color))
+            out.append(Poly((x, y + h * 0.45, x + a, y + h * 0.45 - a, x + a, y + h * 0.45 + a), color))
+        else:
+            return x
+        return x + s
+
+    def word_box(self, out: list[Shape], x: float, top: float, y: float, word: str, lead: float) -> None:
+        """Draw a small box with one bold word in its top left corner, as CLICK draws NEXT."""
+        m = self.m
+        out.append(Line(x - lead, y, x, y))
+        w = max(m.width(word, "bold") + m.line, round(2.6 * m.line))
+        box_top = y - round(0.8 * m.line)
+        out.append(Rect(x, box_top, x + w, y + round(0.9 * m.line), outline="ink"))
+        out.append(Text(x + 3, box_top + 1, word, "bold", "ink", "nw"))
+
+    def call(self, out: list[Shape], token: Call, x: float, y: float) -> None:
+        m = self.m
+        tip = x + 3 * m.line
+        a = max(3, round(0.3 * m.line))
+        out.append(Line(x, y, tip, y))
+        out.append(Line(tip - a, y - a, tip, y))
+        out.append(Line(tip - a, y + a, tip, y))
+        out.append(Text(tip - 2, y - 1, "Call", "addr", "ink", "se"))
+        out.append(Text(tip + 2, y + 1, token.subroutine, "addr", "ink", "nw"))
+
+    # ------------------------------------------------------------ boxes
+
+    def _lines(self, token: Any, spec: BoxSpec) -> list:
+        return list(spec.lines(token))
+
+    def box_columns(self, lines: Sequence[Any]) -> tuple[float, list[float]]:
+        """Return the width of the name column and of each value column of a box's `Field` lines."""
+        m = self.m
+        name_w = 0.0
+        cols: list[float] = []
+        for line in lines:
+            if isinstance(line, Field):
+                name_w = max(name_w, m.width(line.name, "bold"))
+                for i, value in enumerate(line.values):
+                    w = self.operand_width(value)
+                    nick = self.nicknames.get(value, "")
+                    w = max(w, min(m.width(nick, "nick"), m.cell * 1.4))
+                    if i >= len(cols):
+                        cols.append(0.0)
+                    cols[i] = max(cols[i], w)
+            elif isinstance(line, Columns):
+                for i, name in enumerate(line.names):
+                    if i >= len(cols):
+                        cols.append(0.0)
+                    cols[i] = max(cols[i], m.width(name, "small"))
+        return name_w, cols
+
+    def line_height(self, line: Any) -> float:
+        m = self.m
+        if isinstance(line, Field):
+            return 2 * m.line
+        if isinstance(line, Pattern):
+            return (len(line.steps) + 1) * m.height("small") + 2
+        if isinstance(line, Columns):
+            return m.height("small")
+        return m.line
+
+    def box_height(self, token: Any, spec: BoxSpec) -> float:
+        """Return the height that the rows of a box must give it: its lines, outputs and margins."""
+        m = self.m
+        lines = self._lines(token, spec)
+        content = m.line + sum(self.line_height(line) for line in lines) + round(0.5 * m.line)
+        outputs = list(spec.outputs(token))
+        out_h = m.wire + len(outputs) * self.output_step() if outputs else 0
+        top_margin = m.wire - round(1.4 * m.line)
+        return max(top_margin + content + round(0.3 * m.line), out_h)
+
+    def output_step(self) -> float:
+        return round(2.7 * self.m.line)
+
+    def box(
+        self,
+        out: list[Shape],
+        token: Any,
+        r0: int,
+        r1: int,
+        x: float,
+        wires: list[float],
+        tops: list[float],
+        heights: list[float],
+        reaches: set[int],
+    ) -> None:
+        m = self.m
+        spec = box_spec(token)
+        lines = self._lines(token, spec)
+
+        # Input slots: the rows and their labels
+        slot_rows = [r0]
+        labels: list[str | None] = list(spec.inputs(token))
+        if hasattr(token, "pin_rows"):
+            slot_rows += [r0 + p for p in token.pin_rows]
+            used_pins = token.pin_labels()
+            for name, text in zip(token.pin_names(), used_pins, strict=False):
+                labels.append(PIN_LABELS.get(name, name.strip(".").capitalize()) if text is not None else None)
+        lead = max([m.width(label or "", "small") for label in labels] + [round(0.6 * m.line)]) + 4
+
+        bx = x + lead
+        top = wires[r0] - round(1.4 * m.line)
+        bottom = tops[r1] + heights[r1] - round(0.3 * m.line)
+
+        # The box's width
+        title = spec.title(token)
+        corner = spec.corner(token)
+        name_w, cols = self.box_columns(lines)
+        pad = 3
+        col_gap = round(0.8 * m.line)
+        fields_w = name_w + col_gap + sum(cols) + col_gap * max(0, len(cols) - 1)
+        widths = [
+            m.width(title, "bold") + (m.badge + 4 if spec.oneshot and getattr(token, "oneshot", False) else 0)
+            + m.line + m.width(corner, "addr"),
+            fields_w,
+            m.cell * spec.min_cells,
+        ]
+        for line in lines:
+            if isinstance(line, Info):
+                widths.append(m.width(line.name, "bold") + m.line + m.width(line.text, "addr"))
+            elif isinstance(line, Plain):
+                widths.append(m.width(line.text, "addr"))
+            elif isinstance(line, Pattern):
+                widths.append(self.pattern_width(line))
+        w = max(widths) + 2 * pad
+        out.append(Rect(bx, top, bx + w, bottom, outline="ink"))
+
+        # Wires into the slots, and their labels
+        for row, label in zip(slot_rows, labels + [None] * (len(slot_rows) - len(labels)), strict=False):
+            if row in reaches:
+                out.append(Line(x, wires[row], bx, wires[row]))
+            if label:
+                out.append(Text(bx - 2, wires[row] + 1, label, "small", "label", "ne"))
+
+        # Title line
+        ty = top + 1
+        out.append(Text(bx + pad, ty, title, "bold", "ink", "nw"))
+        if spec.oneshot and getattr(token, "oneshot", False):
+            self.pulse(out, bx + pad + m.width(title, "bold") + 3, ty + (m.line - m.badge) / 2)
+        if corner:
+            out.append(Text(bx + w - pad, ty, corner, "addr", "ink", "ne"))
+
+        # Lines
+        y = ty + m.line
+        # CLICK centres the values in the room right of the names, so spread the spare width between them.
+        value_x = bx + pad + name_w + col_gap
+        spare = max(0.0, (bx + w - pad) - value_x - sum(cols) - col_gap * max(0, len(cols) - 1))
+        step = spare / (len(cols) + 1) if cols else 0.0
+        col_x = [value_x + step]
+        for c in cols[:-1]:
+            col_x.append(col_x[-1] + c + col_gap + step)
+        for line in lines:
+            h = self.line_height(line)
+            if isinstance(line, Field):
+                mid = y + 1.5 * m.line
+                out.append(Text(bx + pad, mid, line.name, "bold", "ink", "w"))
+                for i, value in enumerate(line.values):
+                    if not value:
+                        continue
+                    cx = col_x[i] + cols[i] / 2
+                    vw = self.operand_width(value)
+                    self.operand(out, cx - vw / 2, mid, value, line.partner)
+                    nickname = self.nicknames.get(value, "")
+                    if nickname:
+                        shown = self.fit(nickname, "nick", max(cols[i], m.cell * 1.4))
+                        out.append(Text(cx, mid - m.line / 2, shown, "nick", "nick", "s",
+                                        nickname if shown != nickname else ""))
+            elif isinstance(line, Info):
+                out.append(Text(bx + pad, y, line.name, "bold", "ink", "nw"))
+                out.append(Text(bx + w - pad, y, self.fit(line.text, "addr", w - 3 * pad - m.width(line.name, "bold")),
+                                "addr", "ink", "ne"))
+            elif isinstance(line, Plain):
+                out.append(Text(bx + pad, y, self.fit(line.text, "addr", w - 2 * pad), "addr", "ink", "nw"))
+            elif isinstance(line, Columns):
+                for i, name in enumerate(line.names):
+                    if i < len(cols):
+                        out.append(Text(col_x[i] + cols[i] / 2, y, name, "small", "label", "n"))
+            elif isinstance(line, Pattern):
+                self.pattern(out, line, bx + pad, y)
+            y += h
+
+        # Outputs on the right
+        ox = bx + w
+        icon = spec.icon(token)
+        for i, output in enumerate(spec.outputs(token)):
+            oy = wires[r0] - round(0.6 * m.line) + i * self.output_step()
+            self.output(out, output, ox, oy, icon if i == 0 else "")
+
+    def output(self, out: list[Shape], output: Any, x: float, y: float, icon: str) -> None:
+        m = self.m
+        stub = round(2.4 * m.line)
+        out.append(Line(x, y, x + stub, y))
+        out.append(Text(x + 2, y + 1, output.label, "small", "label", "nw"))
+        if isinstance(output, Bit):
+            r = round(0.45 * m.line)
+            out.append(Oval(x + stub, y - r, x + stub + 2 * r, y + r))
+            self.label(out, x + stub + r, y - r - 1, output.address, m.cell)
+            end = x + stub + 2 * r
+            if icon:
+                self.icon(out, icon, end + 4, y)
+        elif isinstance(output, Word):
+            bracket = round(0.5 * m.line)
+            out.append(Line(x + stub, y - bracket, x + stub, y + bracket))
+            out.append(Line(x + stub, y - bracket, x + stub + 3, y - bracket))
+            out.append(Line(x + stub, y + bracket, x + stub + 3, y + bracket))
+            end = self.operand(out, x + stub + 3, y, output.address) + 2
+            out.append(Line(end + 2, y - bracket, end + 2, y + bracket))
+            out.append(Line(end + 2, y - bracket, end - 1, y - bracket))
+            out.append(Line(end + 2, y + bracket, end - 1, y + bracket))
+        elif isinstance(output, OutCoil):
+            self.coil_shape(out, x + stub, y, output.word, 0, address=output.address, icon=icon)
+
+    def pattern_width(self, line: Pattern) -> float:
+        m = self.m
+        steps_w = max([m.width(s, "small") for s in line.steps] + [m.width(line.heading, "small")])
+        outputs = max((len(r) for r in line.rows), default=0)
+        return m.width("Step  ", "small") + steps_w + m.line + outputs * (m.badge + 4)
+
+    def pattern(self, out: list[Shape], line: Pattern, x: float, y: float) -> None:
+        """Draw a Drum's steps: the step number, its event or duration, and a square per output."""
+        m = self.m
+        lh = m.height("small")
+        step_w = m.width("Step  ", "small")
+        steps_w = max([m.width(s, "small") for s in line.steps] + [m.width(line.heading, "small")])
+        grid_x = x + step_w + steps_w + m.line
+        out.append(Text(x, y, "Step", "small", "label", "nw"))
+        out.append(Text(x + step_w, y, line.heading, "small", "label", "nw"))
+        outputs = max((len(r) for r in line.rows), default=0)
+        for k in range(outputs):
+            out.append(Text(grid_x + k * (m.badge + 4) + m.badge / 2, y, str(k + 1), "small", "label", "n"))
+        for i, step in enumerate(line.steps):
+            sy = y + (i + 1) * lh
+            out.append(Text(x, sy, str(i + 1), "small", "ink", "nw"))
+            out.append(Text(x + step_w, sy, step, "small", "ink", "nw"))
+            row = line.rows[i] if i < len(line.rows) else ()
+            for k, on in enumerate(row):
+                sx = grid_x + k * (m.badge + 4)
+                top = sy + (lh - m.badge) / 2
+                out.append(Rect(sx, top, sx + m.badge, top + m.badge, outline="ink", fill="ink" if on else ""))
+
+
+def _kind(token: Any) -> str:
+    if isinstance(token, Coil):
+        return "coil"
+    if isinstance(token, OutVariant) and token.kind == "toggle":
+        return "toggle"
+    for cls, name in ((End, "end"), (Return, "return"), (Next, "next"), (Break, "break"),
+                      (Continue, "continue"), (Call, "call")):
+        if isinstance(token, cls):
+            return name
+    return "box"
+
+
+def _has_instruction(rung: Rung) -> bool:
+    return any(not isinstance(t, str) or t == "NOP" for t in rung.instructions)
+
+
+# ---------------------------------------------------------------- public helpers
+
+
+def used_columns(rung: Rung) -> int:
+    """Return the number of condition columns that Print Preview shows: up to the last that holds more than a wire."""
+    used = 0
+    for row in rung.conditions:
+        for c, token in enumerate(row):
+            if not (isinstance(token, str) and token in ("-", "")):
+                used = max(used, c + 1)
+    return used
+
+
+def comment_runs(comment: str | None) -> list[list[tuple[str, bool]]]:
+    """Return each line of *comment* as runs of ``(text, bold)``. ``**`` starts and ends bold text."""
+    if not comment:
+        return []
+    lines = []
+    for raw in comment.split("\n"):
+        runs: list[tuple[str, bool]] = []
+        for i, part in enumerate(raw.split("**")):
+            if part:
+                runs.append((part, i % 2 == 1))
+        lines.append(runs or [("", False)])
+    return lines
+
+
+def text_box(shape: Text, m: Metrics) -> tuple[float, float, float, float]:
+    """Return the box that *shape* covers, from its anchor and its measured size."""
+    w = m.width(shape.text, shape.font)
+    h = m.height(shape.font)
+    anchor = shape.anchor
+    if "w" in anchor:
+        x1 = shape.x
+    elif "e" in anchor:
+        x1 = shape.x - w
+    else:
+        x1 = shape.x - w / 2
+    if anchor.startswith("n"):
+        y1 = shape.y
+    elif anchor.startswith("s"):
+        y1 = shape.y - h
+    else:
+        y1 = shape.y - h / 2
+    return x1, y1, x1 + w, y1 + h
+
+
+def bbox(shapes: Iterable[Shape], m: Metrics) -> tuple[float, float, float, float]:
+    """Return the box (x1, y1, x2, y2) that *shapes* cover."""
+    xs: list[float] = []
+    ys: list[float] = []
+    for s in shapes:
+        if isinstance(s, Text):
+            x1, y1, x2, y2 = text_box(s, m)
+            xs += [x1, x2]
+            ys += [y1, y2]
+        elif isinstance(s, Poly):
+            xs += list(s.points[0::2])
+            ys += list(s.points[1::2])
+        else:
+            xs += [s.x1, s.x2]
+            ys += [s.y1, s.y2]
+    if not xs:
+        return 0, 0, 0, 0
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def lay_out_rung(
+    rung: Rung,
+    metrics: Metrics,
+    *,
+    nicknames: Mapping[str, str] | None = None,
+    marks: CellMarks | None = None,
+) -> RungDrawing:
+    """Return the shapes of *rung*, drawn as CLICK's Print Preview draws it.
+
+    *nicknames* maps an address to its nickname. *marks* names the cells and instruction rows that changed.
+    """
+    return _Layout(rung, metrics, nicknames or {}, marks).run()
+
+
+__all__ = [
+    "FONTS",
+    "OUT_MODE_ICONS",
+    "Arc",
+    "CellMarks",
+    "Line",
+    "Metrics",
+    "Oval",
+    "Poly",
+    "Rect",
+    "RungDrawing",
+    "Shape",
+    "Text",
+    "badge_letter",
+    "bbox",
+    "comment_runs",
+    "is_address",
+    "lay_out_rung",
+    "used_columns",
+]

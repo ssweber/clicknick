@@ -1,0 +1,411 @@
+"""The box table: what each laddercodec instruction shows when it draws as a box.
+
+Every box has the same six parts, and one row of `BOXES` fills them for one laddercodec type:
+
+- a title at the top left, in bold
+- a corner text at the top right, such as the Timer's address or the Copy's kind
+- lines of fields under the title
+- the label of each input on the left edge
+- the outputs on the right edge
+- an icon beside the output, for the Out modes
+
+`drawing.py` holds the one function that draws a box from a row. `box_spec()` returns a box with the
+type's name and nothing else for a type that has no row, so every instruction draws. This module never
+imports tkinter.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from laddercodec import (
+    BlockCopy,
+    Counter,
+    Drum,
+    Email,
+    Fill,
+    ForLoop,
+    Home,
+    Math,
+    ModbusAddress,
+    ModbusTcpTarget,
+    OutVariant,
+    Pack,
+    PositionMove,
+    RawInstruction,
+    Receive,
+    Search,
+    Send,
+    Shift,
+    Timer,
+    Undecoded,
+    UnknownInstruction,
+    Unpack,
+    VelocityMove,
+)
+from laddercodec import Copy as CopyInstruction
+
+# ---------------------------------------------------------------- the lines of a box
+
+
+@dataclass(frozen=True)
+class Field:
+    """A bold name on the left and one or more values, each with its type badge and nickname.
+
+    Two values show a range, such as ``DS30`` to ``DS33``. *partner* is the address that gives a constant
+    value its badge, such as the destination of a Copy of ``1``.
+    """
+
+    name: str
+    values: tuple[str, ...]
+    partner: str = ""
+
+
+@dataclass(frozen=True)
+class Info:
+    """A bold name on the left and plain text on the right, one line tall."""
+
+    name: str
+    text: str
+
+
+@dataclass(frozen=True)
+class Plain:
+    """One line of plain text, such as a Math formula."""
+
+    text: str
+
+
+@dataclass(frozen=True)
+class Columns:
+    """Headings over the value columns of the `Field` lines below, such as Setpoint and Current."""
+
+    names: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Pattern:
+    """A Drum's steps: one line per step with its event or duration and a square per output."""
+
+    heading: str
+    steps: tuple[str, ...]
+    rows: tuple[tuple[int, ...], ...]
+
+
+Line = Field | Info | Plain | Columns | Pattern
+
+# ---------------------------------------------------------------- the outputs of a box
+
+
+@dataclass(frozen=True)
+class Bit:
+    """A bit output: a wire, its label under the wire, and a circle with the address above it."""
+
+    label: str
+    address: str
+
+
+@dataclass(frozen=True)
+class Word:
+    """A word output: a wire, its label under the wire, and the address in square brackets."""
+
+    label: str
+    address: str
+
+
+@dataclass(frozen=True)
+class OutCoil:
+    """An Out coil at the end of the output wire, as the Out modes draw it."""
+
+    label: str
+    address: str
+    word: str = "OUT"
+
+
+Output = Bit | Word | OutCoil
+
+# ---------------------------------------------------------------- one row of the table
+
+
+def _nothing(_token: Any) -> tuple:
+    return ()
+
+
+def _blank(_token: Any) -> str:
+    return ""
+
+
+@dataclass(frozen=True)
+class BoxSpec:
+    """How to fill the six parts of a box from one laddercodec instruction.
+
+    *inputs* returns the labels of the input slots down to the main input, top first, with None for a
+    slot that has no label. The main input is the row that holds the instruction. Only a down counter
+    has a slot above it. The labels of the slots below the main input come from `PIN_LABELS`, by the
+    pin's name in laddercodec. *rows* is the height in grid rows of a box without ``pin_rows``. When
+    *oneshot* is True and the instruction's ``oneshot`` is set, a small pulse follows the title.
+    """
+
+    title: Callable[[Any], str]
+    corner: Callable[[Any], str] = _blank
+    lines: Callable[[Any], Sequence[Line]] = _nothing
+    inputs: Callable[[Any], Sequence[str | None]] = _nothing
+    outputs: Callable[[Any], Sequence[Output]] = _nothing
+    icon: Callable[[Any], str] = _blank
+    rows: int = 2
+    oneshot: bool = False
+    min_cells: float = 1.6
+
+
+# ---------------------------------------------------------------- names CLICK shows
+
+TIME_UNITS = {"Tms": "ms", "Ts": "sec", "Tm": "min", "Th": "hour", "Td": "day"}
+COMPARE_SIGNS = {"==": "=", "!=": "≠", ">": ">", "<": "<", ">=": "≥", "<=": "≤"}
+PORT_NAMES = {
+    "ethernet": "CPU Port:1",
+    "wlan": "Wi-Fi",
+    "cpu2": "CPU Port:2",
+    "cpu3": "CPU Port:3",
+    "slot0_1": "Slot0 Port:1",
+    "slot0_2": "Slot0 Port:2",
+    "slot1_1": "Slot1 Port:1",
+    "slot1_2": "Slot1 Port:2",
+}
+COPY_CONVERT = {"to_value": "Copy Value", "to_text": "Copy Character", "to_binary": "Copy Binary",
+                "to_ascii": "Copy ASCII"}
+
+
+def _copy_options(token: Any) -> list[Line]:
+    """Return the option lines of a Copy or a Block Copy that changes the data on the way."""
+    lines: list[Line] = []
+    convert = getattr(token, "convert", None)
+    if convert:
+        lines.append(Info("Option", COPY_CONVERT.get(convert, convert)))
+    if getattr(token, "suppress_zero", None):
+        lines.append(Info("Suppress Zero", "ON"))
+    if getattr(token, "exponential", False):
+        lines.append(Info("Format", "Exponential"))
+    termination = getattr(token, "termination_code", "")
+    if convert == "to_ascii" and termination not in ("", "0"):
+        lines.append(Info("Termination Code", termination))
+    return lines
+
+
+def _remote(token: Send | Receive) -> str:
+    start = token.remote_start
+    return start.address if isinstance(start, ModbusAddress) else str(start)
+
+
+def _modbus_lines(token: Send | Receive) -> list[Line]:
+    target = token.target
+    lines: list[Line] = []
+    if isinstance(target, ModbusTcpTarget):
+        lines.append(Info("IPAddress", target.ip))
+        lines.append(Info("ServerPortNo", str(target.port)))
+    lines.append(Info("Slave ID", str(target.device_id)))
+    if token.function_code is not None:
+        lines.append(Info("Modbus Function Code", f"{token.function_code:02}"))
+    lines.append(Info("Slave Addr", _remote(token)))
+    if token.quantity != 1:
+        lines.append(Info("NO. of Master Addresses", str(token.quantity)))
+    if token.word_swap:
+        lines.append(Info("Word Swap", "ON"))
+    return lines
+
+
+def _modbus_title(name: str) -> Callable[[Any], str]:
+    def title(token: Send | Receive) -> str:
+        port = PORT_NAMES.get(token.target.com_port, token.target.com_port)
+        return f"{name} ({port})"
+
+    return title
+
+
+def _drum_title(token: Drum) -> str:
+    if token.kind == "event_drum":
+        return "Drum (EventBase)"
+    unit = TIME_UNITS.get(token.unit, token.unit)
+    if token.kind == "time_event_drum":
+        return f"Drum (Time&EventBase:{unit})"
+    return f"Drum (TimeBase:{unit})"
+
+
+def _drum_lines(token: Drum) -> list[Line]:
+    if token.kind == "event_drum":
+        heading, steps = "Event", token.events
+    else:
+        heading, steps = "Duration", token.presets
+    lines: list[Line] = [Pattern(heading, tuple(steps), tuple(tuple(r) for r in token.pattern))]
+    lines.append(Info("Output", ", ".join(o for o in token.outputs if o)))
+    if token.jump_enabled:
+        lines.append(Field("New Step", (token.jump_step,)))
+    lines.append(Field("Current Step", (token.current_step,)))
+    if token.accumulator:
+        lines.append(Field("Elapsed Time", (token.accumulator,)))
+    return lines
+
+
+def _out_mode_lines(token: OutVariant) -> list[Line]:
+    lines: list[Line] = [Columns(("Setpoint", "Current"))]
+    if token.kind == "timed":
+        lines.append(Field("Time", (token.on_preset, token.on_acc)))
+    else:
+        lines.append(Field("On Time", (token.on_preset, token.on_acc)))
+        lines.append(Field("Off Time", (token.off_preset, token.off_acc)))
+    return lines
+
+
+PIN_LABELS = {".down": "Down", ".reset": "Reset", ".clock": "Clock", ".jump": "StepNo", ".jog": "Jog In"}
+
+OUT_MODE_ICONS = {"debounce": "wave", "flasher": "beacon", "timed": "clock", "toggle": "toggle"}
+
+BOXES: dict[type, BoxSpec] = {
+    Timer: BoxSpec(
+        title=lambda t: "Timer(ON Delay)" if t.kind == "on_delay" else "Timer(OFF Delay)",
+        corner=lambda t: t.done,
+        lines=lambda t: [
+            Info("Current Value", "Retained" if t.retained else "Not Retained"),
+            Info("Unit", TIME_UNITS.get(t.unit, t.unit)),
+            Field("SetPoint", (t.preset,), partner=t.accumulator),
+            Field("Current", (t.accumulator,)),
+        ],
+        inputs=lambda t: ("Enable",),
+        outputs=lambda t: (Bit("Output", t.done),),
+    ),
+    Counter: BoxSpec(
+        title=lambda t: "Counter",
+        corner=lambda t: t.done,
+        lines=lambda t: [
+            Field("SetPoint", (t.preset,), partner=t.accumulator),
+            Field("Current", (t.accumulator,)),
+        ],
+        inputs=lambda t: (None, "Down") if t.kind == "count_down" else ("Up",),
+        outputs=lambda t: (Bit("Complete", t.done),),
+    ),
+    CopyInstruction: BoxSpec(
+        title=lambda t: "Copy",
+        corner=lambda t: "Single",
+        lines=lambda t: [Field("Src", (t.source,), partner=t.dest), Field("Des", (t.dest,)), *_copy_options(t)],
+        oneshot=True,
+    ),
+    BlockCopy: BoxSpec(
+        title=lambda t: "Copy",
+        corner=lambda t: "Block",
+        lines=lambda t: [
+            Field("Src", (t.source_start, t.source_end)),
+            Field("Des", (t.dest_start, t.dest_end)),
+            *_copy_options(t),
+        ],
+        oneshot=True,
+    ),
+    Fill: BoxSpec(
+        title=lambda t: "Copy",
+        corner=lambda t: "Fill",
+        lines=lambda t: [Field("Src", (t.value,), partner=t.dest_start), Field("Des", (t.dest_start, t.dest_end))],
+        oneshot=True,
+    ),
+    Pack: BoxSpec(
+        title=lambda t: "Copy",
+        corner=lambda t: "Pack",
+        lines=lambda t: [Field("Src", (t.source_start, t.source_end)), Field("Des", (t.dest,))],
+        oneshot=True,
+    ),
+    Unpack: BoxSpec(
+        title=lambda t: "Copy",
+        corner=lambda t: "Unpack",
+        lines=lambda t: [Field("Src", (t.source,)), Field("Des", (t.dest_start, t.dest_end))],
+        oneshot=True,
+    ),
+    Math: BoxSpec(
+        title=lambda t: "Math" if t.mode == "decimal" else "Math (Hex)",
+        lines=lambda t: [Plain(t.expression)],
+        outputs=lambda t: (Word("Result", t.dest),),
+        rows=1,
+        oneshot=True,
+        min_cells=2.0,
+    ),
+    Search: BoxSpec(
+        title=lambda t: "Search",
+        lines=lambda t: [
+            Info("Continuous Search", "ON" if t.continuous else "OFF"),
+            Field(f"Search  {COMPARE_SIGNS.get(t.op, t.op)}", (t.value,), partner=t.table_start),
+            Field("Range", (t.table_start, t.table_end)),
+        ],
+        outputs=lambda t: (Word("Result", t.result), Bit("Found", t.found)),
+        oneshot=True,
+    ),
+    Shift: BoxSpec(
+        title=lambda t: "Shift Register",
+        lines=lambda t: [Field("Start", (t.start_bit,)), Field("End", (t.end_bit,))],
+        inputs=lambda t: ("Data",),
+    ),
+    Drum: BoxSpec(
+        title=_drum_title,
+        lines=_drum_lines,
+        inputs=lambda t: ("Enable",),
+        outputs=lambda t: (Bit("Complete", t.completion_flag),),
+        min_cells=2.4,
+    ),
+    Send: BoxSpec(
+        title=_modbus_title("Send"),
+        corner=lambda t: "MODBUS",
+        lines=lambda t: [*_modbus_lines(t), Field("Master", (t.source,))],
+        outputs=lambda t: (
+            Bit("Sending", t.sending),
+            Bit("Success", t.success),
+            Bit("Error", t.error),
+            *((Word("ErrCode", t.exception_response),) if t.exception_response else ()),
+        ),
+        rows=3,
+        min_cells=2.0,
+    ),
+    Receive: BoxSpec(
+        title=_modbus_title("Receive"),
+        corner=lambda t: "MODBUS",
+        lines=lambda t: [*_modbus_lines(t), Field("Master", (t.dest,))],
+        outputs=lambda t: (
+            Bit("Receiving", t.receiving),
+            Bit("Success", t.success),
+            Bit("Error", t.error),
+            *((Word("ErrCode", t.exception_response),) if t.exception_response else ()),
+        ),
+        rows=3,
+        min_cells=2.0,
+    ),
+    ForLoop: BoxSpec(
+        title=lambda t: "For",
+        lines=lambda t: [Field("", (t.count,))],
+        rows=1,
+        oneshot=True,
+        min_cells=1.2,
+    ),
+    OutVariant: BoxSpec(
+        title=lambda t: f"Out ({t.kind.capitalize()})",
+        corner=lambda t: TIME_UNITS.get(t.unit, t.unit),
+        lines=_out_mode_lines,
+        inputs=lambda t: ("Enable",),
+        outputs=lambda t: (OutCoil("Output", t.operand),),
+        icon=lambda t: OUT_MODE_ICONS.get(t.kind, ""),
+        rows=2,
+        min_cells=2.0,
+    ),
+    Email: BoxSpec(title=lambda t: "Email", rows=2),
+    Home: BoxSpec(title=lambda t: "Home Search", rows=2),
+    VelocityMove: BoxSpec(title=lambda t: "Velocity Move", rows=2),
+    PositionMove: BoxSpec(title=lambda t: "Position Move", rows=2),
+    RawInstruction: BoxSpec(title=lambda t: t.class_name or "Instruction", rows=1),
+    UnknownInstruction: BoxSpec(title=lambda t: "Unknown instruction", rows=1),
+    Undecoded: BoxSpec(title=lambda t: "Not decoded", rows=1),
+}
+
+
+def box_spec(token: object) -> BoxSpec:
+    """Return the table row for *token*, or a box with the type's name for a type that has no row."""
+    for cls in type(token).__mro__:
+        spec = BOXES.get(cls)
+        if spec is not None:
+            return spec
+    name = type(token).__name__
+    return BoxSpec(title=lambda _t: name, rows=1)
