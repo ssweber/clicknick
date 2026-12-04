@@ -616,7 +616,7 @@ class _Layout:
     ) -> float:
         """Draw ``( WORD )`` with its address above it, starting at *x*. Return the right end."""
         m = self.m
-        inner = max(m.width(word, "addr"), m.width(second, "small"), round(2.4 * m.line))
+        inner = max(m.width(word, "addr"), m.width(second, "addr"), round(2.4 * m.line))
         if range_end:
             # The two addresses sit over the two brackets, so the coil must be as wide as both of them.
             inner = max(
@@ -636,13 +636,14 @@ class _Layout:
         out.append(Arc(left, y - ry, left + 2 * rx, y + ry, 110, 140))
         out.append(Arc(right - 2 * rx, y - ry, right, y + ry, -70, 140))
         if second:
-            # Both words stay inside the coil: the first hangs from its top, the second stands on its bottom.
-            out.append(Text(cx, y - ry, word, "addr", "ink", "n"))
-            out.append(Text(cx, y + ry, second, "small", "ink", "s"))
+            # As in CLICK, OUT sits on the wire and Toggle hangs below it.
+            out.append(Text(cx, y + 2, word, "addr", "ink", "s"))
+            out.append(Text(cx, y - 2, second, "addr", "ink", "n"))
         else:
             out.append(Text(cx, y, word, "addr", "ink", "center"))
-        # The address sits at a contact's height, so every label on a row has the same top.
-        bottom = y - m.bar - 2
+        # The address sits at a contact's height, so every label on a row has the same top. A Toggle
+        # coil's OUT reaches higher, so its address sits on the coil's top instead.
+        bottom = y - (ry if second else m.bar) - 2
         # A coil's space starts where its wire starts, so its nickname never reaches the last contact.
         # Nothing sits right of a coil at the height of its nickname, so a long nickname runs right.
         if range_end:
