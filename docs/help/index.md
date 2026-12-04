@@ -110,7 +110,7 @@ On every CLICK save, ClickNick refreshes `src/plc/` (your ladder as Python), `cs
 Edits to the ladder text go back into CLICK through **Review Changes**. It lists each program that differs from CLICK's last save. Under the list, one row shows the current step: a mark for the <kbd>Ctrl</kbd>+<kbd>C</kbd> check, what to do, and the step's buttons. Click **Steps ▾**, or press <kbd>F1</kbd>, to open the full card, which says what to do as numbered lines. Under that, two panes sit side by side. **In CLICK now** on the left shows CLICK's rungs, and **After the paste** on the right shows the rungs that replace them. Each rung has the number that CLICK shows at that step.
 
 - Each rung sits across from the same rung on the other side. A grey gap sits across from a rung that only one side has.
-- Both panes scroll together. A long rung stays on one line. To see the rest of it, use the bar under the panes, <kbd>Shift</kbd> with the mouse wheel, or the left and right arrow keys.
+- Both panes scroll together. Lines do not wrap. To see the end of a long line, use the bar under the panes, <kbd>Shift</kbd> with the mouse wheel, or the left and right arrow keys.
 - The full card opens by itself for the first 3 steps of each kind, and for a step that asks you to decide something. Once you open or close it yourself, it stays that way. In a low window it stays closed until you open it.
 
 1. Click **Review Changes** in the main window (or **Workspace > Review Changes**).
