@@ -4228,6 +4228,8 @@ class ReviewChangesWindow(tk.Toplevel):
             self._sheet.set_column_widths([*fixed, rest])
 
     def _whole_rows(self, height: int) -> int:
+            # The blue box of the selected cell keeps the old widths until it is drawn again
+            self._sheet.recreate_all_selection_boxes()
         """Return the list height at or under *height* that shows only whole rows."""
         positions = self._sheet.MT.row_positions
         # The list's frame and its headings take this much
