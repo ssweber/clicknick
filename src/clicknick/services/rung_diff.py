@@ -1522,9 +1522,9 @@ RungState = Literal["goes", "new", "same"]
 MORE_RUNGS = 5
 
 
-# Which unchanged rungs are shown: the pane, the index of their run in ``ProgramChange.opcodes``,
-# and whether they are the ones "above" a difference or "below" one
-MorePlace = tuple[Literal["now", "after"], int, Literal["above", "below"]]
+# Which unchanged rungs are shown: the index of their run in ``ProgramChange.opcodes``, and
+# whether they are the ones "above" a difference or "below" one. Both panes show the same ones.
+MorePlace = tuple[int, Literal["above", "below"]]
 # How many more unchanged rungs than usual are shown at each place
 Extra = Mapping[MorePlace, int]
 
@@ -1564,11 +1564,32 @@ class ShownRung:
 
 
 @dataclass(frozen=True)
-class RungPanes:
-    """The rungs of one or more differences, in CLICK before the paste and after it."""
+class PaneRow:
+    """The rungs that stand opposite each other in the two panes.
+
+    An unchanged rung or a bar has one entry on each side. A difference has the rungs that go
+    away on the left and the new rungs on the right, and either side can be empty.
+    """
 
     now: tuple[ShownRung, ...] = ()
     after: tuple[ShownRung, ...] = ()
+
+
+@dataclass(frozen=True)
+class RungPanes:
+    """The rungs of one or more differences, in CLICK before the paste and after it, row by row."""
+
+    rows: tuple[PaneRow, ...] = ()
+
+    @property
+    def now(self) -> tuple[ShownRung, ...]:
+        """The rungs of the first pane, in order."""
+        return tuple(rung for row in self.rows for rung in row.now)
+
+    @property
+    def after(self) -> tuple[ShownRung, ...]:
+        """The rungs of the second pane, in order."""
+        return tuple(rung for row in self.rows for rung in row.after)
 
 
 @dataclass(frozen=True)
@@ -1609,49 +1630,52 @@ class _Side:
 
 def more_bar(more: MoreRungs) -> ShownRung:
     """Return the bar that shows the rungs of *more*, such as "▲ 5 more"."""
-    arrow = "↕" if more.between else "▲" if more.place[2] == "above" else "▼"
+    arrow = "↕" if more.between else "▲" if more.place[1] == "above" else "▼"
     text = f"{arrow} {more.count} more"
     return ShownRung(None, None, "same", text, text, more=more)
 
 
 def _unchanged(
-    pane: Literal["now", "after"],
     opcode: int,
     count: int,
     extra: Extra,
-    shown: Callable[[int], ShownRung],
+    now: Callable[[int], ShownRung],
+    after: Callable[[int], ShownRung],
     *,
     below: int = 0,
     above: int = 0,
     follows: bool = True,
     precedes: bool = True,
-) -> list[ShownRung]:
-    """Return what a pane shows of a run of *count* unchanged rungs.
+) -> list[PaneRow]:
+    """Return the rows that the panes show of a run of *count* unchanged rungs.
 
-    *shown* returns the rung at a place in the run, counting from 0. The pane shows the first
-    *below* rungs of the run and the last *above* rungs, and *extra* adds to both. *follows*
-    says that the pane shows a difference before the run, and *precedes* that it shows one
-    after the run.
+    *now* and *after* return the rung at a place in the run, counting from 0, as each pane
+    shows it. The panes show the first *below* rungs of the run and the last *above* rungs,
+    and *extra* adds to both. *follows* says that the panes show a difference before the run,
+    and *precedes* that they show one after the run. A bar is the same on both sides.
     """
-    down: MorePlace = (pane, opcode, "below")
-    up: MorePlace = (pane, opcode, "above")
+    down: MorePlace = (opcode, "below")
+    up: MorePlace = (opcode, "above")
     top = min(below + extra.get(down, 0), count) if follows else 0
     bottom = min(above + extra.get(up, 0), count - top) if precedes else 0
     hidden = count - top - bottom
     more = min(hidden, MORE_RUNGS)
-    rows = []
+    bars = []
     if hidden and follows and precedes and hidden <= MORE_RUNGS:
-        rows = [MoreRungs(down, more, between=True)]
+        bars = [MoreRungs(down, more, between=True)]
     elif hidden:
         if follows:
-            rows.append(MoreRungs(down, more))
+            bars.append(MoreRungs(down, more))
         if precedes:
-            rows.append(MoreRungs(up, more))
-    return [
-        *(shown(place) for place in range(top)),
-        *(more_bar(row) for row in rows),
-        *(shown(place) for place in range(count - bottom, count)),
-    ]
+            bars.append(MoreRungs(up, more))
+    places = [*range(top), None, *range(count - bottom, count)]
+    rows = []
+    for place in places:
+        if place is None:
+            rows += [PaneRow((more_bar(bar),), (more_bar(bar),)) for bar in bars]
+        else:
+            rows.append(PaneRow((now(place),), (after(place),)))
+    return rows
 
 
 def _mark_words(
@@ -1730,8 +1754,8 @@ def difference_panes(
 
     The numbers are the ones that CLICK shows once every difference above this one is pasted
     or skipped. A skipped difference removes no rungs, and its proposed rungs have no number.
-    The first pane shows one unchanged rung on each side of the difference. *extra* adds more
-    unchanged rungs to either pane.
+    Both panes show one unchanged rung on each side of the difference, each with the number
+    that CLICK shows before or after the paste. *extra* adds more unchanged rungs to both.
     """
     old = _Side.of(change.before, before, name, nicknames or {})
     new = _Side.of(change.after, after, name, nicknames or {})
@@ -1748,45 +1772,39 @@ def difference_panes(
     if not goes and not skip:
         place = "insert an empty rung here"
         now = [ShownRung(None, None, "new", place, place, block=block)]
+    # CLICK keeps its own rungs for a skipped difference, so the rungs below keep their numbers
+    under_now = at + 1 + i2 - i1
+    under_after = under_now if skip else at + 1 + j2 - j1
+    count_above = i1 - change.opcodes[index - 1][1] if index > 0 else 0
+
+    def _above(place: int) -> ShownRung:
+        return old.shown(i1 - count_above + place, at + 1 - count_above + place, "same")
+
+    def _below_now(place: int) -> ShownRung:
+        return old.shown(i2 + place, under_now + place, "same")
+
+    def _below_after(place: int) -> ShownRung:
+        return old.shown(i2 + place, under_after + place, "same")
+
     # Differences and unchanged runs alternate, so the runs beside the difference are unchanged
-    panes: dict[Literal["now", "after"], list[ShownRung]] = {"now": now, "after": arrives}
-    for pane, rows in panes.items():
-        # A pane with no rungs is not drawn, and a skipped difference's rungs have no place in CLICK
-        if pane == "after" and (skip or not arrives):
-            continue
-        beside = 1 if pane == "now" else 0
-        under = at + 1 + (i2 - i1 if pane == "now" else j2 - j1)
-
-        def _above(place: int) -> ShownRung:
-            count = i1 - change.opcodes[index - 1][1]
-            return old.shown(i1 - count + place, at + 1 - count + place, "same")
-
-        def _below(place: int, under: int = under) -> ShownRung:
-            return old.shown(i2 + place, under + place, "same")
-
-        if index > 0:
-            _t, first, last, *_ = change.opcodes[index - 1]
-            rows[:0] = _unchanged(
-                pane,
-                index - 1,
-                last - first,
-                extra or {},
-                _above,
-                above=beside,
-                follows=False,
-            )
-        if index + 1 < len(change.opcodes):
-            _t, first, last, *_ = change.opcodes[index + 1]
-            rows += _unchanged(
-                pane,
-                index + 1,
-                last - first,
-                extra or {},
-                _below,
-                below=beside,
-                precedes=False,
-            )
-    return RungPanes(tuple(now), tuple(arrives))
+    rows = [PaneRow(tuple(now), tuple(arrives))]
+    if index > 0:
+        _t, first, last, *_ = change.opcodes[index - 1]
+        rows[:0] = _unchanged(
+            index - 1, last - first, extra or {}, _above, _above, above=1, follows=False
+        )
+    if index + 1 < len(change.opcodes):
+        _t, first, last, *_ = change.opcodes[index + 1]
+        rows += _unchanged(
+            index + 1,
+            last - first,
+            extra or {},
+            _below_now,
+            _below_after,
+            below=1,
+            precedes=False,
+        )
+    return RungPanes(tuple(rows))
 
 
 def program_panes(
@@ -1811,8 +1829,7 @@ def program_panes(
     old = _Side.of(change.before, before, name, nicknames or {})
     new = _Side.of(change.after, after, name, nicknames or {})
     keys = iter(change.differences)
-    now: list[ShownRung] = []
-    then: list[ShownRung] = []
+    rows: list[PaneRow] = []
     here = there = 0  # How many rungs CLICK has above the opcode, before and after the paste
     block = -1
 
@@ -1829,36 +1846,40 @@ def program_panes(
             def _then(place: int, i1: int = i1, there: int = there) -> ShownRung:
                 return old.shown(i1 + place, there + 1 + place, "same")
 
-            sides: tuple[
-                tuple[Literal["now", "after"], list[ShownRung], Callable[[int], ShownRung]], ...
-            ] = (("now", now, _now), ("after", then, _then))
-            for pane, rows, shown in sides:
-                rows += _unchanged(
-                    pane,
-                    opcode,
-                    i2 - i1,
-                    extra or {},
-                    shown,
-                    below=1,
-                    above=1,
-                    follows=opcode > 0,
-                    precedes=opcode < last,
-                )
+            rows += _unchanged(
+                opcode,
+                i2 - i1,
+                extra or {},
+                _now,
+                _then,
+                below=1,
+                above=1,
+                follows=opcode > 0,
+                precedes=opcode < last,
+            )
             here += i2 - i1
             there += i2 - i1
             continue
         block += 1
         key = next(keys)
         if key in pasted:
-            for j in range(j1, j2):
-                now.append(new.shown(j, _number(here + 1 + j - j1), "same", block))
-                then.append(new.shown(j, there + 1 + j - j1, "same", block))
+            rows += [
+                PaneRow(
+                    (new.shown(j, _number(here + 1 + j - j1), "same", block),),
+                    (new.shown(j, there + 1 + j - j1, "same", block),),
+                )
+                for j in range(j1, j2)
+            ]
             here += j2 - j1
             there += j2 - j1
         elif key in skipped:
-            for i in range(i1, i2):
-                now.append(old.shown(i, _number(here + 1 + i - i1), "same", block))
-                then.append(old.shown(i, there + 1 + i - i1, "same", block))
+            rows += [
+                PaneRow(
+                    (old.shown(i, _number(here + 1 + i - i1), "same", block),),
+                    (old.shown(i, there + 1 + i - i1, "same", block),),
+                )
+                for i in range(i1, i2)
+            ]
             here += i2 - i1
             there += i2 - i1
         else:
@@ -1866,11 +1887,10 @@ def program_panes(
                 [old.shown(i, _number(here + 1 + i - i1), "goes", block) for i in range(i1, i2)],
                 [new.shown(j, there + 1 + j - j1, "new", block) for j in range(j1, j2)],
             )
-            now.extend(goes)
-            then.extend(arrives)
+            rows.append(PaneRow(tuple(goes), tuple(arrives)))
             here += i2 - i1
             there += j2 - j1
-    return RungPanes(tuple(now), tuple(then))
+    return RungPanes(tuple(rows))
 
 
 @dataclass(frozen=True)

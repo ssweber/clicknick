@@ -55,10 +55,12 @@ from ..services.rung_diff import (
     Extra,
     MoreRungs,
     Opcode,
+    PaneRow,
     PasteStep,
     ProgramChange,
     ProposedProgram,
     RungPanes,
+    ShownRung,
     carry_skipped,
     click_nicknames,
     compare_bundle,
@@ -250,6 +252,21 @@ def _compared(
     if rungs is None:
         return None
     return [compare_key(rung, ignore_spacing=ignore_spacing) for rung in rungs]
+
+
+def _left_side(
+    panes: RungPanes, change: Callable[[ShownRung], ShownRung], *, after: bool = True
+) -> RungPanes:
+    """Return *panes* with *change* made to each rung of the first pane.
+
+    If *after* is False, the second pane is left empty.
+    """
+    return RungPanes(
+        tuple(
+            PaneRow(tuple(change(rung) for rung in row.now), row.after if after else ())
+            for row in panes.rows
+        )
+    )
 
 
 def _rungs_in_click(numbers: Sequence[int]) -> str:
@@ -1859,7 +1876,7 @@ class ReviewChangesWindow(tk.Toplevel):
             then = "Skipped: these rungs are not pasted"
         elif self._pasted_already(name, block):
             # CLICK has no numbers any more for the rungs that the paste replaced
-            panes = RungPanes(tuple(replace(rung, number=None) for rung in panes.now), panes.after)
+            panes = _left_side(panes, lambda rung: replace(rung, number=None))
             now, then = "In CLICK before the paste", "In CLICK after the steps of this program"
         else:
             where = "In CLICK now" if here else "In CLICK when you reach this step"
@@ -1914,7 +1931,7 @@ class ReviewChangesWindow(tk.Toplevel):
         check = ""
         if name in self._only_in_click:
             if kept:
-                panes = RungPanes(tuple(replace(rung, state="same") for rung in panes.now))
+                panes = _left_side(panes, lambda rung: replace(rung, state="same"), after=False)
                 now = "CLICK keeps these rungs"
             else:
                 now += ": these rungs go away with the program"
