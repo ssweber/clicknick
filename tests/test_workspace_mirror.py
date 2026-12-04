@@ -350,6 +350,29 @@ def test_sync_overwrites_only_owned_paths_and_never_deletes(tmp_path: Path) -> N
     assert not (mirror / ".clicknick.toml").exists()
 
 
+def test_sync_replaces_pyrungs_guidance_and_keeps_the_users(tmp_path: Path) -> None:
+    """A mirror made before ClickNick added its guide used to keep pyrung's old files."""
+    source = _write_workspace(tmp_path / "active", main="proposal\n")
+    (source / "AGENTS.pyrung.md").write_text("guidance\n\n## ClickNick\n", encoding="utf-8")
+    (source / "README.pyrung.md").write_text("readme with the guide line\n", encoding="utf-8")
+    (source / "AGENTS.md").write_text("generated seed\n", encoding="utf-8")
+    mirror = tmp_path / "Example Workspace"
+    mirror.mkdir()
+    (mirror / "AGENTS.pyrung.md").write_text("old guidance\n", encoding="utf-8")
+    (mirror / "README.pyrung.md").write_text("old readme\n", encoding="utf-8")
+    (mirror / "AGENTS.md").write_text("user notes\n", encoding="utf-8")
+
+    sync_workspace_to_mirror(source, mirror)
+
+    assert (mirror / "AGENTS.pyrung.md").read_text(encoding="utf-8") == (
+        "guidance\n\n## ClickNick\n"
+    )
+    assert (mirror / "README.pyrung.md").read_text(encoding="utf-8") == (
+        "readme with the guide line\n"
+    )
+    assert (mirror / "AGENTS.md").read_text(encoding="utf-8") == "user notes\n"
+
+
 def test_keeping_a_mirrors_edited_source_keeps_its_earlier_backup(tmp_path: Path) -> None:
     source = _write_workspace(tmp_path / "active", main="generated\n")
     record_generated_plc_source(source)

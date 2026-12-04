@@ -30,6 +30,9 @@ MIRROR_OWNED_FILES = (
     Path("nicknames.csv"),
     Path("project_to_csv.py"),
     Path("run.py"),
+    # pyrung's guidance. ClickNick writes it again on every build, with ClickNick's guide last.
+    Path("AGENTS.pyrung.md"),
+    Path("README.pyrung.md"),
 )
 
 # Everything else is copied only when absent. This seeds a new mirror while
