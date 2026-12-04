@@ -563,6 +563,24 @@ def test_both_panes_have_the_same_width_and_share_one_sideways_bar(
         check()
 
 
+def test_the_columns_fit_only_the_rungs_that_the_step_can_show(review, tmp_path: Path) -> None:
+    # A contact in column A, wider than a wire
+    contact = _series(tmp_path, ["X001"])
+    click = [*_coils(1, 5), contact]
+    # Two differences: C2 becomes C9, and C4 becomes C8. The contact is below the second.
+    folder = [_coil("C1"), _coil("C9"), _coil("C3"), _coil("C8"), *click[4:]]
+    window = review("1280x800", click, folder)
+    panes = window._panes
+    wire = 2 * panes._metrics.line
+
+    # The first step can show C1 to C3, which hold only wires. No column is wider than a wire.
+    assert max(panes._columns, default=wire) <= wire
+
+    window._go_to_difference(1)
+    _settle(window)
+    assert panes._columns[0] > wire
+
+
 def test_the_next_difference_starts_at_the_left(review, tmp_path: Path) -> None:
     names = [f"X{n:03d}" for n in range(1, 17)]
     long = _series(tmp_path, names)

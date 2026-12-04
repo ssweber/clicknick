@@ -67,6 +67,7 @@ from clicknick.services.rung_diff import (
     render_diff,
     respaced_comments,
     rung_text,
+    step_rungs,
 )
 
 
@@ -2670,3 +2671,18 @@ def test_a_subroutines_difference_is_headed_by_the_subroutines_name() -> None:
     )
     assert "-    copy(DS2, DS102)" in text.splitlines()
     assert "+    copy(DS7, DS102)" in text.splitlines()
+
+
+def test_a_step_holds_its_difference_and_the_unchanged_rungs_next_to_it() -> None:
+    click = _rungs("Y001", "Y002", "Y003", "Y004", "Y005", "Y006")
+    folder = _rungs("Y001", "Y009", "Y003", "Y004", "Y008", "Y006")
+    change = compare_rungs(click, folder)
+
+    # The first difference: Y001 above it, and Y003 and Y004 below it, up to the next one
+    before, after = step_rungs(change, 0)
+    assert [r.instructions[0].operand for r in before] == ["Y001", "Y002", "Y003", "Y004"]
+    assert [r.instructions[0].operand for r in after] == ["Y001", "Y009", "Y003", "Y004"]
+
+    before, after = step_rungs(change, 1)
+    assert [r.instructions[0].operand for r in before] == ["Y003", "Y004", "Y005", "Y006"]
+    assert [r.instructions[0].operand for r in after] == ["Y003", "Y004", "Y008", "Y006"]

@@ -113,8 +113,8 @@ class PanesContent:
     # The second shows the ones the user has after the paste.
     now_nicknames: Mapping[str, str] = field(default_factory=dict)
     after_nicknames: Mapping[str, str] = field(default_factory=dict)
-    # Every rung the panes can show at this step, those behind the bars too: CLICK's rungs,
-    # then the proposed ones. The columns are measured from them, so a press on a bar does
+    # Every rung the panes can show in this step, those behind the bars too: CLICK's rungs,
+    # then the proposed ones. The columns are measured over them. A press on a bar then does
     # not change how wide the columns are.
     rungs: tuple[tuple[Rung, ...], tuple[Rung, ...]] = ((), ())
 

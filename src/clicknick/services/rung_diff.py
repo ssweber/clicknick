@@ -1791,6 +1791,21 @@ def _difference_opcodes(change: ProgramChange) -> list[tuple[int, Opcode]]:
     return [(i, opcode) for i, opcode in enumerate(change.opcodes) if opcode[0] != "equal"]
 
 
+def step_rungs(change: ProgramChange, block: int) -> tuple[tuple[Rung, ...], tuple[Rung, ...]]:
+    """Return the rungs that the step of difference *block* can show, in CLICK and in the folder.
+
+    They are the difference's rungs and the unchanged rungs right above and below it. The
+    bars next to the difference show those unchanged rungs when the user presses them.
+    """
+    opcodes = change.opcodes
+    index, (_tag, i1, i2, j1, j2) = _difference_opcodes(change)[block]
+    if index > 0 and opcodes[index - 1][0] == "equal":
+        _tag, i1, _i2, j1, _j2 = opcodes[index - 1]
+    if index + 1 < len(opcodes) and opcodes[index + 1][0] == "equal":
+        _tag, _i1, i2, _j1, j2 = opcodes[index + 1]
+    return change.before[i1:i2], change.after[j1:j2]
+
+
 def rungs_above(change: ProgramChange, block: int, skipped: Collection[DifferenceKey] = ()) -> int:
     """Return how many rungs CLICK has above the difference *block* when its step comes.
 

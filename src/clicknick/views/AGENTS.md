@@ -188,9 +188,10 @@ stages them in the store instead.
   not show the Canvas, and `marks_in_view` then counts no mark as seen.
 - Both panes draw their condition columns from one table of widths (`_measure_columns`). Each column is as wide
   as the widest thing that any rung of the step puts in it, in either pane (`column_widths`). The table counts
-  every rung of the program on both sides, those behind the bars too (`PanesContent.rungs`). `show` measures
-  it, and a press on a bar (`show_more`) keeps it. So the columns line up from rung to rung and never move
-  while the user stays on a step.
+  every rung that the step can show on both sides, those behind the bars too (`PanesContent.rungs`). For a
+  difference, those are its rungs and the unchanged rungs right above and below it (`step_rungs`). A whole
+  program counts all its rungs. `show` measures the table, and a press on a bar (`show_more`) keeps it. The
+  columns line up from rung to rung and never move while the user stays on a step.
 - A bar such as "▲ 5 more" is a `ShownRung` with `more` set. Its `state` is "same" and its `block` is None. Code
   that counts the rungs of a pane must leave these bars out. The bar is a grey band across the whole pane, with
   its label in the gutter. Both sides show the same bars. Tab reaches the left side's bars, and Enter or Space

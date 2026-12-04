@@ -74,6 +74,7 @@ from ..services.rung_diff import (
     recompare,
     respaced_comments,
     rungs_above,
+    step_rungs,
 )
 from ..utils.win32_utils import WIN32
 from ..widgets.long_message import work_area
@@ -1967,7 +1968,7 @@ class ReviewChangesWindow(tk.Toplevel):
             about=(name, block),
             now_nicknames=self._nicknames(),
             after_nicknames=self._after_nicknames(),
-            rungs=(change.before, change.after),
+            rungs=step_rungs(change, block),
         )
 
     def _program_content(self, name: str, change: ProgramChange, note: str) -> PanesContent:
