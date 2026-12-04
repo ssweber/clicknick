@@ -1819,6 +1819,7 @@ class ReviewChangesWindow(tk.Toplevel):
         )
         if change is not self._extra_change or shown != self._extra_shown:
             self._extra, self._extra_change, self._extra_shown = {}, change, shown
+            self._panes.forget_presses()
         return self._extra
 
     def _on_more(self, more: MoreRungs) -> None:

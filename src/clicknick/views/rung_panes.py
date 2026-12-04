@@ -377,6 +377,74 @@ class _Pane(tk.Frame):
                 self.text.yview_scroll(self._pixels("1.0", f"{first}.0") - pixels, "pixels")
                 return
 
+    def grow_above(self, anchor: tuple[ShownRung, int], before: int, free: int) -> int:
+        """Grow the pane to show the rungs above *anchor*, and return the pane's height.
+
+        The pane grows by up to *free* pixels, and the rungs in view move down by as much. So
+        the bottom of the view stays where it was. The pane grows only as far as the start
+        of a rung, so that the top of the pane is never in the middle of one.
+        """
+        wanted, pixels = anchor
+        place = next((i for i, rung in enumerate(self._rungs) if rung == wanted), None)
+        if place is None:
+            return before
+        # Where the top of the pane would be in the text, if the pane did not grow
+        top = self._pixels("1.0", f"{self._lines[place][0]}.0") - pixels
+        grow = None
+        for first, _last in reversed(self._lines[: place + 1]):
+            start = self._pixels("1.0", f"{first}.0")
+            if start > top:
+                continue
+            if top - start > free:
+                break
+            grow = top - start
+        if grow is None:
+            # Too little room to show a whole rung above, so the pane does not grow
+            self.scroll_to_anchor(anchor)
+            self.update_idletasks()
+            self.start_at_a_rung()
+            return before
+        self.set_height(before + grow)
+        self.update_idletasks()
+        self.scroll_to_anchor((wanted, pixels + grow))
+        return before + grow
+
+    def start_at_a_rung(self) -> None:
+        """Scroll so that the top of the pane is the start of a rung, and not part of one.
+
+        The pane scrolls down to the next rung. If the text ends too soon for that, the pane
+        scrolls up to the start of the rung that is cut instead. A scroll that would hide a
+        rung that goes away is taken back. So part of an unchanged rung can stay at the top,
+        but only when the text ends at the bottom of the pane.
+        """
+        line = int(self.text.index("@0,0").split(".")[0])
+        place = next(
+            (i for i, (first, last) in enumerate(self._lines) if first <= line <= last), None
+        )
+        if place is None:
+            return
+        scrolled = self.scrolled()
+        cut = self._pixels("1.0", f"{self._lines[place][0]}.0")
+        if cut == scrolled:
+            return
+        targets = [cut]
+        if place + 1 < len(self._lines):
+            targets.insert(0, self._pixels("1.0", f"{self._lines[place + 1][0]}.0"))
+        hidden = len(self.out_of_view()[0])
+        for target in targets:
+            self._scroll_from_top(target)
+            self.update_idletasks()
+            # Tk stops short of the target if too little text follows it
+            if self.scrolled() == target and len(self.out_of_view()[0]) <= hidden:
+                return
+        self._scroll_from_top(scrolled)
+
+    def _scroll_from_top(self, pixels: int) -> None:
+        # Tk does not scroll a line to the top if too little text follows it, so the scroll
+        # starts from the top
+        self.text.yview_moveto(0)
+        self.text.yview_scroll(pixels, "pixels")
+
     def _goes_lines(self) -> tuple[int, int] | None:
         """Return the first line of the first rung that goes away and the last line of the last."""
         lines = [
@@ -439,12 +507,15 @@ class _Pane(tk.Frame):
 class RungPanesView(tk.Frame):
     """Draws the two panes in the height that it has.
 
-    The rungs that the user must check come first. With too little room, the view closes the
-    second pane, then leaves out the unchanged rungs, then draws one line per rung, and then
-    scrolls. A yellow strip then says how many rungs are out of view.
+    The rungs that the user must check come first. With too little room, the view first
+    leaves out the unchanged rungs next to the change and keeps both panes open. Then it
+    closes the second pane, then leaves out the unchanged rungs, then draws one line per
+    rung, and then scrolls. A yellow strip then says how many rungs are out of view.
 
-    Grey bars above and below the rungs show more unchanged rungs. Once the user presses one,
-    the view leaves out no rung and scrolls instead, until the panes show something else.
+    Grey bars above and below the rungs show more unchanged rungs. A bar's count includes
+    the rungs that the view left out next to it. A press shows them on that side only. After
+    a press, the view keeps the second pane as it was and scrolls instead, until the window
+    calls ``forget_presses``.
     """
 
     def __init__(
@@ -461,6 +532,10 @@ class RungPanesView(tk.Frame):
         self._on_more = on_more
         # How many unchanged rungs the first pane leaves out next to each bar
         self._dropped: dict[MorePlace, int] = {}
+        # Whether the first pane leaves out the unchanged rungs next to the change
+        self._folded = False
+        # The bars that the user pressed. The view leaves out no rung next to them.
+        self._unfolded: set[MorePlace] = set()
         self._fit_timer = LayoutTimer(self, self.fit)
         self._strip_timer = LayoutTimer(self, self._check_strip)
         self._strip_shown = False
@@ -489,7 +564,6 @@ class RungPanesView(tk.Frame):
         """Draw *content*. Scroll to its difference unless *keep_scroll* is set."""
         if content != self._content:
             self._opened = False
-            self._asked = False
         self._content = content
         self.fit()
         if not keep_scroll:
@@ -497,6 +571,16 @@ class RungPanesView(tk.Frame):
             self.after_pane.scroll_to(content.block)
             self.update_idletasks()
             self._check_strip()
+
+    def forget_presses(self) -> None:
+        """Forget the bars that the user pressed.
+
+        The window calls this when it forgets how many more rungs the user asked for. So the
+        view and the window always agree on what the user asked to see.
+        """
+        self._asked = False
+        self._folded = False
+        self._unfolded = set()
 
     def press(self, more: MoreRungs) -> None:
         """Show the rungs of the bar *more*, which the user pressed.
@@ -513,8 +597,10 @@ class RungPanesView(tk.Frame):
     def show_more(self, content: PanesContent, more: MoreRungs) -> None:
         """Draw *content*, in which the bar *more* that the user pressed shows more rungs.
 
-        Only the bar's pane is drawn again. The rungs in view stay where they are. So the pane
-        grows into free room for rungs below them, and does not grow for rungs above them.
+        Only the bar's pane is drawn again, and the pane grows into free room. For rungs below,
+        the rungs in view stay where they are. For rungs above, they move down by as much as
+        the pane grows, so they all stay in view. The top of the pane is never in the middle
+        of a rung.
         """
         pane = self.now if more.place[0] == "now" else self.after_pane
         anchor = pane.anchor(more.place)
@@ -523,23 +609,31 @@ class RungPanesView(tk.Frame):
         free = self._free()
         self._content = content
         self._asked = True
+        self._unfolded.add(more.place)
         # More rungs in the first pane do not close the second one
         self._opened = self._opened or not self._closed
         if pane is self.now:
-            self._draw_now(short=self.now.short)
+            self._draw_now(trim=self._folded, short=self.now.short)
         else:
             self.after_pane.draw(content.panes.after, block=content.block)
         self.update_idletasks()
-        if anchor is not None:
+        above = more.place[2] == "above"
+        if anchor is not None and not above:
             pane.scroll_to_anchor(anchor)
-        if before and more.place[2] == "below":
-            # Tk moves the text down if the pane is higher than the text below its top
-            height = max(min(pane.needed() - pane.scrolled(), before + free), before)
-            pane.set_height(height)
+            self.update_idletasks()
+        if before:
+            if not above:
+                # Tk moves the text down if the pane is higher than the text under its top
+                height = max(min(pane.needed() - pane.scrolled(), before + free), before)
+                pane.set_height(height)
+            elif anchor is not None:
+                height = pane.grow_above(anchor, before, free)
+            else:
+                height = before
             if pane is self.now:
                 self._now_height += height - before
             self.update_idletasks()
-        if pane is self.now and not self._strip_room and self.now.needed() > before:
+        if pane is self.now and not self._strip_room and self.now.needed() > self.now.height():
             # The first pane scrolls from here on, so the strip may have to show
             self._strip_room = self._strip_height()
             self._now_height = max(self.now.height() - self._strip_room, 0)
@@ -577,6 +671,7 @@ class RungPanesView(tk.Frame):
         """
         content = self._content
         self._dropped = {}
+        self._folded = trim
         rungs = self._trim(content.panes.now) if trim else content.panes.now
         if not rungs and not content.note:
             self.now.draw(())
@@ -612,6 +707,17 @@ class RungPanesView(tk.Frame):
                 end += 1
             if bar is None:
                 bar = MoreRungs(("now", -1, "above" if above else "below"), 0)
+            # Once the user shows every rung on a side, the model has no bar there
+            pressed = bar.place in self._unfolded or (
+                bar.place[1] == -1 and any(p[2] == bar.place[2] for p in self._unfolded)
+            )
+            if pressed:
+                # The user pressed this bar, so its rungs stay in view
+                if above and bar.count:
+                    kept.append(more_bar(bar))
+                kept.extend(rungs[start:end])
+                start = end
+                continue
             bar = replace(bar, count=min(bar.count + dropped, MORE_RUNGS))
             self._dropped[bar.place] = dropped
             kept.append(more_bar(bar))
@@ -685,7 +791,8 @@ class RungPanesView(tk.Frame):
         room = self.winfo_height() - 2
         room -= self._heading_height(self.now) + self._heading_height(self.after_pane)
         after = self.after_pane.needed() if content.panes.after else 0
-        now = self._draw_now()
+        # After a press, the sides that the user did not press stay folded
+        now = self._draw_now(trim=self._asked and self._folded)
         if not content.check or not any(rung.state != "same" for rung in content.panes.now):
             self._share(room, now, after)
             return
@@ -710,10 +817,11 @@ class RungPanesView(tk.Frame):
                     self._close_after(after)
                     return
         elif content.trim:
-            # The user pressed a bar, so no rung is left out. The pane scrolls instead.
+            # The user pressed a bar. The view leaves out no more rungs than before, and the
+            # pane scrolls instead.
             for short in (False, True) if goes else (False,):
                 if short:
-                    now = self._draw_now(short=True)
+                    now = self._draw_now(trim=self._folded, short=True)
                 if now <= room and not self._opened:
                     self._place(now, 0)
                     self._close_after(after)

@@ -1096,8 +1096,9 @@ def rung_start_lines(source: str, rung_lines: Mapping[int, Sequence[int]]) -> di
     }
 
 
-# id(rung) -> the rung and its CSV rows. The panes ask for the same rungs at each click, and
-# laddercodec takes about a millisecond for each rung. The rung in the value keeps its id in use.
+# A cache from id(rung) to the rung and its CSV rows. Each press on a bar draws the same rungs
+# again, and laddercodec takes about a millisecond for each rung. Each entry also holds the
+# rung, so that Python cannot give its id to another rung.
 _ROWS_OF: dict[int, tuple[Rung, list[list[str]]]] = {}
 _ROWS_KEPT = 10_000
 
