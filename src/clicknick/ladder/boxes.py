@@ -167,7 +167,12 @@ PORT_NAMES = {
 # The word on a Copy's Option line, for each laddercodec convert. CLICK 4.00 was observed to show "Character"
 # for to_value, "Binary" for to_binary, and "Suppress" for to_text with suppress_zero. The other words are
 # guesses that no one has checked in CLICK.
-COPY_CONVERT = {"to_value": "Character", "to_text": "Unsuppress", "to_binary": "Binary", "to_ascii": "ASCII"}
+COPY_CONVERT = {
+    "to_value": "Character",
+    "to_text": "Unsuppress",
+    "to_binary": "Binary",
+    "to_ascii": "ASCII",
+}
 
 
 def _copy_option(token: Any) -> list[Line]:
@@ -238,7 +243,10 @@ def _drum_lines(token: Drum) -> list[Line]:
 
 
 def _out_mode_lines(token: OutVariant) -> list[Line]:
-    lines: list[Line] = [Info("Unit", TIME_UNITS.get(token.unit, token.unit)), Columns(("Setpoint", "Current"))]
+    lines: list[Line] = [
+        Info("Unit", TIME_UNITS.get(token.unit, token.unit)),
+        Columns(("Setpoint", "Current")),
+    ]
     if token.kind == "timed":
         lines.append(Field("On Time", (token.on_preset, token.on_acc)))
     else:
@@ -247,7 +255,13 @@ def _out_mode_lines(token: OutVariant) -> list[Line]:
     return lines
 
 
-PIN_LABELS = {".down": "Down", ".reset": "Reset", ".clock": "Clock", ".jump": "StepNo", ".jog": "Jog In"}
+PIN_LABELS = {
+    ".down": "Down",
+    ".reset": "Reset",
+    ".clock": "Clock",
+    ".jump": "StepNo",
+    ".jog": "Jog In",
+}
 
 OUT_MODE_ICONS = {"debounce": "wave", "flasher": "beacon", "timed": "clock", "toggle": "toggle"}
 
@@ -277,7 +291,11 @@ BOXES: dict[type, BoxSpec] = {
     CopyInstruction: BoxSpec(
         title=lambda t: "Copy",
         corner=lambda t: "Single",
-        lines=lambda t: [*_copy_option(t), Field("Src", (t.source,), partner=t.dest), Field("Des", (t.dest,))],
+        lines=lambda t: [
+            *_copy_option(t),
+            Field("Src", (t.source,), partner=t.dest),
+            Field("Des", (t.dest,)),
+        ],
         oneshot=True,
     ),
     BlockCopy: BoxSpec(
@@ -293,7 +311,10 @@ BOXES: dict[type, BoxSpec] = {
     Fill: BoxSpec(
         title=lambda t: "Copy",
         corner=lambda t: "Fill",
-        lines=lambda t: [Field("Src", (t.value,), partner=t.dest_start), Field("Des", (t.dest_start, t.dest_end))],
+        lines=lambda t: [
+            Field("Src", (t.value,), partner=t.dest_start),
+            Field("Des", (t.dest_start, t.dest_end)),
+        ],
         oneshot=True,
     ),
     Pack: BoxSpec(

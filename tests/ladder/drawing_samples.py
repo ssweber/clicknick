@@ -24,7 +24,13 @@ def rung_lines(rows: list[tuple[list[str], str]], comment: str = "") -> str:
     lines = [f"#,{_cell(c)}\n" for c in comment.splitlines()]
     for i, (conditions, instruction) in enumerate(rows):
         cells = conditions + [""] * (31 - len(conditions))
-        lines.append(("R," if i == 0 else ",") + ",".join(_cell(c) for c in cells) + "," + _cell(instruction) + "\n")
+        lines.append(
+            ("R," if i == 0 else ",")
+            + ",".join(_cell(c) for c in cells)
+            + ","
+            + _cell(instruction)
+            + "\n"
+        )
     return "".join(lines)
 
 
@@ -41,7 +47,9 @@ def wired(*cells: str) -> list[str]:
     return list(cells) + ["-"] * (31 - len(cells))
 
 
-def one_rung(instruction: str, *cells: str, extra: list[tuple[list[str], str]] = (), comment: str = "") -> lc.Rung:
+def one_rung(
+    instruction: str, *cells: str, extra: list[tuple[list[str], str]] = (), comment: str = ""
+) -> lc.Rung:
     """Return a rung whose first row holds *cells* and *instruction*, with *extra* rows below it."""
     return read_rungs(rung_lines([(wired(*cells), instruction), *extra], comment))[0]
 

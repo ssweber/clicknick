@@ -22,7 +22,15 @@ from clicknick.ladder.drawing import (
     used_columns,
 )
 
-from .drawing_samples import BOX_RUNGS, PIN_ROWS, fake_metrics, one_rung, read_rungs, rung_lines, wired
+from .drawing_samples import (
+    BOX_RUNGS,
+    PIN_ROWS,
+    fake_metrics,
+    one_rung,
+    read_rungs,
+    rung_lines,
+    wired,
+)
 
 M = fake_metrics()
 SRC = Path(__file__).resolve().parents[2] / "src" / "clicknick" / "ladder"
@@ -47,7 +55,9 @@ def test_columns_end_after_the_last_used_column():
 
 def test_a_t_counts_as_a_used_column():
     # An OR at the rail: the T in column B is the only token after column A.
-    rung = read_rungs(rung_lines([(wired("X001", "T"), "out(C1)"), (["X002", "|"], ""), (["X003"], "")]))[0]
+    rung = read_rungs(
+        rung_lines([(wired("X001", "T"), "out(C1)"), (["X002", "|"], ""), (["X003"], "")])
+    )[0]
     assert used_columns(rung) == 2
 
 
@@ -76,7 +86,14 @@ def test_contacts_draw_their_addresses_with_badges():
 
 @pytest.mark.parametrize(
     ("cell", "sign"),
-    [("DS1==5", "="), ("DS1!=5", "≠"), ("DS1>5", ">"), ("DS1<5", "<"), ("DS1>=5", "≥"), ("DS1<=5", "≤")],
+    [
+        ("DS1==5", "="),
+        ("DS1!=5", "≠"),
+        ("DS1>5", ">"),
+        ("DS1<5", "<"),
+        ("DS1>=5", "≥"),
+        ("DS1<=5", "≤"),
+    ],
 )
 def test_a_compare_contact_draws_its_sign(cell, sign):
     drawing = lay_out_rung(one_rung("out(Y001)", cell), M)
@@ -102,11 +119,22 @@ def test_a_range_coil_draws_both_addresses():
     assert {"C30", "C37", "RST"} <= set(texts(drawing))
 
 
-@pytest.mark.parametrize(("token", "word"), [("end()", "END"), ("return()", "RET"), ("next()", "NEXT"),
-                                             ("break()", "BREAK"), ("continue()", "CONTINUE")])
+@pytest.mark.parametrize(
+    ("token", "word"),
+    [
+        ("end()", "END"),
+        ("return()", "RET"),
+        ("next()", "NEXT"),
+        ("break()", "BREAK"),
+        ("continue()", "CONTINUE"),
+    ],
+)
 def test_the_program_stops_draw_their_words(token, word):
-    rung = read_rungs(rung_lines([(wired("C1"), token)]))[0] if token != "end()" else read_rungs(
-        rung_lines([([""] * 31, "end()")]))[0]
+    rung = (
+        read_rungs(rung_lines([(wired("C1"), token)]))[0]
+        if token != "end()"
+        else read_rungs(rung_lines([([""] * 31, "end()")]))[0]
+    )
     assert word in texts(lay_out_rung(rung, M))
 
 
@@ -135,7 +163,14 @@ def test_the_boxes_with_no_csv_form_draw_their_titles(kind):
 
 
 def test_every_box_table_row_has_a_test():
-    covered = set(BOX_RUNGS) | {"Email", "Home", "VelocityMove", "PositionMove", "UnknownInstruction", "Undecoded"}
+    covered = set(BOX_RUNGS) | {
+        "Email",
+        "Home",
+        "VelocityMove",
+        "PositionMove",
+        "UnknownInstruction",
+        "Undecoded",
+    }
     assert {cls.__name__ for cls in BOXES} <= covered
 
 
@@ -155,13 +190,26 @@ def test_unknown_instructions_draw_a_named_box():
 def test_the_timer_box_lists_its_fields_and_output():
     rung = one_rung("on_delay(T1,TD1,preset=3000,unit=Tms)", "C40")
     shown = set(texts(lay_out_rung(rung, M)))
-    assert {"Timer(ON Delay)", "T1", "Not Retained", "ms", "SetPoint", "3000", "Current", "TD1", "Output",
-            "Enable"} <= shown
+    assert {
+        "Timer(ON Delay)",
+        "T1",
+        "Not Retained",
+        "ms",
+        "SetPoint",
+        "3000",
+        "Current",
+        "TD1",
+        "Output",
+        "Enable",
+    } <= shown
 
 
 def test_a_pinned_box_labels_its_pin_rows():
-    rung = one_rung("count_up(CT1,CTD1,preset=100)", "C44", extra=[(wired("C45"), ".down()"),
-                                                                   (wired("C46"), ".reset()")])
+    rung = one_rung(
+        "count_up(CT1,CTD1,preset=100)",
+        "C44",
+        extra=[(wired("C45"), ".down()"), (wired("C46"), ".reset()")],
+    )
     shown = set(texts(lay_out_rung(rung, M)))
     assert {"Up", "Down", "Reset", "Complete"} <= shown
 
@@ -173,7 +221,9 @@ def test_a_one_shot_copy_draws_the_pulse_mark():
 
 
 def test_nicknames_draw_above_their_addresses():
-    drawing = lay_out_rung(one_rung("out(Y001)", "X001"), M, nicknames={"X001": "Start_Button", "Y001": "Pump"})
+    drawing = lay_out_rung(
+        one_rung("out(Y001)", "X001"), M, nicknames={"X001": "Start_Button", "Y001": "Pump"}
+    )
     by_text = {s.text: s for s in drawing.shapes if isinstance(s, Text)}
     assert by_text["Start_Button"].color == "nick"
     assert by_text["Start_Button"].y < by_text["X001"].y
@@ -212,7 +262,9 @@ def test_no_marks_no_mark_rectangles():
 
 
 def test_a_comment_draws_its_bold_runs_in_the_bold_font():
-    assert comment_runs("plain **bold** end") == [[("plain ", False), ("bold", True), (" end", False)]]
+    assert comment_runs("plain **bold** end") == [
+        [("plain ", False), ("bold", True), (" end", False)]
+    ]
     drawing = lay_out_rung(one_rung("out(Y001)", "X001", comment="Line one\nwith **bold** text"), M)
     fonts = {s.text: s.font for s in drawing.shapes if isinstance(s, Text)}
     assert fonts["bold"] == "comment_bold"
@@ -231,7 +283,9 @@ def test_the_rail_runs_the_full_height():
 def test_an_empty_rung_draws_its_wire_from_the_rail(token):
     rung = lc.Rung([[""] * 31], [token], None)
     drawing = lay_out_rung(rung, M)
-    wires = [s for s in drawing.shapes if isinstance(s, Line) and s.y1 == s.y2 == drawing.first_wire]
+    wires = [
+        s for s in drawing.shapes if isinstance(s, Line) and s.y1 == s.y2 == drawing.first_wire
+    ]
     assert min(w.x1 for w in wires) == 1
 
 
@@ -256,7 +310,10 @@ def test_a_copy_that_does_not_convert_has_no_option_line():
 @pytest.mark.parametrize(
     ("token", "rows"),
     [
-        ("debounce(C7,on_acc=TD1,on_preset=DS1,off_acc=TD2,off_preset=DS2,unit=Tms)", {"On Time", "Off Time"}),
+        (
+            "debounce(C7,on_acc=TD1,on_preset=DS1,off_acc=TD2,off_preset=DS2,unit=Tms)",
+            {"On Time", "Off Time"},
+        ),
         ("timed(C9,on_acc=TD5,on_preset=DS5,unit=Ts)", {"On Time"}),
     ],
 )
@@ -273,7 +330,9 @@ def test_a_down_counter_draws_no_wire_into_its_empty_first_row():
     rung = one_rung("count_down(CT2,CTD2,preset=50)", "C47", extra=[(wired("C48"), ".reset()")])
     assert all(t in ("", "-") for t in rung.conditions[0])
     drawing = lay_out_rung(rung, M)
-    wires = [s for s in drawing.shapes if isinstance(s, Line) and s.y1 == s.y2 == drawing.first_wire]
+    wires = [
+        s for s in drawing.shapes if isinstance(s, Line) and s.y1 == s.y2 == drawing.first_wire
+    ]
     assert wires == []
 
 

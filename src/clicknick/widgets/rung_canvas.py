@@ -58,7 +58,9 @@ class FontSet:
         self.fonts: dict[str, tkfont.Font] = {}
         for role in FONTS:
             size, weight = FONT_SPECS[role]
-            self.fonts[role] = tkfont.Font(root, family=FAMILY, size=max(5, round(size * scale)), weight=weight)
+            self.fonts[role] = tkfont.Font(
+                root, family=FAMILY, size=max(5, round(size * scale)), weight=weight
+            )
         # The painter passes Tk the font's name. Tk then skips the conversion of a Font object on every item.
         self.names = {role: f.name for role, f in self.fonts.items()}
         self.heights = {role: f.metrics("linespace") for role, f in self.fonts.items()}
@@ -75,28 +77,71 @@ class FontSet:
         return Metrics.from_fonts(self.measure, self.heights)
 
 
-def paint(canvas: tk.Canvas, drawing: RungDrawing, fonts: FontSet, x: float = 0, y: float = 0,
-          tags: str | tuple[str, ...] = ()) -> None:
+def paint(
+    canvas: tk.Canvas,
+    drawing: RungDrawing,
+    fonts: FontSet,
+    x: float = 0,
+    y: float = 0,
+    tags: str | tuple[str, ...] = (),
+) -> None:
     """Draw *drawing* on *canvas* with its top left corner at (*x*, *y*)."""
     colors = COLORS
     names = fonts.names
     for s in drawing.shapes:
         if isinstance(s, Line):
-            canvas.create_line(s.x1 + x, s.y1 + y, s.x2 + x, s.y2 + y, fill=colors.get(s.color, s.color),
-                               width=s.width, tags=tags)
+            canvas.create_line(
+                s.x1 + x,
+                s.y1 + y,
+                s.x2 + x,
+                s.y2 + y,
+                fill=colors.get(s.color, s.color),
+                width=s.width,
+                tags=tags,
+            )
         elif isinstance(s, Text):
-            canvas.create_text(s.x + x, s.y + y, text=s.text, font=names[s.font],
-                               fill=colors.get(s.color, s.color), anchor=s.anchor, tags=tags)
+            canvas.create_text(
+                s.x + x,
+                s.y + y,
+                text=s.text,
+                font=names[s.font],
+                fill=colors.get(s.color, s.color),
+                anchor=s.anchor,
+                tags=tags,
+            )
         elif isinstance(s, Rect):
-            canvas.create_rectangle(s.x1 + x, s.y1 + y, s.x2 + x, s.y2 + y,
-                                    outline=colors.get(s.outline, s.outline), fill=colors.get(s.fill, s.fill),
-                                    width=1 if s.outline else 0, tags=tags)
+            canvas.create_rectangle(
+                s.x1 + x,
+                s.y1 + y,
+                s.x2 + x,
+                s.y2 + y,
+                outline=colors.get(s.outline, s.outline),
+                fill=colors.get(s.fill, s.fill),
+                width=1 if s.outline else 0,
+                tags=tags,
+            )
         elif isinstance(s, Oval):
-            canvas.create_oval(s.x1 + x, s.y1 + y, s.x2 + x, s.y2 + y, outline=colors.get(s.outline, s.outline),
-                               fill=colors.get(s.fill, s.fill), tags=tags)
+            canvas.create_oval(
+                s.x1 + x,
+                s.y1 + y,
+                s.x2 + x,
+                s.y2 + y,
+                outline=colors.get(s.outline, s.outline),
+                fill=colors.get(s.fill, s.fill),
+                tags=tags,
+            )
         elif isinstance(s, Arc):
-            canvas.create_arc(s.x1 + x, s.y1 + y, s.x2 + x, s.y2 + y, start=s.start, extent=s.extent,
-                              style="arc", outline=colors.get(s.color, s.color), tags=tags)
+            canvas.create_arc(
+                s.x1 + x,
+                s.y1 + y,
+                s.x2 + x,
+                s.y2 + y,
+                start=s.start,
+                extent=s.extent,
+                style="arc",
+                outline=colors.get(s.color, s.color),
+                tags=tags,
+            )
         elif isinstance(s, Poly):
             points = [p + (x if i % 2 == 0 else y) for i, p in enumerate(s.points)]
             canvas.create_polygon(points, fill=colors.get(s.fill, s.fill), outline="", tags=tags)

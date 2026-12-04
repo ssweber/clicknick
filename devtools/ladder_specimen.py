@@ -70,13 +70,24 @@ class Row:
 P1, P2, P3, P4 = (f"screens/preview-page-{n}.png" for n in (1, 2, 3, 4))
 
 
-def editor(page: int, y1: int, y2: int, af: int, left: int = 250, right: int = 1460, folder: str = "screens") -> dict:
+def editor(
+    page: int,
+    y1: int,
+    y2: int,
+    af: int,
+    left: int = 250,
+    right: int = 1460,
+    folder: str = "screens",
+) -> dict:
     """Return the picture of a rung in CLICK's editor: the rail and column A, then the AF column.
 
     The editor runs every wire across the empty columns to AF at the right edge. Cutting out that middle
     puts the instruction near the contacts, as in Print Preview.
     """
-    return {"shot": f"{folder}/editor-page-{page:02}.png", "crops": ((0, y1, left, y2), (af, y1, right, y2))}
+    return {
+        "shot": f"{folder}/editor-page-{page:02}.png",
+        "crops": ((0, y1, left, y2), (af, y1, right, y2)),
+    }
 
 
 def editor2(page: int, y1: int, y2: int) -> dict:
@@ -99,7 +110,12 @@ ROWS = [
     Row("Reset of a range", "probe", 4, **preview(P1, 760, 448, 527)),
     Row("OR of three at the rail", "probe", 5, **preview(P1, 760, 530, 727)),
     Row("OR in the middle", "probe", 6, **preview(P1, 960, 730, 862)),
-    Row("Three outputs, one with a branch contact", "probe", 7, **editor(1, 752, 905, 1268, left=660)),
+    Row(
+        "Three outputs, one with a branch contact",
+        "probe",
+        7,
+        **editor(1, 752, 905, 1268, left=660),
+    ),
     Row("Timer, on delay", "probe", 8, **editor(3, 85, 250, 1085)),
     Row("Timer, retentive with reset", "probe", 9, **editor(3, 250, 416, 1085)),
     Row("Timer, off delay", "probe", 10, **editor(3, 418, 585, 1085)),
@@ -122,8 +138,13 @@ ROWS = [
     Row("Copy with no contact", "probe", 28, **preview(P4, 760, 140, 264)),
     Row("Next", "probe", 29, **preview(P4, 760, 266, 324)),
     Row("Call", "probe", 30, **preview(P4, 760, 328, 399)),
-    Row("A long rung of 31 contacts", "probe", 31, **preview(P4, 1240, 404, 802),
-        note="CLICK's Print Preview wraps it. ClickNick draws one line, and the pane scrolls sideways."),
+    Row(
+        "A long rung of 31 contacts",
+        "probe",
+        31,
+        **preview(P4, 1240, 404, 802),
+        note="CLICK's Print Preview wraps it. ClickNick draws one line, and the pane scrolls sideways.",
+    ),
     Row("A comment of three lines, with bold text", "probe", 32, **preview(P4, 760, 805, 975)),
     Row("Out (Toggle)", "probe2", 0, **editor2(1, 20, 97)),
     Row("Out, one-shot", "probe2", 1, **editor2(1, 97, 174)),
@@ -141,12 +162,30 @@ ROWS = [
     Row("Continue", "probe2", 14, **editor2(4, 460, 537)),
     Row("Set, immediate", "probe2", 16, **editor2(4, 598, 675)),
     Row("End", "probe2", 17, **editor2(4, 675, 730)),
-    Row("Changed cells in a rung that goes away", "probe", 3, **preview(P1, 1160, 366, 445), marks=GOES,
-        note="Column B and the coil are marked."),
-    Row("Changed cells in a new rung", "probe", 13, **preview(P2, 760, 520, 655), marks=NEW,
-        note="Column A and the Copy are marked."),
-    Row("Nicknames off", "probe", 13, **preview(P2, 760, 520, 655), nicknames=False,
-        note="CLICK's picture has nicknames on."),
+    Row(
+        "Changed cells in a rung that goes away",
+        "probe",
+        3,
+        **preview(P1, 1160, 366, 445),
+        marks=GOES,
+        note="Column B and the coil are marked.",
+    ),
+    Row(
+        "Changed cells in a new rung",
+        "probe",
+        13,
+        **preview(P2, 760, 520, 655),
+        marks=NEW,
+        note="Column A and the Copy are marked.",
+    ),
+    Row(
+        "Nicknames off",
+        "probe",
+        13,
+        **preview(P2, 760, 520, 655),
+        nicknames=False,
+        note="CLICK's picture has nicknames on.",
+    ),
 ]
 
 # ---------------------------------------------------------------- capture
@@ -181,7 +220,9 @@ def _png(width: int, height: int, bgra: bytes) -> bytes:
     raw = b"".join(b"\x00" + rgb[y * stride : (y + 1) * stride] for y in range(height))
 
     def chunk(kind: bytes, data: bytes) -> bytes:
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        return (
+            struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        )
 
     return (
         b"\x89PNG\r\n\x1a\n"
@@ -201,7 +242,11 @@ def capture(hwnd: int, width: int, height: int) -> bytes:
     gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
     gdi32.CreateDIBSection.restype = wintypes.HBITMAP
     gdi32.CreateDIBSection.argtypes = [
-        wintypes.HDC, ctypes.c_void_p, wintypes.UINT, ctypes.POINTER(ctypes.c_void_p), wintypes.HANDLE,
+        wintypes.HDC,
+        ctypes.c_void_p,
+        wintypes.UINT,
+        ctypes.POINTER(ctypes.c_void_p),
+        wintypes.HANDLE,
         wintypes.DWORD,
     ]
     gdi32.SelectObject.restype = wintypes.HGDIOBJ
@@ -235,13 +280,21 @@ class Painter:
         self.root.overrideredirect(True)
         self.root.attributes("-alpha", 0.0)
         self.root.geometry("+0+0")
-        self.canvas = tk.Canvas(self.root, background="#ffffff", highlightthickness=0, borderwidth=0)
+        self.canvas = tk.Canvas(
+            self.root, background="#ffffff", highlightthickness=0, borderwidth=0
+        )
         self.canvas.pack()
         self.fonts = FontSet(self.root)
         self.metrics = self.fonts.metrics()
 
-    def draw(self, rung: lc.Rung, nicknames: dict[str, str], marks: CellMarks | None, path: Path,
-             number: int) -> tuple[int, int]:
+    def draw(
+        self,
+        rung: lc.Rung,
+        nicknames: dict[str, str],
+        marks: CellMarks | None,
+        path: Path,
+        number: int,
+    ) -> tuple[int, int]:
         drawing = lay_out_rung(rung, self.metrics, nicknames=nicknames, marks=marks)
         gutter = 40
         width = int(drawing.width + gutter + 4)
@@ -251,8 +304,13 @@ class Painter:
         if marks is not None:
             pale = {"goes": "#ffeef0", "new": "#e6ffed"}[marks.side]
             self.canvas.create_rectangle(0, 0, width, height, fill=pale, width=0)
-        self.canvas.create_text(gutter - 8, drawing.first_wire, text=str(number), anchor="e",
-                                font=self.fonts.fonts["addr"])
+        self.canvas.create_text(
+            gutter - 8,
+            drawing.first_wire,
+            text=str(number),
+            anchor="e",
+            font=self.fonts.fonts["addr"],
+        )
         paint(self.canvas, drawing, self.fonts, gutter, 0)
         self.root.update()
         time.sleep(0.05)
@@ -336,10 +394,14 @@ def build(click_dirs: list[Path], out: Path) -> Path:
             note = f'<span class="note">{html.escape(row.note)}</span>' if row.note else ""
             head = f'<div class="row"><div class="name">{name}{note}</div>'
             if rungs is None or row.rung >= len(rungs):
-                parts.append(f'{head}<div class="none">The probe CSV has no such rung.</div></div>\n')
+                parts.append(
+                    f'{head}<div class="none">The probe CSV has no such rung.</div></div>\n'
+                )
                 continue
             png = out / "drawn" / f"{i:03}.png"
-            painter.draw(rungs[row.rung], NICKNAMES if row.nicknames else {}, row.marks, png, row.rung + 1)
+            painter.draw(
+                rungs[row.rung], NICKNAMES if row.nicknames else {}, row.marks, png, row.rung + 1
+            )
             parts.append(
                 f'{head}<div class="pair"><div><div class="side">CLICK</div>{click_part(row, click_dirs, out)}</div>'
                 f'<div><div class="side">ClickNick</div><div class="wide"><img src="drawn/{png.name}"></div></div>'
@@ -355,7 +417,9 @@ def build(click_dirs: list[Path], out: Path) -> Path:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--click", type=Path, action="append", help="a folder of probe CSVs and screenshots")
+    parser.add_argument(
+        "--click", type=Path, action="append", help="a folder of probe CSVs and screenshots"
+    )
     parser.add_argument("--out", type=Path, default=ROOT / "dist" / "specimen")
     args = parser.parse_args()
     page = build(args.click or DEFAULT_CLICK, args.out)
