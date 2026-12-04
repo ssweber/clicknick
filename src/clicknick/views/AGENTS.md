@@ -196,6 +196,12 @@ stages them in the store instead.
   difference, those are its rungs and the unchanged rungs right above and below it (`step_rungs`). A whole
   program counts all its rungs. `show` measures the table, and a press on a bar (`show_more`) keeps it. The
   columns line up from rung to rung and never move while the user stays on a step.
+- Over each pane, a row of column letters stays in place while the rungs scroll up and down (`_Pane.letters`).
+  It is built like the body: a blank part over the gutter, a Canvas of letters over the condition columns
+  (`column_letters`), a grey line, and a Canvas with "AF" over the output column (`output_letter`).
+  `_draw_rows` draws the letters from the column table (`_letter_widths`). A column that no rung draws gets no
+  letter. `_move_sideways` scrolls the letters with the condition columns. Every sum of the view's height counts
+  the row (`_letters_height`).
 - A bar such as "▲ 5 more" is a `ShownRung` with `more` set. Its `state` is "same" and its `block` is None. Code
   that counts the rungs of a pane must leave these bars out. The bar is a grey band across the whole pane, with
   its label in the gutter. Both sides show the same bars. Tab reaches the left side's bars, and Enter or Space

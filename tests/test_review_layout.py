@@ -212,14 +212,17 @@ def test_a_low_window_shows_three_rungs_to_replace_in_full(review, size) -> None
 def test_a_taller_window_brings_the_bars_back(review) -> None:
     """A window too low for the rungs to check and the bars leaves the bars out."""
     click = _coils(1, 60)
-    # 4 red rungs just fit at 760x520, but not with the bars
     window = review("760x520", click, [*click[:20], *_coils(90, 91), *click[24:]])
+    # 4 red rungs just fit at 760x520 and the row of column letters, but not with the bars
+    letters = window._panes._letters_height()
+    _hide(window, f"760x{520 + letters}")
+    _settle(window)
     red = set(range(21, 25))
     assert _bars(window._panes.now) == []
     assert _in_full_rows(window) == red
     assert _strip(window) == ""
 
-    _hide(window, "760x540")
+    _hide(window, f"760x{540 + letters}")
     _settle(window)
 
     assert [text for text, _label in _bars(window._panes.now)] == ["▲ 5 more", "▼ 5 more"]
@@ -524,6 +527,47 @@ def test_a_long_rung_scrolls_sideways_and_keeps_every_condition(review, tmp_path
         assert pane.gutter.winfo_ismapped()
         assert pane.gutter.canvasx(0) == 0
         assert any(number.strip() for number in _gutter_numbers(pane))
+
+
+def _letters(canvas: tk.Canvas) -> dict[str, float]:
+    """Return each letter that *canvas* draws, with the x of its middle."""
+    return {
+        canvas.itemcget(item, "text"): canvas.coords(item)[0]
+        for item in canvas.find_all()
+        if canvas.type(item) == "text"
+    }
+
+
+def test_each_column_has_its_letter_over_it_and_the_letters_scroll_with_it(
+    review, tmp_path: Path
+) -> None:
+    names = [f"X{n:03d}" for n in range(1, 17)] + [f"C{n}" for n in range(101, 113)]
+    click = [_coil("Y001"), _series(tmp_path, names), _coil("Y003")]
+    window = review("760x480", click, [click[0], _coil("C40"), click[-1]])
+    panes = window._panes
+    canvas = panes.now.canvas
+    middles = {
+        canvas.itemcget(item, "text"): (canvas.bbox(item)[0], canvas.bbox(item)[2])
+        for item in canvas.find_withtag("rung")
+        if canvas.type(item) == "text" and canvas.itemcget(item, "text") in names
+    }
+
+    for pane in (panes.now, panes.after_pane):
+        letters = _letters(pane.column_letters)
+        # 28 columns hold a contact, so A to AB have a letter and the columns after them none
+        assert list(letters) == [*"ABCDEFGHIJKLMNOPQRSTUVWXYZ", "AA", "AB"]
+        for letter, name in zip(letters, names, strict=True):
+            left, right = middles[name]
+            assert left <= letters[letter] <= right
+        assert list(_letters(pane.output_letter)) == ["AF"]
+        assert pane.output_letter.winfo_width() == pane.output.winfo_width()
+
+    panes._xview("moveto", "1.0")
+    _settle(window)
+    for pane in (panes.now, panes.after_pane):
+        assert pane.column_letters.canvasx(0) == panes._x
+        # The row of letters stays over the rungs while they scroll up and down
+        assert pane.letters.winfo_y() < pane.body.winfo_y()
 
 
 @pytest.mark.parametrize("size", ["760x480", "900x600", "1280x800"])
@@ -1555,8 +1599,9 @@ def test_then_the_unchanged_rungs_go_and_then_the_bars(hidden) -> None:
     # Wide enough that no rung needs the sideways scroll bar
     view = _panes(hidden, "1400x400", _content(1, 1, trim=True))
     assert _numbers(view.now) == [1, 2, 3]
-    # Room for the headings and one rung, but not for the bars too
-    height = view.tools.winfo_reqheight() + view._heading_height() + view.row_height() + 7
+    # Room for the headings, the column letters and one rung, but not for the bars too
+    height = view.tools.winfo_reqheight() + view._heading_height() + view._letters_height()
+    height += view.row_height() + 7
 
     _hide(view.master, f"1400x{height}")
     _settle(view)

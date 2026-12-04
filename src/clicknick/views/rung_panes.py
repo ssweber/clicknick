@@ -57,6 +57,11 @@ _RUNG_EDGE = "#d8dee4"
 # The grey line before the output column, as in CLICK
 _DIVIDER = "#b4b4b4"
 _DIVIDER_WIDTH = 3
+# The row of column letters over each pane: its background, and the line between two columns
+_LETTERS = "#f0f0f0"
+_LETTER_EDGE = "#c8c8c8"
+# The letters of the condition columns, A to AE, then the output column's
+_COLUMN_LETTERS = [*"ABCDEFGHIJKLMNOPQRSTUVWXYZ", "AA", "AB", "AC", "AD", "AE"]
 # A box may take 40% of a pane's width, but never less than this many pixels (ladder/AGENTS.md)
 _BOX_LEAST = 210
 # The output column never takes the last pixels of a pane: the condition columns keep these
@@ -398,6 +403,26 @@ class _Pane:
         self._divider.pack(side=tk.RIGHT, fill=tk.Y)
         self.canvas = tk.Canvas(self.body, width=1, takefocus=True, **canvases)
         self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        # The row of column letters over the pane, as CLICK has. It is packed as the body is,
+        # so its parts line up with the body's.
+        self._letter_font = tkfont.nametofont("TkDefaultFont", root=parent)
+        letter_height = self._letter_font.metrics("linespace") + 4
+        self.letters = tk.Frame(
+            parent, height=letter_height + 2, highlightthickness=1, highlightbackground=_EDGE
+        )
+        self.letters.pack_propagate(False)
+        letter_parts = {**canvases, "background": _LETTERS, "height": letter_height}
+        tk.Frame(self.letters, width=self.gutter_width, background=_LETTERS).pack(
+            side=tk.LEFT, fill=tk.Y
+        )
+        # The letters over the output column, and over the condition columns
+        self.output_letter = tk.Canvas(self.letters, width=1, takefocus=False, **letter_parts)
+        self.output_letter.pack(side=tk.RIGHT, fill=tk.Y)
+        tk.Frame(self.letters, width=_DIVIDER_WIDTH, background=_DIVIDER).pack(
+            side=tk.RIGHT, fill=tk.Y
+        )
+        self.column_letters = tk.Canvas(self.letters, width=1, takefocus=False, **letter_parts)
+        self.column_letters.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         # Tab goes in stacking order, from the bottom: the rungs first, then the bars in the
         # gutter
         # A Canvas's own lift raises its items, so this calls the window's lift
@@ -500,6 +525,27 @@ class _Pane:
             ),
             default=0,
         )
+
+    def draw_letters(self, widths: Sequence[float], output: int) -> None:
+        """Draw the column letters: one over each condition column, and AF over the output column.
+
+        *widths* holds the width of each condition column that the rungs draw, from A. The
+        output column is *output* pixels wide.
+        """
+        height = int(self.column_letters.cget("height"))
+        font = self._letter_font
+        canvas = self.column_letters
+        canvas.delete("all")
+        # The columns start where a rung's drawing starts them: 1 pixel in, after the padding
+        x = _PAD + 1
+        for letter, width in zip(_COLUMN_LETTERS, widths, strict=False):
+            canvas.create_text(x + width / 2, height / 2, text=letter, font=font)
+            canvas.create_line(x + width, 0, x + width, height, fill=_LETTER_EDGE)
+            x += width
+        if int(self.output_letter.cget("width")) != output:
+            self.output_letter.configure(width=output)
+        self.output_letter.delete("all")
+        self.output_letter.create_text(output / 2, height / 2, text="AF", font=font)
 
     def paint(self, top: int, bottom: int) -> None:
         """Make the items of every row between *top* and *bottom* pixels that has none yet."""
@@ -1073,14 +1119,16 @@ class RungPanesView(tk.Frame):
         self._up_down.pack(fill=tk.BOTH, expand=True)
         bar_width = self._up_down.winfo_reqwidth()
         self._up_down_box.configure(width=bar_width)
-        self._up_down_box.grid(row=0, column=2, sticky="ns")
+        self._up_down_box.grid(row=1, column=2, sticky="ns")
         for frame in (self.headings, self._sides):
             frame.columnconfigure(0, weight=1, uniform="side")
             frame.columnconfigure(1, weight=1, uniform="side")
             frame.columnconfigure(2, minsize=bar_width)
         self._sides.bind("<Configure>", lambda event: self._even_out(event.width, bar_width))
-        self.now.body.grid(row=0, column=0, sticky="ew")
-        self.after_pane.body.grid(row=0, column=1, sticky="ew")
+        self.now.letters.grid(row=0, column=0, sticky="ew")
+        self.after_pane.letters.grid(row=0, column=1, sticky="ew")
+        self.now.body.grid(row=1, column=0, sticky="ew")
+        self.after_pane.body.grid(row=1, column=1, sticky="ew")
         # One sideways bar under both panes, because both scroll sideways together
         self._sideways = ttk.Scrollbar(self._sides, orient=tk.HORIZONTAL, command=self._xview)
         self.now.heading.grid(row=0, column=0, sticky="ew", padx=(0, 4))
@@ -1193,6 +1241,24 @@ class RungPanesView(tk.Frame):
             self._columns = columns
             for drawings in self._drawings:
                 drawings.clear()
+
+    def _letter_widths(self) -> list[float]:
+        """Return the width of each condition column that the drawn rungs have, from A.
+
+        Every rung draws the columns of the table (`_measure_columns`). A rung that uses more
+        columns adds them, each ``metrics.cell`` wide. Columns that no rung draws get no letter.
+        """
+        drawn = max(
+            (
+                entry.drawing.used
+                for pane in (self.now, self.after_pane)
+                for entry in pane._entries
+                if entry.drawing is not None
+            ),
+            default=0,
+        )
+        table = list(self._columns)
+        return [table[c] if c < len(table) else float(self._metrics.cell) for c in range(drawn)]
 
     def _fit_boxes(self) -> None:
         """Set how wide a box may be: 40% of a pane, at least _BOX_LEAST pixels.
@@ -1344,6 +1410,7 @@ class RungPanesView(tk.Frame):
         for pane in (self.now, self.after_pane):
             pane.canvas.configure(scrollregion=(0, 0, wide, max(self._total, 1)))
             pane.canvas.xview_moveto(self._x / wide)
+            pane.column_letters.xview_moveto(self._x / wide)
         self._sideways.set(self._x / wide, min((self._x + seen) / wide, 1.0))
         self._update_strip()
         self._seen_timer.start()
@@ -1355,7 +1422,7 @@ class RungPanesView(tk.Frame):
         seen = self.now.seen_width()
         needed = wide > seen > 1
         if needed:
-            self._sideways.grid(row=1, column=0, columnspan=2, sticky="ew")
+            self._sideways.grid(row=2, column=0, columnspan=2, sticky="ew")
         else:
             self._sideways.grid_remove()
         self._move_sideways(self._x)
@@ -1518,7 +1585,9 @@ class RungPanesView(tk.Frame):
             row = int(child.grid_info()["row"])
             if row != 3:
                 rows[row] = max(rows.get(row, 0), child.winfo_reqheight())
-        used = sum(rows.values()) + self._sideways_height()
+        # The panes' row holds the letters, the panes and the sideways bar
+        letters = self._letters_height() if self._sides.winfo_manager() else 0
+        used = sum(rows.values()) + letters + self._sideways_height()
         return max(self.winfo_height() - 2 - used - self.body_height(), 0)
 
     def destroy(self) -> None:
@@ -1583,9 +1652,14 @@ class RungPanesView(tk.Frame):
         for pane in (self.now, self.after_pane):
             if pane.comment_room != comment_room:
                 pane.measure(comment_room)
+        letters = self._letter_widths()
         for pane in (self.now, self.after_pane):
             if int(pane.output.cget("width")) != output:
                 pane.output.configure(width=output)
+            pane.draw_letters(letters, output)
+            pane.column_letters.configure(
+                scrollregion=(0, 0, self._wide(), int(pane.column_letters.cget("height")))
+            )
             for canvas, width in (
                 (pane.gutter, pane.gutter_width),
                 (pane.canvas, self._wide()),
@@ -1684,7 +1758,7 @@ class RungPanesView(tk.Frame):
     def least(self) -> int:
         """Return the height that shows the headings, the drawing of a small rung and the strip."""
         self.update_idletasks()
-        height = self.tools.winfo_reqheight() + self._heading_height()
+        height = self.tools.winfo_reqheight() + self._heading_height() + self._letters_height()
         return height + self._strip_height() + self.row_height() + 4
 
     def wanted(self) -> int:
@@ -1705,11 +1779,15 @@ class RungPanesView(tk.Frame):
         self.update_idletasks()
         # The rows line up, so each row is as tall as its taller side
         rows_height = sum(self._row_height(row) for row in rows)
-        height = self.tools.winfo_reqheight() + self._heading_height()
+        height = self.tools.winfo_reqheight() + self._heading_height() + self._letters_height()
         if self._note.winfo_manager():
             height += self._note.winfo_reqheight() + 2
         height += self._sideways_height()
         return height + rows_height + 4
+
+    def _letters_height(self) -> int:
+        """Return how high the row of column letters over the panes is."""
+        return self.now.letters.winfo_reqheight()
 
     def _heading_height(self) -> int:
         return max(self.now.heading.winfo_reqheight(), self.after_pane.heading.winfo_reqheight())
@@ -1805,6 +1883,7 @@ class RungPanesView(tk.Frame):
         sideways = self._place_sideways()
         self.update_idletasks()
         room = self.winfo_height() - 2 - self.tools.winfo_reqheight() - self._heading_height()
+        room -= self._letters_height()
         if content.note:
             room -= self._note.winfo_reqheight() + 2
         if sideways:
