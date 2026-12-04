@@ -22,6 +22,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from tkinter import messagebox, ttk
+from typing import Any
 
 import win32api
 import win32con
@@ -31,18 +32,19 @@ from tksheet import Sheet
 from ..connection_session import SavedProgram
 from ..data.address_store import AddressStore
 from ..data.data_source import CsvDataSource
-from ..ladder.clipboard import copy_to_clipboard, is_click_v4
+from ..ladder.clipboard import copy_to_clipboard, is_click_v4, read_from_clipboard
 from ..ladder.program import (
     LegacyEncoding,
+    decode_copied,
     delete_rungs,
     delete_subroutine,
     describe_legacy_encoding,
     list_csv_folder,
     paste_again,
     prepare_rungs_load,
-    select_rungs,
 )
 from ..models.address_row import AddressRow
+from ..services.copy_check import Outcome, check_copy
 from ..services.nickname_staging import NicknamePlan, plan_nicknames, stage_nicknames
 from ..services.rung_diff import (
     IGNORE_COMMENT_SPACING,
@@ -71,8 +73,9 @@ from ..services.rung_diff import (
 from ..utils.win32_utils import WIN32
 from ..widgets.long_message import work_area
 from ..widgets.tooltip import bind_tooltip
+from .review_copy_check import CopyWatch, check_text
 from .review_notice import LayoutTimer, NoticeBar
-from .review_step_card import CardLine, StepCard, StepCardView
+from .review_step_card import CardLine, StepCard, StepCardView, key, rung
 from .rung_panes import PanesContent, RungPanesView
 
 # Column layout
@@ -134,7 +137,10 @@ _PANES_MIN = 140
 # At or below this height, a long notice shows one line, and a click shows the rest
 _LOW_WINDOW = 600
 _REFRESH_CHARS = 24
-_PASTE_INTO_NO_RUNGS = "click rung 1's number in the program's ladder. Then paste (Ctrl+V)"
+_SHIFT_DOWN = f"{key('Shift')}+{key('↓')}"
+_PASTE_INTO_NO_RUNGS = (
+    f"click the rung number {rung(1)} in the program's ladder. Then press {key('Ctrl+V')}"
+)
 _FILES_CHANGED = (
     "The files in the folder changed after Review Changes read them. Copy still uses the rungs "
     "as read, and they are listed by their instructions. To read the files again, click Restart."
@@ -190,6 +196,8 @@ _FIRST_TIME_TIPS = (
     "between Changed rungs and Whole program. The card under the list says what to do in CLICK. "
     "The panes under the card show the rungs in CLICK now and after the paste, with the numbers "
     "that CLICK shows. Work down each program in order. "
+    "Select the rungs in CLICK and press Ctrl+C. ClickNick checks your selection, and if it "
+    "matches, puts the new rungs on the clipboard. "
     "Paste into CLICK with Ctrl+V. Then wait until the rungs appear before you do anything "
     "else. A big paste can take a while, and CLICK may look frozen until it finishes.\n\n"
     "To leave a difference out, untick Take this difference above the card, or click the "
@@ -249,54 +257,80 @@ def _rungs_in_click(numbers: Sequence[int]) -> str:
     return f"rungs {numbers[0]} to {numbers[-1]}"
 
 
-def _where_to_paste(step: PasteStep) -> str:
-    """Say where in CLICK a step's rungs go.
+def _select(first: int, last: int | None) -> str:
+    """Say how to select CLICK's rungs *first* to *last*, with the numbers and keys in boxes.
 
-    A paste replaces the selected rungs. A click on a rung's number selects the rung. If the
-    user only clicks into the rung's logic, CLICK inserts the paste above the rung and keeps
-    that rung.
-
-    If the user repeats a paste over several rungs, the selection can hold rungs that the step
-    does not replace. The text for several rungs therefore says to check the selection against
-    the first pane.
+    The text follows "In CLICK, ". *last* is None for every rung down to the end of the
+    program. A click on a rung's number selects the rung. If the user only clicks into the
+    rung's logic, CLICK inserts a paste above the rung and keeps the rung.
     """
+    if first == last:
+        return f"click the rung number {rung(first)} to select the rung"
+    until = "the last rung" if last is None else f"rung {rung(last)}"
+    return f"click the rung number {rung(first)}. Then press {_SHIFT_DOWN} until {until} is selected too"
+
+
+def _new_empty_rung(step: PasteStep) -> int:
+    """Return the number of the empty rung that the user adds in CLICK for *step*."""
+    return step.last + 1 if step.above is None else step.above
+
+
+def _offers_check(step: PasteStep) -> bool:
+    """Return whether the card of *step* asks the user to check the selection with Ctrl+C.
+
+    A paste into a program with no rungs has no rung to select.
+    """
+    return bool(step.over or step.delete or step.above is not None or step.last)
+
+
+def _select_line(step: PasteStep) -> str:
+    """Say how to select the rungs of *step* in CLICK, or how to add the empty rung to paste over.
+
+    After the Insert box, the text says to click the new rung's number, so that the paste
+    replaces that rung.
+    """
+    numbers = step.over or step.delete
+    if numbers:
+        return f"In CLICK, {_select(numbers[0], numbers[-1])}."
+    at, where = (step.last, "After") if step.above is None else (step.above, "Before")
+    return (
+        f"In CLICK, click the rung number {rung(at)} and press {key('Insert')}. Choose Rung and "
+        f"{where} Cursor, set How Many to 1, and click OK. Then click the new empty rung's "
+        f"number, {rung(_new_empty_rung(step))}."
+    )
+
+
+def _check_line(step: PasteStep) -> str:
+    """Say to press Ctrl+C in CLICK, and what ClickNick checks then."""
+    if step.over or step.delete:
+        what = "the copy against the red rungs below"
+    else:
+        what = "that the copy is one empty rung"
+    return f"Press {key('Ctrl+C')}. ClickNick checks {what}."
+
+
+def _act_line(step: PasteStep) -> str:
+    """Say to paste or delete in CLICK once the selection matches.
+
+    If the user repeats a paste or a delete of several rungs, the selection can hold rungs that
+    the step does not name. A plain delete step has no copy, so only the check warns a user who
+    repeats it. So these texts say not to go on if the selection does not match.
+    """
+    if step.delete:
+        return (
+            "If the selection does not match, do not delete. The delete may already be done. "
+            f"If it matches, press {key('Delete')}."
+        )
     if len(step.over) > 1:
         return (
-            f"In CLICK, {select_rungs(step.over[0], step.over[-1])}. Check that the shaded "
-            "rungs match the red rungs below. If they do not match, do not paste. The paste may already be "
-            f"in CLICK. If they match, paste over all {len(step.over)} rungs (Ctrl+V)"
+            "If the selection does not match, do not paste. The paste may already be in CLICK. "
+            f"If it matches, press {key('Ctrl+V')} to paste over all {len(step.over)} rungs."
         )
     if step.over:
-        return (
-            f"In CLICK, click rung {step.over[0]}'s number to select the rung, "
-            "and paste over it (Ctrl+V)"
-        )
-    if step.above is None and not step.last:
-        return f"In CLICK, {_PASTE_INTO_NO_RUNGS}"
-    rung, where = (step.last, "After") if step.above is None else (step.above, "Before")
-    return (
-        f"In CLICK, click rung {rung}'s number and press the Insert key. Choose Rung and {where} "
-        "Cursor, set How Many to 1, then click OK. Click the new empty rung's number, then paste "
-        "over it (Ctrl+V)"
-    )
-
-
-def _delete_step_rungs(step: PasteStep) -> str:
-    """Say how to check and then delete the rungs of a step that only deletes.
-
-    The step has no copy, so only the check warns a user who repeats it. The first pane shows
-    the rungs to check against.
-    """
-    if len(step.delete) == 1:
-        select = f"click rung {step.delete[0]}'s number"
-        match, fails, matches = "rung matches the red rung", "it does not match", "it matches"
-    else:
-        select = select_rungs(step.delete[0], step.delete[-1])
-        match, fails, matches = "rungs match the red rungs", "they do not match", "they match"
-    return (
-        f"In CLICK, {select}. Check that the shaded {match} below. If {fails}, do not "
-        f"delete. The delete may already be done. If {matches}, press Delete"
-    )
+        return f"When the selection matches, press {key('Ctrl+V')} to paste over the rung."
+    if _offers_check(step):
+        return f"When the selection matches, press {key('Ctrl+V')} to paste over the empty rung."
+    return f"In CLICK, {_PASTE_INTO_NO_RUNGS}."
 
 
 def _fault(found: Sequence[LegacyEncoding]) -> str:
@@ -1225,7 +1259,8 @@ class ReviewChangesWindow(tk.Toplevel):
             question = _comment_question(
                 name, self._source.label, erased, arriving, whole=step is None
             )
-        agreed = messagebox.askokcancel(
+        agreed = self._ask(
+            messagebox.askokcancel,
             _COMMENT_TITLE,
             question,
             icon=messagebox.WARNING,
@@ -1539,7 +1574,8 @@ class ReviewChangesWindow(tk.Toplevel):
         if not self._maybe_pasted():
             return True
         place = self._place()
-        answer = messagebox.askyesnocancel(
+        answer = self._ask(
+            messagebox.askyesnocancel,
             _PASTED_TITLE,
             self._pasted_question(),
             icon=messagebox.WARNING,
@@ -1618,14 +1654,17 @@ class ReviewChangesWindow(tk.Toplevel):
 
     def _whole_placement(self, name: str) -> str:
         """Say how a whole program goes into CLICK, given what CLICK has of it."""
-        clear_first = f"In CLICK, {delete_rungs(1)}. Then paste (Ctrl+V)"
+        clear_first = (
+            f"In CLICK, {_select(1, None)}. Press {key('Delete')}. Then press {key('Ctrl+V')}"
+        )
         if name in self._unplaced:
             return clear_first  # CLICK holds what was pasted of it before
         change = self._changes.get(name)
         if change is None:
             return (
-                "In CLICK, click rung 1's number. If the program has rungs, press Shift+Down "
-                "until the last rung is shaded too, and press Delete. Then paste (Ctrl+V)"
+                f"In CLICK, click the rung number {rung(1)}. If the program has rungs, press "
+                f"{_SHIFT_DOWN} until the last rung is selected too, and press {key('Delete')}. "
+                f"Then press {key('Ctrl+V')}"
             )
         # A copy ClickNick cannot read may hold rungs even when none could be counted
         if not (change.before or change.unreadable) or name in self._missing_in_click:
@@ -2012,6 +2051,30 @@ class ReviewChangesWindow(tk.Toplevel):
             return False
         return name not in self._only_in_click and not self._whole_program(name, program.rungs)
 
+    def _ask(self, show: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        """Open the message box *show* and return its answer.
+
+        While the box is open, the Ctrl+C check does nothing (_check_step). If the user copied
+        CLICK's rungs then, the card says so once the caller is done with the answer.
+        """
+        self._questions += 1
+        try:
+            return show(*args, **kwargs)
+        finally:
+            self._questions -= 1
+            if not self._questions and self._copy_dropped:
+                self._copy_dropped = False
+                self.after_idle(self._say_copy_dropped)
+
+    def _say_copy_dropped(self) -> None:
+        """Say that a copy in CLICK came while a box was open, if the card still waits on one."""
+        if not self.winfo_exists() or self._check_step() is None:
+            return
+        self._say(
+            "ClickNick did not check the rungs that you copied while a question was open. "
+            f"Press {key('Ctrl+C')} in CLICK again."
+        )
+
     def _say(self, message: str) -> None:
         """Show *message* on the card until the step changes."""
         self._message = message
@@ -2022,8 +2085,15 @@ class ReviewChangesWindow(tk.Toplevel):
         self._say("")
 
     def _update_card(self) -> None:
-        """Bring the card up to date with the current step and what is being looked at."""
+        """Bring the card up to date with the current step and what is being looked at.
+
+        Watch for a copy in CLICK only while the card asks for one (_check_step).
+        """
         self._card_view.show(self._card())
+        if self._check_step() is None:
+            self._copy_watch.stop()
+        else:
+            self._copy_watch.start()
         self._fit_later()
 
     def _card(self) -> StepCard:
@@ -2192,6 +2262,54 @@ class ReviewChangesWindow(tk.Toplevel):
             self._next_line("after the rungs appear in CLICK", enabled=copied),
         )
 
+    def _checked_lines(self, step: PasteStep) -> tuple[CardLine, ...]:
+        """Return the lines of a step that the user checks with Ctrl+C in CLICK.
+
+        Copy stays as the way to copy without the check. A delete step has nothing to copy.
+        """
+        copied = self._copied
+        if step.delete:
+            matched = self._matched_here()
+            them = "it" if len(step.delete) == 1 else "them"
+            return (
+                CardLine(_select_line(step), current=not matched),
+                CardLine(
+                    f"{_check_line(step)} Or compare the selection with the red rungs by eye."
+                ),
+                CardLine(_act_line(step), current=matched),
+                self._next_line(f"after you delete {them}"),
+            )
+        rungs = _count_rungs(len(step.rungs))
+        held = (
+            f"You copied {rungs} here. Then you copied rungs in CLICK, and they replaced the "
+            "new rungs on the clipboard."
+            if self._replaced_at is not None and self._replaced_at == self._place()
+            else f"{rungs} on the clipboard."
+        )
+        copy = (
+            CardLine(
+                f"{held} To copy again, click the program's row.",
+                "Copied",
+                enabled=False,
+                done=True,
+                numbered=False,
+            )
+            if copied
+            else CardLine(
+                "Or copy here, and check the selection by eye.",
+                f"Copy {rungs}",
+                "action",
+                numbered=False,
+            )
+        )
+        return (
+            CardLine(_select_line(step), current=not copied),
+            CardLine(_check_line(step)),
+            copy,
+            CardLine(_act_line(step), current=copied),
+            self._next_line("after the rungs appear in CLICK", enabled=copied),
+        )
+
     def _new_subroutine_lines(self, idx: int) -> tuple[CardLine, ...]:
         """Return the line that creates the row's subroutine in CLICK, if it may be missing."""
         if not self._can_add_subroutine(idx):
@@ -2340,26 +2458,22 @@ class ReviewChangesWindow(tk.Toplevel):
             self._spacing_note(name, step.block),
             self._stepped_line(name),
         ]
-        if step.rungs:
-            rungs = _count_rungs(len(step.rungs))
-            lines = self._copy_lines(rungs, f"Copy {rungs}", _where_to_paste(step))
-        else:
+        if self._asks_before_delete(name, step):
             them = "it" if len(step.delete) == 1 else "them"
-            if self._asks_before_delete(name, step):
-                lines = (
-                    CardLine(
-                        f"{self._delete_line(name, step)}.",
-                        self._delete_label(name, step),
-                        "action",
-                        current=True,
-                    ),
-                    self._next_line(f"after you delete {them}", enabled=False),
-                )
-            else:
-                lines = (
-                    CardLine(f"{_delete_step_rungs(step)}.", current=True),
-                    self._next_line(f"after you delete {them}"),
-                )
+            lines: tuple[CardLine, ...] = (
+                CardLine(
+                    f"{self._delete_line(name, step)}.",
+                    self._delete_label(name, step),
+                    "action",
+                    current=True,
+                ),
+                self._next_line(f"after you delete {them}", enabled=False),
+            )
+        elif _offers_check(step):
+            lines = self._checked_lines(step)
+        else:
+            rungs = _count_rungs(len(step.rungs))
+            lines = self._copy_lines(rungs, f"Copy {rungs}", _act_line(step).removesuffix("."))
         return StepCard(
             _step_title(step),
             f"{name}, step {number} of {total}",
@@ -2477,7 +2591,7 @@ class ReviewChangesWindow(tk.Toplevel):
         if create:
             lines = (*create, self._next_line("after CLICK has the subroutine"))
             return f"Create {Path(name).stem} in CLICK", where, (), lines
-        delete = CardLine(f"In CLICK, {delete_rungs(1)}.", current=True)
+        delete = CardLine(f"In CLICK, {_select(1, None)}. Press {key('Delete')}.", current=True)
         return title, where, notes, (delete, self._next_line("after you delete them"))
 
     def _toggle_kept(self, name: str) -> None:
@@ -2847,10 +2961,12 @@ class ReviewChangesWindow(tk.Toplevel):
     # Clipboard
     # ------------------------------------------------------------------
 
-    def _copy_rungs(self, idx: int, step: PasteStep | None) -> bool:
+    def _copy_rungs(self, idx: int, step: PasteStep | None, *, checked: str = "") -> bool:
         """Copy a program to the clipboard, or just the rungs of *step*.
 
-        Return whether the clipboard now holds them.
+        *checked* is the card's message after a check of the user's copy in CLICK matched. The
+        user is then in CLICK, so the copy asks nothing, and a large paste is a line of the
+        message, not a box. Return whether the clipboard now holds the rungs.
         """
         name = self._items[idx][0]
         program = self._programs.get(name)
@@ -2887,7 +3003,7 @@ class ReviewChangesWindow(tk.Toplevel):
                     "then copy again"
                 )
                 return False
-            if not self._agrees_to_lose_comments(name, step):
+            if not checked and not self._agrees_to_lose_comments(name, step):
                 return False
             result = prepare_rungs_load(
                 rungs,
@@ -2897,6 +3013,7 @@ class ReviewChangesWindow(tk.Toplevel):
                 first_rung=group[0] if group else 1,
             )
             copy_to_clipboard(result.payload, owner_hwnd=click_hwnd)
+            self._replaced_at = None
         except RuntimeError as exc:
             # Only ladder/clipboard.py raises RuntimeError here, and its errors name what failed
             self._say(str(exc))
@@ -2914,15 +3031,181 @@ class ReviewChangesWindow(tk.Toplevel):
             msg = f"Added {count} missing {addresses} to CLICK's database."
         elif result.mdb_error:
             msg = f"Could not add the rungs' addresses to CLICK's database: {result.mdb_error}"
+        if checked:
+            large = (
+                f"{what} has {result.rung_count} rungs. Pasting this might take a while, and "
+                "CLICK may freeze until it finishes."
+                if result.rung_count >= _SLOW_PASTE_RUNGS
+                else ""
+            )
+            self._say("\n".join(part for part in (checked, msg, large) if part))
+            return True
         self._say(msg)
         if result.rung_count >= _SLOW_PASTE_RUNGS:
-            messagebox.showinfo(
+            self._ask(
+                messagebox.showinfo,
                 "Large paste",
                 f"{what} has {result.rung_count} rungs.\n\n"
                 "Pasting this might take a while, and CLICK may freeze until it finishes.",
                 parent=self,
             )
         return True
+
+    # ------------------------------------------------------------------
+    # The Ctrl+C check of the selection in CLICK
+    # ------------------------------------------------------------------
+
+    def _check_step(self) -> tuple[str, PasteStep] | None:
+        """Return the current row and step if the card asks the user to check with Ctrl+C.
+
+        The card asks only while it shows the current step's lines, and only for a step that
+        pastes over or deletes rungs that the user selects. A whole program, a paste into a
+        program with no rungs, and a delete that first asks about a comment have no check.
+        Nothing is checked while a message box is open (_ask). Tk runs its timers then, and
+        the step may change when the box closes.
+        """
+        idx = self._current_idx
+        if idx is None or self._questions or self._is_nickname_step(idx):
+            return None
+        name = self._items[idx][0]
+        step = self._current_step()
+        if (
+            step is None
+            or name not in self._changes
+            or self._rest_skipped(name)
+            or self._view_name != name
+            or self._view_block != step.block
+            or not _offers_check(step)
+            or self._asks_before_delete(name, step)
+        ):
+            return None
+        return name, step
+
+    def _matched_here(self) -> bool:
+        """Return whether a check of the user's copy matched the current step."""
+        return self._matched_at is not None and self._matched_at == self._place()
+
+    def _in_click(self) -> dict[str, list[Rung] | None]:
+        """Return every program that CLICK may hold now, with its rungs as CLICK holds them.
+
+        A program is None if ClickNick does not know its rungs in CLICK:
+
+        - The folder's CSV could not be read (_left_out), so ClickNick did not read CLICK's.
+        - CLICK holds pastes of it that ClickNick cannot place (_unplaced).
+        - ClickNick cannot read all of CLICK's copy (``unreadable``).
+
+        A program in the folder that CLICK lacks has no rungs until it is pasted. A program
+        only in CLICK keeps its rungs even after its row is done, because the user may keep
+        it, or may not have deleted it yet.
+        """
+        programs: dict[str, list[Rung] | None] = {}
+        for name, change in self._changes.items():
+            if name in self._unplaced or change.unreadable:
+                programs[name] = None
+            else:
+                skipped = frozenset(change.differences) - self._pasted.get(name, frozenset())
+                programs[name] = change.merged(skipped)
+        for name, change in self._only_in_click.items():
+            programs[name] = None if change.unreadable else list(change.before)
+        for name in self._left_out_names():
+            programs[name] = None
+        return programs
+
+    def _copy_and_paste(self, label: str, *, question: bool = False) -> str:
+        """Say how to copy the step's rungs here and paste them, after "Then " or "Then, ".
+
+        *label* is the Copy button's text. After a copy, the button reads "Copied" until the
+        user clicks the program's row again. *question* says that Copy first asks about a
+        comment that ClickNick could not read.
+        """
+        click = f'click "{label}" here'
+        if self._copied:
+            click = f'click the program\'s row, then "{label}"'
+        if question:
+            return f"{click}, and answer the question. Then press {key('Ctrl+V')}"
+        return f"{click}, and press {key('Ctrl+V')}"
+
+    def _on_click_copy(self) -> None:
+        """Check the rungs that the user copied in CLICK against the current step.
+
+        Only a match (Outcome.MATCH) of a step that pastes puts the step's rungs on the
+        clipboard, as Copy does. Every other result leaves the clipboard as CLICK left it.
+        Say on the card what the check found.
+        """
+        if self._questions:
+            # The step may change when the box closes. _ask says on the card that the copy
+            # was not checked.
+            self._copy_dropped = True
+            return
+        target = self._check_step()
+        if target is None or self._current_idx is None:
+            return
+        name, step = target
+        idx = self._current_idx
+        try:
+            data = read_from_clipboard()
+        except Exception:
+            # The copy was replaced, or another program holds the clipboard open
+            self._say(
+                f"ClickNick could not read the clipboard. Press {key('Ctrl+C')} in CLICK again."
+            )
+            return
+        program = self._programs[name].rungs or ()
+        new = [program[number - 1] for number in step.rungs if number <= len(program)]
+        selected = step.over or step.delete
+        others = self._in_click()
+        held = others.pop(name, None)
+        if held is None:
+            return  # _check_step leaves out a program that ClickNick does not know
+        check = check_copy(
+            decode_copied(data),
+            held,
+            selected,
+            new,
+            ignore_spacing=self._ignore_spacing_var.get(),
+            # The user may have copied the same rungs in another program
+            others=others,
+        )
+        matched = check.outcome is Outcome.MATCH
+        label = f"Copy {_count_rungs(len(step.rungs))}"
+        # Copy asks a question first, and a box must not open while the user is in CLICK
+        asks = any(self._unread_comments(name, step))
+        by_eye = "Compare the selection with the red rungs by eye."
+        if step.delete:
+            then = f"Press {key('Delete')}."
+            unsure = f"Then press {key('Delete')}."
+            by_eye += f" Then press {key('Delete')}."
+        else:
+            then = f"The new rungs are on the clipboard. Press {key('Ctrl+V')}."
+            if asks:
+                steps = self._copy_and_paste(label, question=True)
+                then = f"{steps[:1].upper()}{steps[1:]}."
+            unsure = f"Then {self._copy_and_paste(label, question=asks)}."
+            by_eye += f" {unsure}"
+        message = check_text(
+            check,
+            selected,
+            verb="deletes" if step.delete else "replaces",
+            program=name,
+            empty=_new_empty_rung(step),
+            then=then,
+            unsure=unsure,
+            by_eye=by_eye,
+        )
+        self._matched_at = self._place() if matched else None
+        if matched and step.rungs and not asks:
+            # _copy_rungs says why if the copy fails
+            self._copy_rungs(idx, step, checked=message)
+            return
+        if check.outcome is Outcome.PASTED:
+            # CLICK copied the step's new rungs, so the clipboard holds them, and CLICK may
+            # hold the paste. As after Copy, Next is on, and leaving the step asks first.
+            self._copied = True
+            self._replaced_at = None
+        else:
+            # The clipboard now holds the user's copy, not the step's new rungs
+            self._replaced_at = self._place()
+        self._say(message)
 
     # ------------------------------------------------------------------
     # New subroutine in CLICK
@@ -3367,10 +3650,11 @@ class ReviewChangesWindow(tk.Toplevel):
         self._ignore_spacing_var.set(not ignore)
         if refusal := self._flip_refusal():
             # The status line keeps the step that the user is on
-            messagebox.showinfo(_IGNORE_SPACING, refusal, parent=self)
+            self._ask(messagebox.showinfo, _IGNORE_SPACING, refusal, parent=self)
             return
         if self._has_choices():
-            agreed = messagebox.askokcancel(
+            agreed = self._ask(
+                messagebox.askokcancel,
                 _IGNORE_SPACING,
                 "Changing this option starts the review over. It clears your skips, other "
                 "choices and done marks. Nothing changes in CLICK.",
@@ -3422,7 +3706,7 @@ class ReviewChangesWindow(tk.Toplevel):
         seen = _tips_seen_path()
         if not self.winfo_exists() or seen.exists():
             return
-        messagebox.showinfo("First-Time Tips", _FIRST_TIME_TIPS, parent=self)
+        self._ask(messagebox.showinfo, "First-Time Tips", _FIRST_TIME_TIPS, parent=self)
         try:
             seen.parent.mkdir(parents=True, exist_ok=True)
             seen.touch()
@@ -3456,7 +3740,7 @@ class ReviewChangesWindow(tk.Toplevel):
 
     def _on_restart(self) -> None:
         question = self._restart_question()
-        if question and not messagebox.askyesno("Restart", question, parent=self):
+        if question and not self._ask(messagebox.askyesno, "Restart", question, parent=self):
             return
         self._start()
 
@@ -3643,6 +3927,7 @@ class ReviewChangesWindow(tk.Toplevel):
 
     def destroy(self) -> None:
         self._fit_timer.cancel()
+        self._copy_watch.stop()
         if self._watch:
             self.after_cancel(self._watch)
         if self._tips:
@@ -3777,6 +4062,17 @@ class ReviewChangesWindow(tk.Toplevel):
         # The height of the list that the user dragged to, or None
         self._list_height: int | None = None
         self._fit_timer = LayoutTimer(self, self._fit)
+        # Watches for a copy in CLICK while the card asks the user to check with Ctrl+C
+        self._copy_watch = CopyWatch(self, self._on_click_copy)
+        # The _place of the step whose check matched the user's copy, or None
+        self._matched_at: tuple[object, ...] | None = None
+        # The _place of the step whose copied rungs the user's copy in CLICK then replaced on
+        # the clipboard, or None. Only that step's card says so.
+        self._replaced_at: tuple[object, ...] | None = None
+        # How many message boxes are open (_ask)
+        self._questions = 0
+        # True if the user copied CLICK's rungs while a box was open. Nothing checked them.
+        self._copy_dropped = False
         self._watch = ""  # The timer of _watch_saved_program
         self._tips = ""  # The timer of _show_first_time_tips
         # Program name -> the rung numbers asked for. After the comparison, the differences

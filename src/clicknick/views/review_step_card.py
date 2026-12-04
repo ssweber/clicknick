@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import tkinter as tk
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -21,8 +22,66 @@ _TEXT = "#000000"
 _MUTED = "#586069"
 _NOTE = "#842029"
 _DONE = "#1a7f37"
+_KEY = "#eceff3"
+_RUNG = "#fff8c5"
 # When the card has too little room, the notes keep this many rows and scroll
 _NOTE_ROWS_MIN = 1
+
+# A card's text marks a key as ⟦Ctrl+V⟧ and a rung number as ⟪19⟫. The card draws each one
+# as a small box.
+_KEY_OPEN, _KEY_CLOSE = "⟦", "⟧"
+_RUNG_OPEN, _RUNG_CLOSE = "⟪", "⟫"
+_MARKED = re.compile(
+    f"({_KEY_OPEN}[^{_KEY_CLOSE}]*{_KEY_CLOSE}|{_RUNG_OPEN}[^{_RUNG_CLOSE}]*{_RUNG_CLOSE})"
+)
+# A space on each side keeps the text off the box's edge. Tk never breaks a line at this space.
+_PAD = " "
+
+
+def key(name: str) -> str:
+    """Return *name*, such as ``Ctrl+V``, marked to show as a key on the card."""
+    return f"{_KEY_OPEN}{name}{_KEY_CLOSE}"
+
+
+def rung(number: int) -> str:
+    """Return *number* marked to show as a box on the card, like CLICK's rung number."""
+    return f"{_RUNG_OPEN}{number}{_RUNG_CLOSE}"
+
+
+def plain(text: str) -> str:
+    """Return *text* with each box as the word in square brackets, such as ``[Ctrl+V]``."""
+    for mark in (_KEY_OPEN, _RUNG_OPEN):
+        text = text.replace(mark, "[")
+    for mark in (_KEY_CLOSE, _RUNG_CLOSE):
+        text = text.replace(mark, "]")
+    return text
+
+
+def _insert_marked(text: tk.Text, content: str, *tags: str) -> None:
+    """Insert *content* at the end of *text*, with each marked key or rung number in a box."""
+    for part in _MARKED.split(content):
+        if not part:
+            continue
+        if part[0] == _KEY_OPEN:
+            text.insert(tk.END, f"{_PAD}{part[1:-1]}{_PAD}", (*tags, "key"))
+        elif part[0] == _RUNG_OPEN:
+            text.insert(tk.END, f"{_PAD}{part[1:-1]}{_PAD}", (*tags, "rung"))
+        else:
+            text.insert(tk.END, part, tags)
+
+
+def _box_tags(text: tk.Text, bold: tkfont.Font) -> None:
+    """Set how *text* draws a key and a rung number."""
+    text.tag_configure("key", background=_KEY, relief=tk.RAISED, borderwidth=1, font=bold)
+    text.tag_configure("rung", background=_RUNG, relief=tk.SOLID, borderwidth=1, font=bold)
+
+
+def _rows(text: tk.Text) -> int:
+    """Return how many rows *text* takes at its width, or 1 before Tk has laid it out."""
+    if text.winfo_width() <= 1:
+        return 1
+    rows = text.tk.call(text, "count", "-update", "-displaylines", "1.0", "end")
+    return max(int(rows[0] if isinstance(rows, tuple) else rows or 1), 1)
 
 
 @dataclass(frozen=True)
@@ -54,11 +113,11 @@ class StepCard:
 
     @property
     def text(self) -> str:
-        """Return every text of the card, one per line."""
+        """Return every text of the card, one per line, with each box in square brackets."""
         parts = [self.title, self.where, self.message, *self.notes]
         for line in self.lines:
             parts += [line.button, line.text]
-        return "\n".join(part for part in parts if part)
+        return plain("\n".join(part for part in parts if part))
 
 
 class StepCardView(tk.Frame):
@@ -83,7 +142,9 @@ class StepCardView(tk.Frame):
         self._buttons: dict[str, ttk.Button] = {}
         # Each label that wraps, and how many pixels its line takes beside it
         self._wrapped: list[tuple[tk.Label, int]] = []
-        base = tkfont.nametofont("TkDefaultFont", root=self)
+        # The text of each numbered line. Fit sets the height of each one to its rows.
+        self._line_texts: list[tk.Text] = []
+        base = self._base = tkfont.nametofont("TkDefaultFont", root=self)
         self._bold = base.copy()
         self._bold.configure(weight="bold")
         self._title_font = self._bold.copy()
@@ -113,6 +174,7 @@ class StepCardView(tk.Frame):
         )
         bind_scroll_keys(self._notes)
         self._notes.tag_configure("message", foreground=_TEXT, font=self._bold)
+        _box_tags(self._notes, self._bold)
         self._notes_scroll = ttk.Scrollbar(
             self._notes_frame, orient=tk.VERTICAL, command=self._notes.yview
         )
@@ -157,7 +219,7 @@ class StepCardView(tk.Frame):
         for text, tag in ((card.message, "message"), ("\n".join(card.notes), "")):
             if text:
                 gap = "\n" if self._notes.compare("end-1c", "!=", "1.0") else ""
-                self._notes.insert(tk.END, gap + text, tag)
+                _insert_marked(self._notes, gap + text, tag)
         self._notes.configure(state=tk.DISABLED)
         if card.message or card.notes:
             self._notes_frame.pack(fill=tk.X, before=self._lines)
@@ -167,6 +229,7 @@ class StepCardView(tk.Frame):
             child.destroy()
         self._buttons = {}
         self._wrapped = list(self._wrapped_always)
+        self._line_texts = []
         number = 0
         for line in card.lines:
             number += line.numbered
@@ -191,7 +254,6 @@ class StepCardView(tk.Frame):
             font=self._bold,
             text=mark,
         ).pack(fill=tk.X)
-        beside = self._number_width + 4
         if line.button:
             button = ttk.Button(
                 row,
@@ -202,11 +264,35 @@ class StepCardView(tk.Frame):
             button.pack(side=tk.LEFT, padx=(0, 8))
             if line.enabled:
                 self._buttons.setdefault(line.command, button)
-            beside += button.winfo_reqwidth() + 8
         if line.text:
-            label = self._label(row, background=background, text=line.text)
-            label.pack(side=tk.LEFT, fill=tk.X, expand=True)
-            self._wrapped.append((label, beside))
+            text = tk.Text(
+                row,
+                wrap=tk.WORD,
+                height=1,
+                width=1,
+                font=self._base,
+                background=background,
+                foreground=_TEXT,
+                relief=tk.FLAT,
+                borderwidth=0,
+                highlightthickness=0,
+                padx=0,
+                pady=0,
+                spacing1=1,
+                spacing3=1,
+                cursor="arrow",
+                takefocus=False,
+            )
+            _box_tags(text, self._bold)
+            _insert_marked(text, line.text)
+            text.configure(state=tk.DISABLED)
+            text.pack(side=tk.LEFT, fill=tk.X, expand=True)
+            self._line_texts.append(text)
+
+    @property
+    def line_texts(self) -> list[tk.Text]:
+        """The text of each line, as drawn."""
+        return list(self._line_texts)
 
     def fit(self, width: int, height: int) -> int:
         """Wrap the texts to *width*, and shrink the notes if the card is higher than *height*.
@@ -216,6 +302,10 @@ class StepCardView(tk.Frame):
         inner = max(width - 2 * (8 + 2), 100)
         for label, beside in self._wrapped:
             label.configure(wraplength=max(inner - beside - 4, 80))
+        if self._line_texts:
+            self.update_idletasks()  # Each text must have its width before Tk counts its rows
+            for text in self._line_texts:
+                text.configure(height=_rows(text))
         if self._card is None or not (self._card.message or self._card.notes):
             self.update_idletasks()
             return self.winfo_reqheight()
@@ -224,7 +314,7 @@ class StepCardView(tk.Frame):
         self._notes.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self._notes.configure(height=1, takefocus=False)
         self.update_idletasks()  # The text must have its width before Tk counts its rows
-        rows = self._note_rows()
+        rows = _rows(self._notes)
         self._notes.configure(height=rows)
         self.update_idletasks()
         needed = self.winfo_reqheight()
@@ -239,10 +329,3 @@ class StepCardView(tk.Frame):
             self.update_idletasks()
             needed = self.winfo_reqheight()
         return needed
-
-    def _note_rows(self) -> int:
-        """Return how many rows the message and the notes take."""
-        if self._notes.winfo_width() <= 1:
-            return 1
-        rows = self._notes.tk.call(self._notes, "count", "-update", "-displaylines", "1.0", "end")
-        return max(int(rows[0] if isinstance(rows, tuple) else rows or 1), 1)

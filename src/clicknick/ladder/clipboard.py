@@ -29,6 +29,9 @@ _user32.OpenClipboard.argtypes = [ctypes.c_void_p]
 _user32.GetClipboardOwner.restype = ctypes.c_void_p
 _user32.EmptyClipboard.restype = ctypes.c_bool
 _user32.CloseClipboard.restype = ctypes.c_bool
+_user32.GetClipboardSequenceNumber.restype = ctypes.c_uint32
+_user32.IsClipboardFormatAvailable.argtypes = [ctypes.c_uint]
+_user32.IsClipboardFormatAvailable.restype = ctypes.c_bool
 GMEM_MOVEABLE = 0x0002
 
 #: "CLICK Programming Software (Version4.00) - Project.ckp - [Main Program]"
@@ -147,6 +150,34 @@ def copy_to_clipboard(data: bytes, owner_hwnd: int | None = None) -> None:
             raise RuntimeError(_copy_failed("SetClipboardData"))
     finally:
         _user32.CloseClipboard()
+    global _own_copy
+    _own_copy = clipboard_sequence()
+
+
+# The clipboard's change count just after this process last wrote CLICK's rungs to it
+_own_copy: int | None = None
+
+
+def clipboard_sequence() -> int:
+    """Return the number that Windows adds 1 to at each change of the clipboard.
+
+    The call does not open the clipboard and does not read what is on it.
+    """
+    return int(_user32.GetClipboardSequenceNumber())
+
+
+def holds_click_rungs() -> bool:
+    """Return whether the clipboard holds CLICK's own format. The clipboard stays closed."""
+    return bool(_user32.IsClipboardFormatAvailable(CLICK_CLIPBOARD_FORMAT))
+
+
+def holds_own_copy() -> bool:
+    """Return whether the clipboard still holds the rungs that this process last copied.
+
+    ``copy_to_clipboard`` writes them, for Review Changes and for Load Ladder CSV. Another
+    process, such as ``clicknick-rung load``, is not seen. The clipboard stays closed.
+    """
+    return _own_copy is not None and _own_copy == clipboard_sequence()
 
 
 def read_from_clipboard() -> bytes:

@@ -449,6 +449,19 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
 - Unsaved paste then a re-export taking it back: delete all rungs + paste whole -> CLICK holds the new export.
 - Paste a step, Sync in ClickNick, back to Review Changes -> goes on from the paste.
 - Next without pasting, then save in CLICK -> that program is a step again.
+- Ctrl+C check: in a step that replaces rungs 2 to 4, click rung 2's number, press Shift+Down twice and press
+  Ctrl+C -> the card says "Selection matches rungs 2 to 4". Ctrl+V then pastes the new rungs.
+- Ctrl+C check: select one rung too many and press Ctrl+C -> the card says "one rung too many" and names it.
+  Ctrl+V in CLICK then pastes the rungs that you copied, not the new ones.
+- Ctrl+C check on a new empty rung: press Insert, add one rung, click its number and press Ctrl+C -> the card
+  says "Selection is an empty rung". If it says "does not match", ClickNick does not read CLICK's empty rung as
+  empty.
+- Ctrl+C check with only the cursor in a rung's logic, not on its number -> what does the card say? CLICK may
+  copy the rung, one cell or nothing.
+- Ctrl+C check that includes main's End rung -> the card names the End. If it says "does not match" with no End,
+  CLICK leaves the End out of a copy.
+- Ctrl+C check of a rung with a Math, with Show Nicknames on in CLICK -> the card says "Selection matches" or
+  asks you to check by eye. It must not say "does not match".
 
 ### Simulator (all 4b, a "save in CLICK" being a regenerated mock project)
 - Save in CLICK while the simulation runs -> notice; nothing changes until you choose.
