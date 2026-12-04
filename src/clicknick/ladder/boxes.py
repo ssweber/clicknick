@@ -67,10 +67,14 @@ class Field:
 
 @dataclass(frozen=True)
 class Info:
-    """A bold name on the left and plain text on the right, one line tall."""
+    """A bold name on the left and plain text on the right, one line tall.
+
+    With *badge*, the text has its type badge before it, as a Send's Slave ID and Slave Addr have.
+    """
 
     name: str
     text: str
+    badge: bool = False
 
 
 @dataclass(frozen=True)
@@ -229,10 +233,10 @@ def _modbus_lines(token: Send | Receive) -> list[Line]:
     if isinstance(target, ModbusTcpTarget):
         lines.append(Info("IPAddress", target.ip))
         lines.append(Info("ServerPortNo", str(target.port)))
-    lines.append(Info("Slave ID", str(target.device_id)))
+    lines.append(Info("Slave ID", str(target.device_id), badge=True))
     if token.function_code is not None:
         lines.append(Info("Modbus Function Code", f"{token.function_code:02}"))
-    lines.append(Info("Slave Addr", _remote(token)))
+    lines.append(Info("Slave Addr", _remote(token), badge=True))
     # CLICK names the count by what moves. Word Swap shows only for words, as ON or OFF.
     bits = _moves_bits(token)
     if token.quantity != 1:

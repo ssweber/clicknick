@@ -286,6 +286,22 @@ def test_a_send_or_receive_of_bits_counts_bits_and_has_no_word_swap(token):
     assert "Word Swap" not in shown
 
 
+@pytest.mark.parametrize(
+    ("remote", "source", "letter"), [("DS1", "DS160..DS161", "I"), ("C1", "C180..C183", "B")]
+)
+def test_slave_id_and_slave_addr_have_a_type_badge(remote, source, letter):
+    # CLICK shows an I badge before the Slave ID 1, and the badge of the remote address's bank.
+    token = (
+        f'send(target={TCP},remote_start="{remote}",source={source},sending=C1,success=C2,error=C3)'
+    )
+    drawing = lay_out_rung(one_rung(token, "C21"), M)
+    shown = [s for s in drawing.shapes if isinstance(s, Text)]
+    badge_at = {s.y: s.text for s in shown if s.font == "badge"}
+    value_at = {s.text: s.y for s in shown if s.font == "addr"}
+    assert badge_at[value_at["1"]] == "I"
+    assert badge_at[value_at[remote]] == letter
+
+
 def test_a_type_with_no_row_still_draws_as_a_named_box():
     class Gadget:
         pass

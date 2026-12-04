@@ -903,7 +903,10 @@ class _Layout:
         ]
         for line in lines:
             if isinstance(line, Info):
-                widths.append(m.width(line.name, "bold") + m.line + m.width(line.text, "addr"))
+                badge_w = m.badge + 3 if line.badge else 0
+                widths.append(
+                    m.width(line.name, "bold") + m.line + badge_w + m.width(line.text, "addr")
+                )
             elif isinstance(line, Plain):
                 widths.append(m.width(line.text, "addr"))
             elif isinstance(line, Pattern):
@@ -968,16 +971,21 @@ class _Layout:
                         )
             elif isinstance(line, Info):
                 out.append(Text(bx + pad, y, line.name, "bold", "ink", "nw"))
-                out.append(
-                    Text(
-                        bx + w - pad,
-                        y,
-                        self.fit(line.text, "addr", w - 3 * pad - m.width(line.name, "bold")),
-                        "addr",
-                        "ink",
-                        "ne",
+                if line.badge:
+                    # The text ends at the box's right edge, with its type badge just before it.
+                    start = bx + w - pad - self.operand_width(line.text)
+                    self.operand(out, start, y + m.line / 2, line.text)
+                else:
+                    out.append(
+                        Text(
+                            bx + w - pad,
+                            y,
+                            self.fit(line.text, "addr", w - 3 * pad - m.width(line.name, "bold")),
+                            "addr",
+                            "ink",
+                            "ne",
+                        )
                     )
-                )
             elif isinstance(line, Plain):
                 out.append(
                     Text(bx + pad, y, self.fit(line.text, "addr", w - 2 * pad), "addr", "ink", "nw")
