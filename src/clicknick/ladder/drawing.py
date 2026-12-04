@@ -9,6 +9,7 @@ the measuring function. So this module needs no Tk, and the tests run without a 
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -88,6 +89,7 @@ class Arc:
     start: float
     extent: float
     color: str = "ink"
+    width: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -605,7 +607,7 @@ class _Layout:
             end = self.pulse(out, end + 1, y - ry)
         if icon:
             # CLICK puts the Toggle icon at the coil's lower right.
-            end = self.icon(out, icon, end + round(0.3 * m.line), y + ry / 2)
+            end = self.icon(out, icon, end + round(0.8 * m.line), y + ry / 2)
         return end
 
     def small_badge(self, out: list[Shape], x: float, top: float, letter: str, fill: str) -> float:
@@ -628,44 +630,68 @@ class _Layout:
         out.append(Line(x + 3 * q - 0.5, top + b - 2, x + b - 1, top + b - 2))
         return x + b
 
-    def icon_size(self) -> int:
-        return max(10, round(1.1 * self.m.line))
+    def icon_size(self, name: str = "") -> int:
+        """Return the width of an Out mode's icon. The Toggle icon is about as tall as a capital letter."""
+        if name == "toggle":
+            return max(7, round(0.6 * self.m.line))
+        return max(12, round(1.2 * self.m.line))
 
     def icon(self, out: list[Shape], name: str, x: float, y: float) -> float:
-        """Draw the small symbol of an Out mode with its left edge at *x*, centred on *y*. Return its right."""
-        s = self.icon_size()
-        h = s / 2
+        """Draw the small symbol of an Out mode with its left edge at *x*, centred on *y*. Return its right.
+
+        The shapes copy the look of CLICK 4.00's icons. They are drawn from lines, arcs and polygons.
+        """
+        s = self.icon_size(name)
         color = "icon"
         if name == "wave":
-            pts = [
-                (x, y + 1),
-                (x + s * 0.2, y + 1),
-                (x + s * 0.2, y - h + 2),
-                (x + s * 0.45, y - h + 2),
-                (x + s * 0.45, y + h - 2),
-                (x + s * 0.7, y + h - 2),
-                (x + s * 0.7, y - h + 2),
-                (x + s * 0.85, y - h + 2),
-                (x + s * 0.85, y + 1),
-                (x + s, y + 1),
-            ]
-            for (ax, ay), (bx, by) in zip(pts, pts[1:], strict=False):
-                out.append(Line(ax, ay, bx, by, color))
+            # A tall hump, a short hump, and an arrowhead that points down at the short hump's right foot
+            foot = y + s * 0.2
+            out.append(Arc(x, y - s * 0.3, x + s * 0.45, foot + s * 0.5, 0, 180, color, 2))
+            out.append(Line(x, foot - s * 0.05, x, foot + s * 0.15, color, 2))
+            out.append(
+                Arc(x + s * 0.45, y - s * 0.05, x + s * 0.78, foot + s * 0.25, 0, 180, color, 2)
+            )
+            tip = x + s * 0.78
+            a = max(3, s * 0.18)
+            out.append(
+                Poly((tip, foot + a, tip - a, foot - a * 0.2, tip + a, foot - a * 0.2), color)
+            )
         elif name == "beacon":
-            out.append(Arc(x + s * 0.2, y - h + 3, x + s * 0.8, y + h + 3, 0, 180, color))
-            out.append(Line(x + s * 0.15, y + 3, x + s * 0.85, y + 3, color))
-            out.append(Line(x + s * 0.1, y + h, x + s * 0.9, y + h, color, 2))
-            out.append(Line(x + s * 0.5, y - h, x + s * 0.5, y - h + 2, color))
-            out.append(Line(x, y - h + 2, x + s * 0.15, y - 1, color))
-            out.append(Line(x + s, y - h + 2, x + s * 0.85, y - 1, color))
+            # A filled dome on a base bar, with rays around the top
+            cx = x + s / 2
+            out.append(Rect(x + s * 0.12, y + s * 0.3, x + s * 0.88, y + s * 0.42, "ink", "ink"))
+            out.append(Rect(x + s * 0.3, y - s * 0.02, x + s * 0.7, y + s * 0.3, "ink", "ink"))
+            out.append(Oval(x + s * 0.3, y - s * 0.2, x + s * 0.7, y + s * 0.16, "ink", "ink"))
+            hub = y - s * 0.02
+            for degrees in (0, 30, 60, 90, 120, 150, 180):
+                angle = math.radians(degrees)
+                dx, dy = math.cos(angle), -math.sin(angle)
+                out.append(
+                    Line(
+                        cx + dx * s * 0.28,
+                        hub + dy * s * 0.28,
+                        cx + dx * s * 0.56,
+                        hub + dy * s * 0.56,
+                        color,
+                        2,
+                    )
+                )
         elif name == "clock":
-            out.append(Oval(x, y - h, x + s, y + h, color))
-            out.append(Line(x + h, y, x + h, y - h + 2, color))
-            out.append(Line(x + h, y, x + h + h * 0.6, y, color))
+            # A thick circle with a gap at the top left, an arrowhead at the gap, and one hand
+            cx, r = x + s / 2, s * 0.42
+            out.append(Arc(cx - r, y - r, cx + r, y + r, 135, 315, color, 2))
+            a = max(2, s * 0.18)
+            top = y - r
+            out.append(Poly((cx - a, top, cx + a * 0.3, top - a, cx + a * 0.3, top + a), color))
+            hand = math.radians(120)
+            out.append(
+                Line(cx, y, cx + math.cos(hand) * r * 0.55, y - math.sin(hand) * r * 0.55, color, 2)
+            )
         elif name == "toggle":
-            # Two upright arrows: the left one points up, the right one points down.
-            a = max(2, s * 0.2)
-            up, down = x + s * 0.3, x + s * 0.7
+            # Two thin upright arrows side by side: the left one points up, the right one points down
+            h = s * 0.6
+            a = max(3, s * 0.3)
+            up, down = x + s * 0.2, x + s * 0.8
             out.append(Line(up, y + h, up, y - h + a, color))
             out.append(Poly((up, y - h, up - a, y - h + a, up + a, y - h + a), color))
             out.append(Line(down, y - h, down, y + h - a, color))
@@ -896,8 +922,8 @@ class _Layout:
             self.label(out, x + stub + r, y - r - 1, output.address, m.cell)
             if icon:
                 # CLICK draws the icon of an Out mode under the circle.
-                size = self.icon_size()
-                self.icon(out, icon, x + stub + r - size / 2, y + r + 2 + size / 2)
+                size = self.icon_size(icon)
+                self.icon(out, icon, x + stub + r - size / 2, y + r + 4 + size / 2)
         elif isinstance(output, Word):
             bracket = round(0.5 * m.line)
             out.append(Line(x + stub, y - bracket, x + stub, y + bracket))

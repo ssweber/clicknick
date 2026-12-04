@@ -140,6 +140,7 @@ def paint(
                 extent=s.extent,
                 style="arc",
                 outline=colors.get(s.color, s.color),
+                width=s.width,
                 tags=tags,
             )
         elif isinstance(s, Poly):
