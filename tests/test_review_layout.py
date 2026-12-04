@@ -315,35 +315,48 @@ def test_no_text_hides_a_rung_to_check_without_a_warning(
 # ---------------------------------------------------------------------------
 
 
-def _rows(pane) -> list[tuple[str, tk.Label]]:
-    """Return the rows of *pane* that show more rungs."""
+def _bars(pane) -> list[tuple[str, tk.Label]]:
+    """Return the text and the label of each bar of *pane* that shows more rungs."""
     return [(label.cget("text"), label) for label in pane._more.values()]
 
 
-def _row(pane, text: str) -> tk.Label:
-    return next(label for shown, label in _rows(pane) if shown == text)
+def _bar(pane, text: str) -> tk.Label:
+    return next(label for shown, label in _bars(pane) if shown == text)
 
 
 def _click(widget: tk.Misc) -> None:
     if isinstance(widget.master, tk.Text):
-        # Tk sends no events to a row that was never in view
+        # Tk sends no events to a bar that was never in view
         widget.master.see(str(widget))
         widget.update_idletasks()
     widget.event_generate("<Button-1>")
+
+
+def _show_bar(window: tk.Misc, label: tk.Misc) -> None:
+    """Scroll *label* into full view, as a user does before a click on it.
+
+    The strip shows or hides from a timer after a scroll, and can cut the bar off again.
+    """
+    for _ in range(3):
+        label.master.see(str(label))
+        _settle(window)
+        time.sleep(0.01)
+        _settle(window)
 
 
 def _numbers(pane) -> list[int | None]:
     return [rung.number for rung in pane._rungs if rung.more is None]
 
 
-def _click_heading(window: ReviewChangesWindow) -> None:
-    """Click the first pane's heading if the panes leave something out."""
-    panes = window._panes
-    if panes._left_out:
-        assert panes.now.heading.cget("text").endswith("(click to show more rungs)")
-        _click(panes.now.heading)
-        _settle(window)
-    assert not panes._left_out
+def _red_places(window: ReviewChangesWindow) -> dict[int | None, int]:
+    """Return how far below the top of the first pane each red rung in view starts."""
+    pane = window._panes.now
+    places = {}
+    for rung, (first, _last) in zip(pane._rungs, pane._lines, strict=True):
+        row = pane.text.dlineinfo(f"{first}.0")
+        if rung.state == "goes" and row is not None:
+            places[rung.number] = pane.text.winfo_rooty() + row[1]
+    return places
 
 
 @pytest.mark.parametrize("size", ["760x420", "760x480", "760x520", "900x480", "900x720"])
@@ -362,7 +375,6 @@ def test_more_rungs_never_hide_a_rung_to_check_without_a_warning(
     window._fit_later()
     _settle(window)
     card = window._card_view._card
-    _click_heading(window)
 
     def _check() -> None:
         _assert_card_uncut(window)
@@ -373,11 +385,16 @@ def test_more_rungs_never_hide_a_rung_to_check_without_a_warning(
     panes = window._panes
     for pane in (panes.now, panes.after_pane, panes.now, panes.now):
         for mark in ("▲", "▼"):
-            found = [label for text, label in _rows(pane) if text.startswith(mark)]
+            found = [label for text, label in _bars(pane) if text.startswith(mark)]
             if found:
+                _show_bar(window, found[0])
+                places, strip = _red_places(window), _strip(window)
                 _click(found[0])
                 _settle(window)
                 _check()
+                # The red rungs stay where they are, so the click alone brings up no strip
+                assert {n: _red_places(window).get(n) for n in places} == places
+                assert bool(_strip(window)) <= bool(strip)
     shown = _numbers(panes.now)
     assert len(shown) > count + 20
     for other in ("760x420", "900x720", "1300x620", size):
@@ -392,35 +409,54 @@ def test_more_rungs_never_hide_a_rung_to_check_without_a_warning(
         _check()
 
 
-def test_rows_show_more_rungs_until_none_are_left(review) -> None:
+def test_bars_show_more_rungs_until_none_are_left(review) -> None:
     click = _coils(1, 20)
     window = review("900x720", click, [*click[:8], *_coils(90, 91), *click[8:]])
     panes = window._panes
-    assert [text for text, _label in _rows(panes.now)] == [
-        "▲ Show 5 more rungs",
-        "▼ Show 5 more rungs",
-    ]
+    assert [text for text, _label in _bars(panes.now)] == ["▲ 5 more", "▼ 5 more"]
 
-    _click(_row(panes.now, "▲ Show 5 more rungs"))
+    _click(_bar(panes.now, "▲ 5 more"))
     _settle(window)
     assert _numbers(panes.now) == [3, 4, 5, 6, 7, 8, None, 9]
-    _click(_row(panes.now, "▲ Show 2 more rungs"))
+    _click(_bar(panes.now, "▲ 2 more"))
     _settle(window)
     assert _numbers(panes.now) == [1, 2, 3, 4, 5, 6, 7, 8, None, 9]
-    assert [text for text, _label in _rows(panes.now)] == ["▼ Show 5 more rungs"]
-    # The other pane shows the numbers after the paste, and has its own rows
+    assert [text for text, _label in _bars(panes.now)] == ["▼ 5 more"]
+    # The other pane shows the numbers after the paste, and has its own bars
     assert _numbers(panes.after_pane) == [9, 10]
-    _click(_row(panes.after_pane, "▼ Show 5 more rungs"))
+    after_bars = _bars(panes.after_pane)
+    _click(_bar(panes.now, "▼ 5 more"))
+    _settle(window)
+    # A click grows one side of one pane
+    assert _numbers(panes.now) == [1, 2, 3, 4, 5, 6, 7, 8, None, 9, 10, 11, 12, 13, 14]
+    assert _bars(panes.after_pane) == after_bars
+    _click(_bar(panes.after_pane, "▼ 5 more"))
     _settle(window)
     assert _numbers(panes.after_pane) == [9, 10, 11, 12, 13, 14, 15]
-    assert _numbers(panes.now)[-1] == 9
+    assert [text for text, _label in _bars(panes.after_pane)] == ["▲ 5 more", "▼ 5 more"]
+    assert _numbers(panes.now)[-1] == 14
+
+
+def test_a_bar_is_a_thin_grey_line_across_the_pane(review) -> None:
+    click = _coils(1, 20)
+    window = review("900x720", click, [*click[:8], *_coils(90, 91), *click[8:]])
+    pane = window._panes.now
+    text, label = _bars(pane)[0]
+    line = pane._lines[0][0]
+
+    assert pane._rungs[0].more is not None
+    assert text == "▲ 5 more"
+    assert pane.text.dlineinfo(f"{line}.0")[3] < pane.row_height()
+    # The grey goes from the left edge, through the gutter, to the right edge
+    assert pane.text.tag_nextrange("bar", f"{line}.0") == (f"{line}.0", f"{line + 1}.0")
+    assert pane.text.tag_cget("bar", "background") == label.cget("background")
+    assert pane.text.tag_cget("bar", "lmargincolor") == label.cget("background")
 
 
 @pytest.mark.parametrize("mark", ["▲", "▼"])
 def test_more_rungs_leave_the_others_where_they_are(review, mark: str) -> None:
     click = _coils(1, 60)
     window = review("760x480", click, [*click[:30], *_coils(90, 91), *click[32:]])
-    _click_heading(window)
     pane = window._panes.now
     place = next(i for i, rung in enumerate(pane._rungs) if rung.state == "goes")
     wanted = pane._rungs[place]
@@ -434,40 +470,52 @@ def test_more_rungs_leave_the_others_where_they_are(review, mark: str) -> None:
         _settle(window)
         before = _where()
         end = "above" if mark == "▲" else "below"
-        window._on_more(next(more for more in pane._more if more.place[2] == end))
+        window._panes.press(next(more for more in pane._more if more.place[2] == end))
         _settle(window)
         assert _where() == before
 
 
-def test_a_row_in_view_does_not_move_the_rung_below_it(review) -> None:
+def test_a_bar_in_view_does_not_move_the_rung_below_it(review) -> None:
     click = _coils(1, 60)
     window = review("760x480", click, [*click[:30], *_coils(90, 91), *click[36:]])
-    _click_heading(window)
     pane = window._panes.now
     for _ in range(3):
         pane.text.yview("1.0")
         _settle(window)
         below = pane._rungs[1]
         before = pane.text.dlineinfo("2.0")[1]
-        _click(next(label for text, label in _rows(pane) if text.startswith("▲")))
+        _click(next(label for text, label in _bars(pane) if text.startswith("▲")))
         _settle(window)
         line = pane._lines[pane._rungs.index(below)][0]
         assert pane.text.dlineinfo(f"{line}.0")[1] == before
 
 
-def test_more_rungs_do_not_close_the_second_pane(review) -> None:
-    click = _coils(1, 60)
-    window = review("900x720", click, [*click[:30], *_coils(90, 91), *click[33:]])
-    panes = window._panes
-    for _ in range(4):
-        for text in ("▲ Show 5 more rungs", "▼ Show 5 more rungs"):
-            _click(_row(panes.now, text))
-            _settle(window)
+@pytest.mark.parametrize("size", ["900x720", "900x480"])
+def test_more_rungs_keep_the_red_rungs_in_place_and_bring_up_no_strip(review, size) -> None:
+    """Each press adds rungs above or below the red rungs, which stay where they are.
 
-    assert len(_numbers(panes.now)) == 45
-    assert panes.after_pane.text.winfo_ismapped()
-    _assert_told_of_every_red_rung(window)
-    assert _strip(window)
+    The bars are pressed where they are, so that no scroll moves the red rungs.
+    """
+    click = _coils(1, 60)
+    window = review(size, click, [*click[:30], *_coils(90, 91), *click[33:]])
+    panes = window._panes
+    places = _red_places(window)
+    assert sorted(places) == [31, 32, 33]
+    after_open = panes.after_pane.text.winfo_ismapped()
+    for _ in range(4):
+        for end in ("above", "below"):
+            panes.press(next(more for more in panes.now._more if more.place[2] == end))
+            _settle(window)
+            time.sleep(0.01)
+            _settle(window)
+            assert _red_places(window) == places
+            assert _strip(window) == ""
+
+    # Each press shows 5 rungs. In a low window, a bar's count also takes in the rung beside
+    # the change that the pane left out, so the first press above shows only 4 new rungs.
+    first = 10 if size == "900x720" else 11
+    assert _numbers(panes.now) == list(range(first, 55))
+    assert panes.after_pane.text.winfo_ismapped() == after_open
 
 
 @pytest.mark.parametrize("change", ["difference", "toggle", "save", "comparison"])
@@ -479,7 +527,7 @@ def test_a_choice_or_a_new_comparison_starts_from_one_rung_again(
     window = review("900x720", click, folder)
     panes = window._panes
     first = _numbers(panes.now)
-    _click(_row(panes.now, "▲ Show 5 more rungs"))
+    _click(_bar(panes.now, "▲ 5 more"))
     _settle(window)
     assert len(_numbers(panes.now)) == len(first) + 5
 
@@ -508,7 +556,7 @@ def test_the_next_step_starts_from_one_rung_also_if_its_rungs_look_the_same(revi
     click = _coils(1, 12)
     folder = [*click[:6], _coil("C90"), *click[6:]]
     window = review("900x720", click, folder)
-    _click(_row(window._panes.now, "▲ Show 5 more rungs"))
+    _click(_bar(window._panes.now, "▲ 5 more"))
     _settle(window)
 
     window._current_idx = None  # The window looks at the same difference, but not as a step
@@ -521,9 +569,8 @@ def test_the_next_step_starts_from_one_rung_also_if_its_rungs_look_the_same(revi
 def test_the_same_panes_drawn_again_keep_the_rungs_and_the_scroll_position(review) -> None:
     click = _coils(1, 60)
     window = review("760x480", click, [*click[:30], *_coils(90, 91), *click[32:]])
-    _click_heading(window)
     pane = window._panes.now
-    _click(next(label for text, label in _rows(pane) if text.startswith("▲")))
+    _click(next(label for text, label in _bars(pane) if text.startswith("▲")))
     _settle(window)
     shown = _numbers(pane)
     pane.text.yview("4.0")
@@ -537,28 +584,43 @@ def test_the_same_panes_drawn_again_keep_the_rungs_and_the_scroll_position(revie
     assert pane.text.index("@0,0") == top
 
 
-def test_the_keyboard_reaches_a_row_and_keeps_the_focus(review) -> None:
+@pytest.mark.parametrize("key", ["<Return>", "<space>"])
+def test_the_keyboard_reaches_a_bar_and_keeps_the_focus(review, key: str) -> None:
     click = _coils(1, 40)
     window = review("900x720", click, [*click[:20], *_coils(90, 91), *click[20:]])
     pane = window._panes.now
-    label = _row(pane, "▼ Show 5 more rungs")
+    label = _bar(pane, "▼ 5 more")
     assert str(label.cget("takefocus")) == "1"
-    assert all(label.bind(key) for key in ("<Return>", "<KP_Enter>", "<space>"))
+    assert all(label.bind(sequence) for sequence in ("<Return>", "<KP_Enter>", "<space>"))
     label.focus_set()
     _settle(window)
     if window.focus_get() is not label:
         pytest.skip("another program has the keyboard focus")
 
-    label.event_generate("<Return>")
+    label.event_generate(key)
     _settle(window)
 
     assert len(_numbers(pane)) == 8
-    assert window.focus_get() in {again for _text, again in _rows(pane)}
+    assert window.focus_get() in {again for _text, again in _bars(pane)}
+
+
+def test_tab_reaches_each_bar_in_turn(review) -> None:
+    click = _coils(1, 40)
+    window = review("900x720", click, [*click[:20], *_coils(90, 91), *click[20:]])
+    panes = window._panes
+    order = []
+    widget = panes.now.text
+    for _ in range(8):
+        widget = widget.tk_focusNext()
+        order.append(widget)
+
+    bars = [label for pane in (panes.now, panes.after_pane) for _text, label in _bars(pane)]
+    assert [widget for widget in order if widget in bars] == bars
 
 
 @pytest.mark.parametrize("mark", ["▲", "▼"])
-def test_a_row_that_is_pressed_passes_the_focus_on(review, monkeypatch, mark: str) -> None:
-    """Pretend that the row has the focus, because another program can have it."""
+def test_a_bar_that_is_pressed_passes_the_focus_on(review, monkeypatch, mark: str) -> None:
+    """Pretend that the bar has the focus, because another program can have it."""
     click = _coils(1, 60)
     window = review("900x720", click, [*click[:30], *_coils(90, 91), *click[30:]])
     pane = window._panes.now
@@ -569,31 +631,55 @@ def test_a_row_that_is_pressed_passes_the_focus_on(review, monkeypatch, mark: st
         pane.text.see(str(pane._more[more]))
         pane.text.update_idletasks()
         monkeypatch.setattr(pane, "focused", lambda more=more: more)
-        window._on_more(more)
+        window._panes.press(more)
         monkeypatch.undo()
         _settle(window)
-        again = [label for _text, label in _rows(pane) if label["text"][0] == mark]
+        again = [label for _text, label in _bars(pane) if label["text"][0] == mark]
         in_view = [label for label in again if pane.text.dlineinfo(str(label))]
-        # A row that is out of view gives the focus to its pane, which the arrow keys scroll
+        # A bar that is out of view gives the focus to its pane, which the arrow keys scroll
         assert window.focus_lastfor() is (in_view[0] if in_view else pane.text)
 
 
-def test_a_low_window_that_leaves_out_rungs_says_so_on_its_heading(review) -> None:
+def test_a_low_window_folds_the_unchanged_rungs_into_the_bars(review) -> None:
     click = _coils(1, 40)
     window = review("760x480", click, [*click[:20], *_coils(90, 91), *click[23:]])
     panes = window._panes
-    assert not _rows(panes.now)
-    assert str(panes.now.heading.cget("takefocus")) == "1"
-    assert panes.now.heading.bind("<Return>")
+    assert _numbers(panes.now) == [21, 22, 23]
+    # Each bar counts the rung beside the change that the pane leaves out
+    assert [text for text, _label in _bars(panes.now)] == ["▲ 5 more", "▼ 5 more"]
 
-    _click_heading(window)
+    _click(_bar(panes.now, "▲ 5 more"))
+    _settle(window)
 
-    assert len(_rows(panes.now)) == 2
-    assert str(panes.now.heading.cget("takefocus")) == "0"
+    # The click shows 5 rungs above, and the rung below comes back
+    assert _numbers(panes.now) == [16, 17, 18, 19, 20, 21, 22, 23, 24]
+    assert [text for text, _label in _bars(panes.now)] == ["▲ 5 more", "▼ 5 more"]
     _assert_told_of_every_red_rung(window)
+    assert _strip(window) == ""
 
 
-def test_a_whole_copy_has_rows_between_its_differences(review) -> None:
+def test_a_bar_stands_for_a_lone_rung_that_the_pane_leaves_out(hidden) -> None:
+    pressed = []
+    window = hidden("600x140")
+    view = RungPanesView(window, lambda _block: None, pressed.append)
+    view.pack(fill=tk.BOTH, expand=True)
+    view.pack_propagate(False)
+    _settle(window)
+    view.show(_content(2, 1, lines=3))
+    _settle(window)
+    assert "out(Start)" not in view.now.text.get("1.0", "end")
+    assert [text for text, _label in _bars(view.now)] == ["▲ 1 more", "▼ 1 more"]
+
+    _click(_bar(view.now, "▲ 1 more"))
+    _settle(window)
+
+    # The window has no more rungs to add, so the view shows the rung by itself
+    assert pressed == []
+    assert "out(Start)" in view.now.text.get("1.0", "end")
+    assert not _bars(view.now)
+
+
+def test_a_whole_copy_has_bars_between_its_differences(review) -> None:
     click = _coils(1, 40)
     folder = [*click[:10], *_coils(90, 91), *click[12:30], *_coils(92, 93), *click[32:]]
     window = review("900x720", click, folder)
@@ -601,26 +687,30 @@ def test_a_whole_copy_has_rows_between_its_differences(review) -> None:
     window._show_diff()
     _settle(window)
     panes = window._panes
-    assert len(_rows(panes.now)) == len(_rows(panes.after_pane)) == 4
+    assert len(_bars(panes.now)) == len(_bars(panes.after_pane)) == 4
 
-    _click([label for text, label in _rows(panes.now) if text.startswith("▼")][0])
+    _click([label for text, label in _bars(panes.now) if text.startswith("▼")][0])
     _settle(window)
 
     assert _numbers(panes.now)[3:10] == [13, 14, 15, 16, 17, 18, 30]
-    assert len(_rows(panes.after_pane)) == 4
+    assert len(_bars(panes.after_pane)) == 4
     _assert_told_of_every_red_rung(window)
 
 
 def test_a_program_of_600_rungs_is_drawn_quickly(review) -> None:
-    """The limit is generous, because other programs can use the computer."""
+    """The limits are generous, because other programs can use the computer."""
     click = _coils(1, 600)
     window = review("900x720", click, [*click[:300], *_coils(900, 901), *click[302:]])
     panes = window._panes
+    slowest = 0.0
     for pane, count in ((panes.now, 600), (panes.after_pane, 600)):
         while pane._more:
-            window._on_more(next(iter(pane._more)))
+            start = time.perf_counter()
+            panes.press(next(iter(pane._more)))
+            slowest = max(slowest, time.perf_counter() - start)
         assert len(_numbers(pane)) == count
 
+    assert slowest < 2
     start = time.perf_counter()
     window._show_diff(keep_scroll=True)
     assert time.perf_counter() - start < 3
@@ -635,8 +725,9 @@ def test_no_layout_runs_inside_another_while_the_size_changes(review, monkeypatc
         real = getattr(owner, name)
 
         def _run(self, *args, **options):
-            # show and show_more call fit, which is one layout
-            if running and not (name == "fit" and running[-1] in ("show", "show_more")):
+            # show calls fit, and each of them checks the strip, all as one layout
+            inside = {"fit": ("show",), "_check_strip": ("show", "show_more", "fit")}
+            if running and running[-1] not in inside.get(name, ()):
                 nested.append([*running, name])
             running.append(name)
             try:
@@ -649,6 +740,7 @@ def test_no_layout_runs_inside_another_while_the_size_changes(review, monkeypatc
     _watch(RungPanesView, "fit")
     _watch(RungPanesView, "show")
     _watch(RungPanesView, "show_more")
+    _watch(RungPanesView, "_check_strip")
     _watch(ReviewChangesWindow, "_fit")
     click = _coils(1, 60)
     window = review("760x480", click, [*click[:20], *_coils(90, 91), *click[28:]])
@@ -661,7 +753,6 @@ def test_no_layout_runs_inside_another_while_the_size_changes(review, monkeypatc
         _hide(window, size)
         window.update_idletasks()
         window._on_notice()
-        _click(window._panes.now.heading)
         for pane in (window._panes.now, window._panes.after_pane):
             for label in list(pane._more.values())[:1]:
                 _click(label)

@@ -279,6 +279,11 @@ class _Pane(tk.Frame):
         """Return how many pixels high the body must be to show everything."""
         return self._pixels("1.0", "end") + 2
 
+    def scrolled(self) -> int:
+        """Return how many pixels of the text are above the top of the pane."""
+        top = self.text.dlineinfo("@0,0")
+        return self._pixels("1.0", "@0,0 display linestart") - (top[1] if top else 0)
+
     def set_height(self, height: int) -> None:
         """Make the body *height* pixels high. Hide it if that is 0."""
         if height > 0:
@@ -524,16 +529,16 @@ class RungPanesView(tk.Frame):
             self._draw_now(short=self.now.short)
         else:
             self.after_pane.draw(content.panes.after, block=content.block)
-        if before:
-            height = before
-            if more.place[2] == "below":
-                height = max(min(pane.needed(), before + free), before)
-            pane.set_height(height)
-            if pane is self.now:
-                self._now_height += height - before
         self.update_idletasks()
         if anchor is not None:
             pane.scroll_to_anchor(anchor)
+        if before and more.place[2] == "below":
+            # Tk moves the text down if the pane is higher than the text below its top
+            height = max(min(pane.needed() - pane.scrolled(), before + free), before)
+            pane.set_height(height)
+            if pane is self.now:
+                self._now_height += height - before
+            self.update_idletasks()
         if pane is self.now and not self._strip_room and self.now.needed() > before:
             # The first pane scrolls from here on, so the strip may have to show
             self._strip_room = self._strip_height()
