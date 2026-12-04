@@ -147,10 +147,11 @@ class Metrics:
         badge = max(7, round(0.62 * line))
         gap = max(4, round(0.5 * line))
         bar = max(5, round(0.6 * line))
-        # CLICK's rows are 61 px apart with 15 px text, and each wire is one line above the row's bottom.
-        # A nickname on two lines then reaches into the row above, as it does in CLICK.
-        row = round(61 / 15 * line)
-        wire = row - line
+        # Above each wire: two lines of nickname, one line of address, a gap and half a contact. Below
+        # it: half a coil, which is 2 px taller than a contact. That is 67 px with 15 px text. CLICK's
+        # rows are 61 px apart, but there a two-line nickname reaches over the coil in the row above.
+        wire = 3 * line + bar + 2
+        row = wire + bar + 2
         one = badge + 3 + measure("DS0000", "addr")
         # CLICK's columns are about 13.5 lines of address text wide: 204 px for 15 px text.
         cell = max(2 * one + line, measure("Start_Button__", "nick"), round(13.5 * line))
@@ -307,21 +308,42 @@ class _Layout:
         m = self.m
         mid = bottom - m.line / 2
         self.operand(out, cx - self.operand_width(text) / 2, mid, text, partner)
-        nickname = self.nicknames.get(text, "")
-        if nickname:
-            lo = max(lo, 4)
-            lines = self.wrap(nickname, "nick", min(self.nick_width(), hi - lo))
-            half = max(m.width(line, "nick") for line in lines) / 2
-            nx = min(max(cx, lo + half), hi - half)
-            # Each line keeps the whole name, for the tooltip, when the name is not on one line.
-            full = nickname if lines != [nickname] else ""
-            for i, line in enumerate(reversed(lines)):
-                y = bottom - m.line - i * m.height("nick")
-                out.append(Text(nx, y, line, "nick", "nick", "s", full))
+        self.nickname(out, text, cx, bottom - m.line, lo, hi, self.nick_width())
+
+    def nickname(
+        self,
+        out: list[Shape],
+        address: str,
+        cx: float,
+        bottom: float,
+        lo: float,
+        hi: float,
+        room: float,
+    ) -> None:
+        """Draw the nickname of *address* centred on *cx*, its lower line ending at *bottom*.
+
+        The nickname wraps onto two lines at *room*, and stays between *lo* and *hi*.
+        """
+        nickname = self.nicknames.get(address, "")
+        if not nickname:
+            return
+        m = self.m
+        lo = max(lo, 4)
+        lines = self.wrap(nickname, "nick", min(room, hi - lo))
+        half = max(m.width(line, "nick") for line in lines) / 2
+        nx = min(max(cx, lo + half), hi - half)
+        # Each line keeps the whole name, for the tooltip, when the name is not on one line.
+        full = nickname if lines != [nickname] else ""
+        for i, line in enumerate(reversed(lines)):
+            out.append(Text(nx, bottom - i * m.height("nick"), line, "nick", "nick", "s", full))
 
     def nick_width(self) -> float:
         """Return the width at which a nickname wraps: CLICK wraps at 86 px of a 204 px column."""
         return round(0.43 * self.m.cell)
+
+    def output_nick_width(self) -> float:
+        """Return the width at which a box output's nickname wraps: about 120 px of a 204 px column."""
+        return round(0.6 * self.m.cell)
 
     def wrap(self, text: str, font: str, room: float, most: int = 2) -> list[str]:
         """Return *text* as at most *most* lines that each fit in *room*, the last cut with "…" if needed."""
@@ -351,9 +373,7 @@ class _Layout:
         comment_h = len(comment_lines) * m.height("comment") + (
             round(0.3 * m.line) if comment_lines else 0
         )
-        # A two-line nickname on the first row reaches above it, so the rung leaves room for that line.
-        reach = max(0, m.bar + 2 + 3 * m.line - m.wire)
-        top = round(0.3 * m.line) + comment_h + reach
+        top = round(0.3 * m.line) + comment_h
         rows = len(rung.conditions)
         used = max(1, used_columns(rung))
         x_af = 1 + used * m.cell
@@ -616,11 +636,13 @@ class _Layout:
         out.append(Arc(left, y - ry, left + 2 * rx, y + ry, 110, 140))
         out.append(Arc(right - 2 * rx, y - ry, right, y + ry, -70, 140))
         if second:
-            out.append(Text(cx, y + 2, word, "addr", "ink", "s"))
-            out.append(Text(cx, y - 2, second, "addr", "ink", "n"))
+            # Both words stay inside the coil: the first hangs from its top, the second stands on its bottom.
+            out.append(Text(cx, y - ry, word, "addr", "ink", "n"))
+            out.append(Text(cx, y + ry, second, "small", "ink", "s"))
         else:
             out.append(Text(cx, y, word, "addr", "ink", "center"))
-        bottom = y - ry - 2
+        # The address sits at a contact's height, so every label on a row has the same top.
+        bottom = y - m.bar - 2
         # A coil's space starts where its wire starts, so its nickname never reaches the last contact.
         # Nothing sits right of a coil at the height of its nickname, so a long nickname runs right.
         if range_end:
@@ -819,12 +841,14 @@ class _Layout:
         lines = self._lines(token, spec)
         content = m.line + sum(self.line_height(line) for line in lines) + round(0.5 * m.line)
         outputs = list(spec.outputs(token))
-        out_h = m.wire + len(outputs) * self.output_step() if outputs else 0
+        # Each output takes one row.
+        out_h = len(outputs) * self.output_step()
         top_margin = m.wire - round(1.4 * m.line)
         return max(top_margin + content + round(0.3 * m.line), out_h)
 
     def output_step(self) -> float:
-        return round(2.7 * self.m.line)
+        """Return the distance between two outputs of a box: one row, as in CLICK."""
+        return self.m.row
 
     def box(
         self,
@@ -971,11 +995,20 @@ class _Layout:
         # Outputs on the right
         ox = bx + w
         icon = spec.icon(token)
+        # Like CLICK, the first output is on the box's first wire and each next one is a row lower. A
+        # nickname keeps right of the label under the wire above it.
+        above = ""
         for i, output in enumerate(spec.outputs(token)):
-            oy = wires[r0] - round(0.6 * m.line) + i * self.output_step()
-            self.output(out, output, ox, oy, icon if i == 0 else "")
+            lo = ox + (m.width(above, "small") + 4 if above else 2)
+            self.output(
+                out, output, ox, wires[r0] + i * self.output_step(), icon if i == 0 else "", lo
+            )
+            above = output.label
 
-    def output(self, out: list[Shape], output: Any, x: float, y: float, icon: str) -> None:
+    def output(
+        self, out: list[Shape], output: Any, x: float, y: float, icon: str, lo: float
+    ) -> None:
+        """Draw one output of a box on its wire at *y*. Its nickname stays right of *lo*."""
         m = self.m
         # The label sits under the wire, so the wire is at least as long as the label.
         stub = max(round(2.4 * m.line), m.width(output.label, "small") + 4)
@@ -983,14 +1016,17 @@ class _Layout:
         out.append(Text(x + 2, y + 1, output.label, "small", "label", "nw"))
         if isinstance(output, Bit):
             r = round(0.45 * m.line)
+            cx = x + stub + r
             out.append(Oval(x + stub, y - r, x + stub + 2 * r, y + r))
-            self.label(
+            bottom = y - r - 1
+            self.operand(
                 out,
-                x + stub + r,
-                y - r - 1,
+                cx - self.operand_width(output.address) / 2,
+                bottom - m.line / 2,
                 output.address,
-                x + stub + r - m.cell / 2,
-                x + stub + r + m.cell / 2,
+            )
+            self.nickname(
+                out, output.address, cx, bottom - m.line, lo, cx + m.cell, self.output_nick_width()
             )
             if icon:
                 # CLICK draws the icon of an Out mode under the circle.
@@ -1005,6 +1041,11 @@ class _Layout:
             out.append(Line(end + 2, y - bracket, end + 2, y + bracket))
             out.append(Line(end + 2, y - bracket, end - 1, y - bracket))
             out.append(Line(end + 2, y + bracket, end - 1, y + bracket))
+            # CLICK puts the nickname of a word output above its bracket, as on a Search's Result.
+            cx = (x + stub + end + 2) / 2
+            self.nickname(
+                out, output.address, cx, y - bracket - 1, lo, cx + m.cell, self.output_nick_width()
+            )
 
     def pattern_width(self, line: Pattern) -> float:
         m = self.m

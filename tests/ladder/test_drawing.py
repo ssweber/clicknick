@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import laddercodec as lc
@@ -17,8 +18,10 @@ from clicknick.ladder.drawing import (
     Rect,
     Text,
     badge_letter,
+    bbox,
     comment_runs,
     lay_out_rung,
+    text_box,
     used_columns,
 )
 
@@ -426,6 +429,71 @@ def _assert_apart(drawing) -> None:
                 assert a2 <= b1 or b2 <= a1, spans
 
 
+# Every sample rung: each box, each kind of contact, coil and compare, and a branch.
+EVERY_SAMPLE = [
+    *(
+        rung_lines([(wired("X001"), token), *PIN_ROWS.get(name, [])])
+        for name, (token, _title) in BOX_RUNGS.items()
+    ),
+    rung_lines([(wired("X001", "~X002", "rise(C1)", "fall(C2)"), "out(Y001)")]),
+    rung_lines([(wired("immediate(X003)", "~immediate(X004)"), "out(immediate(Y002))")]),
+    rung_lines([(wired("DS1==DS2", "DS3>=100", "DF1<1.5", "DS4!=DS5"), "reset(C11)")]),
+    rung_lines([(wired("X001"), "latch(C10)")]),
+    rung_lines([(wired("X001"), "out(C6..C9)")]),
+    rung_lines([(wired("X001"), "reset(C30..C37)")]),
+    rung_lines([(wired("X001"), "toggle(C5)")]),
+    rung_lines([(wired("X001", "T"), "out(C20)"), (["X002", "|"], ""), (["X003"], "")]),
+    rung_lines([(wired("X001", "X002", "T"), "out(C21)"), (["", "", "X003"], "latch(C22)")]),
+]
+
+
+def _long_names(csv: str) -> dict[str, str]:
+    """Return a different long nickname, which wraps onto two lines, for every address in *csv*."""
+    addresses = set(re.findall(r"\b(?:X|Y|C|T|CT|SC|DS|DD|DH|DF|TD|CTD|SD|TXT)\d+\b", csv))
+    return {a: f"Conveyor_Motor_{a}_Speed" for a in addresses}
+
+
+def _ink(drawing) -> list[tuple[float, float, float, float]]:
+    """Return the boxes of the shapes that text must not cross: circles, coils and contact bars."""
+    boxes = []
+    for s in drawing.shapes:
+        if isinstance(s, (Oval, Arc)):
+            boxes.append((min(s.x1, s.x2), min(s.y1, s.y2), max(s.x1, s.x2), max(s.y1, s.y2)))
+        elif isinstance(s, Line) and s.x1 == s.x2 and s.width > 1:
+            boxes.append((s.x1 - s.width / 2, min(s.y1, s.y2), s.x1 + s.width / 2, max(s.y1, s.y2)))
+    return boxes
+
+
+def _sign(s: Text) -> bool:
+    """Return True if *s* is drawn inside a contact or coil, such as "=" in a compare or OUT in a coil.
+
+    A sign belongs inside its shape, and a Toggle coil holds two of them, OUT over Toggle.
+    """
+    return s.font in ("addr", "small") and s.color == "ink" and s.anchor in ("center", "s", "n")
+
+
+def _cross(a, b) -> bool:
+    """Return True if boxes *a* and *b* share more than a hairline."""
+    return min(a[2], b[2]) - max(a[0], b[0]) > 0.5 and min(a[3], b[3]) - max(a[1], b[1]) > 0.5
+
+
+@pytest.mark.parametrize("csv", EVERY_SAMPLE)
+def test_no_text_covers_other_text_or_ink_and_all_stays_inside_the_drawing(csv):
+    drawing = lay_out_rung(read_rungs(csv)[0], M, nicknames=_long_names(csv))
+    words = [s for s in drawing.shapes if isinstance(s, Text)]
+    for i, a in enumerate(words):
+        box_a = text_box(a, M)
+        for b in words[i + 1 :]:
+            if not (_sign(a) and _sign(b)):
+                assert not _cross(box_a, text_box(b, M)), (a.text, b.text)
+        if not _sign(a):
+            for ink in _ink(drawing):
+                assert not _cross(box_a, ink), (a.text, ink)
+    x1, y1, x2, y2 = bbox(drawing.shapes, M)
+    assert x1 >= 0 and y1 >= 0, (x1, y1)
+    assert x2 <= drawing.width and y2 <= drawing.height, (x2, y2, drawing.width, drawing.height)
+
+
 @pytest.mark.parametrize(
     ("instruction", "cells", "names"),
     [
@@ -484,14 +552,16 @@ def test_a_short_nickname_sits_on_the_lower_line():
     assert one.full == ""
 
 
-def test_rows_are_as_far_apart_as_in_click():
-    # In CLICK's editor, with 15 px text, the wires of a rung's rows are 61 px apart. Each wire is 15 px
-    # above the bottom of its row.
+def test_rows_are_close_to_clicks_and_hold_a_two_line_nickname():
+    # In CLICK's editor, with 15 px text, a rung's rows are 61 px apart. A row here also holds a
+    # two-line nickname above its contact without reaching the contact in the row above.
     rung = read_rungs(rung_lines([(wired("X001", "T"), "out(C1)"), (["X002", "|"], "")]))[0]
     drawing = lay_out_rung(rung, M)
     top, second = drawing.row_tops
-    assert second - top == 61
-    assert drawing.first_wire == top + 46
+    assert 61 <= second - top <= 61 * 1.1
+    above = M.bar + 2 + M.line + 2 * M.height("nick")
+    assert drawing.first_wire - top >= above
+    assert second - drawing.first_wire >= M.bar
 
 
 def test_a_two_line_nickname_on_the_first_row_stays_inside_the_rung():
@@ -607,8 +677,11 @@ def test_a_down_counter_draws_no_wire_into_its_empty_first_row():
     rung = one_rung("count_down(CT2,CTD2,preset=50)", "C47", extra=[(wired("C48"), ".reset()")])
     assert all(t in ("", "-") for t in rung.conditions[0])
     drawing = lay_out_rung(rung, M)
+    box_left = min(s.x1 for s in drawing.shapes if isinstance(s, Rect))
     wires = [
-        s for s in drawing.shapes if isinstance(s, Line) and s.y1 == s.y2 == drawing.first_wire
+        s
+        for s in drawing.shapes
+        if isinstance(s, Line) and s.y1 == s.y2 == drawing.first_wire and s.x2 <= box_left
     ]
     assert wires == []
 
