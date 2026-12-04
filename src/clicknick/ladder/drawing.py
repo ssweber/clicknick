@@ -42,6 +42,7 @@ from .boxes import (
     Pattern,
     Plain,
     Word,
+    box_rows,
     box_spec,
 )
 
@@ -487,15 +488,13 @@ class _Layout:
                 plans[r] = (r, r, 0, kind)
                 continue
             spec = box_spec(token)
-            if hasattr(token, "pin_rows"):
-                last = r + max(token.pin_rows, default=0)
-            else:
-                last = r + spec.rows - 1
-                for below in range(r + 1, r + spec.rows):
-                    if below >= rows or rung.instructions[below] not in ("",):
-                        last = below - 1
-                        break
-            last = min(last, rows - 1)
+            # The box covers its own rows. It always stops above the next instruction.
+            span = box_rows(token)
+            last = r
+            for below in range(r + 1, min(r + span, rows)):
+                if rung.instructions[below] != "":
+                    break
+                last = below
             skip.update(range(r + 1, last + 1))
             plans[r] = (r, last, self.box_height(token, spec), "box")
         return plans

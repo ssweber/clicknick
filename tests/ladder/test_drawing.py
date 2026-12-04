@@ -174,6 +174,47 @@ def test_every_box_table_row_has_a_test():
     assert {cls.__name__ for cls in BOXES} <= covered
 
 
+def _box_outline(drawing) -> Rect:
+    """Return the box: the tallest rectangle with an ink outline. The badges are small ones."""
+    rects = [s for s in drawing.shapes if isinstance(s, Rect) and s.outline == "ink"]
+    return max(rects, key=lambda s: s.y2 - s.y1)
+
+
+@pytest.mark.parametrize("kind", sorted(BOX_RUNGS))
+def test_each_box_covers_the_rows_that_laddercodec_gives_it(kind):
+    rung = one_rung(BOX_RUNGS[kind][0], "C1", extra=PIN_ROWS.get(kind, []))
+    token = rung.instructions[0]
+    span = int(token.cell_params().get("visual_rows", 1)) if hasattr(token, "cell_params") else 1
+    drawing = lay_out_rung(rung, M)
+    box = _box_outline(drawing)
+    assert box.y2 > drawing.row_tops[span - 1]
+    if span < len(drawing.row_tops):
+        assert box.y2 <= drawing.row_tops[span]
+
+
+@pytest.mark.parametrize("kind", ["Email", "Home", "VelocityMove", "PositionMove"])
+def test_the_motion_and_email_boxes_cover_three_rows(kind):
+    token = getattr(lc, kind)()
+    rung = lc.Rung([["-"] * 31, [""] * 31, [""] * 31], [token, "", ""], None)
+    drawing = lay_out_rung(rung, M)
+    assert _box_outline(drawing).y2 > drawing.row_tops[2]
+
+
+def test_a_raw_box_covers_the_rows_that_it_stores():
+    drawing = lay_out_rung(one_rung("raw(Thing,ABCD,rows=3)", "C1"), M)
+    assert _box_outline(drawing).y2 > drawing.row_tops[2]
+
+
+def test_a_box_stops_above_the_next_instruction():
+    box = one_rung(
+        "debounce(C7,on_acc=TD1,on_preset=DS1,off_acc=TD2,off_preset=DS2,unit=Tms)", "C1"
+    ).instructions[0]
+    coil = one_rung("out(C3)", "C2").instructions[0]
+    rung = lc.Rung([["-"] * 31, ["-"] * 31, [""] * 31], [box, coil, ""], None)
+    drawing = lay_out_rung(rung, M)
+    assert _box_outline(drawing).y2 <= drawing.row_tops[1]
+
+
 def test_a_type_with_no_row_still_draws_as_a_named_box():
     class Gadget:
         pass

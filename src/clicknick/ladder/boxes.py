@@ -135,7 +135,7 @@ class BoxSpec:
     *inputs* returns the labels of the input slots down to the main input, top first, with None for a
     slot that has no label. The main input is the row that holds the instruction. Only a down counter
     has a slot above it. The labels of the slots below the main input come from `PIN_LABELS`, by the
-    pin's name in laddercodec. *rows* is the height in grid rows of a box without ``pin_rows``. When
+    pin's name in laddercodec. The box's height in grid rows comes from `box_rows`. When
     *oneshot* is True and the instruction's ``oneshot`` is set, a small pulse follows the title.
     """
 
@@ -145,7 +145,6 @@ class BoxSpec:
     inputs: Callable[[Any], Sequence[str | None]] = _nothing
     outputs: Callable[[Any], Sequence[Output]] = _nothing
     icon: Callable[[Any], str] = _blank
-    rows: int = 2
     oneshot: bool = False
     min_cells: float = 1.6
 
@@ -333,7 +332,6 @@ BOXES: dict[type, BoxSpec] = {
         title=lambda t: "Math" if t.mode == "decimal" else "Math (Hex)",
         lines=lambda t: [Plain(t.expression)],
         outputs=lambda t: (Word("Result", t.dest),),
-        rows=1,
         oneshot=True,
         min_cells=2.0,
     ),
@@ -369,7 +367,6 @@ BOXES: dict[type, BoxSpec] = {
             Bit("Error", t.error),
             *((Word("ErrCode", t.exception_response),) if t.exception_response else ()),
         ),
-        rows=3,
         min_cells=2.0,
     ),
     Receive: BoxSpec(
@@ -382,13 +379,11 @@ BOXES: dict[type, BoxSpec] = {
             Bit("Error", t.error),
             *((Word("ErrCode", t.exception_response),) if t.exception_response else ()),
         ),
-        rows=3,
         min_cells=2.0,
     ),
     ForLoop: BoxSpec(
         title=lambda t: "For",
         lines=lambda t: [Field("", (t.count,))],
-        rows=1,
         oneshot=True,
         min_cells=1.2,
     ),
@@ -398,16 +393,15 @@ BOXES: dict[type, BoxSpec] = {
         inputs=lambda t: ("Enable",),
         outputs=lambda t: (Bit("Output", t.operand),),
         icon=lambda t: OUT_MODE_ICONS.get(t.kind, ""),
-        rows=2,
         min_cells=2.0,
     ),
-    Email: BoxSpec(title=lambda t: "Email", rows=2),
-    Home: BoxSpec(title=lambda t: "Home Search", rows=2),
-    VelocityMove: BoxSpec(title=lambda t: "Velocity Move", rows=2),
-    PositionMove: BoxSpec(title=lambda t: "Position Move", rows=2),
-    RawInstruction: BoxSpec(title=lambda t: t.class_name or "Instruction", rows=1),
-    UnknownInstruction: BoxSpec(title=lambda t: "Unknown instruction", rows=1),
-    Undecoded: BoxSpec(title=lambda t: "Not decoded", rows=1),
+    Email: BoxSpec(title=lambda t: "Email"),
+    Home: BoxSpec(title=lambda t: "Home Search"),
+    VelocityMove: BoxSpec(title=lambda t: "Velocity Move"),
+    PositionMove: BoxSpec(title=lambda t: "Position Move"),
+    RawInstruction: BoxSpec(title=lambda t: t.class_name or "Instruction"),
+    UnknownInstruction: BoxSpec(title=lambda t: "Unknown instruction"),
+    Undecoded: BoxSpec(title=lambda t: "Not decoded"),
 }
 
 
@@ -418,4 +412,10 @@ def box_spec(token: object) -> BoxSpec:
         if spec is not None:
             return spec
     name = type(token).__name__
-    return BoxSpec(title=lambda _t: name, rows=1)
+    return BoxSpec(title=lambda _t: name)
+
+
+def box_rows(token: object) -> int:
+    """Return the number of grid rows that laddercodec gives the box of *token*."""
+    params = getattr(token, "cell_params", None)
+    return int(params().get("visual_rows", 1)) if params else 1
