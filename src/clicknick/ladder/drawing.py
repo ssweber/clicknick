@@ -40,6 +40,7 @@ from .boxes import (
     Columns,
     Field,
     Info,
+    Numbered,
     Pattern,
     Plain,
     Word,
@@ -769,7 +770,32 @@ class _Layout:
             return (len(line.steps) + 1) * m.height("small") + 2
         if isinstance(line, Columns):
             return m.height("bold")
+        if isinstance(line, Numbered):
+            return line.per_column * m.line
         return m.line
+
+    def numbered_slot_width(self, line: Numbered) -> float:
+        """Return the width of one column of numbered slots, with a gap after it."""
+        m = self.m
+        slots = [f"{i + 1}={item}" for i, item in enumerate(line.items)]
+        return max(m.width(s, "addr") for s in slots) + m.line
+
+    def numbered_width(self, line: Numbered) -> float:
+        m = self.m
+        columns = -(-len(line.items) // line.per_column)
+        return m.width(line.name, "bold") + m.line + columns * self.numbered_slot_width(line)
+
+    def numbered(self, out: list[Shape], line: Numbered, x: float, y: float) -> None:
+        """Draw the bold name, then the slots in columns, numbered down each column from 1."""
+        m = self.m
+        out.append(Text(x, y, line.name, "bold", "ink", "nw"))
+        left = x + m.width(line.name, "bold") + m.line
+        step = self.numbered_slot_width(line)
+        for i, item in enumerate(line.items):
+            column, row = divmod(i, line.per_column)
+            out.append(
+                Text(left + column * step, y + row * m.line, f"{i + 1}={item}", "addr", "ink", "nw")
+            )
 
     def box_height(self, token: Any, spec: BoxSpec) -> float:
         """Return the height that the rows of a box must give it: its lines, outputs and margins."""
@@ -842,6 +868,8 @@ class _Layout:
                 widths.append(m.width(line.text, "addr"))
             elif isinstance(line, Pattern):
                 widths.append(self.pattern_width(line))
+            elif isinstance(line, Numbered):
+                widths.append(self.numbered_width(line))
         w = max(widths) + 2 * pad
         out.append(Rect(bx, top, bx + w, bottom, outline="ink"))
 
@@ -920,6 +948,8 @@ class _Layout:
                         out.append(Text(col_x[i] + cols[i] / 2, y, name, "bold", "ink", "n"))
             elif isinstance(line, Pattern):
                 self.pattern(out, line, bx + pad, y)
+            elif isinstance(line, Numbered):
+                self.numbered(out, line, bx + pad, y)
             y += h
 
         # Outputs on the right

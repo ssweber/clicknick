@@ -94,7 +94,19 @@ class Pattern:
     rows: tuple[tuple[int, ...], ...]
 
 
-Line = Field | Info | Plain | Columns | Pattern
+@dataclass(frozen=True)
+class Numbered:
+    """A bold name, then numbered slots in columns of *per_column*, read down each column: ``1=C101``.
+
+    An empty slot shows only its number, as ``5=``.
+    """
+
+    name: str
+    items: tuple[str, ...]
+    per_column: int = 4
+
+
+Line = Field | Info | Plain | Columns | Pattern | Numbered
 
 # ---------------------------------------------------------------- the outputs of a box
 
@@ -232,7 +244,10 @@ def _drum_lines(token: Drum) -> list[Line]:
     else:
         heading, steps = "Duration", token.presets
     lines: list[Line] = [Pattern(heading, tuple(steps), tuple(tuple(r) for r in token.pattern))]
-    lines.append(Info("Output", ", ".join(o for o in token.outputs if o)))
+    # CLICK shows all 16 output slots of a Drum, filled or not.
+    outputs = tuple(o or "" for o in token.outputs)
+    outputs += ("",) * max(0, 16 - len(outputs))
+    lines.append(Numbered("Output", outputs))
     if token.jump_enabled:
         lines.append(Field("New Step", (token.jump_step,)))
     lines.append(Field("Current Step", (token.current_step,)))

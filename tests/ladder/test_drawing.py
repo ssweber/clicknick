@@ -273,6 +273,17 @@ def test_a_pinned_box_labels_its_pin_rows():
     assert {"Up", "Down", "Reset", "Complete"} <= shown
 
 
+def test_a_drum_numbers_all_16_output_slots_down_each_column():
+    text, _title = BOX_RUNGS["Drum"]
+    drawing = lay_out_rung(one_rung(text, "C1", extra=PIN_ROWS["Drum"]), M)
+    slots = {s.text: s for s in drawing.shapes if isinstance(s, Text) and "=" in s.text}
+    assert {"1=C101", "2=C102", "3=", "16="} <= set(slots)
+    # 1 to 4 run down the first column, and 5 starts the second.
+    assert slots["1=C101"].x == slots["4="].x < slots["5="].x
+    assert slots["1=C101"].y < slots["2=C102"].y
+    assert slots["1=C101"].y == slots["5="].y
+
+
 def test_a_one_shot_copy_draws_the_pulse_mark():
     plain = lay_out_rung(one_rung("copy(1,DS21)", "C51"), M)
     pulse = lay_out_rung(one_rung("copy(1,DS21,oneshot=1)", "C51"), M)
