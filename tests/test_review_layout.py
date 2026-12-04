@@ -1410,3 +1410,9 @@ def test_the_list_selects_the_whole_file_cell(review, size: str) -> None:
     xs = table.coords(table.selected.iid)[0::2]
     column = window._sheet.get_currently_selected().column
     assert (min(xs), max(xs)) == (table.col_positions[column] + 1, table.col_positions[column + 1])
+
+
+def test_the_lists_first_column_has_no_heading(review) -> None:
+    window = review("900x600", _coils(1, 3), _coils(1, 2))
+
+    assert window._sheet.CH.cell_str(0) == ""

@@ -4033,6 +4033,8 @@ class ReviewChangesWindow(tk.Toplevel):
             sheet_frame,
             headers=["", "File", "Rungs", "vs CLICK", "Description"],
             show_row_index=False,
+            # The first column's heading stays empty, not "A"
+            show_default_header_for_empty=False,
             # The Description column takes the width that is left, so the list never scrolls
             # sideways
             show_x_scrollbar=False,
@@ -4226,10 +4228,10 @@ class ReviewChangesWindow(tk.Toplevel):
         rest = max(width - sum(fixed), self._px(_DESCRIPTION_MIN))
         if self._sheet.get_column_widths() != [*fixed, rest]:
             self._sheet.set_column_widths([*fixed, rest])
-
-    def _whole_rows(self, height: int) -> int:
             # The blue box of the selected cell keeps the old widths until it is drawn again
             self._sheet.recreate_all_selection_boxes()
+
+    def _whole_rows(self, height: int) -> int:
         """Return the list height at or under *height* that shows only whole rows."""
         positions = self._sheet.MT.row_positions
         # The list's frame and its headings take this much
