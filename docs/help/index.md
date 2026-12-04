@@ -138,7 +138,7 @@ ClickNick remembers only the last time that you staged rungs. ClickNick forgets 
 
 To leave a difference out, untick **Take this difference** above the panes, or click the number of one of its colored rungs. CLICK keeps what it has there, and the steps are numbered around it. **◀ ▶** (Alt+Up/Alt+Down, or F7/Shift+F7) go through every difference, program by program. The bar shows how many programs you have not looked at yet. While you look at another difference, the card has no **Copy** or **Next**. **Go to the current step** brings them back. Once you click **Next** past a difference, you can no longer skip it.
 
-The **Options** button at the top holds the settings below, and **Show nicknames in math instructions**.
+The **Options** button at the top holds the settings below, and **Show nicknames in math**.
 
 When many rungs changed, switch **Options > Copy** from **Changed rungs** to **Whole program**. This clears a program in CLICK and pastes it in one piece, which is quicker. The switch stays as you left it. The step tells you to select every rung from rung 1's number, delete them, and paste.
 
