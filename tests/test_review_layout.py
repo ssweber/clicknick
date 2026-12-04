@@ -114,6 +114,16 @@ def _assert_card_uncut(window: ReviewChangesWindow) -> None:
         if isinstance(widget, tk.Label) or widget.winfo_class() == "TButton":
             assert widget.winfo_height() >= widget.winfo_reqheight(), widget.cget("text")
             assert widget.winfo_width() >= widget.winfo_reqwidth(), widget.cget("text")
+    # Each line's text wraps in a Text widget. Its last character must be in sight.
+    assert card.line_texts
+    for text in card.line_texts:
+        words = text.get("1.0", "end-1c")
+        assert text.winfo_height() >= text.winfo_reqheight(), words
+        rows = text.count("1.0", "end", "displaylines")
+        assert int(text.cget("height")) >= (rows[0] if rows else 1), words
+        last = text.dlineinfo("end-1c")
+        assert last is not None, words
+        assert last[1] + last[3] <= text.winfo_height(), words
 
 
 def _in_full_rows(window: ReviewChangesWindow) -> set[int | None]:

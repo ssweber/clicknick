@@ -17,7 +17,7 @@ from pyclickplc.addresses import get_addr_key
 from clicknick.connection_session import SavedProgram
 from clicknick.data.address_store import AddressStore
 from clicknick.data.data_source import CsvDataSource
-from clicknick.ladder.program import STAND_IN_COMMENT, LegacyEncoding, empty_rung
+from clicknick.ladder.program import STAND_IN_COMMENT, CopiedRungs, LegacyEncoding, empty_rung
 from clicknick.models.address_row import AddressRow
 from clicknick.services.rung_diff import (
     WORKSPACE_SOURCE,
@@ -4777,3 +4777,144 @@ def test_a_save_is_checked_under_the_option(monkeypatch, copies) -> None:
     )
 
     window.destroy.assert_called_once_with()
+
+
+# ---------------------------------------------------------------------------
+# The Ctrl+C check of the selection in CLICK
+# ---------------------------------------------------------------------------
+
+# After Y001, CLICK has three rungs where the proposal has three others
+_CLICK = _coils("Y001", "Y007", "Y008", "Y009")
+
+
+def _click_copies(monkeypatch, window, *rungs: Rung | None) -> None:
+    """Act as if the user copied *rungs* in CLICK, and the watch saw it.
+
+    The real clipboard is never read: the read returns nothing, and the decode returns
+    *rungs*. A single None stands for a copy that ClickNick cannot read.
+    """
+    copied = None if rungs == (None,) else CopiedRungs(tuple(rungs))
+    monkeypatch.setattr(f"{MODULE}.read_from_clipboard", lambda: b"")
+    monkeypatch.setattr(f"{MODULE}.decode_copied", lambda _data: copied)
+    window._on_click_copy()
+
+
+def test_the_card_watches_for_a_copy_only_while_it_asks_for_one(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
+    assert window._copy_watch.method_calls[-1][0] == "start"
+
+    window._on_action()  # Copy
+    window._on_action()  # Next: main.csv is done
+
+    assert window._copy_watch.method_calls[-1][0] == "stop"
+
+
+def test_a_whole_program_has_no_check(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, _seven_steps())
+
+    assert window._copy_watch.method_calls[-1][0] == "stop"
+
+
+def test_a_matching_selection_puts_the_new_rungs_on_the_clipboard(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
+
+    _click_copies(monkeypatch, window, *_CLICK[1:])
+
+    assert copies == [(RUNGS[1:], 2)]
+    window._copy_watch.skip_current.assert_called_once_with()
+    assert "Selection matches rungs [2] to [4]. Press [Ctrl+V]." in _status(window)
+    assert _current_line(window).startswith("If the selection does not match, do not paste.")
+    # The paste may now be in CLICK, so leaving the step and Restart both ask first
+    assert window._maybe_pasted()
+    assert window._restart_question()
+
+
+def test_a_selection_that_does_not_match_leaves_the_clipboard_alone(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
+
+    _click_copies(monkeypatch, window, *_CLICK[1:3])
+
+    assert copies == []
+    assert _status(window).startswith(
+        "Replace rungs 2 to 4 in CLICK with 3 new rungs\nmain.csv, step 1 of 1\n"
+        "The selection does not match. You selected rungs [2] to [3]. That is one rung too "
+        "few. This step also replaces rung [4]. The clipboard holds what you copied in CLICK. "
+        "Select rungs [2] to [4] and press [Ctrl+C] again."
+    )
+    assert not window._maybe_pasted()
+    assert window._restart_question() == ""
+
+
+def test_a_mismatch_after_copy_says_the_copy_is_gone(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
+    window._on_action()  # Copy
+
+    _click_copies(monkeypatch, window, *_CLICK[1:3])
+
+    assert "Then your copy in CLICK replaced them on the clipboard." in _status(window)
+    # The user may have pasted before the copy in CLICK
+    assert window._maybe_pasted()
+
+
+def test_a_copy_that_cannot_be_read_falls_back_to_the_eye(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
+
+    _click_copies(monkeypatch, window, None)
+
+    assert copies == []
+    assert (
+        "ClickNick cannot read a rung that you copied, so it cannot check the selection. "
+        "The clipboard holds what you copied in CLICK. Check the selection by eye. Then click "
+        '"Copy 3 rungs" and press [Ctrl+V].'
+    ) in _status(window)
+
+
+def test_a_matching_delete_says_to_press_delete(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, _rungs_removed(2, 3))
+
+    _click_copies(monkeypatch, window, *RUNGS[1:3])
+
+    assert copies == []
+    assert "Selection matches rungs [2] to [3]. Press [Delete]." in _status(window)
+    assert _current_line(window).startswith("If the selection does not match, do not delete.")
+    assert not window._maybe_pasted()
+
+
+def test_an_add_step_checks_for_one_empty_rung(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, _rungs_differ(1, 3, 4))
+
+    _click_copies(monkeypatch, window, empty_rung(""))
+
+    assert copies == [((RUNGS[0],), 1)]
+    assert (
+        "Selection is an empty rung. Check that it is rung [1]. Then press [Ctrl+V]."
+        in _status(window)
+    )
+
+
+def test_a_match_on_a_step_that_asks_about_a_comment_asks_nothing(
+    monkeypatch, copies, ask
+) -> None:
+    click = [*RUNGS[:2], *_coils("Y009"), RUNGS[3]]
+    window = _on_main(monkeypatch, _unread(compare_rungs(click, RUNGS), before=(3,)))
+
+    _click_copies(monkeypatch, window, click[2])
+
+    assert copies == []
+    assert not ask.called
+    assert (
+        'Selection matches rung [3]. Click "Copy 1 rung" here and answer the question. '
+        "Then press [Ctrl+V]."
+    ) in _status(window)
+
+
+def test_a_copy_off_the_step_is_not_checked(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
+    window._on_action()  # Copy
+    window._on_action()  # Next: main.csv is done
+    told = _status(window)
+
+    _click_copies(monkeypatch, window, *_CLICK[1:])
+
+    assert copies == [(RUNGS[1:], 2)]
+    assert _status(window) == told
