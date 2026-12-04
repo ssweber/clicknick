@@ -20,6 +20,8 @@
 
 - `clicknick-cli rung diff` shows the rungs that your edits to `src/plc` change, before and after, and says why each one differs: logic, comment, an old encoding in CLICK or unreadable in CLICK. It also names rungs that differ only in comment spacing, brackets or leading hex zeros. It opens no window.
 
+- The workspace's `AGENTS.pyrung.md` ends with a ClickNick section, and `README.pyrung.md` points to it. The section tells an AI assistant in the workspace that `clicknick-cli check` shows the warnings from the last build, and that `clicknick-cli help` lists every command. It also links to ClickNick's help. When you pick an existing folder as the workspace, ClickNick now replaces its `AGENTS.pyrung.md` and `README.pyrung.md` too.
+
 - `clicknick-cli rung verify` says, after you save in CLICK, how many of the rungs that `rung apply`, or the Workspace's **Review Changes** button, staged are in CLICK. It lists the missing rungs and the rungs that CLICK still has. It exits with code 1 if a rung is missing, if CLICK has extra rungs in a program that you exported, or if ClickNick cannot tell. A program that only CLICK has does not change the exit code.
 
 ### Behaviour changes
@@ -58,7 +60,7 @@
 
 ### Updated libraries
 
-- laddercodec 0.6.1 to 0.7.0: the workspace now holds an Email with several recipients. ClickNick 0.28.0 could not copy such an Email. [Changelog](https://github.com/ssweber/laddercodec/blob/v0.7.0/CHANGELOG.md)
+- laddercodec 0.6.1 to 0.8.0: the workspace now holds an Email with several recipients. ClickNick 0.28.0 could not copy such an Email. ClickNick also reads more Copy and Fill instructions of a constant into TXT, such as `fill(Fh,TXT1..TXT4)` and `copy(Eh,TXT1,convert=to_text)`. [Changelog](https://github.com/ssweber/laddercodec/blob/v0.8.0/CHANGELOG.md)
 - pyrung 0.21.0 to 0.21.1: the fixes above. [Changelog](https://github.com/ssweber/pyrung/blob/v0.21.1/CHANGELOG.md)
 - pywin32 311 to 312, pyodbc 5.3.0 to 5.5.0 and executing 2.2.1 to 2.3.0: the old pywin32 and pyodbc have no build for Python 3.15, and executing 2.3.0 adds support for it.
 - tomlkit 0.15.1 to 0.15.3.

@@ -606,7 +606,8 @@ class WorkspaceController:
                 "Use Existing Workspace Folder?",
                 f"{heading}\n\n"
                 "ClickNick will replace the files in src/plc and csv, and the files "
-                "nicknames.csv, project_to_csv.py and run.py. It will not delete other files, "
+                "nicknames.csv, project_to_csv.py, run.py, AGENTS.pyrung.md and "
+                "README.pyrung.md. It will not delete other files, "
                 "and it will not replace your tests, documentation or editor settings. If you "
                 "edited src/plc there, ClickNick first copies it to backup/src/plc.",
                 parent=dialog_parent,
