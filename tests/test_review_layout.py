@@ -275,12 +275,8 @@ def test_a_step_scrolls_sideways_to_its_first_change(review, tmp_path: Path) -> 
     assert panes._x <= left and right <= panes._x + seen
     assert _strip(window) == ""
 
-    # Back at the left end, the change is out of view, and the strip says so
+    # The change was in view when the step opened, so the strip stays quiet at the left end
     panes._move_sideways(0)
-    _settle(window)
-    assert _strip(window) == _ASIDE
-
-    panes._move_sideways(left)
     _settle(window)
     assert _strip(window) == ""
 
@@ -305,6 +301,55 @@ def test_the_strip_says_when_a_change_in_the_after_pane_is_out_of_view(
     panes._move_sideways(panes._wide())
     _settle(window)
     assert _strip(window) != ""
+
+
+def _wide(folder: Path, first: str, numbers: range) -> list[Rung]:
+    """Return rungs with the contact *first* in column A, X002 in column U, then a coil."""
+    path = folder / f"wide-{first}-{numbers.start}.csv"
+    cells = ",".join([first, *(["-"] * 19), "X002", *(["-"] * 10)])
+    header = "marker," + ",".join(_COLUMNS)
+    rows = [f"R,{cells},out(C{n})" for n in numbers]
+    path.write_text("\n".join([header, *rows]) + "\n", encoding="utf-8")
+    return list(read_csv(path))
+
+
+# The columns of a ladder CSV, A to AF
+_COLUMNS = [*"ABCDEFGHIJKLMNOPQRSTUVWXYZ", "AA", "AB", "AC", "AD", "AE", "AF"]
+
+
+def test_the_sideways_warning_never_cuts_off_a_rung_to_check(review, tmp_path: Path) -> None:
+    click = _wide(tmp_path, "X001", range(1, 41))
+    # Three rungs change both the contact in column A and the coil. The two marks are farther
+    # apart than a pane is wide.
+    window = review(
+        "760x480", click, [*click[:16], *_wide(tmp_path, "X009", range(900, 903)), *click[19:]]
+    )
+
+    assert window._panes.now.out_of_view()[0] == []
+    _assert_told_of_every_red_rung(window)
+
+
+def test_the_sideways_warning_clears_once_every_change_was_in_view(review, tmp_path: Path) -> None:
+    click = _wide(tmp_path, "X001", range(1, 41))
+    window = review(
+        "760x480", click, [*click[:16], *_wide(tmp_path, "X009", range(900, 901)), *click[17:]]
+    )
+    panes = window._panes
+    # The step opens on the contact in column A. The coil is out of view to the right.
+    assert _strip(window) == _ASIDE
+
+    for x in range(0, panes._wide(), _SIDEWAYS):
+        panes._move_sideways(x)
+        _settle(window)
+    assert _strip(window) == ""
+
+    # Every change was in view, so going back does not bring the warning back
+    panes._move_sideways(0)
+    _settle(window)
+    assert _strip(window) == ""
+
+
+_SIDEWAYS = 40
 
 
 def _series(folder: Path, names: list[str]) -> Rung:
