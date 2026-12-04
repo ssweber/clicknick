@@ -126,11 +126,14 @@ stages them in the store instead.
   the next difference. A side with no rungs left has no bar. The After pane has no bars for a delete or a skipped
   difference.
 - The window remembers how many more rungs the user asked for (`_extra_rungs`). Another difference, step, choice,
-  save or comparison starts again from none. A press on a bar draws only the bar's pane (`show_more`). The card
-  and the other pane stay as they are.
-- A press leaves the rungs that the user sees where they are on screen (`_Pane.anchor`). For a bar below them, the
-  pane grows into free room. For a bar above them, the pane does not grow, and the new rungs are above the view.
-  Tk does not scroll a line to the top when too little text follows it, so `scroll_to_anchor` scrolls from the
+  save or comparison starts again from none. When it does, the window calls `RungPanesView.forget_presses`, so the
+  view forgets the same presses. A press on a bar draws only the bar's pane (`show_more`). The card and the other
+  pane stay as they are.
+- A press keeps the rungs that the user sees in full view (`_Pane.anchor`). For a bar below them, they stay where
+  they are, and the pane grows into free room. For a bar above them, the pane grows into free room and they move
+  down by as much (`grow_above`). The pane grows only as far as the start of a rung, so the top of the pane is
+  never the middle of a rung. With no room, they stay where they are.
+- Tk does not scroll a line to the top when too little text follows it. So `scroll_to_anchor` scrolls from the
   top by a count of pixels.
 - The user checks the red rungs before a paste or a delete (`PanesContent.check`). With too little room, the view
   tries these in turn:
@@ -142,12 +145,13 @@ stages them in the store instead.
 - A bar's count includes the unchanged rungs that the view left out next to it (`_dropped`). A press shows those
   rungs first. The view asks the window for more rungs only when the bar's count is larger. Where the model has no
   bar, the view adds one for the rungs that it left out.
-- Once the user presses a bar, the view leaves out no rung, keeps the After pane open if it was open, and scrolls
-  instead (`_asked`). It does so until the panes show something else.
+- A press shows the left-out rungs on the bar's side only (`_unfolded`). The other side stays as it was.
+- After a press, the view leaves out no more rungs than it did, keeps the After pane open if it was open, and
+  scrolls instead (`_asked`). It does so until the window calls `forget_presses`.
 - A long rung wraps, so no condition or output is left out. A yellow strip counts the red rungs that are not fully
   in view. The strip shows only while a red rung is out of view. A row that is cut in half counts as out of view, and Tk reports only
-  the drawn part of such a row's height (`out_of_view`). A press on a bar keeps the red rungs where they are, so
-  the press alone does not bring up the strip.
+  the drawn part of such a row's height (`out_of_view`). A press on a bar keeps the red rungs in full view, so the
+  press alone does not bring up the strip.
 - In a window of 600 pixels or less, the yellow notice at the top shows its first sentence, and a click, Enter or
   Space opens it. An open notice that has too little room scrolls.
 - A layout calls `update_idletasks`, which runs idle callbacks. So `LayoutTimer` starts each layout from a timer,
