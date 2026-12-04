@@ -2247,7 +2247,7 @@ class ReviewChangesWindow(tk.Toplevel):
             them = "it" if len(step.delete) == 1 else "them"
             return (
                 CardLine(_select_line(step), current=not matched),
-                CardLine(f"{_check_line(step)} Or check them by eye.", current=not matched),
+                CardLine(f"{_check_line(step)} Or check them by eye."),
                 CardLine(_act_line(step), current=matched),
                 self._next_line(f"after you delete {them}"),
             )
@@ -2275,7 +2275,7 @@ class ReviewChangesWindow(tk.Toplevel):
         )
         return (
             CardLine(_select_line(step), current=not copied),
-            CardLine(_check_line(step), current=not copied),
+            CardLine(_check_line(step)),
             copy,
             CardLine(_act_line(step), current=copied),
             self._next_line("after the rungs appear in CLICK", enabled=copied),
