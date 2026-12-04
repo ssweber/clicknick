@@ -197,9 +197,17 @@ def _box_outline(drawing) -> Rect:
     return max(rects, key=lambda s: s.y2 - s.y1)
 
 
-@pytest.mark.parametrize("kind", sorted(BOX_RUNGS))
-def test_each_box_covers_the_rows_that_laddercodec_gives_it(kind):
-    rung = one_rung(BOX_RUNGS[kind][0], "C1", extra=PIN_ROWS.get(kind, []))
+BOX_ROW_CASES = {
+    **{kind: (text, PIN_ROWS.get(kind, [])) for kind, (text, _title) in BOX_RUNGS.items()},
+    # A down counter has a slot above its main input, and laddercodec puts a NOP on that row.
+    "count_down": ("count_down(CT2,CTD2,preset=50)", [(wired("C48"), ".reset()")]),
+}
+
+
+@pytest.mark.parametrize("case", sorted(BOX_ROW_CASES))
+def test_each_box_covers_exactly_the_rows_that_laddercodec_gives_it(case):
+    text, extra = BOX_ROW_CASES[case]
+    rung = one_rung(text, "C47", extra=extra)
     token = rung.instructions[0]
     span = int(token.cell_params().get("visual_rows", 1)) if hasattr(token, "cell_params") else 1
     drawing = lay_out_rung(rung, M)
@@ -207,6 +215,7 @@ def test_each_box_covers_the_rows_that_laddercodec_gives_it(kind):
     assert box.y2 > drawing.row_tops[span - 1]
     if span < len(drawing.row_tops):
         assert box.y2 <= drawing.row_tops[span]
+    assert "NOP" not in texts(drawing)
 
 
 @pytest.mark.parametrize("kind", ["Email", "Home", "VelocityMove", "PositionMove"])
@@ -222,14 +231,16 @@ def test_a_raw_box_covers_the_rows_that_it_stores():
     assert _box_outline(drawing).y2 > drawing.row_tops[2]
 
 
-def test_a_box_stops_above_the_next_instruction():
+def test_nothing_on_a_box_row_is_drawn_on_its_own():
     box = one_rung(
         "debounce(C7,on_acc=TD1,on_preset=DS1,off_acc=TD2,off_preset=DS2,unit=Tms)", "C1"
     ).instructions[0]
     coil = one_rung("out(C3)", "C2").instructions[0]
-    rung = lc.Rung([["-"] * 31, ["-"] * 31, [""] * 31], [box, coil, ""], None)
+    rung = lc.Rung([["-"] * 31, ["-"] * 31, [""] * 31], [box, coil, "NOP"], None)
     drawing = lay_out_rung(rung, M)
-    assert _box_outline(drawing).y2 <= drawing.row_tops[1]
+    assert _box_outline(drawing).y2 > drawing.row_tops[2]
+    assert "C3" not in texts(drawing)
+    assert "NOP" not in texts(drawing)
 
 
 def test_a_type_with_no_row_still_draws_as_a_named_box():

@@ -501,13 +501,9 @@ class _Layout:
                 plans[r] = (r, r, 0, kind)
                 continue
             spec = box_spec(token)
-            # The box covers its own rows. It always stops above the next instruction.
-            span = box_rows(token)
-            last = r
-            for below in range(r + 1, min(r + span, rows)):
-                if rung.instructions[below] != "":
-                    break
-                last = below
+            # laddercodec decides the rows a box covers. Everything on those rows belongs to the box,
+            # such as the NOP on a down counter's main-input row, so none of it is laid out on its own.
+            last = min(r + box_rows(token), rows) - 1
             skip.update(range(r + 1, last + 1))
             plans[r] = (r, last, self.box_height(token, spec), "box")
         return plans
