@@ -622,7 +622,13 @@ class RungPanesView(tk.Frame):
         self.now = _Pane(self, self, on_toggle, self.press, bars_take_focus=True)
         # The second pane's bars are the first pane's again, so Tab skips them
         self.after_pane = _Pane(self, self, on_toggle, self.press, bars_take_focus=False)
-        self._up_down = ttk.Scrollbar(self, orient=tk.VERTICAL, command=self._yview)
+        # A scroll bar asks for more height than a low pane has. In a frame of the panes'
+        # height, it cannot make the row of the panes taller.
+        self._up_down_box = tk.Frame(self)
+        self._up_down_box.pack_propagate(False)
+        self._up_down = ttk.Scrollbar(self._up_down_box, orient=tk.VERTICAL, command=self._yview)
+        self._up_down.pack(fill=tk.BOTH, expand=True)
+        self._up_down_box.configure(width=self._up_down.winfo_reqwidth())
         self._sideways = [
             ttk.Scrollbar(self, orient=tk.HORIZONTAL, command=self._xview) for _ in range(2)
         ]
@@ -730,9 +736,10 @@ class RungPanesView(tk.Frame):
             for column, pane in enumerate((self.now, self.after_pane)):
                 pane.body.configure(height=height)
                 pane.body.grid(row=3, column=column, sticky="ew")
-            self._up_down.grid(row=3, column=2, sticky="ns")
+            self._up_down_box.configure(height=height)
+            self._up_down_box.grid(row=3, column=2, sticky="ns")
         else:
-            for widget in (self.now.body, self.after_pane.body, self._up_down):
+            for widget in (self.now.body, self.after_pane.body, self._up_down_box):
                 widget.grid_remove()
 
     def body_height(self) -> int:
@@ -982,6 +989,7 @@ class RungPanesView(tk.Frame):
             (self.after_pane, content.after_heading),
         ):
             pane.heading.configure(text=heading, wraplength=half)
+            pane.heading.grid()  # _scroll may have removed it
         if content.note:
             self._note.configure(text=content.note, wraplength=max(width - 8, 100))
             self._note.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(0, 2))
@@ -1039,8 +1047,9 @@ class RungPanesView(tk.Frame):
         # The strip comes before the headings, because it warns of what is out of view
         if left < two_rows:
             left += self._heading_height()
+            # An empty label keeps the height of a line of text, so the headings go
             for pane in (self.now, self.after_pane):
-                pane.heading.configure(text="")
+                pane.heading.grid_remove()
         if left < self.now.row_height() + 2:
             left = 0
         if strip and now > left + strip:

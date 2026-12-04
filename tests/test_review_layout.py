@@ -209,17 +209,19 @@ def test_a_low_window_shows_three_rungs_to_replace_in_full(review, size) -> None
 
 def test_a_taller_window_brings_the_bars_back(review) -> None:
     """A window too low for the rungs to check and the bars leaves the bars out."""
-    click = _coils(1, 40)
-    window = review("760x480", click, [*click[:20], *_coils(90, 91), *click[23:]])
+    click = _coils(1, 60)
+    # 18 red rungs just fit at the window's least height, 480, but not with the bars
+    window = review("760x480", click, [*click[:20], *_coils(90, 91), *click[38:]])
+    red = set(range(21, 39))
     assert _bars(window._panes.now) == []
-    assert _in_full_rows(window) == {21, 22, 23}
+    assert _in_full_rows(window) == red
     assert _strip(window) == ""
 
     _hide(window, "760x540")
     _settle(window)
 
     assert [text for text, _label in _bars(window._panes.now)] == ["▲ 5 more", "▼ 5 more"]
-    assert _in_full_rows(window) == {21, 22, 23}
+    assert _in_full_rows(window) == red
     assert _strip(window) == ""
 
 
@@ -274,7 +276,8 @@ def test_a_long_rung_scrolls_sideways_and_keeps_every_condition(review, tmp_path
     x = panes.scrolled_sideways()
     assert x > 0
     for pane in (panes.now, panes.after_pane):
-        assert pane.text.winfo_x() == -x
+        # The text is placed inside the pane's border
+        assert pane.text.winfo_x() == int(pane.body.cget("highlightthickness")) - x
         assert pane.text.winfo_width() >= pane.content_width()
     # The end of the longest line is in view
     last = panes.now.text.bbox(f"{panes.now.text.search('C112', '1.0')} + 3c")
@@ -457,14 +460,15 @@ def test_more_rungs_never_hide_a_rung_to_check_without_a_warning(
                 _click(found[0])
                 _settle(window)
                 _check()
-                # The red rungs stay in view, so the click alone brings up no strip
-                if mark == "▼" or pane is not panes.now:
+                # The red rungs stay in view, so the click alone brings up no strip.
+                # A bar on either side shows the rungs in both panes.
+                if mark == "▼":
                     assert {n: _red_places(window).get(n) for n in places} == places
                 else:
                     assert _moved_together(places, _red_places(window))
                     # Only a pane that cannot scroll further keeps part of a rung at its top.
                     # Scrolling up would push a red rung out at the bottom.
-                    assert _starts_at_a_rung(pane) or _near_the_end(pane)
+                    assert _starts_at_a_rung(panes.now) or _near_the_end(panes.now)
                 assert bool(_strip(window)) <= bool(strip)
     shown = _numbers(panes.now)
     assert len(shown) > count + 20
@@ -507,6 +511,10 @@ def test_bars_show_more_rungs_until_none_are_left(review) -> None:
     _settle(window)
     assert _numbers(panes.now)[-1] == 19
     assert _numbers(panes.after_pane)[-1] == 21
+    _click(_bar(panes.after_pane, "▼ 1 more"))
+    _settle(window)
+    assert _numbers(panes.now)[-1] == 20
+    assert _numbers(panes.after_pane)[-1] == 22
     assert _bars(panes.now) == [] == _bars(panes.after_pane)
 
 
@@ -783,7 +791,7 @@ def test_a_bar_that_is_pressed_passes_the_focus_on(review, monkeypatch, mark: st
 
 def test_a_low_window_folds_the_unchanged_rungs_into_the_bars(review) -> None:
     click = _coils(1, 40)
-    window = review("760x540", click, [*click[:20], *_coils(90, 91), *click[23:]])
+    window = review("760x500", click, [*click[:20], *_coils(90, 91), *click[23:]])
     panes = window._panes
     assert _numbers(panes.now) == [21, 22, 23]
     # Each bar counts the rung beside the change that the pane leaves out
