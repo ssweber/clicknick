@@ -142,7 +142,8 @@ stages them in the store instead.
   2. It closes the After pane.
   3. It closes the After pane and leaves out the unchanged rungs.
   4. It also draws each rung without line breaks.
-  5. It scrolls.
+  5. It also leaves out the bars (`bare`). A taller window brings them back.
+  6. It scrolls, with the bars back in place.
 - A bar's count includes the unchanged rungs that the view left out next to it (`_dropped`). A press shows those
   rungs first. The view asks the window for more rungs only when the bar's count is larger. Where the model has no
   bar, the view adds one for the rungs that it left out.

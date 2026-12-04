@@ -199,6 +199,22 @@ def test_a_low_window_shows_three_rungs_to_replace_in_full(review, size) -> None
     assert _strip(window) == ""
 
 
+def test_a_taller_window_brings_the_bars_back(review) -> None:
+    """A window too low for the rungs to check and the bars leaves the bars out."""
+    click = _coils(1, 40)
+    window = review("760x480", click, [*click[:20], *_coils(90, 91), *click[23:]])
+    assert _bars(window._panes.now) == []
+    assert _in_full_rows(window) == {21, 22, 23}
+    assert _strip(window) == ""
+
+    _hide(window, "760x540")
+    _settle(window)
+
+    assert [text for text, _label in _bars(window._panes.now)] == ["▲ 5 more", "▼ 5 more"]
+    assert _in_full_rows(window) == {21, 22, 23}
+    assert _strip(window) == ""
+
+
 def test_scrolling_to_the_end_keeps_the_count_right(review) -> None:
     click = _coils(1, 30)
     window = review("760x480", click, [click[0], click[-1]])
@@ -402,6 +418,14 @@ def test_more_rungs_never_hide_a_rung_to_check_without_a_warning(
 
     _check()
     panes = window._panes
+    if not _bars(panes.now):
+        # The window is too low for the rungs to check and the bars, so it leaves the bars
+        # out. Every rung to check is still in view, or the strip says which ones are not.
+        for other in ("760x420", "900x720", "1300x620", size):
+            _hide(window, other)
+            _settle(window)
+            _check()
+        return
     for pane in (panes.now, panes.after_pane, panes.now, panes.now):
         for mark in ("▲", "▼"):
             found = [label for text, label in _bars(pane) if text.startswith(mark)]
@@ -561,7 +585,7 @@ def test_more_rungs_keep_the_red_rungs_in_view_and_bring_up_no_strip(review, siz
 def test_an_upward_press_grows_the_pane_into_free_room(review) -> None:
     click = [_coil(f"C{n}", comment=f"Step {n} of the Pump") for n in range(1, 41)]
     new = [_coil("C90", comment="Start the Motor"), _coil("C91", comment="Fill the Tank")]
-    window = review("900x720", click, [*click[:18], *new, *click[21:]])
+    window = review("900x760", click, [*click[:18], *new, *click[21:]])
     panes = window._panes
     before = panes.now.height()
     assert panes._free() > 0
@@ -645,7 +669,7 @@ def test_the_same_panes_drawn_again_keep_the_rungs_and_the_scroll_position(revie
 def test_the_keyboard_reaches_a_bar_and_keeps_the_focus(review, monkeypatch, key: str) -> None:
     """Run the key's binding directly, because another program can have the keyboard focus."""
     click = _coils(1, 40)
-    window = review("900x720", click, [*click[:20], *_coils(90, 91), *click[20:]])
+    window = review("900x800", click, [*click[:20], *_coils(90, 91), *click[20:]])
     pane = window._panes.now
     label = _bar(pane, "▼ 5 more")
     more = next(more for more, again in pane._more.items() if again is label)
@@ -701,7 +725,7 @@ def test_a_bar_that_is_pressed_passes_the_focus_on(review, monkeypatch, mark: st
 
 def test_a_low_window_folds_the_unchanged_rungs_into_the_bars(review) -> None:
     click = _coils(1, 40)
-    window = review("760x480", click, [*click[:20], *_coils(90, 91), *click[23:]])
+    window = review("760x540", click, [*click[:20], *_coils(90, 91), *click[23:]])
     panes = window._panes
     assert _numbers(panes.now) == [21, 22, 23]
     # Each bar counts the rung beside the change that the pane leaves out
@@ -723,7 +747,7 @@ def test_a_low_window_folds_the_unchanged_rungs_into_the_bars(review) -> None:
     assert _strip(window) == ""
 
 
-@pytest.mark.parametrize("size", ["760x420", "760x480", "900x720"])
+@pytest.mark.parametrize("size", ["760x500", "760x540", "900x720"])
 def test_a_longer_card_after_a_press_keeps_every_red_rung_told(review, size: str) -> None:
     """The check of a copy in CLICK puts its result on the card through ``_say``, as here."""
     click = _coils(1, 40)

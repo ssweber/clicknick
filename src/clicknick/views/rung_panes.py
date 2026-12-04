@@ -516,7 +516,8 @@ class RungPanesView(tk.Frame):
     The rungs that the user must check come first. With too little room, the view first
     leaves out the unchanged rungs next to the change and keeps both panes open. Then it
     closes the second pane, then leaves out the unchanged rungs, then draws one line per
-    rung, and then scrolls. A yellow strip then says how many rungs are out of view.
+    rung, then leaves out the bars, and then scrolls with the bars back. A yellow strip then
+    says how many rungs are out of view.
 
     Grey bars above and below the rungs show more unchanged rungs. A bar's count includes
     the rungs that the view left out next to it. A press shows them on that side only. After
@@ -669,16 +670,18 @@ class RungPanesView(tk.Frame):
     def _heading_height(self, pane: _Pane) -> int:
         return pane.heading.winfo_reqheight() if pane.heading.cget("text") else 0
 
-    def _draw_now(self, *, trim: bool = False, short: bool = False) -> int:
+    def _draw_now(self, *, trim: bool = False, short: bool = False, bare: bool = False) -> int:
         """Draw the first pane and return how high it must be.
 
         If *trim* is set, leave out the unchanged rungs. If *short* is set, draw one line per
-        rung.
+        rung. If *bare* is set, leave out the bars too.
         """
         content = self._content
         self._dropped = {}
         self._folded = trim
         rungs = self._trim(content.panes.now) if trim else content.panes.now
+        if bare:
+            rungs = [rung for rung in rungs if rung.more is None]
         if not rungs and not content.note:
             self.now.draw(())
             return 0
@@ -808,13 +811,21 @@ class RungPanesView(tk.Frame):
         goes = any(rung.state == "goes" for rung in content.panes.now)
         if content.trim and not self._asked:
             # Each entry is (keep the second pane open, leave out the unchanged rungs, one line
-            # per rung). The bars count the unchanged rungs that are left out, so the user
-            # loses less when they go than when the second pane closes.
-            levels = [(False, False, False)]
+            # per rung, leave out the bars). The bars count the unchanged rungs that are left
+            # out, so the user loses less when they go than when the second pane closes. The
+            # bars go last: the rungs to check come first, and a taller window brings the
+            # bars back.
+            levels = [(False, False, False, False)]
             if goes:
-                levels = [(True, True, False), *levels, (False, True, False), (False, True, True)]
-            for open_after, trim, short in levels:
-                now = self._draw_now(trim=trim, short=short)
+                levels = [
+                    (True, True, False, False),
+                    *levels,
+                    (False, True, False, False),
+                    (False, True, True, False),
+                    (False, True, True, True),
+                ]
+            for open_after, trim, short, bare in levels:
+                now = self._draw_now(trim=trim, short=short, bare=bare)
                 if open_after and now + after <= room:
                     self._place(now, after)
                     return
@@ -822,6 +833,9 @@ class RungPanesView(tk.Frame):
                     self._place(now, 0)
                     self._close_after(after)
                     return
+            if goes:
+                # The pane scrolls anyway, so the bars come back
+                now = self._draw_now(trim=True, short=True)
         elif content.trim:
             # The user pressed a bar. The view leaves out no more rungs than before, and the
             # pane scrolls instead.
