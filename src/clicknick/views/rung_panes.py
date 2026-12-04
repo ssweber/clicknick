@@ -20,6 +20,7 @@ from ..ladder.drawing import (
     Rect,
     RungDrawing,
     Shape,
+    Text,
     bbox,
     column_widths,
     lay_out_rung,
@@ -173,12 +174,55 @@ def _conditions(drawing: RungDrawing) -> list[Shape]:
     return [shape for shape in drawing.shapes if id(shape) not in outputs]
 
 
-def _conditions_width(drawing: RungDrawing, metrics: Metrics) -> float:
+def _fit_comment(
+    shapes: list[Shape], drawing: RungDrawing, room: float | None, metrics: Metrics
+) -> list[Shape]:
+    """Return *shapes*, with each line of the rung's comment cut to end within *room* pixels.
+
+    A cut line ends in "…". A comment may always reach as far as the condition columns do.
+    With *room* None, nothing is cut.
+    """
+    if room is None:
+        return shapes
+    end = max(room, drawing.output_x)
+    fitted: list[Shape] = []
+    cut: set[float] = set()  # The lines that end in "…", by their height
+    for shape in shapes:
+        if (
+            isinstance(shape, Text)
+            and shape.font in ("comment", "comment_bold")
+            and shape.y < drawing.first_wire
+        ):
+            if shape.y in cut:
+                continue  # The rest of a line that is already cut
+            if shape.x + metrics.width(shape.text, shape.font) > end:
+                cut.add(shape.y)
+                text = shape.text
+                while text and shape.x + metrics.width(text + "…", shape.font) > end:
+                    text = text[:-1]
+                shape = replace(shape, text=text + "…")
+        fitted.append(shape)
+    return fitted
+
+
+def _output_width(drawing: RungDrawing, metrics: Metrics) -> float:
+    """Return how wide the output column must be for *drawing*'s instructions.
+
+    A long comment does not count. It is drawn with the condition columns.
+    """
+    if not drawing.outputs:
+        return 0
+    # The drawing ends half a line after its last shape (lay_out_rung)
+    return bbox(drawing.outputs, metrics)[2] - drawing.output_x + round(0.5 * metrics.line)
+
+
+def _conditions_width(drawing: RungDrawing, metrics: Metrics, room: float | None) -> float:
     """Return how wide the part of *drawing* left of its output column is.
 
-    A long comment can reach past the start of the output column.
+    A long comment can reach past the start of the output column, up to *room* pixels.
     """
-    return max(drawing.output_x, bbox(_conditions(drawing), metrics)[2])
+    shapes = _fit_comment(_conditions(drawing), drawing, room, metrics)
+    return max(drawing.output_x, bbox(shapes, metrics)[2])
 
 
 def _cell_marks(drawing: RungDrawing) -> list[tuple[float, float]]:
@@ -384,6 +428,8 @@ class _Pane:
         # How many pixels wide the widest drawing's condition columns are, and its output
         self.widest = 0
         self.widest_output = 0
+        # How far right a rung's comment may reach before it is cut. The view sets it.
+        self.comment_room: float | None = None
         self.tip = _RungTip(self)
         for canvas in (self.canvas, self.output):
             canvas.bind("<Button-3>", self._open_menu, add="+")
@@ -418,12 +464,10 @@ class _Pane:
         self._rungs = [entry.shown for entry in self._entries]
         drawings = [entry.drawing for entry in self._entries if entry.drawing]
         metrics = self._view.metrics
-        self.widest = max(
-            (round(_conditions_width(drawing, metrics)) for drawing in drawings), default=0
-        )
         self.widest_output = max(
-            (round(drawing.width - drawing.output_x) for drawing in drawings), default=0
+            (round(_output_width(drawing, metrics)) for drawing in drawings), default=0
         )
+        self.measure(self.comment_room)
         for place, entry in enumerate(self._entries):
             if entry.shown.more is not None:
                 self._draw_bar(place, entry)
@@ -440,6 +484,22 @@ class _Pane:
                 self.gutter.tag_bind(
                     bound, "<Leave>", lambda _event: self.gutter.configure(cursor="arrow")
                 )
+
+    def measure(self, comment_room: float | None) -> None:
+        """Set how wide the widest drawing's condition columns are, with its comment cut to fit.
+
+        *comment_room* is how far right a comment may reach (`_fit_comment`).
+        """
+        self.comment_room = comment_room
+        metrics = self._view.metrics
+        self.widest = max(
+            (
+                round(_conditions_width(entry.drawing, metrics, comment_room))
+                for entry in self._entries
+                if entry.drawing
+            ),
+            default=0,
+        )
 
     def paint(self, top: int, bottom: int) -> None:
         """Make the items of every row between *top* and *bottom* pixels that has none yet."""
@@ -495,7 +555,9 @@ class _Pane:
             mark, wire = "◀", middle
         else:
             fonts = self._view.fonts
-            paint(self.canvas, drawing, fonts, _PAD, top, ("rung",), _conditions(drawing))
+            metrics = self._view.metrics
+            shapes = _fit_comment(_conditions(drawing), drawing, self.comment_room, metrics)
+            paint(self.canvas, drawing, fonts, _PAD, top, ("rung",), shapes)
             # The output column's canvas starts where the output column starts
             left = -drawing.output_x
             paint(self.output, drawing, fonts, left, top, ("rung",), drawing.outputs)
@@ -1511,9 +1573,16 @@ class RungPanesView(tk.Frame):
         # the condition columns some width, so that Tk always shows them.
         output = max(self.now.widest_output, self.after_pane.widest_output, 1)
         body = self.now.body.winfo_width()
+        comment_room = None
         if body > 1:
             room = body - 2 - self.now.gutter_width - _DIVIDER_WIDTH - _CONDITIONS_LEAST
             output = max(min(output, room), 1)
+            # A comment ends a little before the grey line, at the panes' left end
+            seen = body - 2 - self.now.gutter_width - _DIVIDER_WIDTH - output
+            comment_room = seen - 2 * _PAD
+        for pane in (self.now, self.after_pane):
+            if pane.comment_room != comment_room:
+                pane.measure(comment_room)
         for pane in (self.now, self.after_pane):
             if int(pane.output.cget("width")) != output:
                 pane.output.configure(width=output)

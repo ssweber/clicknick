@@ -68,9 +68,9 @@ The layout follows these rules:
   sideways instead.
 - By default, each condition column is `metrics.cell` wide. A caller can pass `columns`, a table of widths
   from `column_widths`. Then each column is as wide as the widest thing that any of the measured rungs puts
-  in it: a nickname line, an address with its badge, or a compare contact. A column with only wires is two
-  lines of text wide. Every rung laid out with the same table draws every column of it, so the columns and
-  the outputs line up from rung to rung.
+  in it: a nickname line, an address with its badge, or a compare contact. A column with only wires is
+  `2 * metrics.line` pixels wide. Every rung laid out with the same table draws every column of it. The
+  columns and the outputs then line up from rung to rung.
 - `RungDrawing.output_x` is where the output column (AF) starts. `RungDrawing.outputs` holds the shapes of
   the instructions, which are in `shapes` too. Review Changes draws them in a pane of their own that does not
   scroll sideways.

@@ -563,6 +563,24 @@ def test_both_panes_have_the_same_width_and_share_one_sideways_bar(
         check()
 
 
+def test_a_long_comment_ends_in_an_ellipsis_before_the_grey_line(review) -> None:
+    comment = "Fill the main tank until the high level switch closes, then wait for the mixer " * 3
+    click = [_coil("Y001"), _coil("Y002", comment=comment), _coil("Y003")]
+    window = review("760x480", click, [click[0], _coil("Y009", comment=comment), click[2]])
+    panes = window._panes
+    for pane in (panes.now, panes.after_pane):
+        texts = [
+            item
+            for item in pane.canvas.find_withtag("rung")
+            if pane.canvas.type(item) == "text" and "tank" in pane.canvas.itemcget(item, "text")
+        ]
+        assert texts
+        for item in texts:
+            assert pane.canvas.itemcget(item, "text").endswith("…")
+            # The text ends inside the part of the pane in view, left of the grey line
+            assert pane.canvas.bbox(item)[2] <= pane.seen_width()
+
+
 def test_the_columns_fit_only_the_rungs_that_the_step_can_show(review, tmp_path: Path) -> None:
     # A contact in column A, wider than a wire
     contact = _series(tmp_path, ["X001"])
