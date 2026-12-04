@@ -141,12 +141,16 @@ stages them in the store instead.
 - Each pane draws its rungs as CLICK draws them. `lay_out_rung` in `ladder/drawing.py` lays out each rung, and
   `paint` in `widgets/rung_canvas.py` turns the layout into items on a Tk Canvas. The view lays out every rung
   when it draws the panes, so it knows each rung's height. It paints a row's items only when the row comes
-  near the view (`_Pane.paint`). So a program of 600 rungs opens quickly.
+  near the view (`_Pane.paint`). So a program of 600 rungs opens in about 1 s.
 - `rung_diff` marks the cells that differ in a pair of rungs (`ShownRung.marks`, a `CellMarks`). The drawing
   puts a darker red behind each marked cell in the left pane, and a darker green in the right pane. The pale
   red or green behind the whole rung comes from the pane.
+- A cell is marked only if `compare_key` counts the change (`cell_marks`). So brackets in a Math formula and the
+  leading zeros of a hex constant mark nothing. A contact or instruction that only one rung has is marked only in
+  that rung, because the empty cell across from it has nothing to show. A changed comment is marked too, unless
+  only its spacing changed and **Ignore comment spacing** is on.
 - The pyrung text of a rung (`ShownRung.text`) shows in a tooltip when the pointer rests on the rung
-  (`_RungTip`).
+  (`_RungTip`). A right-click on a rung opens a menu that copies the text (`_Pane._open_menu`).
 - The two panes sit side by side. A row is as tall as its taller side, and grey (`filler`) fills the rest of
   the shorter side. So each rung sits across from its place on the other side.
 - The headings (`headings`) and the panes (`_sides`) are in two frames with the same three columns: one for each
@@ -154,7 +158,8 @@ stages them in the store instead.
   sideways scroll bar runs under both panes.
 - The panes scroll together. The view keeps one place up and down (`_y`) and one place sideways (`_x`).
   `move_to` and `_move_sideways` move every canvas of both panes to that place. Each new difference or step
-  starts at the left (`show`).
+  starts at the left (`show`). If the first marked cell of the difference is then out of view to the right, both
+  panes scroll sideways until it is in view (`_show_first_change`).
 - Each pane has a gutter at its left. The gutter is a second Canvas that scrolls up and down with the rungs but
   never sideways. It holds the rung numbers, the - and + marks, the bars' labels, the current-difference edge
   and the number clicks.
@@ -181,7 +186,8 @@ stages them in the store instead.
   rung to the top.
 - The user checks the red rungs before a paste or a delete (`PanesContent.check`). With too little room, the view
   tries these in turn. Both panes stay open at each step.
-  1. It leaves out the unchanged rungs next to the change.
+  1. It leaves out the unchanged rungs next to the change. Then it brings back the nearest of them while they
+     fit: first the rung just above the change, then the rung just below it, and so on (`_add_back`, `_stay`).
   2. It also leaves out the bars (`bare`). A taller window brings them back.
   3. It scrolls, with the bars back in place. With less room than one small rung, it hides the headings too.
 
@@ -195,14 +201,18 @@ stages them in the store instead.
 - A yellow strip counts the red rungs that are not fully in view. The strip shows only while a red rung is out of
   view. A rung that is cut in half counts as out of view (`out_of_view`). A press on a bar keeps the red rungs in
   full view, so the press alone does not bring up the strip.
+- The strip also shows while a marked cell of a red rung is out of view to the side (`changes_aside`). Then it
+  says to scroll sideways. When a red rung is wider than the panes, the view keeps room for the strip even if
+  every rung fits up and down (`_keep_strip_room`). The panes use that room while nothing is out of view.
 - In a window of 600 pixels or less, the yellow notice at the top shows its first sentence, and a click, Enter or
   Space opens it. An open notice that has too little room scrolls.
 - A layout calls `update_idletasks`, which runs idle callbacks. So `LayoutTimer` starts each layout from a timer,
   and no layout runs inside another.
 - `_fit` shares the height. The panes first get the height of their strip and one small rung
   (`RungPanesView.least`), and the card gets its toolbar row, and its lines if it is open. Then the list, the
-  card's notes and the notice give up height. So the strip is always in view when a red rung is not. The list shows only whole rows
-  (`_whole_rows`), and its Description column takes the width that is left (`_stretch_columns`).
+  card's notes and the notice give up height. So the strip is always in view when a red rung is not. The list
+  shows only whole rows (`_whole_rows`), and its Description column takes the width that is left
+  (`_stretch_columns`).
 - After a plain folder's files change, the After pane shows no source from them, because Copy uses the rungs that
   the window read (`_proposed_sources`).
 - `tests/test_review_layout.py` measures all of this with real widgets that the user does not see.
