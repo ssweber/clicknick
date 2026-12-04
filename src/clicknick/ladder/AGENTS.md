@@ -115,8 +115,9 @@ The layout follows these rules:
 - *marks* names the condition cells and the instruction rows that changed. Each one gets a filled rectangle
   in the mark colour of its side behind it. If `marks.comment` is set, the comment's text gets one too. The
   pale background of the whole rung is the pane's job.
-- Send and Receive show a Modbus function code only when the rung sets one. laddercodec works out CLICK's
-  default code in private functions, so ClickNick does not copy those rules.
+- Send and Receive show the Modbus function code from laddercodec's `shown_function_code`. That is the code
+  that the rung sets, or the default code that CLICK shows when the rung sets none. ClickNick does not work
+  out the default itself. If laddercodec cannot work it out, the box shows no code line.
 
 To add an instruction type, add a row to `BOXES`, and add a rung of it to `BOX_RUNGS` in
 `tests/ladder/drawing_samples.py`. `test_every_box_table_row_has_a_test` fails until you do.

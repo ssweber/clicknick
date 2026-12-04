@@ -356,6 +356,36 @@ def test_slave_id_and_slave_addr_have_a_type_badge(remote, source, letter):
     assert badge_at[value_at[remote]] == letter
 
 
+@pytest.mark.parametrize(
+    ("token", "code"),
+    [
+        (
+            f'send(target={TCP},remote_start="DS1",source=DS160..DS161,sending=C1,success=C2,error=C3)',
+            "16",
+        ),
+        (
+            f'send(target={TCP},remote_start="C1",source=C180..C183,sending=C1,success=C2,error=C3)',
+            "15",
+        ),
+        (f'send(target={TCP},remote_start="C1",source=C140,sending=C1,success=C2,error=C3)', "05"),
+        (
+            f'receive(target={RTU},remote_start="DS1",dest=DS170..DS171,receiving=C1,success=C2,error=C3)',
+            "03",
+        ),
+        (
+            f'receive(target={RTU},remote_start="C1",dest=C190..C193,receiving=C1,success=C2,error=C3)',
+            "01",
+        ),
+    ],
+)
+def test_a_send_or_receive_with_no_code_shows_the_code_that_click_shows(token, code):
+    # CLICK was observed to show these codes on boxes pasted from a CSV that gave no code.
+    drawing = lay_out_rung(one_rung(token, "C21"), M)
+    shown = [s for s in drawing.shapes if isinstance(s, Text)]
+    label_y = next(s.y for s in shown if s.text == "Modbus Function Code")
+    assert code in {s.text for s in shown if s.y == label_y}
+
+
 def test_a_type_with_no_row_still_draws_as_a_named_box():
     class Gadget:
         pass
