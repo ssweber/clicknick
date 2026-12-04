@@ -56,6 +56,7 @@ from clicknick.services.rung_diff import (
     click_nicknames,
     compare_bundle,
     compare_rungs,
+    difference_markdown,
     difference_panes,
     format_group,
     load_bundle,
@@ -2525,3 +2526,126 @@ def test_a_rung_in_the_programs_own_file_keeps_its_line_if_the_workspace_was_cop
 
     program = (source_dir / "main.py").read_text(encoding="utf-8")
     assert sources.lines("main.csv")[1] == [_line_of(program, "# R1")]
+
+
+# ---------------------------------------------------------------------------
+# A difference copied as markdown
+# ---------------------------------------------------------------------------
+
+_FIRST = ("1", "First", "copy(DS1, DS101)")
+_LAST = ("3", "Last", "copy(DS3, DS103)")
+
+
+def _markdown(name: str, before: list, after: list, coils: tuple[list[str], list[str]]) -> str:
+    """Return the first difference between two programs as the Copy button copies it."""
+    old, new = coils
+    panes = difference_panes(
+        compare_rungs(_rungs(*old), _rungs(*new)),
+        name,
+        0,
+        before=BundleSources({name.casefold(): _program(*before)}),
+        after=BundleSources({name.casefold(): _program(*after)}),
+    )
+    return difference_markdown(name, panes, 0)
+
+
+def test_a_replaced_rung_copies_as_minus_and_plus_lines_between_its_neighbours() -> None:
+    text = _markdown(
+        "main.csv",
+        [_FIRST, ("2", "Pump", "copy(DS2, DS102)"), _LAST],
+        [_FIRST, ("2", "Pump", "copy(DS9, DS102)"), _LAST],
+        (["Y001", "Y002", "Y003"], ["Y001", "Y009", "Y003"]),
+    )
+
+    assert text == (
+        "## main\n"
+        "\n"
+        "Replace rung 2 in CLICK with 1 new rung.\n"
+        "\n"
+        "```diff\n"
+        " comment('First')\n"
+        " with rung(C1):\n"
+        "     copy(DS1, DS101)\n"
+        "-comment('Pump')\n"
+        "-with rung(C1):\n"
+        "-    copy(DS2, DS102)\n"
+        "+comment('Pump')\n"
+        "+with rung(C1):\n"
+        "+    copy(DS9, DS102)\n"
+        " comment('Last')\n"
+        " with rung(C1):\n"
+        "     copy(DS3, DS103)\n"
+        "```\n"
+    )
+
+
+def test_an_inserted_rung_copies_as_plus_lines_only() -> None:
+    text = _markdown(
+        "main.csv",
+        [_FIRST, ("2", "Last", "copy(DS3, DS103)")],
+        [_FIRST, ("2", "Fill", "copy(DS2, DS102)"), _LAST],
+        (["Y001", "Y003"], ["Y001", "Y002", "Y003"]),
+    )
+
+    assert text == (
+        "## main\n"
+        "\n"
+        "Insert 1 new rung as rung 2.\n"
+        "\n"
+        "```diff\n"
+        " comment('First')\n"
+        " with rung(C1):\n"
+        "     copy(DS1, DS101)\n"
+        "+comment('Fill')\n"
+        "+with rung(C1):\n"
+        "+    copy(DS2, DS102)\n"
+        " comment('Last')\n"
+        " with rung(C1):\n"
+        "     copy(DS3, DS103)\n"
+        "```\n"
+    )
+
+
+def test_a_deleted_rung_copies_as_minus_lines_only() -> None:
+    text = _markdown(
+        "main.csv",
+        [_FIRST, ("2", "Drain", "copy(DS2, DS102)"), _LAST],
+        [_FIRST, ("2", "Last", "copy(DS3, DS103)")],
+        (["Y001", "Y002", "Y003"], ["Y001", "Y003"]),
+    )
+
+    assert text == (
+        "## main\n"
+        "\n"
+        "Delete rung 2 in CLICK.\n"
+        "\n"
+        "```diff\n"
+        " comment('First')\n"
+        " with rung(C1):\n"
+        "     copy(DS1, DS101)\n"
+        "-comment('Drain')\n"
+        "-with rung(C1):\n"
+        "-    copy(DS2, DS102)\n"
+        " comment('Last')\n"
+        " with rung(C1):\n"
+        "     copy(DS3, DS103)\n"
+        "```\n"
+    )
+
+
+def test_a_subroutines_difference_is_headed_by_the_subroutines_name() -> None:
+    text = _markdown(
+        "subroutines/Fill Tank.csv",
+        [("1", "Open", "copy(DS1, DS101)"), ("2", "Shut", "copy(DS2, DS102)")],
+        [("1", "Open", "copy(DS1, DS101)"), ("2", "Shut", "copy(DS7, DS102)")],
+        (["Y001", "Y002"], ["Y001", "Y007"]),
+    )
+
+    heading, blank, change, *_ = text.splitlines()
+    assert (heading, blank, change) == (
+        "## Fill Tank",
+        "",
+        "Replace rung 2 in CLICK with 1 new rung.",
+    )
+    assert "-    copy(DS2, DS102)" in text.splitlines()
+    assert "+    copy(DS7, DS102)" in text.splitlines()

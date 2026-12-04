@@ -1573,6 +1573,71 @@ def more_bar(more: MoreRungs) -> ShownRung:
     return ShownRung(None, None, "same", text, more=more)
 
 
+def difference_markdown(name: str, panes: RungPanes, block: int) -> str:
+    """Return the difference *block* of *panes* as markdown, for the user to paste elsewhere.
+
+    *name* is the program's CSV, such as ``main.csv`` or ``subroutines/Fill Tank.csv``. The
+    text has a heading with the program's name, one line that says what changes, and a
+    diff block of pyrung code. Each line of a rung that goes away starts with "-", each line
+    of a new rung with "+". The unchanged rungs that the panes show next to the difference
+    are context, and their lines start with a space.
+    """
+    rows = panes.rows
+    inside = [
+        i for i, row in enumerate(rows) if any(r.block == block for r in (*row.now, *row.after))
+    ]
+    if not inside:
+        return ""
+
+    def _context(places: Iterable[int]) -> list[ShownRung]:
+        found = []
+        for i in places:
+            row = rows[i]
+            if len(row.now) != 1 or row.now[0].block is not None or row.now[0].rung is None:
+                break
+            found.append(row.now[0])
+        return found
+
+    above = _context(range(inside[0] - 1, -1, -1))[::-1]
+    below = _context(range(inside[-1] + 1, len(rows)))
+    goes = [r for i in inside for r in rows[i].now if r.block == block and r.rung is not None]
+    new = [r for i in inside for r in rows[i].after if r.block == block and r.rung is not None]
+    lines = [
+        f"{sign}{line}"
+        for sign, rungs in ((" ", above), ("-", goes), ("+", new), (" ", below))
+        for line in _lines(rungs)
+    ]
+    return "\n".join(
+        [f"## {Path(name).stem}", "", _what_changes(goes, new), "", "```diff", *lines, "```", ""]
+    )
+
+
+def _lines(rungs: Sequence[ShownRung]) -> list[str]:
+    """Return every line of the pyrung code of *rungs*."""
+    return [line for rung in rungs for line in rung.text.splitlines()]
+
+
+def _what_changes(goes: Sequence[ShownRung], new: Sequence[ShownRung]) -> str:
+    """Say in one line which rungs of CLICK go away and how many new rungs come in."""
+
+    def _rungs(rungs: Sequence[ShownRung]) -> str:
+        numbers = [r.number for r in rungs]
+        if None in numbers:
+            return f"{len(rungs)} rung{'s' if len(rungs) != 1 else ''}"
+        if len(numbers) == 1:
+            return f"rung {numbers[0]}"
+        return f"rungs {numbers[0]} to {numbers[-1]}"
+
+    count = f"{len(new)} new rung{'s' if len(new) != 1 else ''}"
+    if goes and new:
+        return f"Replace {_rungs(goes)} in CLICK with {count}."
+    if goes:
+        return f"Delete {_rungs(goes)} in CLICK."
+    if None in (r.number for r in new):
+        return f"Insert {count}."
+    return f"Insert {count} as {_rungs(new)}."
+
+
 def _unchanged(
     opcode: int,
     count: int,

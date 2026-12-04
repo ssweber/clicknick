@@ -593,13 +593,20 @@ class _Pane:
     # ------------------------------------------------------------------
 
     def _open_menu(self, event: tk.Event) -> None:
-        """Open the menu of the drawn rung under the pointer, which copies its pyrung code."""
+        """Open the menu of the drawn rung under the pointer.
+
+        The menu copies the rung's pyrung code. On a rung of a difference, it can also copy
+        the whole difference.
+        """
         entry = self.entry_at(round(event.widget.canvasy(event.y)))
         if entry is None or entry.drawing is None:
             return
         text = entry.shown.text
         menu = tk.Menu(self.canvas, tearoff=False)
         menu.add_command(label="Copy pyrung code", command=lambda: self._copy(text))
+        block, copy_difference = entry.shown.block, self._view.on_copy_difference
+        if block is not None and copy_difference is not None:
+            menu.add_command(label="Copy this difference", command=lambda: copy_difference(block))
         menu.tk_popup(event.x_root, event.y_root)
 
     def _copy(self, text: str) -> None:
@@ -908,11 +915,14 @@ class RungPanesView(tk.Frame):
         parent: tk.Misc,
         on_toggle: Callable[[int], None],
         on_more: Callable[[MoreRungs], None],
+        on_copy_difference: Callable[[int], None] | None = None,
     ):
         super().__init__(parent)
         self._content = PanesContent()
         self._asked = False  # The user pressed a bar
         self._on_more = on_more
+        # Copies the difference of a rung, from the rung's right-click menu
+        self.on_copy_difference = on_copy_difference
         self.fonts = FontSet(self)
         self._metrics = self.metrics = self.fonts.metrics()
         small = Rung(conditions=[["-"] * 31], instructions=[Coil("Y001")], comment=None)
@@ -1271,6 +1281,11 @@ class RungPanesView(tk.Frame):
     def _sideways_height(self) -> int:
         """Return how high the sideways scroll bar is, or 0 if it is hidden."""
         return self._sideways.winfo_reqheight() if self._sideways.winfo_manager() else 0
+
+    @property
+    def content(self) -> PanesContent:
+        """What the panes show now."""
+        return self._content
 
     def show(self, content: PanesContent, *, keep_scroll: bool = False) -> None:
         """Draw *content*. Scroll to its difference unless *keep_scroll* is set.

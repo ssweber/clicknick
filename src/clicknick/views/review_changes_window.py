@@ -65,6 +65,7 @@ from ..services.rung_diff import (
     click_nicknames,
     compare_bundle,
     compare_key,
+    difference_markdown,
     difference_panes,
     load_bundle,
     lost_ends,
@@ -2016,6 +2017,26 @@ class ReviewChangesWindow(tk.Toplevel):
             rungs=(change.before, change.after),
         )
 
+    def _copy_difference(self, block: int | None = None) -> None:
+        """Copy a difference that the panes show, as markdown with its pyrung code.
+
+        *block* is the difference to copy. None copies the difference that the panes are on.
+        """
+        content = self._panes.content
+        name, shown = content.about if isinstance(content.about, tuple) else (content.about, None)
+        if block is None:
+            block = shown if shown is not None else content.block
+        if not isinstance(name, str) or block is None:
+            return
+        text = difference_markdown(name, content.panes, block)
+        if text:
+            self._put_on_clipboard(text)
+
+    def _put_on_clipboard(self, text: str) -> None:
+        """Put *text* on the clipboard."""
+        self.clipboard_clear()
+        self.clipboard_append(text)
+
     def _update_difference_bar(self) -> None:
         """Say which difference is being looked at, and whether it is taken."""
         differences = self._all_differences()
@@ -2033,6 +2054,8 @@ class ReviewChangesWindow(tk.Toplevel):
         moving = "normal" if differences else "disabled"
         self._prev_btn.configure(state=moving)
         self._next_btn.configure(state=moving)
+        # Copy works only while the panes show a difference
+        self._copy_btn.configure(state="disabled")
         if self._view_name == _NICKNAMES_NAME:
             # The nicknames are taken or skipped as a whole. Skipping stays available when
             # CLICK's database or a readable file is missing, so the user can go on.
@@ -2069,6 +2092,7 @@ class ReviewChangesWindow(tk.Toplevel):
             self._detail_lbl.configure(text="")
             return
         self._bar_lbl.configure(text=f"Difference {here + 1} of {len(differences)}")
+        self._copy_btn.configure(state="normal")
         key = change.differences[self._view_block]
         skipped = key in self._skipped_of(self._view_name)
         locked = self._locked(self._view_name, self._view_block)
@@ -4120,7 +4144,9 @@ class ReviewChangesWindow(tk.Toplevel):
         )
         self._card_view.pack(fill=tk.X, pady=(0, 3))
         self.bind("<F1>", lambda _event: self._on_toggle_card())
-        self._panes = RungPanesView(lower, self._on_gutter, self._on_more)
+        self._panes = RungPanesView(
+            lower, self._on_gutter, self._on_more, on_copy_difference=self._copy_difference
+        )
         self._panes.pack(fill=tk.BOTH, expand=True)
         # The arrows and Take this difference go in the panes' heading
         bar = self._panes.tools
@@ -4134,8 +4160,11 @@ class ReviewChangesWindow(tk.Toplevel):
             bar, text="▶", width=3, command=lambda: self._go_to_difference(1)
         )
         self._next_btn.pack(side=tk.LEFT)
+        self._copy_btn = ttk.Button(bar, text="Copy", width=5, command=self._copy_difference)
+        self._copy_btn.pack(side=tk.LEFT, padx=(6, 0))
         bind_tooltip(self._prev_btn, "Previous difference (Alt+Up, Shift+F7)")
         bind_tooltip(self._next_btn, "Next difference (Alt+Down, F7)")
+        bind_tooltip(self._copy_btn, "Copy this difference as markdown, with its pyrung code")
         self._take_var = tk.BooleanVar(value=False)
         self._take_chk = ttk.Checkbutton(
             bar, text="Take this difference", variable=self._take_var, command=self._on_take

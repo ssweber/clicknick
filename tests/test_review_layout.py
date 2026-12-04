@@ -1625,6 +1625,66 @@ def test_a_rung_shows_its_pyrung_text_when_the_pointer_rests_on_it(hidden, monke
     assert view.now.tip._entry is None
 
 
+def _copies(window: ReviewChangesWindow, monkeypatch) -> list[str]:
+    """Return the list that gets what the window copies, which never reaches the clipboard."""
+    copied: list[str] = []
+    monkeypatch.setattr(window, "_put_on_clipboard", copied.append)
+
+    def _refuse(*_args, **_kwargs) -> None:
+        raise AssertionError("The test touched the real clipboard")
+
+    monkeypatch.setattr(window, "clipboard_clear", _refuse)
+    monkeypatch.setattr(window, "clipboard_append", _refuse)
+    return copied
+
+
+def test_the_copy_button_copies_the_difference_as_markdown(review, monkeypatch) -> None:
+    click = _coils(1, 5)
+    window = review("1280x800", click, [*click[:2], _coil("C40"), *click[3:]])
+    copied = _copies(window, monkeypatch)
+
+    assert str(window._copy_btn.cget("state")) == "normal"
+    window._copy_btn.invoke()
+
+    (text,) = copied
+    lines = text.splitlines()
+    assert lines[:3] == ["## main", "", "Replace rung 3 in CLICK with 1 new rung."]
+    assert lines[4] == "```diff" and lines[-1] == "```"
+    # CLICK's rung goes, the new rung comes in, and the rungs next to them are context
+    assert any(line.startswith("-") and "C3" in line for line in lines)
+    assert any(line.startswith("+") and "C40" in line for line in lines)
+    assert any(line.startswith(" ") and "C2" in line for line in lines)
+    assert any(line.startswith(" ") and "C4" in line for line in lines)
+
+
+def test_a_right_click_on_a_changed_rung_copies_its_difference(review, monkeypatch) -> None:
+    click = _coils(1, 5)
+    window = review("1280x800", click, [*click[:2], _coil("C40"), *click[3:]])
+    copied = _copies(window, monkeypatch)
+    menus: list[tk.Menu] = []
+    monkeypatch.setattr(tk.Menu, "tk_popup", lambda menu, _x, _y, *_rest: menus.append(menu))
+    window._copy_btn.invoke()
+    pane = window._panes.after_pane
+
+    def right_click(entry) -> tk.Menu:
+        event = SimpleNamespace(
+            widget=pane.canvas, y=entry.top + 2 - pane.scrolled(), x_root=0, y_root=0
+        )
+        pane._open_menu(event)
+        return menus[-1]
+
+    new = next(entry for entry in pane._entries if entry.shown.state == "new")
+    menu = right_click(new)
+    assert menu.entrycget(1, "label") == "Copy this difference"
+    menu.invoke(1)
+    # The menu copies the same text as the button
+    assert copied[1] == copied[0]
+
+    # An unchanged rung belongs to no difference, so its menu only copies its code
+    same = next(entry for entry in pane._entries if entry.shown.state == "same" and entry.drawing)
+    assert right_click(same).index("end") == 0
+
+
 def test_the_changed_cells_are_marked_red_before_and_green_after(review) -> None:
     click = _coils(1, 5)
     window = review("1280x800", click, [*click[:2], _coil("C40"), *click[3:]])
