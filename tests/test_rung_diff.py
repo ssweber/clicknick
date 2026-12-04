@@ -2078,6 +2078,22 @@ def test_cell_marks_mark_a_row_that_only_one_rung_has_whole() -> None:
     assert arrives == CellMarks("new", frozenset({(0, 1)}))
 
 
+def test_cell_marks_mark_a_removed_contact_or_coil_only_where_it_is() -> None:
+    old = _grid((["X001", "X002"], "Y001"), (["X003"], "Y002"))
+    new = _grid((["X001", "-"], "Y001"), (["X003"], ""))
+
+    goes, arrives = cell_marks(old, new)
+
+    # The side that is only a wire now has nothing to mark
+    assert goes == CellMarks("goes", frozenset({(0, 1)}), frozenset({1}))
+    assert arrives == CellMarks("new")
+    # An added contact or coil is marked only in the new rung
+    assert cell_marks(new, old) == (
+        CellMarks("goes"),
+        CellMarks("new", frozenset({(0, 1)}), frozenset({1})),
+    )
+
+
 def test_cell_marks_leave_out_what_the_comparison_does_not_count() -> None:
     """Brackets in a Math formula and leading zeros of a hex constant mark nothing."""
     wires = ["-"] * 29

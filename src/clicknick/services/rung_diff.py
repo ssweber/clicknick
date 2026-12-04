@@ -1628,7 +1628,8 @@ def cell_marks(old: Rung, new: Rung) -> tuple[CellMarks, CellMarks]:
     whole on that side. The first is the red mark of *old*, the second the green mark of *new*.
 
     A cell differs by the rules of ``compare_key``. So brackets in a Math formula and leading
-    zeros of a hex constant mark nothing.
+    zeros of a hex constant mark nothing. A contact or instruction that only one rung has is
+    marked only in that rung (``_marked``).
     """
     cells: tuple[set[tuple[int, int]], set[tuple[int, int]]] = (set(), set())
     rows: tuple[set[int], set[int]] = (set(), set())
@@ -1643,14 +1644,16 @@ def cell_marks(old: Rung, new: Rung) -> tuple[CellMarks, CellMarks]:
             continue
         before, after = old.conditions[row], new.conditions[row]
         for column in range(max(len(before), len(after))):
-            if _condition_key(_cell(before, column)) != _condition_key(_cell(after, column)):
-                for side in cells:
-                    side.add((row, column))
-        if _instruction_key(_cell(old.instructions, row)) != _instruction_key(
-            _cell(new.instructions, row)
-        ):
-            for side in rows:
-                side.add(row)
+            pair = (_cell(before, column), _cell(after, column))
+            if _condition_key(pair[0]) != _condition_key(pair[1]):
+                for side, token in zip(cells, _marked(pair), strict=True):
+                    if token:
+                        side.add((row, column))
+        pair = (_cell(old.instructions, row), _cell(new.instructions, row))
+        if _instruction_key(pair[0]) != _instruction_key(pair[1]):
+            for side, token in zip(rows, _marked(pair), strict=True):
+                if token:
+                    side.add(row)
     return (
         CellMarks("goes", frozenset(cells[0]), frozenset(rows[0])),
         CellMarks("new", frozenset(cells[1]), frozenset(rows[1])),
@@ -1660,6 +1663,24 @@ def cell_marks(old: Rung, new: Rung) -> tuple[CellMarks, CellMarks]:
 def _cell(cells: Sequence[object], index: int) -> object:
     """Return the cell at *index*, or an empty cell past the end of *cells*."""
     return cells[index] if index < len(cells) else ""
+
+
+def _empty(token: object) -> bool:
+    """Return whether *token* is no contact and no instruction: nothing, or only a wire."""
+    return token is None or (isinstance(token, str) and token in _WIRES)
+
+
+def _marked(pair: tuple[object, object]) -> tuple[bool, bool]:
+    """Return which side of two cells that differ gets a mark.
+
+    If one side holds a contact or an instruction and the other is empty, only the side
+    with something in it is marked. The empty side has nothing to mark. Otherwise both
+    sides are marked.
+    """
+    empty = tuple(_empty(token) for token in pair)
+    if any(empty) and not all(empty):
+        return (not empty[0], not empty[1])
+    return (True, True)
 
 
 def _mark_cells(
