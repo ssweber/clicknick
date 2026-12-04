@@ -20,7 +20,7 @@ from clicknick.connection_session import SavedProgram
 from clicknick.services.rung_diff import PaneRow, RungPanes, ShownRung
 from clicknick.views.review_changes_window import ProposalSource, ReviewChangesWindow
 from clicknick.views.review_step_card import CardLine, StepCard, StepCardView
-from clicknick.views.rung_panes import PanesContent, RungPanesView
+from clicknick.views.rung_panes import PanesContent, RungPanesView, _cell_marks
 
 MODULE = "clicknick.views.review_changes_window"
 _SIZES = ("760x480", "900x480", "900x720")
@@ -246,6 +246,40 @@ def test_the_strip_names_the_rungs_and_the_delete(review) -> None:
         f"{out} of 28 rungs to check are not fully in view. "
         "Scroll to see all of rungs 2 to 29 before you delete."
     )
+
+
+def _marked_spans(pane) -> list[tuple[float, float]]:
+    """Return where each marked cell of the red rungs of *pane* starts and ends, in the pane."""
+    return [
+        span
+        for entry in pane._entries
+        if entry.shown.state == "goes" and entry.drawing is not None
+        for span in _cell_marks(entry.drawing)
+    ]
+
+
+def test_a_step_scrolls_sideways_to_its_first_change(review, tmp_path: Path) -> None:
+    names = [f"X{n:03d}" for n in range(1, 17)] + [f"C{n}" for n in range(101, 113)]
+    long = _series(tmp_path, names)
+    click = [_coil("Y001"), long, _coil("Y003")]
+    # Only the coil at the right end of the long rung changes
+    window = review("760x480", click, [click[0], replace(long, instructions=[Coil("Y009")]), click[-1]])
+    panes = window._panes
+    seen = panes.now.canvas.winfo_width()
+
+    (left, right), *_ = _marked_spans(panes.now)
+    assert panes._x > 0
+    assert panes._x <= left and right <= panes._x + seen
+    assert _strip(window) == ""
+
+    # Back at the left end, the change is out of view, and the strip says so
+    panes._move_sideways(0)
+    _settle(window)
+    assert _strip(window) == "Scroll sideways to see the changes in rung 2 before you paste."
+
+    panes._move_sideways(left)
+    _settle(window)
+    assert _strip(window) == ""
 
 
 def _series(folder: Path, names: list[str]) -> Rung:

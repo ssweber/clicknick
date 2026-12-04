@@ -14,7 +14,7 @@ from tkinter import ttk
 
 from laddercodec import Coil, Rung
 
-from ..ladder.drawing import CellMarks, RungDrawing, lay_out_rung
+from ..ladder.drawing import CellMarks, Rect, RungDrawing, lay_out_rung
 from ..services.rung_diff import (
     MORE_RUNGS,
     MorePlace,
@@ -129,6 +129,20 @@ def _bar_of(row: PaneRow) -> MoreRungs | None:
     """Return the bar that *row* is, or None if it is not a bar."""
     side = row.now or row.after
     return side[0].more if len(side) == 1 else None
+
+
+def _cell_marks(drawing: RungDrawing) -> list[tuple[float, float]]:
+    """Return where each marked cell or instruction of *drawing* starts and ends, in the pane.
+
+    The mark behind a changed comment is left out. It sits above the first wire.
+    """
+    return [
+        (_PAD + shape.x1, _PAD + shape.x2)
+        for shape in drawing.shapes
+        if isinstance(shape, Rect)
+        and shape.fill.startswith("mark.")
+        and shape.y2 > drawing.first_wire
+    ]
 
 
 def _stay(rows: Sequence[PaneRow], back: int) -> dict[int, int]:
@@ -720,6 +734,44 @@ class _Pane:
                 hidden.append(place)
         return hidden, count
 
+    def changes_aside(self) -> bool:
+        """Return whether a marked cell of a rung that goes away is out of view to the side.
+
+        A mark wider than the pane counts as in view if it fills the pane.
+        """
+        x, seen = self._view.x(), self.canvas.winfo_width()
+        for entry in self._entries:
+            if entry.shown.state != "goes" or entry.drawing is None:
+                continue
+            for left, right in _cell_marks(entry.drawing):
+                fills = left <= x and right >= x + seen
+                if (left < x or right > x + seen) and not fills:
+                    return True
+        return False
+
+    def goes_marked(self) -> bool:
+        """Return whether a rung that goes away has a marked cell or instruction."""
+        return any(
+            entry.shown.state == "goes" and entry.drawing is not None and _cell_marks(entry.drawing)
+            for entry in self._entries
+        )
+
+    def first_change(self) -> tuple[float, float] | None:
+        """Return where the first marked cell of the difference starts and ends, or None.
+
+        That is the first mark of the top rung that has one, from the left.
+        """
+        block = self._view.current_block()
+        for entry in self._entries:
+            if entry.shown.state == "same" or entry.drawing is None:
+                continue
+            if block is not None and entry.shown.block != block:
+                continue
+            spans = _cell_marks(entry.drawing)
+            if spans:
+                return min(spans)
+        return None
+
     def range_that_goes(self) -> str:
         """Name the rungs that go away, such as ``rungs 7 to 15``."""
         numbers = [rung.number for rung in self._rungs if rung.state == "goes"]
@@ -926,6 +978,14 @@ class RungPanesView(tk.Frame):
         """Return how many pixels of the rungs are above the top of the panes."""
         return self._y
 
+    def x(self) -> int:
+        """Return how many pixels of the rungs are left of the panes' left edge."""
+        return self._x
+
+    def current_block(self) -> int | None:
+        """Return the difference that the panes scroll to, or None if they show one difference."""
+        return self._content.block
+
     def total(self) -> int:
         """Return how many pixels high all the rows are."""
         return self._total
@@ -1027,6 +1087,7 @@ class RungPanesView(tk.Frame):
             pane.canvas.configure(scrollregion=(0, 0, wide, max(self._total, 1)))
             pane.canvas.xview_moveto(self._x / wide)
         self._sideways.set(self._x / wide, min((self._x + seen) / wide, 1.0))
+        self._update_strip()
 
     def _place_sideways(self) -> bool:
         """Show the sideways scroll bar if a rung is wider than the panes. Return whether it shows."""
@@ -1068,7 +1129,9 @@ class RungPanesView(tk.Frame):
     def show(self, content: PanesContent, *, keep_scroll: bool = False) -> None:
         """Draw *content*. Scroll to its difference unless *keep_scroll* is set.
 
-        Without *keep_scroll*, the panes also start at the left again, as for a new step.
+        Without *keep_scroll*, the panes start at the left again, as for a new step. If the
+        first marked cell of the difference is then out of view, both panes scroll sideways
+        until it is in view.
         """
         self._content = content
         if not keep_scroll:
@@ -1076,8 +1139,23 @@ class RungPanesView(tk.Frame):
         self.fit()
         if not keep_scroll:
             self.now.scroll_to(content.block)
+            self._show_first_change()
             self.update_idletasks()
             self._check_strip()
+
+    def _show_first_change(self) -> None:
+        """Scroll sideways so that the first marked cell of the difference is in view.
+
+        The first pane's marks come first. A new rung that replaces nothing has its marks
+        only in the second pane. One cell of the rung stays in view left of the mark.
+        """
+        span = self.now.first_change() or self.after_pane.first_change()
+        if span is None:
+            return
+        left, right = span
+        seen = self.now.canvas.winfo_width()
+        if right > self._x + seen:
+            self._move_sideways(round(left) - self._metrics.cell)
 
     def forget_presses(self) -> None:
         """Forget the bars that the user pressed.
@@ -1344,7 +1422,7 @@ class RungPanesView(tk.Frame):
             return 0
         shown = self.strip.cget("text")
         self.strip.configure(
-            text=self._strip_text(len(goes), len(goes)),
+            text=self._strip_text(len(goes), len(goes), aside=True),
             wraplength=max(self.winfo_width() - 16, 100),
         )
         height = self.strip.winfo_reqheight()
@@ -1352,6 +1430,28 @@ class RungPanesView(tk.Frame):
         return height
 
     def _draw(self) -> None:
+        self._lay_out()
+        if not self._strip_room:
+            self._keep_strip_room()
+
+    def _keep_strip_room(self) -> None:
+        """Keep room under the panes for the strip if a rung to check is wider than the panes.
+
+        A marked cell of that rung can then be out of view to the side, and the strip says so.
+        While nothing is out of view, the panes have the room (``_check_strip``).
+        """
+        if not self._content.check or not self._sideways.winfo_manager():
+            return
+        if not self.now.goes_marked():
+            return
+        strip, body = self._strip_height(), self.body_height()
+        if not strip or body - strip < self.row_height() + 2:
+            return
+        self._strip_room = strip
+        self._now_height = body - strip
+        self._strip_shown = False
+
+    def _lay_out(self) -> None:
         content = self._content
         width = self.winfo_width()
         self._strip_shown = False
@@ -1465,9 +1565,10 @@ class RungPanesView(tk.Frame):
         if not self._strip_room:
             return
         hidden, count = self.now.out_of_view()
-        if bool(hidden) != self._strip_shown:
-            self._strip_shown = bool(hidden)
-            if hidden:
+        aside = self.now.changes_aside()
+        if bool(hidden or aside) != self._strip_shown:
+            self._strip_shown = bool(hidden or aside)
+            if self._strip_shown:
                 self.strip.grid(row=5, column=0, sticky="ew")
                 self.set_body_height(self._now_height)
             else:
@@ -1475,30 +1576,40 @@ class RungPanesView(tk.Frame):
                 self.set_body_height(self._now_height + self._strip_room)
             self.update_idletasks()
             hidden, count = self.now.out_of_view()
-        if hidden:
+            aside = self.now.changes_aside()
+        if hidden or aside:
             self.strip.configure(
-                text=self._strip_text(len(hidden), count),
+                text=self._strip_text(len(hidden), count, aside=aside),
                 wraplength=max(self.winfo_width() - 16, 100),
             )
 
     def _update_strip(self) -> None:
-        """Count the rungs that go away and are out of view, after the panes scroll."""
+        """Say again what is out of view, after the panes scroll."""
         if not self._strip_room:
             return
         hidden, count = self.now.out_of_view()
-        if bool(hidden) != self._strip_shown:
+        aside = self.now.changes_aside()
+        if bool(hidden or aside) != self._strip_shown:
             # The strip shows or hides from a timer, because it changes the layout
             self._strip_timer.start()
-        elif hidden:
-            self.strip.configure(text=self._strip_text(len(hidden), count))
+        elif hidden or aside:
+            self.strip.configure(text=self._strip_text(len(hidden), count, aside=aside))
 
-    def _strip_text(self, hidden: int, count: int) -> str:
+    def _strip_text(self, hidden: int, count: int, *, aside: bool = False) -> str:
+        """Return what the strip says.
+
+        *hidden* of the *count* rungs that go away are not fully in view, up or down. If
+        *aside* is set, a marked cell of one of them is out of view to the side.
+        """
         what = self.now.range_that_goes()
         then = f"before you {self._content.check}."
+        if not hidden:
+            return f"Scroll sideways to see the changes in {what} {then}"
+        scroll = "Scroll up or down and sideways" if aside else "Scroll"
         if count == 1:
-            return f"Scroll to see all of {what} {then}"
+            return f"{scroll} to see all of {what} {then}"
         verb = "is" if hidden == 1 else "are"
         return (
             f"{hidden} of {count} rungs to check {verb} not fully in view. "
-            f"Scroll to see all of {what} {then}"
+            f"{scroll} to see all of {what} {then}"
         )
