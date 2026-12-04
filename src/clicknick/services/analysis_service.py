@@ -14,7 +14,8 @@ import shutil
 import tempfile
 import threading
 import traceback
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -566,6 +567,34 @@ def _read_program(scr_folder: Path, csv_dir: Path) -> None:
             raise _missing_files_error(scr_folder, missing)
 
 
+@contextmanager
+def _import_warnings(texts: list[str] | None) -> Iterator[None]:
+    """Add the text of each warning that pyrung issues in the block to *texts*, once.
+
+    If *texts* is None, pass pyrung's warnings on. Pass on each laddercodec warning too.
+    pyrung reads the CSVs that ``program_save`` wrote, and that save already reported what
+    laddercodec found in CLICK's rungs.
+    """
+    from ..ladder.codec_warnings import pass_on, recording_import
+
+    with recording_import() as (found, own):
+        yield
+    pass_on(found)
+    if texts is None:
+        pass_on(own)
+        return
+    for warning in own:
+        text = str(warning)
+        if text not in texts:
+            texts.append(text)
+
+
+def _pyrung_warning_text(texts: list[str]) -> str:
+    """Return the build warning that lists pyrung's import warnings in *texts*."""
+    listed = "\n".join(f"- {text}" for text in texts)
+    return f"pyrung warned about CLICK's program while it built the workspace:\n{listed}"
+
+
 def _regenerate_persisted_project(
     csv_dir: Path,
     nickname_csv: Path | None,
@@ -573,6 +602,7 @@ def _regenerate_persisted_project(
     *,
     analog_inputs: frozenset[str],
     workspace_kind: WorkspaceKind = "temporary",
+    import_warnings: list[str] | None = None,
 ) -> Path:
     """Generate the pyrung project in a temporary folder beside *persist_dir*, then copy it in.
 
@@ -580,6 +610,9 @@ def _regenerate_persisted_project(
     *nickname_csv* if there is one. The workspace receives the project only after the whole
     project has been generated. The function records *analog_inputs* in csv/, because
     `tag apply` regenerates the code from csv/.
+
+    If *import_warnings* is a list, each warning that pyrung issues while it reads the CSVs
+    is added to it (``_import_warnings``). Otherwise those warnings are passed on.
     """
     from pyrung.click import ladder_to_pyrung_project
 
@@ -594,14 +627,15 @@ def _regenerate_persisted_project(
         _copy_missing(csv_dir, csv_persist)
         _write_analog_inputs(csv_persist, analog_inputs)
 
-        ladder_to_pyrung_project(
-            csv_persist,
-            nickname_csv=csv_persist / nickname_csv.name if nickname_csv is not None else None,
-            analog_inputs=analog_inputs,
-            output_dir=staged_dir,
-            index=True,
-            workspace_kind=workspace_kind,
-        )
+        with _import_warnings(import_warnings):
+            ladder_to_pyrung_project(
+                csv_persist,
+                nickname_csv=csv_persist / nickname_csv.name if nickname_csv is not None else None,
+                analog_inputs=analog_inputs,
+                output_dir=staged_dir,
+                index=True,
+                workspace_kind=workspace_kind,
+            )
         _publish_generated_project(staged_dir, persist_dir)
     return persist_dir
 
@@ -626,6 +660,7 @@ def _build_graph(
     every address by its display address.
 
     *on_warning* receives a message when the build goes on without something it could not read.
+    It also receives one message that lists the warnings of pyrung's importer, each once.
     """
     from pyrung.click import ladder_to_pyrung
 
@@ -641,7 +676,10 @@ def _build_graph(
         if nickname_rows is not None:
             nickname_csv = _write_nicknames_csv(csv_dir, nickname_rows)
 
-        code = ladder_to_pyrung(csv_dir, nickname_csv=nickname_csv, analog_inputs=analog_inputs)
+        # pyrung's importer may warn twice about the same rung, once for each call below
+        import_warnings: list[str] = []
+        with _import_warnings(import_warnings):
+            code = ladder_to_pyrung(csv_dir, nickname_csv=nickname_csv, analog_inputs=analog_inputs)
         tag_maps = _build_tag_addr_key_map(nickname_csv)
 
         # Write the generated source to the workspace before running it. The user can inspect
@@ -654,9 +692,13 @@ def _build_graph(
                 persist_dir,
                 analog_inputs=analog_inputs,
                 workspace_kind=workspace_kind,
+                import_warnings=import_warnings,
             )
             if on_project_generated is not None:
                 on_project_generated(project_dir, tag_maps)
+
+    if import_warnings and on_warning is not None:
+        on_warning(_pyrung_warning_text(import_warnings))
 
     namespace: dict[str, object] = {}
     exec(compile(code, "<analysis>", "exec"), namespace)  # noqa: S102
@@ -787,7 +829,8 @@ class AnalysisService:
         """The warning from the latest build that succeeded, or None.
 
         The build reads CLICK's Project.ini for the analog inputs. If pyclickplc cannot read it,
-        the build goes on without them and this property says so.
+        the build goes on without them and this property says so. It also lists the warnings
+        that pyrung issued while it read CLICK's program. A blank line separates two warnings.
         """
         result = self._result
         return result.warning if result is not None else None
@@ -1063,7 +1106,7 @@ class AnalysisService:
                 tag_to_addr_key=tag_to_key,
                 addr_key_to_tag=key_to_tag,
                 project_dir=project_dir,
-                warning="\n".join(warnings) or None,
+                warning="\n\n".join(warnings) or None,
                 undecoded=undecoded,
                 undecoded_notice=notice,
             )

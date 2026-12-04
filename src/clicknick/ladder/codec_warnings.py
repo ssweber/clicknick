@@ -11,7 +11,8 @@ that no rule knows counts as a rung that ClickNick cannot read.
 
 ``recording()`` changes the warning filters of the whole process, and the build worker and
 the Tk thread both call laddercodec. So one lock guards each block, and each block holds
-one laddercodec call. The Tk thread then waits for one call at most, never for a whole
+one laddercodec call. ``recording_import()`` is the same block around one call to pyrung's
+importer. It also keeps the warnings that pyrung issues on the block's own thread. The Tk thread then waits for one call at most, never for a whole
 save. Only ``silenced()`` holds the lock longer, for one Export Stripped Project. Warnings
 are passed on under the same lock, so that no other block records them.
 """
@@ -25,6 +26,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import TextIO
 
 import laddercodec
 from laddercodec import (
@@ -91,29 +93,71 @@ def _from_laddercodec(record: warnings.WarningMessage) -> bool:
 
 
 @contextmanager
+def _recording(*, keep_own: bool) -> Iterator[tuple[list[Warning], list[Warning]]]:
+    """Record the warnings in the block. Yield the laddercodec list and the own-thread list.
+
+    If *keep_own* is set, the second list receives each UserWarning that the block's own
+    thread issues and laddercodec does not. Every other warning is passed on when the block
+    ends.
+    """
+    found: list[Warning] = []
+    own: list[Warning] = []
+    records: list[tuple[warnings.WarningMessage, int]] = []
+    thread = threading.get_ident()
+
+    def record(
+        message: Warning | str,
+        category: type[Warning],
+        filename: str,
+        lineno: int,
+        file: TextIO | None = None,
+        line: str | None = None,
+    ) -> None:
+        # Python calls this on the thread that issued the warning
+        entry = warnings.WarningMessage(message, category, filename, lineno, file, line)
+        records.append((entry, threading.get_ident()))
+
+    with _LOCK:
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("always")
+                warnings.showwarning = record
+                yield found, own
+        finally:
+            # After the block, so that a warning passed on is not recorded again
+            for entry, issued_by in records:
+                if _from_laddercodec(entry):
+                    found.append(entry.message)
+                elif keep_own and issued_by == thread and issubclass(entry.category, UserWarning):
+                    own.append(entry.message)
+                else:
+                    warnings.warn_explicit(
+                        entry.message, entry.category, entry.filename, entry.lineno
+                    )
+
+
+@contextmanager
 def recording() -> Iterator[list[Warning]]:
     """Record each warning that laddercodec issues in the block into the list yielded.
 
     Warnings from anything else are passed on when the block ends. Keep the block to one
     laddercodec call, because another thread waits for it to end.
     """
-    found: list[Warning] = []
-    records: list[warnings.WarningMessage] = []
-    with _LOCK:
-        try:
-            with warnings.catch_warnings(record=True) as caught:
-                warnings.simplefilter("always")
-                records = caught
-                yield found
-        finally:
-            # After the block, so that a warning passed on is not recorded again
-            for record in records:
-                if _from_laddercodec(record):
-                    found.append(record.message)
-                else:
-                    warnings.warn_explicit(
-                        record.message, record.category, record.filename, record.lineno
-                    )
+    with _recording(keep_own=False) as (found, _own):
+        yield found
+
+
+@contextmanager
+def recording_import() -> Iterator[tuple[list[Warning], list[Warning]]]:
+    """Record the warnings of one call to pyrung's importer. Yield two lists.
+
+    The first list receives each warning that laddercodec issues in the block. The second
+    receives each other UserWarning that this thread issues in the block, which is pyrung's.
+    A warning from another thread is passed on when the block ends. Keep the block to the
+    one call, because another thread waits for it to end.
+    """
+    with _recording(keep_own=True) as lists:
+        yield lists
 
 
 @contextmanager

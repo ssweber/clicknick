@@ -30,7 +30,7 @@ from .utils.filters import (  # preserve lru_cache
 )
 from .utils.mdb_shared import database_access_off
 from .views.dialogs import AboutDialog, OdbcWarningDialog
-from .widgets.long_message import show_message
+from .widgets.long_message import LongMessageWindow, fits_message_box, show_message
 from .widgets.tooltip import bind_tooltip
 from .workspace_controller import WorkspaceController
 
@@ -2010,8 +2010,13 @@ class ClickNickApp:
 
     def _show_build_warning(self) -> None:
         warning = self._session.build_warning_to_report() if self._session else None
-        if warning:
+        if not warning:
+            return
+        if fits_message_box(warning):
             messagebox.showwarning("Workspace", warning, parent=self.root)
+        else:
+            summary = "ClickNick built the workspace, but it has these warnings."
+            LongMessageWindow(self.root, "Workspace", summary, warning).wait()
 
     def _on_build_finished(self) -> None:
         """Show the build's result. This runs on the build worker's thread."""
