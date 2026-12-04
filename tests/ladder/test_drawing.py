@@ -347,6 +347,15 @@ def test_marks_put_the_side_colour_behind_the_changed_cells():
     assert cell_rect.x1 >= M.cell - 4
 
 
+def test_a_changed_wire_cell_is_marked():
+    rung = one_rung("out(Y001)", "X001", "-", "X002")
+    marks = CellMarks("new", frozenset({(0, 1)}))
+    drawing = lay_out_rung(rung, M, marks=marks)
+    rects = [s for s in drawing.shapes if isinstance(s, Rect) and s.fill == "mark.new"]
+    assert len(rects) == 1
+    assert rects[0].x1 >= M.cell - 4
+
+
 def test_no_marks_no_mark_rectangles():
     drawing = lay_out_rung(one_rung("out(Y001)", "X001"), M)
     assert not any(isinstance(s, Rect) and s.fill.startswith("mark.") for s in drawing.shapes)

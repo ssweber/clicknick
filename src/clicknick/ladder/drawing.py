@@ -422,18 +422,18 @@ class _Layout:
         m = self.m
         x = 1 + c * m.cell
         y = wires[r]
+        out: list[Shape] = []
         if isinstance(token, str):
             if token in ("-", "T"):
-                self.shapes.append(Line(x, y, x + m.cell, y))
+                out.append(Line(x, y, x + m.cell, y))
             if token in ("T", "|") and r + 1 < len(wires):
-                self.shapes.append(Line(x, y, x, wires[r + 1]))
-            return
-        if isinstance(token, Tee):
-            if r + 1 < len(wires):
-                self.shapes.append(Line(x, y, x, wires[r + 1]))
-            token = token.contact
-        out: list[Shape] = []
-        self.contact(out, token, x, y)
+                out.append(Line(x, y, x, wires[r + 1]))
+        else:
+            if isinstance(token, Tee):
+                if r + 1 < len(wires):
+                    out.append(Line(x, y, x, wires[r + 1]))
+                token = token.contact
+            self.contact(out, token, x, y)
         if self.marks is not None and (r, c) in self.marks.cells:
             out = self.mark(out)
         self.shapes.extend(out)
