@@ -476,9 +476,7 @@ class _Pane:
         """Return what the gutter shows beside each rung painted: its number and its mark."""
         items = sorted(self.gutter.find_withtag("number"), key=lambda i: self.gutter.coords(i)[1])
         return [
-            self.gutter.itemcget(item, "text")
-            for item in items
-            if self.gutter.type(item) == "text"
+            self.gutter.itemcget(item, "text") for item in items if self.gutter.type(item) == "text"
         ]
 
     def needed(self) -> int:
@@ -873,7 +871,9 @@ class RungPanesView(tk.Frame):
 
     def _row_height(self, row: PaneRow) -> int:
         """Return how high *row* is: the height of its taller side."""
-        return max(sum(self._entry_height(shown) for shown in side) for side in (row.now, row.after))
+        return max(
+            sum(self._entry_height(shown) for shown in side) for side in (row.now, row.after)
+        )
 
     def row_height(self) -> int:
         """Return how high the drawing of a rung with one row and no comment is."""

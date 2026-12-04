@@ -1309,6 +1309,7 @@ def test_the_gutter_shows_each_rungs_number_and_mark_beside_it(hidden) -> None:
     # The second pane has one new rung opposite two that go, so grey fills the rest of the row
     assert after.numbers() == ["    1   ", "    2 + ", "    3   "]
     assert after.canvas.find_withtag("filler")
+
     def heights(pane) -> dict[str, float]:
         """Return how far down the gutter each number is."""
         gutter = pane.gutter
@@ -1324,9 +1325,7 @@ def test_a_rung_shows_its_pyrung_text_when_the_pointer_rests_on_it(hidden, monke
     view = _panes(hidden, "600x500", _content(2, 1, trim=False))
     shown: list[str] = []
     # The tip would open a window on the screen, so the test only notes its text
-    monkeypatch.setattr(
-        type(view.now.tip), "_show", lambda tip, text, _x, _y: shown.append(text)
-    )
+    monkeypatch.setattr(type(view.now.tip), "_show", lambda tip, text, _x, _y: shown.append(text))
     entry = view.now._entries[1]
     canvas = view.now.canvas
 
