@@ -52,6 +52,21 @@ NICKNAMES = {
     "TXT1": "Batch_Name",
 }
 
+# The nicknames that one probe's CLICK project used in place of the ones above
+PROBE_NICKNAMES = {
+    # Written by shoot3.py for probe3.csv
+    "probe3": {
+        "X001": "Start_Button",
+        "DS1": "Mixer_Speed_Setpoint",
+        "DS2": "Mixer_Speed_Feedback",
+        "DS3": "Oven_Temp_Upper_Limit",
+        "DS4": "Pump",
+        "DS5": "Return_Flow_Total_Gal",
+        "C10": "Conveyor_Motor_Start",
+        "C12": "Conveyor_Motor_Stop_X",
+    },
+}
+
 
 @dataclass(frozen=True)
 class Row:
@@ -93,6 +108,14 @@ def editor(
 def editor2(page: int, y1: int, y2: int) -> dict:
     """Return the picture of a rung of probe2.csv in CLICK's editor (the shots of ``shoot2.py``)."""
     return editor(page, y1, y2, 1085, left=250, right=1455, folder="screens2")
+
+
+def editor3(page: int, y1: int, y2: int) -> dict:
+    """Return the picture of a rung of probe3.csv in CLICK's editor (the shots of ``shoot3.py``).
+
+    The left part keeps columns A and B, because a compare's nicknames reach into B.
+    """
+    return editor(page, y1, y2, 1075, left=460, right=1470, folder="screens3")
 
 
 def preview(page: str, x2: int, y1: int, y2: int) -> dict:
@@ -186,6 +209,23 @@ ROWS = [
         nicknames=False,
         note="CLICK's picture has nicknames on.",
     ),
+    Row("Compare: two long nicknames", "probe3", 0, **editor3(1, 20, 116)),
+    Row("Compare: a long nickname and a number", "probe3", 1, **editor3(1, 116, 213)),
+    Row("Compare: a short then a long nickname", "probe3", 2, **editor3(1, 213, 310)),
+    Row("A contact, then a compare with two long nicknames", "probe3", 3, **editor3(1, 310, 407)),
+    Row(
+        "Range coil with long nicknames",
+        "probe3",
+        4,
+        **editor3(1, 407, 499),
+        note="CLICK lets the two nicknames run into each other. ClickNick keeps them apart.",
+    ),
+    Row("Send of words", "probe3", 5, **editor3(2, 20, 212)),
+    Row("Send of bits", "probe3", 6, **editor3(2, 212, 397)),
+    Row("Receive into words", "probe3", 7, **editor3(2, 397, 582)),
+    Row("Receive into bits", "probe3", 8, **editor3(3, 127, 312)),
+    Row("Send of words, Word Swap on", "probe3", 9, **editor3(3, 312, 505)),
+    Row("Receive into words, Word Swap on", "probe3", 10, **editor3(3, 505, 690)),
 ]
 
 # ---------------------------------------------------------------- capture
@@ -399,9 +439,8 @@ def build(click_dirs: list[Path], out: Path) -> Path:
                 )
                 continue
             png = out / "drawn" / f"{i:03}.png"
-            painter.draw(
-                rungs[row.rung], NICKNAMES if row.nicknames else {}, row.marks, png, row.rung + 1
-            )
+            names = {**NICKNAMES, **PROBE_NICKNAMES.get(row.probe, {})} if row.nicknames else {}
+            painter.draw(rungs[row.rung], names, row.marks, png, row.rung + 1)
             parts.append(
                 f'{head}<div class="pair"><div><div class="side">CLICK</div>{click_part(row, click_dirs, out)}</div>'
                 f'<div><div class="side">ClickNick</div><div class="wide"><img src="drawn/{png.name}"></div></div>'
