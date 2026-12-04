@@ -119,20 +119,35 @@ stages them in the store instead.
 - `difference_panes` and `program_panes` in `services/rung_diff.py` return the rungs of each pane (`RungPanes`).
   Each rung has its number and whether it goes away, is new or is unchanged. `RungPanesView` is the only code that
   draws them.
-- A row such as "Show 5 more rungs" is a `ShownRung` with `more` set. Its `state` is "same" and its `block` is
-  None. Code that counts the rungs of a pane must leave these rows out.
-- A click on a row shows `MORE_RUNGS` more unchanged rungs in that pane only. The rows stop at the next difference.
-  The After pane has no rows for a delete or a skipped difference.
-- The window remembers how many more rungs the user asked for (`_extra_rungs`). Another difference, step, choice or
-  comparison starts again from none. A click on a row draws only the panes (`show_more`), so the card stays as it is.
-- The rungs that the user sees stay where they are when a click shows more rungs (`_Pane.anchor`).
+- A bar such as "▲ 5 more" is a `ShownRung` with `more` set. Its `state` is "same" and its `block` is None. Code
+  that counts the rungs of a pane must leave these bars out. The bar is a grey line across the whole pane, with
+  its text in the gutter. Tab reaches it, and Enter or Space presses it.
+- A press on a bar shows up to `MORE_RUNGS` more unchanged rungs, on that side of that pane only. The bars stop at
+  the next difference. A side with no rungs left has no bar. The After pane has no bars for a delete or a skipped
+  difference.
+- The window remembers how many more rungs the user asked for (`_extra_rungs`). Another difference, step, choice,
+  save or comparison starts again from none. A press on a bar draws only the bar's pane (`show_more`). The card
+  and the other pane stay as they are.
+- A press leaves the rungs that the user sees where they are on screen (`_Pane.anchor`). For a bar below them, the
+  pane grows into free room. For a bar above them, the pane does not grow, and the new rungs are above the view.
+  Tk does not scroll a line to the top when too little text follows it, so `scroll_to_anchor` scrolls from the
+  top by a count of pixels.
 - The user checks the red rungs before a paste or a delete (`PanesContent.check`). With too little room, the view
-  leaves out the rows that show more rungs, closes the After pane, then leaves out the unchanged rungs, then draws
-  each rung without line breaks, and then scrolls. If it leaves out rows or rungs, the first heading says
-  "(click to show more rungs)". Once the user clicks that heading or a row, the view leaves out nothing, keeps the
-  After pane open if it was open, and scrolls instead (`_asked`). It does so until the panes show something else. A long rung wraps, so no condition or output is left out. A yellow strip then counts the red rungs that
-  are not fully in view. A row that is cut in half counts as out of view, and Tk reports only the drawn part of
-  such a row's height (`out_of_view`).
+  tries these in turn:
+  1. It leaves out the unchanged rungs next to the change, and keeps both panes open.
+  2. It closes the After pane.
+  3. It closes the After pane and leaves out the unchanged rungs.
+  4. It also draws each rung without line breaks.
+  5. It scrolls.
+- A bar's count includes the unchanged rungs that the view left out next to it (`_dropped`). A press shows those
+  rungs first. The view asks the window for more rungs only when the bar's count is larger. Where the model has no
+  bar, the view adds one for the rungs that it left out.
+- Once the user presses a bar, the view leaves out no rung, keeps the After pane open if it was open, and scrolls
+  instead (`_asked`). It does so until the panes show something else.
+- A long rung wraps, so no condition or output is left out. A yellow strip counts the red rungs that are not fully
+  in view. The strip shows only while a red rung is out of view. A row that is cut in half counts as out of view, and Tk reports only
+  the drawn part of such a row's height (`out_of_view`). A press on a bar keeps the red rungs where they are, so
+  the press alone does not bring up the strip.
 - In a window of 600 pixels or less, the yellow notice at the top shows its first sentence, and a click, Enter or
   Space opens it. An open notice that has too little room scrolls.
 - A layout calls `update_idletasks`, which runs idle callbacks. So `LayoutTimer` starts each layout from a timer,

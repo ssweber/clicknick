@@ -109,8 +109,9 @@ Do each when a branch next touches its file.
   each one. It replaces the program list, the ◀ ▶ buttons and Take this difference. The layout and the images
   are in `../clicknick-wt/buildbot/jobs/review-redesign/` (`RESULTS.md`, `layout-b2.html`).
 - `after_idle` opens a box in `views/dataview_editor/panel.py` (`_warn_rejected_pastes`) and in
-  `views/analysis_report_window.py` (`_show_first_time_help`). A Review Changes layout runs idle callbacks, so such
-  a box can open inside the layout. Use a timer (`after`) instead.
+  `views/analysis_report_window.py` (`_show_first_time_help`). A Review Changes layout calls `update_idletasks`,
+  which runs the idle callbacks. So such a box can open in the middle of the layout. Open each box from a timer
+  (`after`) instead.
 - Review Changes: draw the rungs of the two panes as ladder, as a user preference with text as the default. Each
   pane already gets a list of rungs (`RungPanes`), and only `RungPanesView` draws it.
 - Open question: should closing Review Changes ask, when a copied step has not had **Next**? It does not ask. The
