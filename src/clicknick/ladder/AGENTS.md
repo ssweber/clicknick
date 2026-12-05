@@ -58,7 +58,14 @@ The drawing has three parts:
   the left, the outputs on the right, and an icon by the first output. `box_spec(token)` returns a box with the
   type's name for a type that has no row. Every token draws something.
 - **widgets/rung_canvas.py** is the Tk side. `FontSet` makes one Tk font for each role and measures text.
-  `paint` makes one Canvas item for each shape. `COLORS` maps each colour role to a colour.
+  `paint` makes a Canvas item for each shape. `COLORS` maps each colour role to a colour. Windows draws some
+  shapes off by a pixel, so `paint` adjusts three of them:
+  - A 1 px wire across or down gets one more pixel past its far end (`line_ends`). Windows leaves out
+    the last pixel of a line, and corners would have a gap.
+  - A 1 px arc, such as each half of a coil's ( ), is drawn as runs of pixels (`arc_pixels`). The two
+    halves are then mirror images.
+  - A triangle gets an outline in its fill colour. An arrowhead that points down then sits on its shaft
+    as one that points up does.
 
 The layout follows these rules:
 
@@ -118,7 +125,7 @@ The layout follows these rules:
     neighbouring cells then line up.
   - A changed wire gets a band along it, `_WIRE_MARK_PAD` pixels on each side. An added branch then shows as
     an added wire. A contact's wire down to the next row gets a band too. A 1 px wire covers the pixels
-    from its position to its position + 1, so the band has `_WIRE_MARK_PAD` pixels on each side of it.
+    from its position to its position + 1. The band reaches `_WIRE_MARK_PAD` pixels past each side of it.
   - Where a band runs down beside a changed contact, the contact's mark widens to the band's outer edge
     (`square_marks`). The edge of the two marks is then one straight line.
   - An instruction row and the comment get a rectangle around what they draw (`mark`).

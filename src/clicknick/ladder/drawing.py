@@ -612,7 +612,7 @@ class _Layout:
                 if band.x1 < x1 < band.x2:
                     x1 = band.x1
             if (x1, x2) != (box.x1, box.x2):
-                swaps[id(box)] = Rect(x1, box.y1, x2, box.y2, fill=box.fill)
+                swaps[id(box)] = replace(box, x1=x1, x2=x2)
         if swaps:
             self.shapes = [swaps.get(id(s), s) for s in self.shapes]
 

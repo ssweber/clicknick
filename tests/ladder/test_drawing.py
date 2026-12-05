@@ -1087,6 +1087,21 @@ def test_a_changed_contact_with_a_wire_down_marks_its_cell_and_the_wire():
     # The cell's mark reaches out to the band's edge, so the two make one straight edge
     assert cell.x1 == band.x1
     assert band.y2 > drawing.row_tops[1]
+    # The wire down runs at the column's left edge, with as many pixels of band on each side
+    x = 1 + M.cell
+    assert x - band.x1 == band.x2 - (x + 1)
+
+
+def test_a_contact_away_from_a_band_keeps_its_cell():
+    # The T's wire runs down from row 0 to row 1 only. The contacts on row 2 stay as wide as
+    # their cells.
+    rows = [(wired("X001", "T"), "out(C1)"), (["X002"], ""), (["X003", "X004"], "")]
+    rung = read_rungs(rung_lines(rows))[0]
+    drawing = lay_out_rung(rung, M, marks=_new((0, 1), (2, 0), (2, 1)))
+    row_two = sorted(
+        (r for r in _marks(drawing) if r.y1 == drawing.row_tops[2]), key=lambda r: r.x1
+    )
+    assert [(r.x1, r.x2) for r in row_two] == [(1, 1 + M.cell), (1 + M.cell, 1 + 2 * M.cell)]
 
 
 def test_a_band_holds_its_wire_in_the_middle():

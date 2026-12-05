@@ -6,6 +6,7 @@ the Tk fonts for that layout, and `paint` turns each shape into a Canvas item.
 
 from __future__ import annotations
 
+import math
 import tkinter as tk
 from collections.abc import Iterable
 from tkinter import font as tkfont
@@ -89,6 +90,51 @@ class FontSet:
         return Metrics.from_fonts(self.measure, self.heights)
 
 
+def line_ends(s: Line) -> tuple[float, float, float, float]:
+    """Return the two ends of *s* to give Tk, so that its pixels reach both ends.
+
+    Windows leaves out the last pixel of a line. A 1 px wire across or down that should meet
+    another wire then stops one pixel short of it, and a corner has a gap. Such a wire gets one
+    more pixel past its far end.
+    """
+    x1, y1, x2, y2 = s.x1, s.y1, s.x2, s.y2
+    if s.width != 1:
+        return x1, y1, x2, y2
+    if y1 == y2 and x1 != x2:
+        return (x1, y1, x2 + 1, y2) if x2 > x1 else (x1 + 1, y1, x2, y2)
+    if x1 == x2 and y1 != y2:
+        return (x1, y1, x2, y2 + 1) if y2 > y1 else (x1, y1 + 1, x2, y2)
+    return x1, y1, x2, y2
+
+
+def arc_pixels(s: Arc) -> list[tuple[int, int, int]]:
+    """Return the pixels of a 1 px arc, as runs (x, top, bottom) down one column of pixels.
+
+    Windows draws an arc and its mirror image with different pixels, so the two halves of a
+    coil's ( ) do not match. Here each point of the arc goes to the pixel a whole number of
+    pixels from the centre, counted the same way on every side. An arc and its mirror image
+    then have mirrored pixels.
+    """
+    cx, cy = (s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2
+    rx, ry = (s.x2 - s.x1) / 2, (s.y2 - s.y1) / 2
+    steps = max(8, math.ceil(abs(s.extent)))
+    seen: dict[tuple[int, int], None] = {}
+    for i in range(steps + 1):
+        angle = math.radians(s.start + s.extent * i / steps)
+        dx, dy = rx * math.cos(angle), -ry * math.sin(angle)
+        # Rounded first, so that an angle and its mirror image land on the same side of a half pixel
+        px = math.floor(cx + math.copysign(math.floor(round(abs(dx), 6) + 0.5), dx))
+        py = math.floor(cy + math.copysign(math.floor(round(abs(dy), 6) + 0.5), dy))
+        seen[(px, py)] = None
+    runs: list[tuple[int, int, int]] = []
+    for px, py in sorted(seen):
+        if runs and runs[-1][0] == px and runs[-1][2] == py:
+            runs[-1] = (px, runs[-1][1], py + 1)
+        else:
+            runs.append((px, py, py + 1))
+    return runs
+
+
 def paint(
     canvas: tk.Canvas,
     drawing: RungDrawing,
@@ -106,11 +152,12 @@ def paint(
     names = fonts.names
     for s in drawing.shapes if shapes is None else shapes:
         if isinstance(s, Line):
+            x1, y1, x2, y2 = line_ends(s)
             canvas.create_line(
-                s.x1 + x,
-                s.y1 + y,
-                s.x2 + x,
-                s.y2 + y,
+                x1 + x,
+                y1 + y,
+                x2 + x,
+                y2 + y,
                 fill=colors.get(s.color, s.color),
                 width=s.width,
                 tags=tags,
@@ -146,6 +193,17 @@ def paint(
                 fill=colors.get(s.fill, s.fill),
                 tags=tags,
             )
+        elif isinstance(s, Arc) and s.width == 1:
+            for px, top, bottom in arc_pixels(s):
+                canvas.create_rectangle(
+                    px + x,
+                    top + y,
+                    px + x + 1,
+                    bottom + y,
+                    fill=colors.get(s.color, s.color),
+                    width=0,
+                    tags=tags,
+                )
         elif isinstance(s, Arc):
             canvas.create_arc(
                 s.x1 + x,
@@ -161,4 +219,8 @@ def paint(
             )
         elif isinstance(s, Poly):
             points = [p + (x if i % 2 == 0 else y) for i, p in enumerate(s.points)]
-            canvas.create_polygon(points, fill=colors.get(s.fill, s.fill), outline="", tags=tags)
+            # The outline in the fill's colour gives every edge its pixels. Without it, Windows
+            # fills a triangle that points down one pixel narrower on its right than one that
+            # points up, and an arrowhead sits off its shaft.
+            fill = colors.get(s.fill, s.fill)
+            canvas.create_polygon(points, fill=fill, outline=fill, tags=tags)
