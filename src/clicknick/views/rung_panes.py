@@ -82,8 +82,8 @@ _PAD = 4  # Pixels between the gutter and a rung's drawing
 # The pixels that a bar's label leaves on each side of its text
 _BAR_PADX = 2
 # The blank cell over the gutter is this many pixels wider than the gutter. Its last pixel is
-# the line left of column A. That line sits on the left rail, which a rung's drawing puts at
-# x 1, as in CLICK.
+# the line left of column A. A rung's drawing puts the left rail at x 1. So the line sits on
+# the rail. CLICK puts the line there too.
 _LETTERS_IN = _PAD + 2
 _MARKS = {"goes": "-", "new": "+", "same": " "}
 _PRESS = ("<Button-1>", "<Return>", "<KP_Enter>", "<space>")
@@ -344,14 +344,13 @@ def _band(rung: ShownRung) -> str:
     return "skipped" if rung.number is None else "kept"
 
 
-def _gutter_text(entry: _Entry) -> str:
-    """Return the number and mark that the gutter shows beside *entry*, a rung.
+def _gutter_text(shown: ShownRung) -> str:
+    """Return the number and mark that the gutter shows beside *shown*, a rung.
 
-    The place where the user inserts an empty rung has no drawing, and its mark is ◀.
+    The place where the user inserts an empty rung has no rung. Its mark is ◀.
     """
-    shown = entry.shown
     number = "" if shown.number is None else str(shown.number)
-    mark = "◀" if entry.drawing is None else _MARKS[shown.state]
+    mark = "◀" if shown.rung is None else _MARKS[shown.state]
     return f"{number} {mark}"
 
 
@@ -485,7 +484,7 @@ class _Pane:
         self._bar_font = tkfont.nametofont("TkDefaultFont", root=parent).copy()
         self._bar_font.configure(size=8)
         # The view sets the width from what the gutter holds (`set_gutter_width`)
-        self.gutter_width = self._number_width("1 -")
+        self.gutter_width = self.number_width("1 -")
         canvases = {
             "background": "#ffffff",
             "borderwidth": 0,
@@ -640,18 +639,18 @@ class _Pane:
             default=0,
         )
 
-    def _number_width(self, text: str) -> int:
+    def number_width(self, text: str) -> int:
         """Return how wide the gutter must be for *text*, a rung's number and mark."""
         return _MARGIN + self._font.measure(text) + _MARGIN
 
-    def gutter_needs(self, entries: Iterable[_Entry]) -> int:
-        """Return how wide the gutter must be to show every number, mark and bar of *entries*."""
-        widths = [self._number_width("1 -")]
-        for entry in entries:
-            if entry.shown.more is not None:
-                widths.append(self._bar_font.measure(entry.shown.text) + 2 * _BAR_PADX)
+    def gutter_needs(self, rungs: Iterable[ShownRung]) -> int:
+        """Return how wide the gutter must be for the number and mark or the bar of each of *rungs*."""
+        widths = [self.number_width("1 -")]
+        for shown in rungs:
+            if shown.more is not None:
+                widths.append(self._bar_font.measure(shown.text) + 2 * _BAR_PADX)
             else:
-                widths.append(self._number_width(_gutter_text(entry)))
+                widths.append(self.number_width(_gutter_text(shown)))
         return max(widths)
 
     def set_gutter_width(self, width: int) -> None:
@@ -757,7 +756,7 @@ class _Pane:
         self.gutter.create_text(
             self.gutter_width - _MARGIN,
             wire,
-            text=_gutter_text(entry),
+            text=_gutter_text(shown),
             anchor="e",
             font=self._font,
             fill=_MUTED if band == "same" else _TEXT,
@@ -1262,8 +1261,8 @@ class RungPanesView(tk.Frame):
         # How many pixels the rungs are scrolled down and sideways
         self._y = 0
         self._x = 0
-        # How wide the gutters are at this step. A layout can widen them but never narrows
-        # them, so the columns stay in place while the user stays on a step.
+        # How wide the gutters are at this difference. `show` sets it once for the whole
+        # difference (`_step_gutter`). A layout widens it only if it planned too little room.
         self._gutter = 0
         # How many pixels high all the rows are
         self._total = 0
@@ -1582,7 +1581,8 @@ class RungPanesView(tk.Frame):
         for pane in (self.now, self.after_pane):
             pane.canvas.configure(scrollregion=(0, 0, wide, max(self._total, 1)))
             pane.canvas.xview_moveto(self._x / wide)
-            # The letters start right of the blank corner, so their view starts as far in
+            # The letters' Canvas starts _LETTERS_IN pixels right of the rungs' Canvas. So its
+            # view starts _LETTERS_IN pixels further in, and each letter stays over its column.
             pane.column_letters.xview_moveto((self._x + _LETTERS_IN) / wide)
         self._sideways.set(self._x / wide, min((self._x + seen) / wide, 1.0))
         self._update_strip()
@@ -1642,6 +1642,7 @@ class RungPanesView(tk.Frame):
             # The drawings of another program are not needed again soon
             for drawings in self._drawings:
                 drawings.clear()
+        other = content.about != self._content.about
         self._content = content
         # Only here: a press on a bar (show_more) keeps the columns as they are
         self._measure_columns(content)
@@ -1649,7 +1650,9 @@ class RungPanesView(tk.Frame):
             # A new step: the user has seen none of its marks yet
             self._x = 0
             self._seen_marks = set()
-            self._gutter = 0
+        # The gutter's width also stays the same until the panes show another difference
+        widest = self._step_gutter(content)
+        self._gutter = widest if other or not keep_scroll else max(self._gutter, widest)
         self.fit()
         if not keep_scroll:
             self.now.scroll_to(content.block)
@@ -1657,6 +1660,36 @@ class RungPanesView(tk.Frame):
             self.update_idletasks()
             self._check_strip()
             self._spare_the_rungs_to_check()
+
+    def _step_gutter(self, content: PanesContent) -> int:
+        """Return how wide the gutters must be for every number and bar of the difference in *content*.
+
+        A press on a bar can bring in rungs below the last number in view. Their numbers go
+        up by as many rungs as the bar counts. A bar's count only goes down when the user
+        presses it. When the view leaves out unchanged rungs, the bar that it shows for them
+        counts at most ``MORE_RUNGS``.
+        """
+        rows = content.panes.rows
+        widths = [self.now.gutter_needs(shown for row in rows for shown in (*row.now, *row.after))]
+        for side in (0, 1):
+            rungs = [shown for row in rows for shown in (row.now, row.after)[side]]
+            numbers = [shown.number for shown in rungs if shown.number is not None]
+            if numbers:
+                below = sum(
+                    shown.more.count
+                    for shown in rungs
+                    if shown.more is not None
+                    and (shown.more.between or shown.more.place[1] == "below")
+                )
+                widths.append(self.now.number_width(f"{max(numbers) + below} -"))
+        if content.trim and any(_unchanged(row) for row in rows):
+            bars = [
+                more_bar(MoreRungs((-1, end), MORE_RUNGS, between))
+                for end in ("above", "below")
+                for between in (False, True)
+            ]
+            widths.append(self.now.gutter_needs(bars))
+        return max(widths)
 
     def _show_first_change(self) -> None:
         """Scroll sideways so that the first marked cell of the difference is in view.
@@ -1810,9 +1843,10 @@ class RungPanesView(tk.Frame):
             laid.append(_Row(top, height, *sides))
             top += height
         self._total = top
-        # Both gutters are as wide as the widest number or bar on either side
-        entries = [entry for row in laid for entry in (*row.now, *row.after)]
-        self._gutter = max(self._gutter, self.now.gutter_needs(entries))
+        # `show` sizes the gutters for the whole step. They only grow here if this layout
+        # holds a wider number or bar than it planned for, so nothing in them is ever cut.
+        shown = [shown for row in rows for shown in (*row.now, *row.after)]
+        self._gutter = max(self._gutter, self.now.gutter_needs(shown))
         for pane in (self.now, self.after_pane):
             pane.set_gutter_width(self._gutter)
         block = self._content.block

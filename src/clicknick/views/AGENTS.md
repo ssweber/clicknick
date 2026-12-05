@@ -198,11 +198,15 @@ stages them in the store instead.
 - Each pane has a gutter at its left. The gutter is a second Canvas that scrolls up and down with the rungs but
   never sideways. It holds the rung numbers, the - and + marks, the bars' labels, the current-difference edge
   and the number clicks.
-- The gutter is only as wide as its widest number and mark, or its widest bar label, on either side
-  (`_Pane.gutter_needs`). A number and its mark have `_MARGIN` pixels on each side. The numbers end at the
-  same place, so their digits line up. Both gutters are the same width. While the user stays on a step, a
-  layout can widen the gutters but never narrows them (`RungPanesView._gutter`). So a press on a bar never
-  moves the columns. A new step measures the gutters again.
+- Both gutters are the same width. When the panes show a difference, `show` sets that width once
+  (`_step_gutter`). It makes room for the widest number and bar label that the difference can ever show:
+  - every number and bar that the panes show at first;
+  - the numbers that a press on a bar can bring in below them. The bar's count says how many there are;
+  - a bar of `MORE_RUNGS` rungs, which the view shows when it leaves out unchanged rungs.
+
+  A press on a bar or the fill never changes the width, so the columns never move. A number and its mark
+  have `_MARGIN` pixels on each side. The numbers end at the same place, so their digits line up. If a
+  layout still holds a wider number or bar, `_draw_rows` widens the gutters, so nothing in them is cut.
 - Each pane has its output column (AF) at its right, behind a grey line, as CLICK has. It is a third Canvas
   (`_Pane.output`) that scrolls up and down with the rungs but never sideways. A rung's instructions
   (`RungDrawing.outputs`) go there, and the rest of the rung goes on the Canvas between (`_conditions`). Both
@@ -227,9 +231,10 @@ stages them in the store instead.
 - Over each pane, a row of column letters stays in place while the rungs scroll up and down (`_Pane.letters`).
   It is built like the body: a blank cell over the gutter (`corner`), a Canvas of letters over the condition
   columns (`column_letters`), a grey line, and a Canvas with "AF" over the output column (`output_letter`).
-  The blank cell reaches to the left rail, and ends in the same line that divides two letters. CLICK draws the
-  same blank cell over its rung numbers. The letters' Canvas starts `_LETTERS_IN` pixels right of the gutter,
-  so `_move_sideways` scrolls it that much further in than the rungs.
+  The blank cell reaches to the left rail. It ends in a line like the line between two letters. CLICK draws
+  the same blank cell over its rung numbers. The letters' Canvas starts `_LETTERS_IN` pixels right of the
+  rungs' Canvas. So `_move_sideways` scrolls the letters `_LETTERS_IN` pixels further than the rungs, and each
+  letter stays over its column.
   `_draw_rows` draws the letters from the column table (`_letter_widths`). A column that no rung draws gets no
   letter. `_move_sideways` scrolls the letters with the condition columns. Every sum of the view's height counts
   the row (`_letters_height`).

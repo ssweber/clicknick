@@ -2064,9 +2064,57 @@ def test_the_gutter_keeps_its_width_while_the_user_stays_on_a_step(hidden) -> No
     assert [text for text, _label in _bars(view.now)] == ["▲ 1 more"]
     assert view.now.gutter_width == view.after_pane.gutter_width == wide
 
-    view.show(_content(2, 1, trim=False))
+    # Another difference, even one shown without a scroll back to the left, fits its own gutter
+    view.show(replace(_content(2, 1, trim=False), about=("main.csv", 1)), keep_scroll=True)
     _settle(view)
     assert view.now.gutter_width == view.after_pane.gutter_width < wide
+
+
+def _rungs_from(first: int, last: int, below: int) -> PanesContent:
+    """Return panes that show rungs *first* to *last*, with a change at *first* + 1.
+
+    A bar under them stands for *below* more rungs.
+    """
+    rows = []
+    for number in range(first, last + 1):
+        if number == first + 1:
+            rows.append(
+                PaneRow((_shown(number, "out(Tank)"),), (_shown(number, "out(Pump)", "new"),))
+            )
+        else:
+            same = _shown(number, "out(Start)", "same")
+            rows.append(PaneRow((same,), (same,)))
+    if below:
+        bar = more_bar(MoreRungs((0, "below"), below))
+        rows.append(PaneRow((bar,), (bar,)))
+    return PanesContent(
+        "In CLICK now", "After the paste", RungPanes(tuple(rows)), check="paste", about="main.csv"
+    )
+
+
+@pytest.mark.parametrize("fill", [False, True], ids=["press", "fill"])
+def test_rungs_with_longer_numbers_do_not_move_the_columns(hidden, fill: bool) -> None:
+    """A bar can bring in a number with one more digit. The gutter has room for it from the start."""
+    view = _panes(hidden, "600x700", _rungs_from(99_995, 99_997, 5))
+    panes = (view.now, view.after_pane)
+    lefts = [pane.canvas.winfo_rootx() for pane in panes]
+    wide = view.now.gutter_width
+
+    more = _rungs_from(99_995, 100_002, 0)
+    if fill:
+        # The window adds the rungs itself when the panes have room for them
+        view.show(more, keep_scroll=True)
+    else:
+        view.show_more(more, MoreRungs((0, "below"), 5))
+    _settle(view)
+
+    assert "100002  " in _gutter_numbers(view.now)
+    # The rungs start where they started, on both sides
+    assert [pane.gutter_width for pane in panes] == [wide, wide]
+    assert [pane.canvas.winfo_rootx() for pane in panes] == lefts
+    # Every number is still in full view
+    for _text, (_left, _top, right, _bottom), _size in _gutter_texts(view.now):
+        assert right <= wide
 
 
 def test_a_rung_shows_its_pyrung_text_when_the_pointer_rests_on_it(hidden, monkeypatch) -> None:
