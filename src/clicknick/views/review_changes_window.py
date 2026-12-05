@@ -292,6 +292,14 @@ def _compared(
     return [compare_key(rung, ignore_spacing=ignore_spacing) for rung in rungs]
 
 
+def _last_number(change: ProgramChange) -> int:
+    """Return the largest rung number that the panes can show for *change*.
+
+    The place for a new empty rung can follow CLICK's last rung, so it counts one more.
+    """
+    return change.most_rungs + 1
+
+
 def _left_side(
     panes: RungPanes, change: Callable[[ShownRung], ShownRung], *, after: bool = True
 ) -> RungPanes:
@@ -2040,6 +2048,7 @@ class ReviewChangesWindow(tk.Toplevel):
             now_nicknames=self._nicknames(),
             after_nicknames=self._after_nicknames(),
             rungs=step_rungs(change, block),
+            last_number=_last_number(change),
         )
 
     def _program_content(self, name: str, change: ProgramChange, note: str) -> PanesContent:
@@ -2093,6 +2102,7 @@ class ReviewChangesWindow(tk.Toplevel):
             now_nicknames=self._nicknames(),
             after_nicknames=self._after_nicknames(),
             rungs=(change.before, change.after),
+            last_number=_last_number(change),
         )
 
     def _copy_state(self, name: str | None, block: int | None) -> str | None:

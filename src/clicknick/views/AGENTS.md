@@ -199,14 +199,17 @@ stages them in the store instead.
   never sideways. It holds the rung numbers, the - and + marks, the bars' labels, the current-difference edge
   and the number clicks.
 - Both gutters are the same width. When the panes show a difference, `show` sets that width once
-  (`_step_gutter`). It makes room for the widest number and bar label that the difference can ever show:
-  - every number and bar that the panes show at first;
-  - the numbers that a press on a bar can bring in below them. The bar's count says how many there are;
-  - a bar of `MORE_RUNGS` rungs, which the view shows when it leaves out unchanged rungs.
+  (`_step_gutter`). The width never depends on the rungs in view. It makes room for two things:
+  - The largest rung number that the step can show (`PanesContent.last_number`), with the widest mark. The
+    window sets it from `ProgramChange.most_rungs`, plus one for the place where a new empty rung can go.
+    `most_rungs` counts the larger side of each difference, so it is the most rungs that CLICK can hold at
+    any step.
+  - The widest bar label, if the step can show bars. A bar never counts more than `MORE_RUNGS` rungs, so
+    its label is at most as wide as "↕ 5 more".
 
-  A press on a bar or the fill never changes the width, so the columns never move. A number and its mark
-  have `_MARGIN` pixels on each side. The numbers end at the same place, so their digits line up. If a
-  layout still holds a wider number or bar, `_draw_rows` widens the gutters, so nothing in them is cut.
+  So a press on a bar or the fill never changes the width, and the columns never move. A number and its
+  mark have `_MARGIN` pixels on each side. The numbers end at the same place, so their digits line up. If a
+  layout ever holds a wider number or bar, `_draw_rows` widens the gutters, so nothing in them is cut.
 - Each pane has its output column (AF) at its right, behind a grey line, as CLICK has. It is a third Canvas
   (`_Pane.output`) that scrolls up and down with the rungs but never sideways. A rung's instructions
   (`RungDrawing.outputs`) go there, and the rest of the rung goes on the Canvas between (`_conditions`). Both

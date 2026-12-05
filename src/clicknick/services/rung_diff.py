@@ -323,6 +323,17 @@ class ProgramChange:
         return self.unreadable or any(tag != "equal" for tag, *_ in self.opcodes)
 
     @property
+    def most_rungs(self) -> int:
+        """The most rungs that CLICK can hold at any step, whichever differences are pasted.
+
+        Each difference holds CLICK's rungs or the proposed ones, so it counts as the larger
+        of the two.
+        """
+        if not self.opcodes:
+            return max(len(self.before), len(self.after))
+        return sum(max(i2 - i1, j2 - j1) for _tag, i1, i2, j1, j2 in self.opcodes)
+
+    @property
     def spacing_only(self) -> tuple[int, ...]:
         """Return the proposed rung numbers whose comment differs from CLICK's only in spacing.
 

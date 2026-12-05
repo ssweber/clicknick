@@ -136,6 +136,10 @@ class PanesContent:
     # then the proposed ones. The columns are measured over them. A press on a bar then does
     # not change how wide the columns are.
     rungs: tuple[tuple[Rung, ...], tuple[Rung, ...]] = ((), ())
+    # The largest rung number that either pane can show at this step, after any number of
+    # presses on the bars. The place for a new empty rung counts too. The gutters are made
+    # wide enough for this number, so they never get wider while the user stays on the step.
+    last_number: int = 0
 
 
 @dataclass
@@ -1662,27 +1666,17 @@ class RungPanesView(tk.Frame):
             self._spare_the_rungs_to_check()
 
     def _step_gutter(self, content: PanesContent) -> int:
-        """Return how wide the gutters must be for every number and bar of the difference in *content*.
+        """Return how wide the gutters must be for any number and bar that *content*'s step can show.
 
-        A press on a bar can bring in rungs below the last number in view. Their numbers go
-        up by as many rungs as the bar counts. A bar's count only goes down when the user
-        presses it. When the view leaves out unchanged rungs, the bar that it shows for them
-        counts at most ``MORE_RUNGS``.
+        The widest number is ``last_number`` with the widest mark. It does not depend on
+        which rungs are in view. So a press on a bar or the fill cannot bring in a wider
+        number. A bar counts at most ``MORE_RUNGS`` rungs. So if the step can show bars, the
+        gutter makes room for the widest label of ``MORE_RUNGS``, such as "↕ 5 more".
         """
+        number = content.last_number
+        widths = [self.now.number_width(f"{number} {mark}") for mark in ("-", "+", "◀")]
         rows = content.panes.rows
-        widths = [self.now.gutter_needs(shown for row in rows for shown in (*row.now, *row.after))]
-        for side in (0, 1):
-            rungs = [shown for row in rows for shown in (row.now, row.after)[side]]
-            numbers = [shown.number for shown in rungs if shown.number is not None]
-            if numbers:
-                below = sum(
-                    shown.more.count
-                    for shown in rungs
-                    if shown.more is not None
-                    and (shown.more.between or shown.more.place[1] == "below")
-                )
-                widths.append(self.now.number_width(f"{max(numbers) + below} -"))
-        if content.trim and any(_unchanged(row) for row in rows):
+        if content.trim or any(_bar_of(row) is not None for row in rows):
             bars = [
                 more_bar(MoreRungs((-1, end), MORE_RUNGS, between))
                 for end in ("above", "below")
