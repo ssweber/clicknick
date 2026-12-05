@@ -57,11 +57,12 @@ and the nicknames from its database, and generates the workspace again.
   `ConnectionSession.build_warning_to_report` hands it to the main window once, and `clicknick-cli check`
   prints it as a `NOTE:` line. `OSError` still fails the build.
 - The build calls pyrung's importer twice, once for the code and once for the workspace's files. Each call
-  runs inside `codec_warnings.recording_import()`, which holds the same lock as `recording()`. The build keeps
+  runs inside `codec_warnings.recording_import()`. That block does not take the lock of `recording()`, so the
+  Tk thread never waits for a build. The build keeps
   each UserWarning that its own thread issues, once by its text, and stores the list as one more entry of
   `AnalysisResult.warning`. A blank line separates two entries. laddercodec's warnings in the same call are
   passed on and stay out of the build warning, because `program_save` already reported those rungs. A warning
-  from another thread is passed on too.
+  from another thread never reaches the build warning.
 - pyrung leaves every rung after an `undecoded()` marker out of the Program, in the same main program or
   subroutine. The build stores the CLICK rungs that the markers stand in for
   (`AnalysisService.undecoded_rungs`) and pyrung's `undecoded_notice()` (`undecoded_notice`) beside the

@@ -142,24 +142,65 @@ def test_an_import_block_keeps_only_its_own_threads_pyrung_warnings(monkeypatch)
     assert sorted(passed_on) == ["a deprecation", "from another thread"]
 
 
-def test_an_import_block_waits_for_a_laddercodec_block_on_another_thread():
-    inside = threading.Event()
-    release = threading.Event()
+def test_a_codec_call_on_the_tk_thread_does_not_wait_for_a_running_import(monkeypatch):
+    """The stand-in import blocks until the Tk thread's codec call has ended."""
+    passed_on: list[str] = []
+    monkeypatch.setattr(
+        codec_warnings.warnings,
+        "warn_explicit",
+        lambda message, *_args: passed_on.append(str(message)),
+    )
+    filters = list(warnings.filters)
+    showwarning = warnings.showwarning
+    importing = threading.Event()
+    codec_call_ended = threading.Event()
     order: list[str] = []
+    lists: dict[str, list[str]] = {}
 
-    def other_block() -> None:
-        with codec_warnings.recording():
-            inside.set()
-            release.wait(5)
-            order.append("laddercodec block ends")
+    def build() -> None:
+        with recording_import() as (found, own):
+            warnings.warn("pyrung before", stacklevel=1)
+            importing.set()
+            codec_call_ended.wait(5)
+            warnings.warn(LaddercodecWarning("laddercodec in the build"), stacklevel=1)
+            warnings.warn("pyrung after", stacklevel=1)
+            order.append("import ends")
+        lists["build found"] = [str(warning) for warning in found]
+        lists["build own"] = [str(warning) for warning in own]
 
-    other = threading.Thread(target=other_block)
-    other.start()
-    inside.wait(5)
-    timer = threading.Timer(0.2, release.set)
-    timer.start()
-    with recording_import():
-        order.append("import block starts")
-    other.join()
+    worker = threading.Thread(target=build)
+    worker.start()
+    assert importing.wait(5)
+    with codec_warnings.recording() as found:
+        warnings.warn(LaddercodecWarning("laddercodec on Tk"), stacklevel=1)
+        warnings.warn("plain on Tk", stacklevel=1)
+    order.append("codec call ends")
+    tk_found = [str(warning) for warning in found]
+    codec_call_ended.set()
+    worker.join(10)
 
-    assert order == ["laddercodec block ends", "import block starts"]
+    assert order == ["codec call ends", "import ends"]
+    assert tk_found == ["laddercodec on Tk"]
+    assert lists["build found"] == ["laddercodec in the build"]
+    assert lists["build own"] == ["pyrung before", "pyrung after"]
+    # Passed on when the import ends, because the import was still open
+    assert passed_on == ["plain on Tk"]
+    assert warnings.filters == filters
+    assert warnings.showwarning is showwarning
+
+
+def test_silenced_drops_only_its_own_threads_warnings(monkeypatch):
+    passed_on: list[str] = []
+    monkeypatch.setattr(
+        codec_warnings.warnings,
+        "warn_explicit",
+        lambda message, *_args: passed_on.append(str(message)),
+    )
+    other = threading.Thread(target=lambda: warnings.warn("from another thread", stacklevel=1))
+
+    with codec_warnings.silenced():
+        warnings.warn("quotes the program", stacklevel=1)
+        other.start()
+        other.join()
+
+    assert passed_on == ["from another thread"]

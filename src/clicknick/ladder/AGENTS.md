@@ -10,8 +10,8 @@ The encoder/decoder core lives in the standalone [`laddercodec`](https://github.
 - **codec_warnings.py** — Records every warning that laddercodec issues and gives each one a rule. Run every
   laddercodec call that reads CLICK's bytes or writes a CSV inside `recording()`, and pass what it records to
   `sort_warnings`. A laddercodec warning with no rule counts as a rung that ClickNick cannot read. When
-  laddercodec adds a warning class, add its rule there. Keep each block to one laddercodec call. One lock
-  guards every block, and the Tk thread waits for it while the build worker saves. A call whose result
+  laddercodec adds a warning class, add its rule there. Keep each block to one laddercodec call. Only one
+  `recording()` block runs at a time, so the Tk thread can wait for one call by the build worker. A call whose result
   ClickNick only shows, such as `csv_rows` in `_rung_summary` (`services/rung_diff.py`), records too and
   passes everything on (`pass_on`). Never call `sort_warnings`, `pass_on` or `pass_on_legacy` inside a
   `recording()` block. On the same thread, the block would record a laddercodec warning passed on there a
