@@ -452,7 +452,13 @@ class _Layout:
         for _key, shapes, (top, bottom) in pieces:
             x1, _y1, x2, _y2 = bbox(shapes, self.m)
             marks.append(
-                Rect(math.floor(x1) - 2, math.floor(top), math.ceil(x2) + 2, math.ceil(bottom), fill=fill)
+                Rect(
+                    math.floor(x1) - 2,
+                    math.floor(top),
+                    math.ceil(x2) + 2,
+                    math.ceil(bottom),
+                    fill=fill,
+                )
             )
         out[:0] = marks
 
@@ -1430,7 +1436,7 @@ class _Layout:
         if wanted <= {key for key, _shapes, _band in pieces}:
             self.mark_values(out, pieces)
         else:
-            # A changed value that the box does not show on its own: the whole box is marked
+            # The box does not show one of the changed values on its own, so the whole box is marked
             self._whole.add(r0)
 
     def band(self, shapes: Sequence[Shape]) -> tuple[float, float]:
@@ -1672,7 +1678,8 @@ def lay_out_rung(
 ) -> RungDrawing:
     """Return the shapes of *rung*, drawn as CLICK's Print Preview draws it.
 
-    *nicknames* maps an address to its nickname. *marks* names the cells and instruction rows that changed.
+    *nicknames* maps an address to its nickname. *marks* names the cells, instruction rows and box values
+    that changed.
     *columns* holds the width of each condition column, from ``column_widths``. Without it, the rung draws
     the columns that it uses, each ``metrics.cell`` wide. *box_max* is how wide a box may be, with its
     input labels and its outputs. A box wider than that stacks its fields and wraps its text. Without it, a

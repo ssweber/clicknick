@@ -150,6 +150,17 @@ stages them in the store instead.
   leading zeros of a hex constant mark nothing. A contact or instruction that only one rung has is marked only in
   that rung, because the empty cell across from it has nothing to show. A changed comment is marked too, unless
   only its spacing changed and **Ignore comment spacing** is on.
+- If both rungs have a box of the same type in a row, only the values that changed are marked, on both sides
+  (`_changed_values`). A Timer whose setpoint goes from 500 to 750 marks 500 on the left and 750 on the right.
+  A field counts as changed only if putting the other side's value into it changes `_instruction_key`. So
+  brackets and hex zeros mark nothing here either. The whole instruction is marked instead in these cases:
+  - The two instructions differ in type, or either one is not a box, such as a coil.
+  - The row is in only one rung.
+  - A changed field is not shown as one value in both boxes. A Math formula, a Timer's kind and a one-shot
+    are such fields.
+  - No single field counts as changed, though the two instructions differ.
+
+  A changed contact still fills its whole cell.
 - The pyrung text of a rung (`ShownRung.text`) shows in a tooltip when the pointer rests on the rung
   (`_RungTip`). Under the code, the tooltip lists the whole text of each name that the drawing cut or
   wrapped (`_in_full`). A right-click on a rung opens a menu that copies the text (`_Pane._open_menu`).

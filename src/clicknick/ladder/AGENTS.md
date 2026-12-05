@@ -131,6 +131,13 @@ The layout follows these rules:
   - Where a band runs down beside a changed contact, the contact's mark widens to the band's outer edge
     (`square_marks`). The edge of the two marks is then one straight line.
   - An instruction row and the comment get a rectangle around what they draw (`mark`).
+  - A changed value in a box gets a rectangle around the value and its nickname (`CellMarks.values`,
+    `mark_values`). The rest of the box has no mark. The rectangle's edges are whole pixels. Two
+    values on the same line of a box get marks with the same top and bottom. The box table names
+    the field of the instruction that each value shows: `Field.keys`, `Info.key`, `Bit.key`,
+    `Word.key` and `BoxSpec.corner_key`. `shown_keys` in `boxes.py` lists them. If a changed field
+    has no value in the box, or the instruction is not a box (`is_box`), the whole instruction
+    is marked instead.
   The pale background of the whole rung is the pane's job.
 - Send and Receive show the Modbus function code from laddercodec's `shown_function_code`. That is the code
   that the rung sets, or the default code that CLICK shows when the rung sets none. ClickNick does not work

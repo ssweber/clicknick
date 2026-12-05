@@ -21,7 +21,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from laddercodec import (
     CompareContact,
@@ -39,8 +39,8 @@ from pyclickplc.addresses import format_address_display
 from pyclickplc.nicknames import read_csv as read_nicknames
 from pyrung.click import parse_click_formula
 
-from ..ladder.codec_warnings import pass_on, recording
 from ..ladder.boxes import shown_keys
+from ..ladder.codec_warnings import pass_on, recording
 from ..ladder.drawing import CellMarks, is_box
 from ..ladder.program import (
     LegacyEncoding,
@@ -1749,29 +1749,33 @@ def cell_marks(
 def _changed_values(old: object, new: object) -> frozenset[str]:
     """Return the fields whose values changed between two instructions of the same kind.
 
-    Return an empty set when the change cannot be marked value by value. That happens when
-    the two are not boxes of the same type, or when a changed field is not shown as one value
-    in both boxes (``shown_keys``), such as the formula of a Math or a Timer's kind.
-
     A field counts as changed when putting the other side's value into it changes the
     instruction's ``_instruction_key``. So brackets in a Math formula and leading zeros of a
     hex constant count as no change here either.
+
+    Return an empty set when the change cannot be marked value by value:
+
+    - the two are not boxes of the same type;
+    - a changed field is not shown as one value in both boxes (``shown_keys``), such as the
+      formula of a Math or a Timer's kind;
+    - no single field counts as changed.
     """
     if type(old) is not type(new) or not (is_box(old) and is_box(new)):
         return frozenset()
+
+    def _moves_key(token: Any, name: str, value: object) -> bool:
+        """Return whether setting the field *name* of *token* to *value* changes its key."""
+        return _instruction_key(replace(token, **{name: value})) != _instruction_key(token)
+
     changed: set[str] = set()
     for item in fields(old):  # type: ignore[arg-type]
         before, after = getattr(old, item.name), getattr(new, item.name)
         if not item.compare or before == after:
             continue
         try:
-            counts = _instruction_key(
-                replace(old, **{item.name: after})  # type: ignore[type-var]
-            ) != _instruction_key(old) or _instruction_key(
-                replace(new, **{item.name: before})  # type: ignore[type-var]
-            ) != _instruction_key(new)
+            counts = _moves_key(old, item.name, after) or _moves_key(new, item.name, before)
         except (TypeError, ValueError):
-            # laddercodec refuses the mix of the two sides' fields
+            # laddercodec refused an instruction that mixes fields of the two sides
             return frozenset()
         if counts:
             changed.add(item.name)

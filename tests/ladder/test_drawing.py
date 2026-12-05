@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
 import math
 import re
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import Any
 import laddercodec as lc
 import pytest
 
-from clicknick.ladder.boxes import BOXES, box_spec
+from clicknick.ladder.boxes import BOXES, Field, box_spec, shown_keys
 from clicknick.ladder.drawing import (
     Arc,
     CellMarks,
@@ -249,6 +250,18 @@ def test_the_boxes_with_no_csv_form_draw_their_titles(kind):
     token = getattr(lc, kind)()
     rung = lc.Rung([["-"] * 31], [token], None)
     assert box_spec(token).title(token) in texts(lay_out_rung(rung, M))
+
+
+@pytest.mark.parametrize("kind", sorted(BOX_RUNGS))
+def test_every_value_key_of_a_box_names_a_field_of_its_instruction(kind):
+    text, _title = BOX_RUNGS[kind]
+    rung = one_rung(text, "C1", extra=PIN_ROWS.get(kind, []))
+    token = next(t for t in rung.instructions if t)
+    names = {item.name for item in dataclasses.fields(token)}
+    assert shown_keys(token) <= names
+    for line in box_spec(token).lines(token):
+        if isinstance(line, Field) and line.keys:
+            assert len(line.keys) == len(line.values)
 
 
 def test_every_box_table_row_has_a_test():
@@ -823,6 +836,89 @@ def test_a_changed_comment_is_marked_behind_its_text():
 def test_no_marks_no_mark_rectangles():
     drawing = lay_out_rung(one_rung("out(Y001)", "X001"), M)
     assert not any(isinstance(s, Rect) and s.fill.startswith("mark.") for s in drawing.shapes)
+
+
+def _value_marks(drawing, side: str = "new") -> list[Rect]:
+    return [s for s in drawing.shapes if isinstance(s, Rect) and s.fill == f"mark.{side}"]
+
+
+def _text(drawing, text: str, color: str = "ink") -> Text:
+    return next(
+        s for s in drawing.shapes if isinstance(s, Text) and s.text == text and s.color == color
+    )
+
+
+def _covers(rect: Rect, shape: Text) -> bool:
+    x1, y1, x2, y2 = text_box(shape, M)
+    return rect.x1 <= x1 and x2 <= rect.x2 and rect.y1 <= y1 and y2 <= rect.y2
+
+
+def _values(*keys: str, side: str = "new") -> CellMarks:
+    return CellMarks(side, values=frozenset((0, key) for key in keys))
+
+
+@pytest.mark.parametrize("box_max", [None, 210])
+def test_a_changed_value_is_marked_and_the_rest_of_its_box_is_not(box_max):
+    rung = one_rung("on_delay(T1,TD1,preset=3000,unit=Tms)", "C40")
+    drawing = lay_out_rung(rung, M, marks=_values("preset"), box_max=box_max)
+    (mark,) = _value_marks(drawing)
+    assert _covers(mark, _text(drawing, "3000"))
+    for other in ("TD1", "Timer", "ms"):
+        assert not _covers(mark, _text(drawing, other))
+    # The mark starts and ends on whole pixels
+    assert all(float(v).is_integer() for v in (mark.x1, mark.y1, mark.x2, mark.y2))
+    # It sits in the output column, behind every other shape
+    assert mark in drawing.outputs
+    assert drawing.shapes[0] is mark
+
+
+def test_the_mark_of_a_changed_value_holds_its_nickname():
+    rung = one_rung("copy(DS1,DS20)", "C50")
+    names = {"DS1": "Tank_Level", "DS20": "Tank_Level_Copy"}
+    drawing = lay_out_rung(rung, M, nicknames=names, marks=_values("source", side="goes"))
+    (mark,) = _value_marks(drawing, "goes")
+    assert _covers(mark, _text(drawing, "DS1"))
+    assert _covers(mark, _text(drawing, "Tank_Level", "nick"))
+    assert not _covers(mark, _text(drawing, "DS20"))
+    assert not _covers(mark, _text(drawing, "Tank_Level_Copy", "nick"))
+
+
+def test_the_marks_of_two_values_on_one_line_have_the_same_top_and_bottom():
+    rung = one_rung("blockcopy(DS30..DS33,DS40..DS43)", "C1")
+    # Only the first value has a nickname, which makes it taller
+    drawing = lay_out_rung(
+        rung, M, nicknames={"DS30": "Batch_Start"}, marks=_values("source_start", "source_end")
+    )
+    first, second = sorted(_value_marks(drawing), key=lambda r: r.x1)
+    assert (first.y1, first.y2) == (second.y1, second.y2)
+    assert _covers(first, _text(drawing, "Batch_Start", "nick"))
+    assert _covers(second, _text(drawing, "DS33"))
+
+
+def test_a_changed_done_bit_is_marked_in_the_corner_and_at_the_output():
+    rung = one_rung("on_delay(T1,TD1,preset=3000,unit=Tms)", "C40")
+    drawing = lay_out_rung(rung, M, marks=_values("done"))
+    marks = _value_marks(drawing)
+    shown = [s for s in drawing.shapes if isinstance(s, Text) and s.text == "T1"]
+    assert len(marks) == len(shown) == 2
+    assert all(any(_covers(mark, text) for mark in marks) for text in shown)
+
+
+@pytest.mark.parametrize(
+    ("instruction", "key"),
+    [
+        # The Timer's kind shows in its title, not as a value
+        ("on_delay(T1,TD1,preset=3000,unit=Tms)", "kind"),
+        # A coil is not a box, so it has no values to mark one by one
+        ("out(Y001)", "operand"),
+    ],
+)
+def test_a_value_that_cannot_be_marked_alone_marks_the_whole_instruction(instruction, key):
+    rung = one_rung(instruction, "C40")
+    whole = lay_out_rung(rung, M, marks=CellMarks("new", rows=frozenset({0})))
+    drawing = lay_out_rung(rung, M, marks=_values(key))
+    assert _value_marks(drawing) == _value_marks(whole)
+    assert len(_value_marks(drawing)) == 1
 
 
 def test_a_comment_draws_its_bold_runs_in_the_bold_font():
