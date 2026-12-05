@@ -252,6 +252,8 @@ def badge_letter(text: str, partner: str = "") -> str:
 
 # The space between a box's edge and its text, in pixels
 _BOX_PAD = 3
+# With a width limit for a box, the nickname of an output wraps at this share of the limit
+_OUTPUT_NICK_SHARE = 0.25
 
 
 class _Layout:
@@ -373,8 +375,16 @@ class _Layout:
         return round(0.43 * self.m.cell)
 
     def output_nick_width(self) -> float:
-        """Return the width at which a box output's nickname wraps: about 120 px of a 204 px column."""
-        return round(0.6 * self.m.cell)
+        """Return the width at which a box output's nickname wraps.
+
+        CLICK wraps it at about 120 px of a 204 px column. With a width limit for the box, it
+        wraps at a quarter of the limit at most. This leaves the box room for its fields. A
+        nickname that is too long for two lines ends in "…".
+        """
+        width = round(0.6 * self.m.cell)
+        if self.box_max is None:
+            return width
+        return min(width, round(_OUTPUT_NICK_SHARE * self.box_max))
 
     def wrap(self, text: str, font: str, room: float, most: int = 2) -> list[str]:
         """Return *text* as at most *most* lines that each fit in *room*, the last cut with "…" if needed."""

@@ -82,6 +82,8 @@ The layout follows these rules:
   - A Math formula wraps after an operator.
   - The Drum's output list takes fewer columns.
   - The Drum's step grid keeps the squares that fit and ends each row with "…".
+  - The nickname on an output, such as a Timer's done bit, wraps at a quarter of the limit (52 px at 210 px).
+    This leaves the box room for its fields. A long nickname takes two lines and ends in "…".
   - A name, a nickname or a title that still does not fit ends in "…". Its `Text` keeps the whole text in
     `full`. Review Changes shows no tooltip for `full` yet. Its tooltip shows the rung's pyrung code, which
     has the whole formula and every address.

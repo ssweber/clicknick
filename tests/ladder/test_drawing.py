@@ -891,13 +891,19 @@ def _output_width(drawing) -> float:
     return drawing.width - drawing.output_x
 
 
+@pytest.mark.parametrize("nickname", ["Main_Tank_Inlet_Valve_Op", "W" * 24])
 @pytest.mark.parametrize("kind", [*BOX_RUNGS, "LongMath"])
-def test_every_box_fits_in_its_width_limit(kind):
+def test_every_box_fits_in_its_width_limit(kind, nickname):
     if kind == "LongMath":
-        rung = one_rung(f"math({_LONG_FORMULA},DS100)", "X001")
+        text, extra = f"math({_LONG_FORMULA},DS100)", []
     else:
-        rung = one_rung(BOX_RUNGS[kind][0], "X001", extra=PIN_ROWS.get(kind, []))
-    names = {"DS1": "Tank_Level", "C101": "Fill_Valve_Open"}
+        text, extra = BOX_RUNGS[kind][0], PIN_ROWS.get(kind, [])
+    rung = one_rung(text, "X001", extra=extra)
+    # Every address has a nickname of 24 characters, the longest that CLICK takes
+    found = f"X001 {text} {extra}"
+    addresses = re.findall(r"\b(?:DS|DD|DF|DH|CTD|CT|TD|C|T|X|Y)\d+\b", found)
+    names = dict.fromkeys(addresses, nickname)
+    assert names
     assert _output_width(lay_out_rung(rung, M, nicknames=names, box_max=210)) <= 210
 
 
