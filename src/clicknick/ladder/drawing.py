@@ -305,7 +305,10 @@ class _Layout:
     def fitted_text(
         self, x: float, y: float, text: str, font: str, anchor: str, room: float
     ) -> Text:
-        """Return *text* in black, cut to fit in *room*. A cut text keeps the whole text for its tooltip."""
+        """Return *text* in black, cut with "…" to fit in *room*.
+
+        When the text is cut, its `full` holds the whole text. The rung's tooltip shows it.
+        """
         shown = self.fit(text, font, room)
         return Text(x, y, shown, font, "ink", anchor, text if shown != text else "")
 

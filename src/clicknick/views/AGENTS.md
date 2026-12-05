@@ -158,7 +158,7 @@ stages them in the store instead.
   CLICK has.
 - `_copy_state` decides which differences can be copied:
   - A difference that CLICK does not have yet can be copied.
-  - A skipped difference can be copied too. Its text says "You left this difference out:" first.
+  - A skipped difference can be copied too. Its copied text starts with "You left this difference out:".
   - A pasted difference cannot. Neither can a difference of a done program, or a program that only CLICK
     has and that CLICK keeps.
 - Copy builds its own panes with `difference_panes`, with the difference not skipped. The unchanged rungs
