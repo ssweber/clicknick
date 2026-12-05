@@ -254,6 +254,16 @@ def badge_letter(text: str, partner: str = "") -> str:
 _BOX_PAD = 3
 # With a width limit for a box, the nickname of an output wraps at this share of the limit
 _OUTPUT_NICK_SHARE = 0.25
+# The tokens of a Math formula: spaces, MOD, a number (with its exponent), an operator, a
+# bracket, a comma, or a name such as DS1 or SQRT
+_FORMULA_TOKEN = re.compile(
+    r"\s+|\bMOD\b|\d+(?:\.\d*)?(?:[eE][-+]?\d+)?|[-+*/^,()]|[^\s\-+*/^,()]+", re.IGNORECASE
+)
+
+
+def _is_operator(token: str) -> bool:
+    """Return whether a line of a formula may end after *token*."""
+    return token in ("+", "-", "*", "/", "^", ",") or token.upper() == "MOD"
 
 
 class _Layout:
@@ -988,27 +998,36 @@ class _Layout:
     def wrap_formula(self, text: str, room: float) -> list[str]:
         """Return *text* as lines that each fit in *room*, broken after an operator or a comma.
 
-        An operator stays at the end of a line, as in CLICK. A piece too wide for a line of its own
-        is cut with "…".
+        An operator stays at the end of a line, as in CLICK. MOD is an operator too. The sign of
+        a number, as in "* -5", is not, so a line never ends between a sign and its number. A
+        piece too wide for a line of its own is cut with "…".
         """
         m = self.m
-        # The pieces that a line may end after, each with the spaces that follow it: a break
-        # comes after an operator, or at a space that no operator follows
-        parts = re.split(r"((?<=[-+*/^,])\s*|\s+(?=[^-+*/^,\s]))", text)
-        lines: list[str] = []
-        line = space = ""
-        for i in range(0, len(parts), 2):
-            piece = parts[i]
-            if not piece:
+        pieces: list[str] = []  # Each piece ends where a line may end
+        piece = ""
+        before = ""  # The last token that is not a space
+        for token in _FORMULA_TOKEN.findall(text):
+            piece += token
+            if token.isspace():
                 continue
-            joined = line + space + piece
-            if line and m.width(joined, "addr") > room:
-                lines.append(line)
-                joined = piece
-            line = joined
-            space = parts[i + 1] if i + 1 < len(parts) else ""
-        if line:
-            lines.append(line)
+            # A + or - after an operator, after "(" or at the start is a number's sign
+            sign = token in "+-" and (not before or before == "(" or _is_operator(before))
+            if _is_operator(token) and not sign:
+                pieces.append(piece)
+                piece = ""
+            before = token
+        pieces.append(piece)
+        lines: list[str] = []
+        line = ""
+        for piece in pieces:
+            # The spaces after an operator are at the start of the next piece. A new line drops them.
+            if line and m.width((line + piece).rstrip(), "addr") > room:
+                lines.append(line.rstrip())
+                line = piece.lstrip()
+            else:
+                line = line + piece if line else piece.lstrip()
+        if line.strip():
+            lines.append(line.rstrip())
         return [self.fit(line, "addr", room) for line in lines] or [""]
 
     def box_columns(

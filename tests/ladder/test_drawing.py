@@ -922,6 +922,31 @@ def test_a_long_formula_wraps_after_its_operators():
     assert " ".join(lines) == _LONG_FORMULA
 
 
+def _formula_lines(formula: str) -> list[str]:
+    """Return the lines of *formula* in a Math box at a 210 px limit."""
+    drawing = lay_out_rung(one_rung(f"math({formula},DS100)", "X001"), M, box_max=210)
+    texts = [s.text for s in drawing.outputs if isinstance(s, Text) and s.font == "addr"]
+    return [text for text in texts if text != "DS100"]
+
+
+def test_a_formula_wraps_after_mod():
+    formula = " MOD ".join(f"DS{n}" for n in range(1, 13))
+    lines = _formula_lines(formula)
+    assert len(lines) > 1
+    assert all(line.endswith("MOD") for line in lines[:-1])
+    assert " ".join(lines) == formula
+
+
+def test_a_formula_never_wraps_between_a_sign_and_its_number():
+    formula = " + ".join(f"DS{n} * ( -5 )" for n in range(1, 9))
+    lines = _formula_lines(formula)
+    assert len(lines) > 1
+    for line in lines[:-1]:
+        assert line.endswith("+") or line.endswith("*"), line
+        assert not line.endswith("-")
+    assert " ".join(lines) == formula
+
+
 def test_a_narrow_box_stacks_its_fields_under_their_names():
     rung = one_rung("blockcopy(DS30..DS33,DS40..DS43)", "X001")
     wide = lay_out_rung(rung, M)

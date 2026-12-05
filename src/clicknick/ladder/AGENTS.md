@@ -79,7 +79,8 @@ The layout follows these rules:
   it changes the way CLICK does:
   - A field with several values puts each value on a line of its own, under the field's name.
   - A name and its text, such as Timer's `Unit  ms`, go on two lines.
-  - A Math formula wraps after an operator.
+  - A Math formula wraps after an operator, MOD included. It never wraps between a sign and its number, as in
+    `DS1 * ( -5 )`.
   - The Drum's output list takes fewer columns.
   - The Drum's step grid keeps the squares that fit and ends each row with "…".
   - The nickname on an output, such as a Timer's done bit, wraps at a quarter of the limit (52 px at 210 px).
