@@ -175,7 +175,7 @@ class CellMarks:
     ``(row, column)`` condition cells that changed, and *rows* the rows whose instruction changed as a
     whole. *comment* is set when the rung's comment changed. *values* holds ``(row, field)`` pairs. Each
     one names a value in the box of that row's instruction that changed, such as ``(0, "preset")``.
-    Only those values are marked, not the whole box.
+    The rest of the box has no mark.
     """
 
     side: str
