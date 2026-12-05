@@ -1953,6 +1953,31 @@ def test_a_program_only_in_click_can_be_copied_while_it_is_to_be_deleted(
     assert str(window._copy_btn.cget("state")) == "disabled"
 
 
+@pytest.mark.parametrize("first", ["main.csv", "subroutines/old.csv"])
+def test_the_copy_button_follows_the_program_it_moves_to(review, monkeypatch, first) -> None:
+    """Copy Diff is on for main.csv's difference and off for old.csv, which CLICK keeps."""
+    click = _coils(1, 5)
+    window = review(
+        "1280x800",
+        click,
+        [*click[:2], _coil("C40"), *click[3:]],
+        click_only={"old": _coils(20, 22)},
+    )
+    names = [name for name, *_rest in window._items]
+    window._select_row(names.index("subroutines/old.csv"))
+    _settle(window)
+    window._take_var.set(False)
+    window._on_take()  # Untick "Delete it in CLICK"
+    _settle(window)
+    on = {"main.csv": "normal", "subroutines/old.csv": "disabled"}
+
+    second = "subroutines/old.csv" if first == "main.csv" else "main.csv"
+    for name in (first, second):
+        window._select_row(names.index(name))
+        _settle(window)
+        assert str(window._copy_btn.cget("state")) == on[name], name
+
+
 def test_the_changed_cells_are_marked_red_before_and_green_after(review) -> None:
     click = _coils(1, 5)
     window = review("1280x800", click, [*click[:2], _coil("C40"), *click[3:]])

@@ -155,7 +155,7 @@ stages them in the store instead.
 - **Copy Diff**, next to "Difference 1 of 2", copies the difference as markdown (`difference_markdown` in
   `services/rung_diff.py`). On a rung of a difference, the right-click menu has **Copy this difference** too.
   The menu calls the window through `on_copy_difference`. It shows the item only if `can_copy_difference`
-  says yes. The button and the menu follow the same rule (`_copy_target`), also for a program that only
+  says yes. The button and the menu follow the same rule (`_copy_state`), also for a program that only
   CLICK has.
 - `_copy_state` decides which differences can be copied:
   - A difference that CLICK does not have yet can be copied.
