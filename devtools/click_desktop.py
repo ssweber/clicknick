@@ -100,6 +100,14 @@ INSERT_RUNG_AFTER = 32807
 # This is Local Program Information. It opens a dialog that lists the program's step addresses.
 # It reads the open project and sends nothing to the PLC.
 LOCAL_PROGRAM_INFO = 32845
+# The ribbon's Edge Contact, Call, Return and End buttons push these ids, in the same code as the
+# other instruction buttons. Live runs on 2026-12-05 used each one offline. Edge Contact opens
+# "Edge Contact" (Rising Edge checked as it opens) and Call opens "Call". Return and End open no
+# dialog: CLICK places the instruction in column AF of the cursor's row at once.
+EDGE_DIALOG = 50003
+CALL_DIALOG = 50050
+RETURN_INSTRUCTION = 50051
+END_INSTRUCTION = 50054
 
 ALLOWED_COMMANDS = {
     PASTE: "Paste",
@@ -133,6 +141,10 @@ ALLOWED_COMMANDS = {
     ADD_SUBROUTINE: "Add New Subroutine Program",
     INSERT_RUNG_AFTER: "Insert Rung After Cursor",
     LOCAL_PROGRAM_INFO: "Local Program Information",
+    EDGE_DIALOG: "Edge Contact...",
+    CALL_DIALOG: "Call...",
+    RETURN_INSTRUCTION: "Return",
+    END_INSTRUCTION: "End",
 }
 
 # The class of the IP address control (Send's Server IP Address). It has four Edits as children,
@@ -141,9 +153,12 @@ ALLOWED_COMMANDS = {
 # reads the four Edits, because IPM_GETADDRESS cannot answer across processes.
 IP_ADDRESS_CLASS = "SysIPAddress32"
 
-# The ladder view is the one visible child of CLICK's main window that has this class. It is the
-# only window that the runner posts a mouse click to (``Desktop.click_ladder``).
+# CLICK's ladder view has this class. It is the only window that the runner posts a mouse click
+# to (``Desktop.click_ladder``). Each program has a view of its own, inside the program's MDI
+# child. Once a project has a subroutine, more than one view is visible. ``Desktop.ladder_view``
+# picks the one in the active MDI child.
 LADDER_VIEW_CLASS = "AfxFrameOrView100u"
+MDI_CLIENT_CLASS = "MDIClient"
 
 _NEVER = {
     WRITE_DATA_INTO_PLC: "Write Data into PLC",
@@ -225,21 +240,66 @@ class Desktop(ABC):
         """Post a left click (button down, then up) at the client point (*x*, *y*) of the
         ladder view of the main window *main*, and return the view's hwnd.
 
-        This is the only way the runner clicks. The ladder view is the one visible child of
-        *main* that has class ``LADDER_VIEW_CLASS``. If there is none or more than one, this
-        raises LadderViewError before it posts anything.
+        This is the only way the runner clicks. It clicks the view that ``ladder_view`` finds,
+        the one in the active MDI child. If ``ladder_view`` raises LadderViewError, nothing is
+        posted.
         """
-        views = [c for c in self.controls(main) if c.cls == LADDER_VIEW_CLASS and c.visible]
-        if len(views) != 1:
-            raise LadderViewError(
-                f"window {main} has {len(views)} visible ladder views ({LADDER_VIEW_CLASS}), "
-                "and the runner needs exactly one"
-            )
-        self._post_click(views[0].hwnd, x, y)
-        return views[0].hwnd
+        view = self.ladder_view(main)
+        self._post_click(view, x, y)
+        return view
 
     @abstractmethod
     def _post_click(self, hwnd: int, x: int, y: int) -> None: ...
+
+    def ladder_view(self, main: int) -> int:
+        """Return the ladder view of the program that the main window *main* shows.
+
+        That view is the visible ``LADDER_VIEW_CLASS`` child of the active MDI child
+        (``mdi_active``). This raises LadderViewError in three cases:
+
+        - *main* does not have exactly one MDIClient.
+        - No MDI child is active.
+        - The active MDI child does not have exactly one visible view.
+        """
+        controls = self.controls(main)
+        clients = [c for c in controls if c.cls == MDI_CLIENT_CLASS]
+        if len(clients) != 1:
+            raise LadderViewError(f"window {main} has {len(clients)} MDIClients, not one")
+        active = self.mdi_active(clients[0].hwnd)
+        if not active:
+            raise LadderViewError(f"window {main} has no active MDI child")
+        views = [
+            c for c in controls if c.cls == LADDER_VIEW_CLASS and c.visible and c.parent == active
+        ]
+        if len(views) != 1:
+            raise LadderViewError(
+                f"the active MDI child {active} has {len(views)} visible ladder views "
+                f"({LADDER_VIEW_CLASS}), and the runner needs exactly one"
+            )
+        return views[0].hwnd
+
+    @abstractmethod
+    def mdi_active(self, client: int) -> int | None:
+        """Return the active MDI child of the MDIClient *client* (WM_MDIGETACTIVE).
+
+        Return None if *client* does not answer. It only reads.
+        """
+
+    @abstractmethod
+    def mdi_activate(self, client: int, child: int) -> bool:
+        """Make *child* the active MDI child of *client* (WM_MDIACTIVATE, sent).
+
+        Return whether *client* answered. CLICK then shows that child's program.
+        """
+
+    @abstractmethod
+    def send_ctrl_key(self, hwnd: int, vk: int) -> bool:
+        """Do what ``send_key`` does, while *hwnd*'s thread reads Ctrl as held down.
+
+        CLICK's ladder view draws a wire on Ctrl and an arrow key. The view reads Ctrl from
+        its thread's keyboard state, which a sent WM_KEYDOWN does not set. So the runner sets
+        that state for the key and puts it back after. Nothing reaches another window.
+        """
 
     @abstractmethod
     def click_processes(self) -> list[int]:
@@ -431,6 +491,10 @@ WM_CHAR = 0x0102
 WM_COMMAND = 0x0111
 WM_LBUTTONDOWN = 0x0201
 WM_LBUTTONUP = 0x0202
+WM_MDIACTIVATE = 0x0222
+WM_MDIGETACTIVE = 0x0229
+VK_CONTROL = 0x11
+VK_LCONTROL = 0xA2
 MK_LBUTTON = 0x0001
 BM_GETCHECK = 0x00F0
 EM_GETLIMITTEXT = 0x00D5
@@ -515,6 +579,14 @@ def _user32():
         ctypes.POINTER(wintypes.DWORD),
     ]
     user32.CloseDesktop.argtypes = [wintypes.HANDLE]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+    user32.AttachThreadInput.restype = wintypes.BOOL
+    user32.GetKeyboardState.argtypes = [ctypes.c_void_p]
+    user32.GetKeyboardState.restype = wintypes.BOOL
+    user32.SetKeyboardState.argtypes = [ctypes.c_void_p]
+    user32.SetKeyboardState.restype = wintypes.BOOL
     return user32
 
 
@@ -1015,6 +1087,46 @@ class Win32Desktop(Desktop):
         if self._send(hwnd, WM_KEYDOWN, vk, 1 | scan << 16) is None:
             return False
         return self._send(hwnd, WM_KEYUP, vk, 1 | scan << 16 | 1 << 30 | 1 << 31) is not None
+
+    def mdi_active(self, client: int) -> int | None:
+        return self._send(client, WM_MDIGETACTIVE)
+
+    def mdi_activate(self, client: int, child: int) -> bool:
+        return self._send(client, WM_MDIACTIVATE, child) is not None
+
+    def send_ctrl_key(self, hwnd: int, vk: int) -> bool:
+        """Attach this thread's input to the thread of *hwnd*, mark Ctrl as down, send the key,
+        then restore the key state and detach.
+
+        AttachThreadInput gives this thread and CLICK's thread one keyboard state. So
+        SetKeyboardState here sets the state that CLICK's view reads. A live run on 2026-12-05
+        drew wires this way. If either SetKeyboardState fails, this raises OSError. The
+        runner cannot see that failure in the cursor, because Ctrl+Down and Down end on the
+        same cell.
+        """
+        user32 = self._user32
+        thread = user32.GetWindowThreadProcessId(hwnd, None)
+        me = ctypes.WinDLL("kernel32").GetCurrentThreadId()
+        if not thread or not user32.AttachThreadInput(me, thread, True):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            state = (ctypes.c_ubyte * 256)()
+            if not user32.GetKeyboardState(state):
+                raise ctypes.WinError(ctypes.get_last_error())
+            saved = bytes(state)
+            state[VK_CONTROL] |= 0x80
+            state[VK_LCONTROL] |= 0x80
+            if not user32.SetKeyboardState(state):
+                raise ctypes.WinError(ctypes.get_last_error())
+            try:
+                sent = self.send_key(hwnd, vk)
+            finally:
+                restored = user32.SetKeyboardState((ctypes.c_ubyte * 256).from_buffer_copy(saved))
+                if not restored:
+                    raise ctypes.WinError(ctypes.get_last_error())
+            return sent
+        finally:
+            user32.AttachThreadInput(me, thread, False)
 
     def post_key(self, hwnd: int, vk: int) -> None:
         scan = self._user32.MapVirtualKeyW(vk, 0) & 0xFF  # MAPVK_VK_TO_VSC

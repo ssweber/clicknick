@@ -12,10 +12,12 @@
     uv run python devtools/click_runner.py picker --out DIR [--key KEY ...] [--ok | --cancel]
         [--offline] [--record]
     uv run python devtools/click_runner.py new --cpu MODEL|none --out DIR [--record]
+    uv run python devtools/click_runner.py draw STEPS.json --out DIR [--cpu MODEL|none]
+        [--record]
 
-The runner starts its own CLICK. In every mode but ``new``, it connects to the one PLC on the
-LAN, so the new project takes that PLC's hardware. It answers "Don't read" to the question
-about reading the PLC's project. ``paste`` then pastes the CSV into the main program and
+The runner starts its own CLICK. In every mode but ``new`` and ``draw``, it connects to the one
+PLC on the LAN, so the new project takes that PLC's hardware. It answers "Don't read" to the
+question about reading the PLC's project. ``paste`` then pastes the CSV into the main program and
 runs Syntax Check. It saves the project as ``DIR/<CSV name>.ckp`` and copies CLICK's Scr*.tmp
 files and Project.ini into ``DIR/click/``. It disconnects, closes CLICK and decodes
 ``DIR/click/`` into ``DIR/csv/``.
@@ -335,6 +337,71 @@ closing could show a save prompt. CLICK's temp folder then stays. If a Scr*.tmp 
 temp folder before the save (``scr_before_save``) and the save does not rewrite it, the run
 stops, as it does in ``paste``.
 
+``draw`` builds rungs the way a person does in CLICK's ladder editor. It pastes nothing. It
+first makes a project offline, as ``new`` does, for ``--cpu`` (default C2-03CPU). Then it
+takes the steps in STEPS.json:
+
+    {"subroutines": {"Sub1": [STEP, ...]}, "main": [STEP, ...]}
+
+Each step is one of these:
+
+- ``{"at": "1:2:B"}`` moves the cursor to rung 1, row 2, column B. Rows count from 1, as
+  in the status bar. The runner sends Down or Up until the cursor is on that row. Then it
+  sends End for AF, or Home for A. For another column, it sends Home if the cursor is to
+  the right of it, then Right until the cursor gets there. Right jumps to the next object
+  on the row, so it may jump past the column. The step is refused if a key does not move
+  the cursor, or moves it past the cell. A live run on 2026-12-05 found that Down from a
+  Copy in column AF jumps to the next rung, past the row under the Copy. Down from column A
+  goes to that row. So before a step file moves down from a Copy, it moves to column A
+  (``{"at": "1:1:A"}``).
+- ``{"wire": "right", "to": "1:1:AF"}`` draws a wire with Ctrl and an arrow key (up, down
+  or right). Ctrl+Right draws a wire to the next instruction on the row, or to AF.
+  Ctrl+Up and Ctrl+Down draw a vertical wire on the left edge of the cursor's cell. The
+  step is refused unless the cursor then stands on ``to``.
+- ``{"place": "copy", "source": "1", "destination": "DS1"}`` presses a ribbon button,
+  fills the dialog that the button opens, and presses OK. CLICK puts the instruction at
+  the cursor. The instructions, and the keys that each one needs, are these:
+
+  - ``contact`` (Contact Normally Open): ``address``
+  - ``rise`` and ``fall`` (Edge Contact): ``address``
+  - ``out``: ``address``
+  - ``copy``: ``source`` and ``destination``
+  - ``call``: ``subroutine``, picked in the dialog's list
+  - ``return`` and ``end``: nothing. They open no dialog. CLICK puts them in column AF of
+    the cursor's row at once.
+
+  A contact goes in the cursor's cell, and the cursor moves one column right. An output,
+  Return or End goes in column AF of the cursor's row, and the cursor moves there. If the
+  cursor ends anywhere else, the step is refused. A CLICK error box after OK also refuses
+  the step. The runner then presses the box's OK and the dialog's Cancel.
+
+The runner sends every key to the ladder view of the program that CLICK shows. It sends Ctrl
+by making CLICK's thread read Ctrl as held down for that one key (``Desktop.send_ctrl_key``).
+After each key, it waits until the cursor pane has shown the same cell for ``KEY_SETTLE``
+seconds. A box that a key opens stops the run, and the abort dump shows it.
+
+The runner adds each subroutine (Program > Add New Subroutine Program) and takes its steps.
+CLICK shows a new subroutine with the cursor at 1:1:A. Then the runner shows the main program
+by WM_MDIACTIVATE to its MDI child. Until the cursor moves, the status bar still shows the
+cursor of the subroutine that CLICK showed before. So the runner sends End and Home. Then it
+takes the main program's steps.
+
+The first step that CLICK refuses ends the drawing. The runner still runs Syntax Check, saves
+the project as ``DIR/drawn.ckp``, copies CLICK's files into ``DIR/drawn/click/`` and closes
+CLICK. It then decodes the copy into ``DIR/drawn/csv/``. A refused step does not change the
+exit code or ``status``. Only ``refused`` reports it. result.json holds the fields of
+``new``, and these:
+
+- ``steps``: one entry per step taken, with its program, its number, the step, the cursor
+  before and after it, and the keys sent. ``outcome`` is ``done`` or ``refused``. A refused
+  step has a ``reason``. If CLICK refused OK with an error box, ``code`` and ``message``
+  hold the box's text;
+- ``refused``: the program, number and reason of the refused step, or null;
+- ``syntax_check``: the Syntax Check of what was drawn;
+- ``drawn``: the project file, the copied files, the CSVs, and the decoded rows of the main
+  program (``main``) and of each subroutine (``subroutines``). The rows leave out the CSV's
+  header.
+
 Before every Syntax Check (``paste``'s too), the runner empties Output. A result that
 reads the same as the one before is then still seen. CLICK ignores a Syntax Check posted
 soon after the last one's result showed. CLICK shows nothing that says when it would
@@ -438,7 +505,9 @@ from pathlib import Path, PureWindowsPath
 from typing import Any, NamedTuple
 
 from click_desktop import (
+    ADD_SUBROUTINE,
     ADDRESS_PICKER,
+    CALL_DIALOG,
     COMPARE_DIALOG,
     CONTACT_NO_DIALOG,
     COPY_DIALOG,
@@ -446,18 +515,22 @@ from click_desktop import (
     DELETE,
     DISCONNECT,
     DRUM_DIALOG,
+    EDGE_DIALOG,
     EDIT_COPY,
+    END_INSTRUCTION,
     EXPORT_NICKNAME,
     FOR_DIALOG,
     IMPORT_NICKNAME,
     IP_ADDRESS_CLASS,
     MATH_DIALOG,
+    MDI_CLIENT_CLASS,
     NEW_PROJECT,
     OPEN_PROJECT,
     OUT_DIALOG,
     PASTE,
     READ_DATA_FROM_PLC,
     RECEIVE_DIALOG,
+    RETURN_INSTRUCTION,
     SAVE_PROJECT_AS,
     SEARCH_DIALOG,
     SEND_DIALOG,
@@ -504,6 +577,10 @@ IMPORT_SETTLE = 1.0
 # How long a file dialog's File name edit must read the path set before it is pressed
 # (``Run.fill_path``)
 FILL_SETTLE = 1.0
+# ``draw`` reads the cursor once the status bar's cursor pane has shown the same cell for this
+# many seconds. In the live runs on 2026-12-05, the cursor pane showed the right cell 0.5 s
+# after each key.
+KEY_SETTLE = 0.5
 # ``try`` writes each case's entry here as soon as it is known, one JSON line each
 CASES_LOG = "cases.jsonl"
 # A case that stopped this many runs before CLICK answered it is not tried again by --resume
@@ -1336,6 +1413,179 @@ def load_cases(path: Path) -> tuple[list[Case], list[str]]:
 
 
 # ---------------------------------------------------------------------------
+# ``draw``: the steps that build rungs in CLICK's ladder editor
+# ---------------------------------------------------------------------------
+
+# The ladder's columns, from left to right. A contact goes in A to AE, an output in AF
+COLUMNS = (*"ABCDEFGHIJKLMNOPQRSTUVWXYZ", "AA", "AB", "AC", "AD", "AE", "AF")
+_CELL = re.compile(r"\A([1-9][0-9]*):(0|[1-9][0-9]*):([A-Z]{1,2})\Z")
+# The name that CLICK gives the main program, in its MDI child and in the main window's title
+MAIN_PROGRAM = "Main Program"
+# Program > Add New Subroutine Program, as a live run on 2026-11-23 dumped it: a #32770 with
+# the name field (Edit 1019), OK (1) and Cancel (2)
+NEW_SUBROUTINE = Expect("new_subroutine", "#32770", "New Subroutine Program", MAIN)
+SUBROUTINE_NAME_ID = 1019
+# The arrow key that ``draw`` sends with Ctrl for each direction of a wire. No live run has
+# drawn a wire with Ctrl+Left, so ``draw`` does not offer it.
+WIRES = {"up": "UP", "down": "DOWN", "right": "RIGHT"}
+
+
+@dataclass(frozen=True)
+class Cell:
+    """A cell of the ladder, as the status bar's cursor pane shows it ("1:2:AF").
+
+    Rows count from 1. The cursor stands on row 0 when it is below the last rung.
+    """
+
+    rung: int
+    row: int
+    column: str
+
+    @classmethod
+    def parse(cls, text: object) -> Cell | None:
+        match = _CELL.match(text) if isinstance(text, str) else None
+        if match is None or match.group(3) not in COLUMNS:
+            return None
+        return cls(int(match.group(1)), int(match.group(2)), match.group(3))
+
+    @property
+    def line(self) -> tuple[int, int]:
+        """The rung and the row, which order the cells from top to bottom."""
+        return (self.rung, self.row)
+
+    @property
+    def index(self) -> int:
+        return COLUMNS.index(self.column)
+
+    def __str__(self) -> str:
+        return f"{self.rung}:{self.row}:{self.column}"
+
+
+def _cell(text: str) -> Cell:
+    """Return the cell *text* names. ``load_drawing`` has checked that it names one."""
+    cell = Cell.parse(text)
+    assert cell is not None, text
+    return cell
+
+
+@dataclass(frozen=True)
+class Piece:
+    """What a ``place`` step puts in the ladder, and how the runner puts it there.
+
+    *command* is the ribbon button. *title* is the dialog that the button opens, or None
+    when CLICK places the instruction at once. *fields* maps each field that the step gives
+    to its edit's id. *mode* is the radio button that must be checked before OK. *lists*
+    maps each list that the step gives to its ComboBox's id. *output* is True for an
+    instruction that goes in column AF, and False for a contact.
+    """
+
+    command: int
+    title: str | None
+    fields: dict[str, int] = field(default_factory=dict)
+    mode: int | None = None
+    lists: dict[str, int] = field(default_factory=dict)
+    output: bool = True
+
+    def lands(self, before: Cell) -> Cell | None:
+        """Return the cell where the cursor should be after this piece is placed at *before*.
+
+        After an output, the cursor is in column AF of the same row. After a contact, it is
+        one column to the right. Return None for a contact at AF, which has no column after it.
+        """
+        if self.output:
+            return Cell(before.rung, before.row, "AF")
+        if before.column == "AF":
+            return None
+        return Cell(before.rung, before.row, COLUMNS[before.index + 1])
+
+
+# The live runs on 2026-12-05 found these ids in the Edge Contact and Call dialogs. The ids of
+# Contact Normally Open, Out and Copy are those in ``INSTRUCTIONS``. Edge Contact opens with
+# Rising Edge (1000) checked, and Falling Edge is 1001. Call's ComboBox lists the project's
+# subroutines.
+PIECES = {
+    "contact": Piece(CONTACT_NO_DIALOG, "Contact Normally Open", {"address": 5001}, output=False),
+    "rise": Piece(EDGE_DIALOG, "Edge Contact", {"address": 1003}, mode=1000, output=False),
+    "fall": Piece(EDGE_DIALOG, "Edge Contact", {"address": 1003}, mode=1001, output=False),
+    "out": Piece(OUT_DIALOG, "Out", {"address": 5002}),
+    "copy": Piece(COPY_DIALOG, "Copy", {"source": 5006, "destination": 5014}),
+    "call": Piece(CALL_DIALOG, "Call", lists={"subroutine": 5001}),
+    "return": Piece(RETURN_INSTRUCTION, None),
+    "end": Piece(END_INSTRUCTION, None),
+}
+
+
+@dataclass(frozen=True)
+class Drawing:
+    """The steps in ``draw``'s STEPS.json: each subroutine's steps, then the main program's."""
+
+    subroutines: dict[str, list[dict[str, Any]]]
+    main: list[dict[str, Any]]
+
+
+def load_drawing(path: Path) -> Drawing:
+    """Read ``draw``'s STEPS.json. Raise ValueError for a step that the runner cannot take."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("STEPS.json must be an object with 'main' and, if needed, 'subroutines'")
+    unknown = sorted(set(data) - {"main", "subroutines"})
+    if unknown:
+        raise ValueError(f"STEPS.json has unknown keys: {', '.join(unknown)}")
+    subroutines = data.get("subroutines", {})
+    if not isinstance(subroutines, dict):
+        raise ValueError("'subroutines' must map each subroutine's name to its steps")
+    if any(not name.strip() for name in subroutines):
+        raise ValueError("a subroutine needs a name")
+    for program, steps in [*subroutines.items(), ("main", data.get("main"))]:
+        if not isinstance(steps, list):
+            raise ValueError(f"the steps of {program} must be a list")
+        for number, step in enumerate(steps, 1):
+            _check_step(f"{program} step {number}", step)
+    return Drawing(dict(subroutines), data["main"])
+
+
+def _check_step(what: str, step: object) -> None:
+    """Raise ValueError unless *step* is an ``at``, a ``wire`` or a ``place`` step."""
+    if not isinstance(step, dict):
+        raise ValueError(f"{what}: a step must be an object")
+    kinds = [kind for kind in ("at", "wire", "place") if kind in step]
+    if len(kinds) != 1:
+        raise ValueError(f"{what}: give one of at, wire, place")
+    if "at" in step:
+        allowed = {"at"}
+        if Cell.parse(step["at"]) is None:
+            raise ValueError(f"{what}: {step['at']!r} is not a cell")
+    elif "wire" in step:
+        allowed = {"wire", "to"}
+        if not isinstance(step["wire"], str) or step["wire"] not in WIRES:
+            raise ValueError(f"{what}: no wire {step['wire']!r}. Use one of {', '.join(WIRES)}.")
+        if "to" not in step:
+            raise ValueError(f"{what}: a wire needs 'to', the cell where the cursor must land")
+        if Cell.parse(step["to"]) is None:
+            raise ValueError(f"{what}: {step['to']!r} is not a cell")
+    else:
+        piece = PIECES.get(step["place"]) if isinstance(step["place"], str) else None
+        if piece is None:
+            raise ValueError(
+                f"{what}: no instruction {step['place']!r}. Use one of {', '.join(PIECES)}."
+            )
+        place = step["place"]
+        names = [*piece.fields, *piece.lists]
+        missing = [name for name in names if name not in step]
+        if missing:
+            raise ValueError(f"{what}: {place} needs {', '.join(missing)}")
+        extra = sorted(set(step) - {"place", *names})
+        if extra:
+            raise ValueError(f"{what}: {place} takes no {', '.join(extra)}")
+        if not all(isinstance(step[name], str) for name in names):
+            raise ValueError(f"{what}: each of {', '.join(names)} must be text")
+        return
+    extra = sorted(set(step) - allowed)
+    if extra:
+        raise ValueError(f"{what}: unknown keys: {', '.join(extra)}")
+
+
+# ---------------------------------------------------------------------------
 # ``import``: a nickname CSV, its rows, and CLICK's error list
 # ---------------------------------------------------------------------------
 
@@ -1773,8 +2023,8 @@ def _json_default(value: object) -> object:
 
 @dataclass
 class Settings:
-    # "paste", "record", "try", "import", "export-nicknames", "read-data", "reopen", "picker"
-    # or "new"
+    # "paste", "record", "try", "import", "export-nicknames", "read-data", "reopen", "picker",
+    # "new" or "draw"
     command: str
     out: Path
     # The rest are keyword-only. A field added among them then cannot shift a caller's
@@ -1786,6 +2036,7 @@ class Settings:
     add_end: bool = False  # paste: append an end() rung unless the CSV ends with one
     each_row: bool = False  # import: each row on its own too
     cases: Path | None = None  # try's CASES.json
+    steps: Path | None = None  # draw's STEPS.json
     keep: bool = False  # try: save each accepted case's project and decode it
     wire: bool = False  # try: wire each case into a rung of its own (contact, coil)
     resume: Path | None = None  # try: the run whose answers to carry (its DIR)
@@ -1803,7 +2054,7 @@ class Settings:
     ok: bool = False  # picker: close the Address Picker by OK
     # picker: close the Address Picker by Cancel. With neither ok nor cancel, WM_CLOSE closes it
     cancel: bool = False
-    cpu: str | None = None  # new: the CPU model to pick (CPU_MODELS), or NO_CPU
+    cpu: str | None = None  # new and draw: the CPU model to pick (CPU_MODELS), or NO_CPU
     exe: Path = DEFAULT_EXE
     password: str = DEFAULT_PASSWORD
     user_type: str = DEFAULT_USER_TYPE
@@ -2088,6 +2339,7 @@ class Run:
         self.write_mdb = write_mdb
         self.on_new_project = on_new_project
         self.cases: list[Case] = []
+        self.drawing: Drawing | None = None  # draw's steps
         self.nickname_addresses: list[str] = []
         # These three serve try --resume and are keyed by case id. ``carried`` holds the
         # entries carried over from the earlier run. ``earlier_stops`` holds the stops of each
@@ -2170,9 +2422,11 @@ class Run:
             self.result.update(reading_seen=False)
         if settings.command == "picker":
             self.result.update(mdb_copies={}, keys=[], close=None)
-        if settings.command == "new":
+        if settings.command in ("new", "draw"):
             cpu = None if settings.cpu == NO_CPU else settings.cpu
             self.result.update(cpu=cpu, cpu_list=None, user_accounts=None, project=None)
+        if settings.command == "draw":
+            self.result.update(steps=[], refused=None, drawn=None)
 
     # -- logging, timing, dumps ---------------------------------------------
 
@@ -2504,7 +2758,15 @@ class Run:
                 raise Refused(f"no CSV at {self.s.csv} to import before the export")
         if self.s.write is not None and not self.s.write.is_file():
             raise Refused(f"no script at {self.s.write} to write into SC_.mdb")
-        if self.s.command == "new" and self.s.cpu not in (*CPU_MODELS, NO_CPU):
+        if self.s.command == "draw":
+            assert self.s.steps is not None
+            if not self.s.steps.is_file():
+                raise Refused(f"no steps file at {self.s.steps}")
+            try:
+                self.drawing = load_drawing(self.s.steps)
+            except Exception as exc:
+                raise Refused(f"cannot read the steps in {self.s.steps}: {exc}") from exc
+        if self.s.command in ("new", "draw") and self.s.cpu not in (*CPU_MODELS, NO_CPU):
             raise Refused(
                 f"--cpu {self.s.cpu!r} is not a CPU that CLICK's new-project wizard lists. "
                 f"Use one of {', '.join(CPU_MODELS)}, or {NO_CPU} for a project with no CPU."
@@ -3414,6 +3676,328 @@ class Run:
             "warnings": int(match.group(2)),
             "project": Path(project).stem,
         }
+
+    # -- draw: rungs built in CLICK's ladder editor ---------------------------
+
+    def draw(self) -> None:
+        """Take STEPS.json's steps in CLICK's ladder editor, then check and save the project.
+
+        The runner adds each subroutine and takes its steps, then shows the main program and
+        takes its steps. The first step that CLICK refuses ends the drawing. The runner then
+        runs Syntax Check on what was drawn, saves the project as ``DIR/drawn.ckp`` and copies
+        CLICK's files into ``DIR/drawn/click/``.
+        """
+        assert self.drawing is not None and self.main is not None
+        with self.step("draw"):
+            drawn = True
+            for name, steps in self.drawing.subroutines.items():
+                self.add_subroutine(name)
+                drawn = self.draw_program(name, steps)
+                if not drawn:
+                    break
+            if drawn:
+                if self.drawing.subroutines:
+                    self.show_program(MAIN_PROGRAM)
+                self.draw_program(MAIN_PROGRAM, self.drawing.main)
+        self.syntax_check()
+        ckp = (self.s.out / "drawn.ckp").resolve()
+        temp = self.desktop.temp_dir(self.main)
+        with self.step("save_drawn"):
+            self.save_as(ckp, temp, prefix="drawn_")
+            click = self.copy_temp(temp, self.s.out / "drawn" / "click")
+            self.result["drawn"] = {
+                "ckp": ckp,
+                "click": click,
+                "csv": None,
+                "main": None,
+                "subroutines": None,
+            }
+
+    def draw_program(self, program: str, steps: list[dict[str, Any]]) -> bool:
+        """Take *steps* in the program that CLICK shows. Return False if CLICK refused one.
+
+        Each step's entry in ``steps`` holds the cursor before and after it, and the keys
+        that the runner sent. A refused step's entry, and ``refused``, say why.
+        """
+        for index, step in enumerate(steps, 1):
+            entry: dict[str, Any] = {
+                "program": program,
+                "index": index,
+                "step": step,
+                "before": str(self.cursor()),
+            }
+            self.result["steps"].append(entry)
+            what = f"{program} step {index}"
+            self.log(f"{what}: {step}")
+            if "at" in step:
+                entry["keys"] = []
+                reason = self.draw_at(entry, _cell(step["at"]))
+            elif "wire" in step:
+                entry["keys"] = []
+                reason = self.draw_wire(entry, step["wire"], _cell(step["to"]))
+            else:
+                reason = self.draw_place(what, entry, step)
+            entry["after"] = str(self.cursor())
+            if reason is None:
+                entry["outcome"] = "done"
+                continue
+            entry.update(outcome="refused", reason=reason)
+            self.result["refused"] = {"program": program, "index": index, "reason": reason}
+            self.log(f"{what} refused: {reason}")
+            return False
+        return True
+
+    def draw_at(self, entry: dict[str, Any], target: Cell) -> str | None:
+        """Move the cursor to *target* with keys, as a person does. Return None once it is there.
+
+        The runner sends Down or Up until the cursor is on *target*'s rung and row. Both keep
+        the column. Then it sends End for AF, or Home for A. For another column, it sends
+        Home if the cursor is right of it, then Right until the cursor reaches it. Right moves
+        to the next object on the row. If a key does not move the cursor, or moves it past
+        *target*, the runner stops there and returns why.
+        """
+        here = self.cursor()
+        while here.line != target.line:
+            key = "DOWN" if here.line < target.line else "UP"
+            moved = self.ladder_key(key, entry["keys"])
+            if moved.line == here.line:
+                return f"{key} does not move the cursor from {here}"
+            if key == "DOWN":
+                past = moved.line > target.line
+            else:
+                past = moved.line < target.line
+            if past:
+                return f"{key} moved the cursor from {here} to {moved}, past {target}"
+            here = moved
+        if here.column != target.column:
+            if target.column == "AF":
+                here = self.ladder_key("END", entry["keys"])
+            elif target.column == "A" or here.index > target.index:
+                here = self.ladder_key("HOME", entry["keys"])
+            while here.line == target.line and here.index < target.index:
+                moved = self.ladder_key("RIGHT", entry["keys"])
+                if moved == here:
+                    return f"RIGHT does not move the cursor from {here}"
+                if moved.line != target.line or moved.index > target.index:
+                    return f"RIGHT moved the cursor from {here} to {moved}, past {target}"
+                here = moved
+        if here != target:
+            return f"the keys left the cursor at {here}, not at {target}"
+        return None
+
+    def draw_wire(self, entry: dict[str, Any], direction: str, to: Cell) -> str | None:
+        """Draw a wire with Ctrl and an arrow key. Return None if the cursor then is on *to*.
+
+        Ctrl+Right draws a wire from the cursor to the next instruction on the row, or to AF.
+        Ctrl+Up and Ctrl+Down draw a vertical wire on the left edge of the cursor's cell.
+        """
+        before = self.cursor()
+        moved = self.ladder_key(WIRES[direction], entry["keys"], ctrl=True)
+        if moved != to:
+            return (
+                f"Ctrl+{direction.capitalize()} moved the cursor from {before} to {moved}, "
+                f"not to {to}"
+            )
+        return None
+
+    def draw_place(self, what: str, entry: dict[str, Any], step: dict[str, Any]) -> str | None:
+        """Place *step*'s instruction at the cursor, then check where the cursor ended.
+
+        Return None if the cursor is where ``Piece.lands`` says. Otherwise return why: the
+        reason from ``place_piece``, or the cell where the cursor ended.
+        """
+        kind = step["place"]
+        piece = PIECES[kind]
+        before = self.cursor()
+        reason = self.place_piece(what, entry, piece, step)
+        if reason is not None:
+            return reason
+        after = self.settled_cursor()
+        lands = piece.lands(before)
+        if lands is None:
+            return f"the cursor is at {after} after the {kind}, and AF has no column after it"
+        if after != lands:
+            return f"the cursor is at {after} after the {kind}, not at {lands}"
+        return None
+
+    def place_piece(
+        self, what: str, entry: dict[str, Any], piece: Piece, step: dict[str, Any]
+    ) -> str | None:
+        """Press *piece*'s ribbon button, fill the dialog that the button opens, and press OK.
+
+        Return None once CLICK has closed the dialog without an error. Otherwise return why:
+        the list lacks the item, or CLICK answered OK with an error box. The runner checks
+        the dialog's mode button and fills the fields by WM_SETTEXT. It picks each list's
+        item with Up and Down keys (``choose``). If a list lacks the item, the runner presses
+        Cancel. After OK, a CLICK error box that the dialog owns is CLICK's answer. The
+        runner presses the box's OK and the dialog's Cancel, as in ``try`` (``answer_box``).
+        Return and End open no dialog.
+        """
+        self.wait("the main window alone", [], self.only_main)
+        self.command(piece.command)
+        if piece.title is None:
+            return None
+        title = piece.title
+        dialog_expect = Expect(DIALOG, "#32770", title, MAIN)
+        box_expect = Expect(ANSWER_BOX, "#32770", "CLICK Programming Software", DIALOG)
+        expected = [dialog_expect, box_expect]
+        dialog = self.wait(
+            f"the {title} dialog",
+            [dialog_expect],
+            lambda f: f[DIALOG] if DIALOG in f and f[DIALOG].enabled else None,
+        )
+        controls = self.controls(dialog)
+        if piece.mode is not None:
+            radio = _require(
+                _child(controls, cls="Button", id=piece.mode), f"{title}'s button {piece.mode}"
+            )
+            if self.desktop.button_checked(radio.hwnd) != 1:
+                self.send_press(dialog, radio)
+                if self.desktop.button_checked(radio.hwnd) != 1:
+                    raise Aborted(f"{what}: {title}'s {radio.text!r} is not checked after a press")
+        for name, field_id in piece.fields.items():
+            edit = _require(
+                _child(controls, cls="Edit", id=field_id), f"{title}'s {name} field ({field_id})"
+            )
+            if self.fill(what, title, name, edit, step[name]) != step[name]:
+                raise Aborted(f"{what}: {title}'s {name} field does not read {step[name]!r}")
+        for name, list_id in piece.lists.items():
+            missing = self.choose(what, dialog, dialog_expect, list_id, step[name])
+            if missing is not None:
+                self.cancel(dialog, dialog_expect)
+                return f"{title}'s {name} list: {missing}"
+        self.wait(
+            f"the filled {title} dialog alone",
+            [dialog_expect],
+            lambda f: len(f) == 2 and DIALOG in f and f[DIALOG].enabled,
+        )
+        self.record(f"{entry['program']}_{entry['index']}_filled".replace(" ", "_"))
+        ok = _require(
+            _child(self.controls(dialog), cls="Button", id=1, text="OK"), f"{title}'s OK (1)"
+        )
+        self.press(dialog, ok)
+
+        def answered(found: dict[str, Window]) -> Window | bool | None:
+            if ANSWER_BOX in found:
+                return found[ANSWER_BOX]
+            return DIALOG not in found and self.only_main(found)
+
+        answer = self.wait(f"CLICK's answer to {what}", expected, answered, answering=dialog.hwnd)
+        if isinstance(answer, Window):
+            self.answer_box(what, entry, dialog, answer, expected)
+            return f"CLICK answered OK with {entry['code']} {entry['message']}"
+        return None
+
+    def add_subroutine(self, name: str) -> None:
+        """Add the subroutine *name* (Program > Add New Subroutine Program) and wait until it shows.
+
+        CLICK shows the new subroutine, with the cursor at 1:1:A.
+        """
+        self.wait("the main window alone", [], self.only_main)
+        self.command(ADD_SUBROUTINE)
+        dialog = self.wait(
+            NEW_SUBROUTINE.title or "",
+            [NEW_SUBROUTINE],
+            lambda f: (
+                f[NEW_SUBROUTINE.name]
+                if NEW_SUBROUTINE.name in f and f[NEW_SUBROUTINE.name].enabled
+                else None
+            ),
+        )
+        controls = self.controls(dialog)
+        edit = _require(
+            _child(controls, cls="Edit", id=SUBROUTINE_NAME_ID),
+            f"{dialog.title}'s name field ({SUBROUTINE_NAME_ID})",
+        )
+        ok = _require(_child(controls, cls="Button", id=1, text="OK"), f"{dialog.title}'s OK (1)")
+        what = f"subroutine {name}"
+        if self.fill(what, dialog.title, "name", edit, name) != name:
+            raise Aborted(f"{what}: {dialog.title}'s name field does not read {name!r}")
+        self.press(dialog, ok)
+        self.wait(
+            f"CLICK to show the subroutine {name}",
+            [NEW_SUBROUTINE],
+            lambda f: self.only_main(f) and f[MAIN].title.endswith(f"[{name}]"),
+        )
+        self.log(f"added the subroutine {name}")
+
+    def show_program(self, name: str) -> None:
+        """Show the program *name* by WM_MDIACTIVATE to its MDI child, and wake the status bar.
+
+        A live run on 2026-12-05 found that the status bar still showed the cursor of the
+        program shown before. It shows this program's cursor once the cursor moves, so the
+        runner sends End and then Home.
+        """
+        assert self.main is not None
+        controls = self.desktop.controls(self.main)
+        client = _require(
+            next((c for c in controls if c.cls == MDI_CLIENT_CLASS), None), "the MDIClient"
+        )
+        children = [c for c in controls if c.parent == client.hwnd and c.text == name]
+        if len(children) != 1:
+            raise Aborted(f"{len(children)} MDI children are named {name!r}, not one")
+        child = children[0]
+        if not self.desktop.mdi_activate(client.hwnd, child.hwnd):
+            raise Aborted(f"the MDIClient did not answer WM_MDIACTIVATE for {name!r}")
+        self.wait(
+            f"CLICK to show {name}",
+            [],
+            lambda f: (
+                self.only_main(f)
+                and f[MAIN].title.endswith(f"[{name}]")
+                and self.desktop.mdi_active(client.hwnd) == child.hwnd
+            ),
+        )
+        keys: list[str] = []
+        self.ladder_key("END", keys)
+        self.ladder_key("HOME", keys)
+        self.log(f"showing {name}")
+
+    def ladder_key(self, name: str, keys: list[str], *, ctrl: bool = False) -> Cell:
+        """Send the key *name* to the ladder view that CLICK shows, and return the cursor after it.
+
+        With *ctrl*, CLICK reads Ctrl as held down (``Desktop.send_ctrl_key``). *keys* gets
+        the key's name. A box that the key opens stops the run, and the abort dump shows it.
+        """
+        assert self.main is not None
+        view = self.desktop.ladder_view(self.main)
+        key = ("ctrl+" if ctrl else "") + name
+        keys.append(key)
+        send = self.desktop.send_ctrl_key if ctrl else self.desktop.send_key
+        if not send(view, _VIRTUAL_KEYS[name]):
+            # The key may have opened a box. The wait then stops at it
+            self.wait(f"the main window alone after {key}", [], self.only_main)
+            raise Aborted(f"the ladder view did not answer {key}")
+        return self.settled_cursor()
+
+    def settled_cursor(self) -> Cell:
+        """Wait until the main window is alone and the cursor pane has settled. Return the cursor.
+
+        The cursor has settled once the pane has shown the same cell for ``KEY_SETTLE``
+        seconds.
+        """
+        seen: list[Any] = [None, 0.0]
+
+        def settled(found: dict[str, Window]) -> Cell | None:
+            if not self.only_main(found):
+                seen[0] = None
+                return None
+            cell, now = self.cursor(), time.monotonic()
+            if cell != seen[0]:
+                seen[:] = [cell, now]
+                return None
+            return cell if now - seen[1] >= KEY_SETTLE else None
+
+        return self.wait("the cursor to settle", [], settled)
+
+    def cursor(self) -> Cell:
+        """Return the cell that the status bar's cursor pane shows."""
+        status = self.read_status_bar()
+        text = status.cursor if status is not None else None
+        cell = Cell.parse(text)
+        if cell is None:
+            raise Aborted(f"the status bar shows no cursor ({text!r})")
+        return cell
 
     # -- try: CLICK's instruction dialogs -------------------------------------
 
@@ -5519,10 +6103,13 @@ class Run:
     def save(self) -> Path:
         """Save the project as ``DIR/<name>.ckp`` and copy CLICK's files into ``DIR/click/``.
 
-        The name is the CSV's stem in ``paste``, and ``--cpu`` in ``new``. Job scripts
-        override this method to act after the save, so it takes no arguments.
+        The name is the CSV's stem in ``paste``, and ``--cpu`` in ``new`` and ``draw``. Job
+        scripts override this method to act after the save, so it takes no arguments.
         """
-        name = self.s.cpu if self.s.command == "new" else self.s.csv and self.s.csv.stem
+        if self.s.command in ("new", "draw"):
+            name = self.s.cpu
+        else:
+            name = self.s.csv and self.s.csv.stem
         assert self.main is not None and name is not None
         ckp = (self.s.out / f"{name}.ckp").resolve()
         temp = self.desktop.temp_dir(self.main)
@@ -5643,6 +6230,26 @@ class Run:
             self.result["files"]["csv"] = files
             self.log(f"decoded {', '.join(p.name for p in files)}")
             self.check_landed(saved.main_csv)
+
+    def decode_drawn(self) -> None:
+        """Decode ``DIR/drawn/click/`` into ``DIR/drawn/csv/``, and keep each program's rows.
+
+        ``drawn`` in result.json gets the CSV files, the main program's rows (``main``) and
+        each subroutine's rows (``subroutines``, by its CSV's name). The rows leave out the
+        CSV's header.
+        """
+        with self.step("decode"):
+            drawn = self.result["drawn"]
+            folder = self.s.out / "drawn"
+            saved = self.decode(folder / "click", folder / "csv")
+            drawn["csv"] = [saved.main_csv, *saved.subroutine_csvs]
+
+            def rows(path: Path) -> list[str]:
+                return path.read_text(encoding="utf-8").splitlines()[1:]
+
+            drawn["main"] = rows(saved.main_csv)
+            drawn["subroutines"] = {p.stem: rows(p) for p in saved.subroutine_csvs}
+            self.log(f"decoded {', '.join(p.name for p in drawn['csv'])}")
 
     def decode_kept(self) -> None:
         """Decode each kept case's copy of CLICK's files and read the tags stored in it.
@@ -5840,9 +6447,9 @@ class Run:
         try:
             try:
                 self.launch()
-                if self.s.command == "new":
+                if self.s.command in ("new", "draw"):
                     project = self.new_project()
-                    if self.on_new_project is not None:
+                    if self.s.command == "new" and self.on_new_project is not None:
                         with self.step("on_new_project"):
                             self.on_new_project(self, project)
                 elif self.s.offline:
@@ -5865,9 +6472,12 @@ class Run:
                     self.reopen()
                 elif self.s.command == "picker":
                     self.picker()
+                elif self.s.command == "draw":
+                    self.draw()
                 if self.connected:
                     self.disconnect_step()
-                if self.s.command == "paste" or (
+                # draw saves after its last change, so CLICK closes without a save prompt
+                if self.s.command in ("paste", "draw") or (
                     self.s.command == "new" and self.on_new_project is None
                 ):
                     self.close()
@@ -5893,9 +6503,12 @@ class Run:
         if self.result["status"] is None and self.result["click"]["closed"] is not True:
             self.result.update(status="aborted", reason="CLICK did not end")
 
-        if self.result["status"] is None and self.s.command == "paste":
+        if self.result["status"] is None and self.s.command in ("paste", "draw"):
             try:
-                self.decode_saved()
+                if self.s.command == "paste":
+                    self.decode_saved()
+                else:
+                    self.decode_drawn()
             except Aborted as exc:
                 self.result.update(status="aborted", reason=str(exc))
                 self.log(f"ABORT: {exc}")
@@ -6234,6 +6847,20 @@ def _parser() -> argparse.ArgumentParser:
         f"{NO_CPU} makes a project with no CPU",
     )
     news.add_argument("--record", action="store_true", help="also dump every window at each step")
+    draws = commands.add_parser(
+        "draw",
+        parents=[common],
+        help="make a new project offline, build rungs in CLICK's ladder editor key by key, "
+        "then check, save and decode it",
+    )
+    draws.add_argument("steps", type=Path, help="the steps (STEPS.json)")
+    draws.add_argument(
+        "--cpu",
+        default="C2-03CPU",
+        metavar="MODEL|none",
+        help="the CPU, as for new (default C2-03CPU)",
+    )
+    draws.add_argument("--record", action="store_true", help="also dump every window at each step")
     return parser
 
 
@@ -6248,6 +6875,7 @@ def settings_from(argv: list[str] | None, environ: dict[str, str] | None = None)
         add_end=getattr(args, "add_end", False),
         each_row=getattr(args, "each_row", False),
         cases=args.cases.resolve() if args.command == "try" else None,
+        steps=args.steps.resolve() if args.command == "draw" else None,
         keep=getattr(args, "keep", False),
         wire=getattr(args, "wire", False),
         resume=args.resume.resolve() if getattr(args, "resume", None) else None,
