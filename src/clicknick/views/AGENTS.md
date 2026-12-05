@@ -162,7 +162,8 @@ stages them in the store instead.
   - A pasted difference cannot. Neither can a difference of a done program, or a program that only CLICK
     has and that CLICK keeps.
 - Copy builds its own panes with `difference_panes`, with the difference not skipped. The unchanged rungs
-  next to the difference are the text's context. The text goes through `_put_on_clipboard`. The tests
+  next to the difference are the text's context. Rungs that the user brought into view with a bar such as
+  "▲ 5 more" are left out. The text stays the same however many rungs the panes show. The text goes through `_put_on_clipboard`. The tests
   replace that method, and never touch the real clipboard.
 - The two panes sit side by side. A row is as tall as its taller side, and grey (`filler`) fills the rest of
   the shorter side. So each rung sits across from its place on the other side.
