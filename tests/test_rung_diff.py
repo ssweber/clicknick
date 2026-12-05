@@ -26,6 +26,7 @@ from laddercodec import (
     Return,
     Rung,
     Tee,
+    Timer,
     Undecoded,
     marker_rung,
     read_csv,
@@ -2135,6 +2136,60 @@ def test_cell_marks_leave_out_what_the_comparison_does_not_count() -> None:
     assert cell_marks(old, new) == (
         CellMarks("goes", frozenset({(0, 1)})),
         CellMarks("new", frozenset({(0, 1)})),
+    )
+
+
+def _boxed(token: object) -> Rung:
+    """Return a rung of one contact and the instruction *token*."""
+    return Rung(conditions=[["X001", *(["-"] * 30)]], instructions=[token], comment=None)
+
+
+def _timer(preset: str = "500", kind: str = "on_delay") -> Timer:
+    return Timer(kind, "T1", "TD1", preset, "Tms")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "values"),
+    [
+        (_timer("500"), _timer("750"), {"preset"}),
+        (Copy("DS1", "DS101"), Copy("DS2", "DS101"), {"source"}),
+        (Copy("DS1", "DS101"), Copy("DS2", "DS102"), {"source", "dest"}),
+        # The brackets do not count, so only the destination is marked
+        (Math("( DS1 * 2 ) + DS2", "DS100"), Math("DS1 * 2 + DS2", "DS101"), {"dest"}),
+        # The leading zeros of a hex constant in a Copy into DH do not count
+        (Copy("0001h", "DH3"), Copy("2h", "DH3"), {"source"}),
+    ],
+)
+def test_cell_marks_mark_only_the_changed_values_of_a_box(
+    old: object, new: object, values: set[str]
+) -> None:
+    goes, arrives = cell_marks(_boxed(old), _boxed(new))
+
+    marked = frozenset((0, key) for key in values)
+    assert goes == CellMarks("goes", values=marked)
+    assert arrives == CellMarks("new", values=marked)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        # The instruction's kind changed
+        (_timer(kind="on_delay"), _timer(kind="off_delay")),
+        (Copy("DS1", "DS101"), Fill("DS1", "DS101", "DS102")),
+        # A formula is not one value
+        (Math("DS1 + DS2", "DS100"), Math("DS1 + DS3", "DS100")),
+        # The one-shot shows as a small pulse, not as a value
+        (Copy("DS1", "DS101"), Copy("DS1", "DS101", oneshot=True)),
+        # A coil is not a box
+        (Coil("Y001"), Coil("Y002")),
+    ],
+)
+def test_cell_marks_mark_the_whole_instruction_when_no_value_can_be_marked_alone(
+    old: object, new: object
+) -> None:
+    assert cell_marks(_boxed(old), _boxed(new)) == (
+        CellMarks("goes", rows=frozenset({0})),
+        CellMarks("new", rows=frozenset({0})),
     )
 
 

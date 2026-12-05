@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="504.5" height="189" viewBox="0 0 504.5 189" font-family="Segoe UI, sans-serif" xml:space="preserve">
+<style>line,rect{shape-rendering:crispEdges}.addr{font-size:12px}.nick{font-size:12px}.bold{font-size:12px;font-weight:bold}.small{font-size:9px}.badge{font-size:8px;font-weight:bold}.comment{font-size:12px}.comment_bold{font-size:12px;font-weight:bold}</style>
+<rect class="bg" x="0" y="0" width="504.5" height="189" fill="#e6ffed"/>
+<rect x="341" y="122" width="40" height="17" fill="#acf2bd"/>
+<line x1="5" y1="4" x2="5" y2="185" stroke="#000000" stroke-width="1"/>
+<text x="14" y="20" class="comment">Timer: on delay, ms</text>
+<line x1="5" y1="83" x2="100" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="113" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="74" x2="100" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="113" y1="74" x2="113" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="90" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="95" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="102" y="69" class="addr">C40</text>
+<text x="106" y="54" class="nick" fill="#1a1aff" text-anchor="middle">Mixer_Run</text>
+<line x1="207" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<rect x="238" y="62" width="186" height="113" fill="none" stroke="#000000"/>
+<line x1="207" y1="83" x2="238" y2="83" stroke="#000000" stroke-width="1"/>
+<text x="236" y="94" class="small" text-anchor="end">Enable</text>
+<text x="241" y="75" class="bold">Timer</text>
+<text x="274" y="75" class="addr">(ON Delay)</text>
+<text x="421" y="75" class="addr" text-anchor="end">T1</text>
+<text x="241" y="90" class="bold">Current Value</text>
+<text x="421" y="90" class="addr" text-anchor="end">Not Retained</text>
+<text x="241" y="105" class="bold">Unit</text>
+<text x="421" y="105" class="addr" text-anchor="end">ms</text>
+<text x="241" y="135" class="bold">SetPoint</text>
+<rect x="343" y="126" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="348" y="134" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="355" y="135" class="addr">3000</text>
+<text x="241" y="165" class="bold">Current</text>
+<rect x="344.5" y="156" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="349.5" y="164" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="356.5" y="165" class="addr">TD1</text>
+<line x1="424" y1="83" x2="460" y2="83" stroke="#000000" stroke-width="1"/>
+<text x="426" y="94" class="small">Output</text>
+<ellipse cx="467" cy="83" rx="7" ry="7" fill="none" stroke="#000000"/>
+<rect x="454.5" y="63" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="459.5" y="71" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="466.5" y="72" class="addr">T1</text>
+<text x="467" y="57" class="nick" fill="#1a1aff" text-anchor="middle">Fill_Timer</text>
+</svg>

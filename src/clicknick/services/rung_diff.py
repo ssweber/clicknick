@@ -21,7 +21,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from laddercodec import (
     CompareContact,
@@ -39,8 +39,9 @@ from pyclickplc.addresses import format_address_display
 from pyclickplc.nicknames import read_csv as read_nicknames
 from pyrung.click import parse_click_formula
 
+from ..ladder.boxes import shown_keys
 from ..ladder.codec_warnings import pass_on, recording
-from ..ladder.drawing import CellMarks
+from ..ladder.drawing import CellMarks, is_box
 from ..ladder.program import (
     LegacyEncoding,
     count_csv_rungs,
@@ -1689,9 +1690,11 @@ def cell_marks(
     """Return the parts of *old* and *new* that differ, cell by cell.
 
     The two rungs stand opposite each other in the panes. A condition cell ``(row, column)``
-    is marked on both sides when its contact or wire differs. An instruction row is marked on
-    both sides when its instruction differs. A row that only one of the rungs has is marked
-    whole on that side. The first is the red mark of *old*, the second the green mark of *new*.
+    is marked on both sides when its contact or wire differs. When an instruction differs, its
+    row is marked on both sides. If both instructions are boxes of the same kind, only the
+    values that changed are marked (``_changed_values``). A row that only one of the rungs
+    has is marked whole on that side. The first is the red mark of *old*, the second the
+    green mark of *new*.
 
     A cell differs by the rules of ``compare_key``. So brackets in a Math formula and leading
     zeros of a hex constant mark nothing. A contact or instruction that only one rung has is
@@ -1702,6 +1705,8 @@ def cell_marks(
     """
     cells: tuple[set[tuple[int, int]], set[tuple[int, int]]] = (set(), set())
     rows: tuple[set[int], set[int]] = (set(), set())
+    # The changed values of a box, as (row, field), on both sides
+    values: set[tuple[int, str]] = set()
     sides = (old, new)
     for row in range(max(len(old.conditions), len(new.conditions))):
         held = [row < len(rung.conditions) for rung in sides]
@@ -1719,7 +1724,12 @@ def cell_marks(
                     if token:
                         side.add((row, column))
         pair = (_cell(old.instructions, row), _cell(new.instructions, row))
-        if _instruction_key(pair[0]) != _instruction_key(pair[1]):
+        if _instruction_key(pair[0]) == _instruction_key(pair[1]):
+            continue
+        changed = _changed_values(*pair)
+        if changed:
+            values.update((row, name) for name in changed)
+        else:
             for side, token in zip(rows, _marked(pair), strict=True):
                 if token:
                     side.add(row)
@@ -1731,9 +1741,47 @@ def cell_marks(
     if comments[0] != comments[1]:
         comment = (bool(comments[0]), bool(comments[1]))
     return (
-        CellMarks("goes", frozenset(cells[0]), frozenset(rows[0]), comment[0]),
-        CellMarks("new", frozenset(cells[1]), frozenset(rows[1]), comment[1]),
+        CellMarks("goes", frozenset(cells[0]), frozenset(rows[0]), comment[0], frozenset(values)),
+        CellMarks("new", frozenset(cells[1]), frozenset(rows[1]), comment[1], frozenset(values)),
     )
+
+
+def _changed_values(old: object, new: object) -> frozenset[str]:
+    """Return the fields whose values changed between two instructions of the same kind.
+
+    A field counts as changed when putting the other side's value into it changes the
+    instruction's ``_instruction_key``. So brackets in a Math formula and leading zeros of a
+    hex constant count as no change here either.
+
+    Return an empty set when the change cannot be marked value by value:
+
+    - the two are not boxes of the same type;
+    - a changed field is not shown as one value in both boxes (``shown_keys``), such as the
+      formula of a Math or a Timer's kind;
+    - no single field counts as changed.
+    """
+    if type(old) is not type(new) or not (is_box(old) and is_box(new)):
+        return frozenset()
+
+    def _moves_key(token: Any, name: str, value: object) -> bool:
+        """Return whether setting the field *name* of *token* to *value* changes its key."""
+        return _instruction_key(replace(token, **{name: value})) != _instruction_key(token)
+
+    changed: set[str] = set()
+    for item in fields(old):  # type: ignore[arg-type]
+        before, after = getattr(old, item.name), getattr(new, item.name)
+        if not item.compare or before == after:
+            continue
+        try:
+            counts = _moves_key(old, item.name, after) or _moves_key(new, item.name, before)
+        except (TypeError, ValueError):
+            # laddercodec refused an instruction that mixes fields of the two sides
+            return frozenset()
+        if counts:
+            changed.add(item.name)
+    if not changed <= shown_keys(old) & shown_keys(new):
+        return frozenset()
+    return frozenset(changed)
 
 
 def _cell(cells: Sequence[object], index: int) -> object:

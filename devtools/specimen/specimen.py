@@ -126,7 +126,8 @@ def load_rungs() -> list[Picture]:
         if "marks" in extra:
             m = extra["marks"]
             cells = frozenset((row, col) for row, col in m.get("cells", []))
-            marks = CellMarks(m["side"], cells, frozenset(m.get("rows", [])))
+            values = frozenset((row, key) for row, key in m.get("values", []))
+            marks = CellMarks(m["side"], cells, frozenset(m.get("rows", [])), values=values)
         if rung is not None:
             found.append(Picture(name, rung, names, marks))
     if problems:

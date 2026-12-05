@@ -72,7 +72,8 @@ copy-text-to-number-ascii = "none"
 
 # More pictures of a rung in rungs/, drawn another way. "rung" names the CSV.
 # "marks" marks changed cells as Review Changes does. "cells" holds [row, column] pairs,
-# and "rows" holds the rows whose instruction changed.
+# and "rows" holds the rows whose instruction changed as a whole. "values" holds
+# [row, field] pairs, such as [0, "preset"]. Each one marks one value in that row's box.
 [extra.changed-cells-goes]
 rung = "compare-contacts-reset-coil"
 marks = { side = "goes", cells = [[0, 1]], rows = [0] }
@@ -85,6 +86,16 @@ marks = { side = "new", cells = [[0, 0]], rows = [0] }
 [extra.changed-cells-new-branch]
 rung = "or-of-two-at-rail"
 marks = { side = "new", cells = [[0, 1], [1, 0]] }
+
+# A Timer whose setpoint changed, and a Copy whose source changed: only the value and its
+# nickname are marked
+[extra.changed-timer-setpoint]
+rung = "timer-on-delay"
+marks = { side = "new", values = [[0, "preset"]] }
+
+[extra.changed-copy-source]
+rung = "copy-single"
+marks = { side = "goes", values = [[0, "source"]] }
 
 [extra.nicknames-off]
 rung = "copy-single"
