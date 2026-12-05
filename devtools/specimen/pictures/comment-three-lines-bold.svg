@@ -8,9 +8,9 @@
 <text x="204" y="35" class="comment"> text.</text>
 <text x="14" y="50" class="comment">Line three.</text>
 <line x1="5" y1="113" x2="100" y2="113" stroke="#000000" stroke-width="1"/>
-<line x1="112" y1="113" x2="207" y2="113" stroke="#000000" stroke-width="1"/>
+<line x1="113" y1="113" x2="207" y2="113" stroke="#000000" stroke-width="1"/>
 <line x1="100" y1="104" x2="100" y2="122" stroke="#000000" stroke-width="2"/>
-<line x1="112" y1="104" x2="112" y2="122" stroke="#000000" stroke-width="2"/>
+<line x1="113" y1="104" x2="113" y2="122" stroke="#000000" stroke-width="2"/>
 <rect x="87.5" y="90" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
 <text x="92.5" y="98" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
 <text x="99.5" y="99" class="addr">X001</text>
@@ -19,9 +19,9 @@
 <line x1="207" y1="113" x2="207" y2="180" stroke="#000000" stroke-width="1"/>
 <line x1="409" y1="113" x2="409" y2="113" stroke="#000000" stroke-width="1"/>
 <line x1="5" y1="180" x2="100" y2="180" stroke="#000000" stroke-width="1"/>
-<line x1="112" y1="180" x2="207" y2="180" stroke="#000000" stroke-width="1"/>
+<line x1="113" y1="180" x2="207" y2="180" stroke="#000000" stroke-width="1"/>
 <line x1="100" y1="171" x2="100" y2="189" stroke="#000000" stroke-width="2"/>
-<line x1="112" y1="171" x2="112" y2="189" stroke="#000000" stroke-width="2"/>
+<line x1="113" y1="171" x2="113" y2="189" stroke="#000000" stroke-width="2"/>
 <rect x="93" y="157" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
 <text x="98" y="165" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
 <text x="105" y="166" class="addr">C1</text>

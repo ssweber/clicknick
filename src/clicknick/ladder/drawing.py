@@ -622,9 +622,11 @@ class _Layout:
         cx = x + wide / 2
         g, h = m.gap / 2 + 2, m.bar
         out.append(Line(x, y, cx - g, y))
-        out.append(Line(cx + g, y, x + wide, y))
+        # A 2 px line at x covers the pixels x - 1 and x, and a 1 px line at cx covers the pixel cx.
+        # The right bar sits one pixel further out, so each bar is as far from the pixel at cx.
+        out.append(Line(cx + g + 1, y, x + wide, y))
         out.append(Line(cx - g, y - h, cx - g, y + h, width=2))
-        out.append(Line(cx + g, y - h, cx + g, y + h, width=2))
+        out.append(Line(cx + g + 1, y - h, cx + g + 1, y + h, width=2))
         label_bottom = y - h - 2
         if isinstance(token, CompareContact):
             out.append(Text(cx, y, COMPARE_SIGNS.get(token.op, token.op), "addr", "ink", "center"))

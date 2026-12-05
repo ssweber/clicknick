@@ -4,26 +4,26 @@
 <line x1="5" y1="4" x2="5" y2="100" stroke="#000000" stroke-width="1"/>
 <text x="14" y="20" class="comment">NC, Rise, Fall; Set coil</text>
 <line x1="5" y1="83" x2="100" y2="83" stroke="#000000" stroke-width="1"/>
-<line x1="112" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="113" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
 <line x1="100" y1="74" x2="100" y2="92" stroke="#000000" stroke-width="2"/>
-<line x1="112" y1="74" x2="112" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="113" y1="74" x2="113" y2="92" stroke="#000000" stroke-width="2"/>
 <line x1="98" y1="91" x2="114" y2="75" stroke="#000000" stroke-width="1"/>
 <rect x="87.5" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
 <text x="92.5" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
 <text x="99.5" y="69" class="addr">X002</text>
 <line x1="207" y1="83" x2="302" y2="83" stroke="#000000" stroke-width="1"/>
-<line x1="314" y1="83" x2="409" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="315" y1="83" x2="409" y2="83" stroke="#000000" stroke-width="1"/>
 <line x1="302" y1="74" x2="302" y2="92" stroke="#000000" stroke-width="2"/>
-<line x1="314" y1="74" x2="314" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="315" y1="74" x2="315" y2="92" stroke="#000000" stroke-width="2"/>
 <line x1="308" y1="90" x2="308" y2="76" stroke="#000000" stroke-width="1"/>
 <polygon points="305 82 311 82 308 75" fill="#000000"/>
 <rect x="295" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
 <text x="300" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
 <text x="307" y="69" class="addr">C1</text>
 <line x1="409" y1="83" x2="504" y2="83" stroke="#000000" stroke-width="1"/>
-<line x1="516" y1="83" x2="611" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="517" y1="83" x2="611" y2="83" stroke="#000000" stroke-width="1"/>
 <line x1="504" y1="74" x2="504" y2="92" stroke="#000000" stroke-width="2"/>
-<line x1="516" y1="74" x2="516" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="517" y1="74" x2="517" y2="92" stroke="#000000" stroke-width="2"/>
 <line x1="510" y1="76" x2="510" y2="90" stroke="#000000" stroke-width="1"/>
 <polygon points="507 84 513 84 510 91" fill="#000000"/>
 <rect x="497" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>

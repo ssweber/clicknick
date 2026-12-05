@@ -90,8 +90,9 @@ def test_a_contact_bar_reaches_its_bottom_pixel():
     assert line_ends(Line(96, 70, 96, 88, width=2)) == (96, 70, 96, 89)
 
 
-def test_a_slanted_line_keeps_its_ends():
-    assert line_ends(Line(0, 10, 10, 0)) == (0, 10, 10, 0)
+def test_a_slanted_line_goes_on_one_pixel_in_its_own_direction():
+    assert line_ends(Line(0, 10, 10, 0)) == (0, 10, 11, -1)
+    assert line_ends(Line(0, 0, 4, 2)) == (0, 0, 5, 2.5)
 
 
 def test_a_triangle_is_outlined_in_its_fill_colour(tk_root):

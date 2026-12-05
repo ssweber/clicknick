@@ -62,7 +62,8 @@ The drawing has three parts:
   shapes off by a pixel, so `paint` adjusts three of them:
   - A line across or down runs from its lower end to one pixel past its higher end (`line_ends`),
     whichever way the layout drew it. Windows leaves out the last pixel that a line reaches. Without
-    this, corners would have a gap, and a contact's bars would stop one pixel short at the bottom.
+    this, corners would have a gap, and a contact's bars would stop one pixel short at the bottom. A
+    slanted line goes on one more pixel past its end, in its own direction.
   - A 1 px arc, such as each half of a coil's ( ), is drawn as runs of pixels (`arc_pixels`). The two
     halves are then mirror images.
   - A triangle gets an outline in its fill colour. An arrowhead that points down then sits on its shaft

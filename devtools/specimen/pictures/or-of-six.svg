@@ -4,9 +4,9 @@
 <line x1="5" y1="4" x2="5" y2="435" stroke="#000000" stroke-width="1"/>
 <text x="14" y="20" class="comment">An OR of six at the rail</text>
 <line x1="5" y1="83" x2="100" y2="83" stroke="#000000" stroke-width="1"/>
-<line x1="112" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="113" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
 <line x1="100" y1="74" x2="100" y2="92" stroke="#000000" stroke-width="2"/>
-<line x1="112" y1="74" x2="112" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="113" y1="74" x2="113" y2="92" stroke="#000000" stroke-width="2"/>
 <rect x="87.5" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
 <text x="92.5" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
 <text x="99.5" y="69" class="addr">X001</text>
@@ -15,41 +15,41 @@
 <line x1="207" y1="83" x2="207" y2="150" stroke="#000000" stroke-width="1"/>
 <line x1="409" y1="83" x2="409" y2="83" stroke="#000000" stroke-width="1"/>
 <line x1="5" y1="150" x2="100" y2="150" stroke="#000000" stroke-width="1"/>
-<line x1="112" y1="150" x2="207" y2="150" stroke="#000000" stroke-width="1"/>
+<line x1="113" y1="150" x2="207" y2="150" stroke="#000000" stroke-width="1"/>
 <line x1="100" y1="141" x2="100" y2="159" stroke="#000000" stroke-width="2"/>
-<line x1="112" y1="141" x2="112" y2="159" stroke="#000000" stroke-width="2"/>
+<line x1="113" y1="141" x2="113" y2="159" stroke="#000000" stroke-width="2"/>
 <rect x="87.5" y="127" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
 <text x="92.5" y="135" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
 <text x="99.5" y="136" class="addr">X002</text>
 <line x1="207" y1="150" x2="207" y2="217" stroke="#000000" stroke-width="1"/>
 <line x1="5" y1="217" x2="100" y2="217" stroke="#000000" stroke-width="1"/>
-<line x1="112" y1="217" x2="207" y2="217" stroke="#000000" stroke-width="1"/>
+<line x1="113" y1="217" x2="207" y2="217" stroke="#000000" stroke-width="1"/>
 <line x1="100" y1="208" x2="100" y2="226" stroke="#000000" stroke-width="2"/>
-<line x1="112" y1="208" x2="112" y2="226" stroke="#000000" stroke-width="2"/>
+<line x1="113" y1="208" x2="113" y2="226" stroke="#000000" stroke-width="2"/>
 <rect x="87.5" y="194" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
 <text x="92.5" y="202" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
 <text x="99.5" y="203" class="addr">X003</text>
 <line x1="207" y1="217" x2="207" y2="284" stroke="#000000" stroke-width="1"/>
 <line x1="5" y1="284" x2="100" y2="284" stroke="#000000" stroke-width="1"/>
-<line x1="112" y1="284" x2="207" y2="284" stroke="#000000" stroke-width="1"/>
+<line x1="113" y1="284" x2="207" y2="284" stroke="#000000" stroke-width="1"/>
 <line x1="100" y1="275" x2="100" y2="293" stroke="#000000" stroke-width="2"/>
-<line x1="112" y1="275" x2="112" y2="293" stroke="#000000" stroke-width="2"/>
+<line x1="113" y1="275" x2="113" y2="293" stroke="#000000" stroke-width="2"/>
 <rect x="87.5" y="261" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
 <text x="92.5" y="269" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
 <text x="99.5" y="270" class="addr">X004</text>
 <line x1="207" y1="284" x2="207" y2="351" stroke="#000000" stroke-width="1"/>
 <line x1="5" y1="351" x2="100" y2="351" stroke="#000000" stroke-width="1"/>
-<line x1="112" y1="351" x2="207" y2="351" stroke="#000000" stroke-width="1"/>
+<line x1="113" y1="351" x2="207" y2="351" stroke="#000000" stroke-width="1"/>
 <line x1="100" y1="342" x2="100" y2="360" stroke="#000000" stroke-width="2"/>
-<line x1="112" y1="342" x2="112" y2="360" stroke="#000000" stroke-width="2"/>
+<line x1="113" y1="342" x2="113" y2="360" stroke="#000000" stroke-width="2"/>
 <rect x="87.5" y="328" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
 <text x="92.5" y="336" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
 <text x="99.5" y="337" class="addr">X005</text>
 <line x1="207" y1="351" x2="207" y2="418" stroke="#000000" stroke-width="1"/>
 <line x1="5" y1="418" x2="100" y2="418" stroke="#000000" stroke-width="1"/>
-<line x1="112" y1="418" x2="207" y2="418" stroke="#000000" stroke-width="1"/>
+<line x1="113" y1="418" x2="207" y2="418" stroke="#000000" stroke-width="1"/>
 <line x1="100" y1="409" x2="100" y2="427" stroke="#000000" stroke-width="2"/>
-<line x1="112" y1="409" x2="112" y2="427" stroke="#000000" stroke-width="2"/>
+<line x1="113" y1="409" x2="113" y2="427" stroke="#000000" stroke-width="2"/>
 <rect x="87.5" y="395" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
 <text x="92.5" y="403" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
 <text x="99.5" y="404" class="addr">X006</text>

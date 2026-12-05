@@ -97,13 +97,17 @@ def line_ends(s: Line) -> tuple[float, float, float, float]:
     wire then stops one pixel short of it, and a corner has a gap. A contact's bars stop one pixel
     short at the bottom, so they reach further above the wire than below it. A line across or
     down runs from its lower end to one pixel past its higher end, whichever way the layout drew it.
+    A slanted line goes on one more pixel past its end, in its own direction.
     """
     x1, y1, x2, y2 = s.x1, s.y1, s.x2, s.y2
     if y1 == y2 and x1 != x2:
         return min(x1, x2), y1, max(x1, x2) + 1, y2
     if x1 == x2 and y1 != y2:
         return x1, min(y1, y2), x2, max(y1, y2) + 1
-    return x1, y1, x2, y2
+    steps = max(abs(x2 - x1), abs(y2 - y1))
+    if steps == 0:
+        return x1, y1, x2, y2
+    return x1, y1, x2 + (x2 - x1) / steps, y2 + (y2 - y1) / steps
 
 
 def arc_pixels(s: Arc) -> list[tuple[int, int, int]]:
