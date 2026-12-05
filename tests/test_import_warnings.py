@@ -189,6 +189,36 @@ def test_a_codec_call_on_the_tk_thread_does_not_wait_for_a_running_import(monkey
     assert warnings.showwarning is showwarning
 
 
+def test_a_library_that_turns_warnings_off_across_a_block_keeps_its_own_change():
+    """Thread C stands in for a library's catch_warnings() with "ignore", such as pyrung's
+    export in Check Program. C starts before the block opens and ends while it is open."""
+    filters = list(warnings.filters)
+    showwarning = warnings.showwarning
+    c_started, block_open, c_ended = threading.Event(), threading.Event(), threading.Event()
+
+    def library_call() -> None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            c_started.set()
+            assert block_open.wait(5)
+        c_ended.set()
+
+    c = threading.Thread(target=library_call)
+    c.start()
+    assert c_started.wait(5)
+    with codec_warnings.recording():
+        block_open.set()
+        assert c_ended.wait(5)
+    c.join(5)
+
+    assert warnings.filters == filters
+    assert warnings.showwarning is showwarning
+    # record=True leaves the filters as they are, so "ignore" would hide the warning
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.warn("after the block", stacklevel=1)
+    assert [str(record.message) for record in seen] == ["after the block"]
+
+
 def test_silenced_drops_only_its_own_threads_warnings(monkeypatch):
     passed_on: list[str] = []
     monkeypatch.setattr(

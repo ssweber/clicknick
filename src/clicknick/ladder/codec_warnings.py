@@ -10,10 +10,17 @@ So every call into laddercodec that reads CLICK's bytes or writes a CSV runs ins
 that no rule knows counts as a rung that ClickNick cannot read.
 
 Python's warning filters belong to the whole process, and the build worker and the Tk thread
-both call laddercodec. So every open block shares one change to the filters. The first block
-to open makes the change, and the last block to close undoes it. Each warning goes to the
-innermost open block on the thread that issued it. A warning from a thread with no open block
-is passed on when the last block closes.
+both call laddercodec. So every open block shares one change. The first block to open adds an
+"always" filter and puts its own function in place of ``warnings.showwarning``. The last
+block to close removes that filter, and puts the old ``showwarning`` back if the function is
+still in place. It changes nothing else, so a change that another thread made to the filters
+in the meantime stays. Each warning goes to the innermost open block on the thread that
+issued it. A warning from a thread with no open block is passed on when the last block
+closes.
+
+This module assumes that one set of filters serves every thread. If Python runs with
+``sys.flags.context_aware_warnings`` on, each thread has its own filters, and importing the
+module raises RuntimeError. The flag is on by default only in free-threaded builds.
 
 Some laddercodec calls turn warnings off for a moment. A warning that another thread issues
 in that moment is lost. So only one ``recording()`` block runs at a time, and each one holds
@@ -28,6 +35,7 @@ warning from either thread can still be lost.
 
 from __future__ import annotations
 
+import sys
 import threading
 import warnings
 from collections.abc import Iterator
@@ -57,10 +65,18 @@ _STATE_LOCK = threading.RLock()
 _open: dict[int, list[list[warnings.WarningMessage]]] = {}
 # Warnings from threads with no open block, passed on when the last block closes
 _unclaimed: list[warnings.WarningMessage] = []
-# The filters from before the first block opened, while any block is open
-_saved: warnings.catch_warnings | None = None
+# The filter that the first block adds. It is built at run time, so that no other filter is
+# the same object, and the last block removes only this one.
+_ALWAYS = tuple(["always", None, Warning, None, 0])
 # The showwarning from before the first block opened
 _saved_show = warnings.showwarning
+
+if getattr(sys.flags, "context_aware_warnings", False):
+    raise RuntimeError(
+        "ClickNick cannot record laddercodec's warnings when Python keeps separate warning "
+        "filters for each thread. Run ClickNick on a Python build without free threading, "
+        "or start Python with -X context_aware_warnings=0."
+    )
 
 
 class Rule(Enum):
@@ -133,26 +149,43 @@ def _route(
         if blocks:
             blocks[-1].append(entry)
             return
-        if _saved is not None:
+        if _open:
             _unclaimed.append(entry)
             return
-    # Every block has closed, but code outside ClickNick put this function back. It can do
-    # that if its own catch_warnings() block spans the moment that the last block closed.
+        # Every block has closed, but code outside ClickNick put this function and the
+        # "always" filter back. It does that if its own catch_warnings() opened while a block
+        # was open and closed after the last block closed. Undo both now.
+        _undo_changes()
     _saved_show(message, category, filename, lineno, file, line)
+
+
+def _undo_changes() -> None:
+    """Remove the filter that the blocks added, and put back the showwarning from before.
+
+    Change nothing else. Another thread can have changed the filters or showwarning while a
+    block was open, and its change stays.
+    """
+    filters = warnings.filters
+    kept = [item for item in filters if item is not _ALWAYS]
+    if len(kept) != len(filters):
+        filters[:] = kept
+        warnings._filters_mutated()
+    if warnings.showwarning is _route:
+        warnings.showwarning = _saved_show
 
 
 @contextmanager
 def _block(records: list[warnings.WarningMessage]) -> Iterator[None]:
     """Add each warning that this thread issues in the block to *records*."""
-    global _saved, _saved_show
+    global _saved_show
     thread = threading.get_ident()
     with _STATE_LOCK:
-        if _saved is None:
-            _saved = warnings.catch_warnings()
-            _saved.__enter__()
-            warnings.simplefilter("always")
-            if warnings.showwarning is not _route:
-                _saved_show = warnings.showwarning
+        if not _open:
+            _undo_changes()
+            warnings.filters.insert(0, _ALWAYS)
+            # Without this call, Python can keep skipping a warning that it showed once
+            warnings._filters_mutated()
+            _saved_show = warnings.showwarning
             warnings.showwarning = _route
         _open.setdefault(thread, []).append(records)
     try:
@@ -163,9 +196,8 @@ def _block(records: list[warnings.WarningMessage]) -> Iterator[None]:
             blocks.pop()
             if not blocks:
                 del _open[thread]
-            if not _open and _saved is not None:
-                saved, _saved = _saved, None
-                saved.__exit__(None, None, None)
+            if not _open:
+                _undo_changes()
                 late = list(_unclaimed)
                 _unclaimed.clear()
                 for entry in late:

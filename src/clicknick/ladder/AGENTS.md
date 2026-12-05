@@ -11,11 +11,11 @@ The encoder/decoder core lives in the standalone [`laddercodec`](https://github.
   laddercodec call that reads CLICK's bytes or writes a CSV inside `recording()`, and pass what it records to
   `sort_warnings`. A laddercodec warning with no rule counts as a rung that ClickNick cannot read. When
   laddercodec adds a warning class, add its rule there. Keep each block to one laddercodec call. Only one
-  `recording()` block runs at a time, so the Tk thread can wait for one call by the build worker. A call whose result
-  ClickNick only shows, such as `csv_rows` in `_rung_summary` (`services/rung_diff.py`), records too and
-  passes everything on (`pass_on`). Never call `sort_warnings`, `pass_on` or `pass_on_legacy` inside a
-  `recording()` block. On the same thread, the block would record a laddercodec warning passed on there a
-  second time.
+  `recording()` block runs at a time, so the Tk thread can wait for one call by the build worker. A call
+  whose result ClickNick only shows, such as `csv_rows` in `_rung_summary` (`services/rung_diff.py`),
+  records too and passes everything on (`pass_on`). Never call `sort_warnings`, `pass_on` or
+  `pass_on_legacy` inside a `recording()` block. On the same thread, the block would record a laddercodec
+  warning passed on there a second time.
 
 `program_save` leaves out each rung comment that laddercodec cannot read (`Rule.COMMENT`). The rung keeps its
 logic. The save records each such comment, by program and CLICK rung number, in `unread_comments.json` beside
