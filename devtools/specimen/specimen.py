@@ -358,33 +358,49 @@ def svg(picture: Picture, drawing: RungDrawing, m: Metrics, ascents: dict[str, i
     return "\n".join(lines) + "\n"
 
 
-def draw() -> list[str]:
-    """Write every picture to ``pictures/`` and return their names.
+def drawn() -> dict[str, str]:
+    """Return the SVG text of every picture, by name. Nothing is written.
 
-    A ``.box210`` picture that is the same as the rung's full-width picture is left out. The
-    script writes a file only when its text changed. It removes each SVG in ``pictures/`` that
-    no rung draws any more.
+    A ``.box210`` picture that is the same as the rung's full-width picture is left out.
     """
     table = json.loads(METRICS.read_text(encoding="utf-8"))
     metrics = table_metrics(table)
     ascents = {role: table["roles"][role]["ascent"] for role in FONTS}
-    PICTURES.mkdir(exist_ok=True)
-    names = []
-    full_width: dict[str, str] = {}
+    texts: dict[str, str] = {}
     for picture, drawing in every_picture(metrics):
         text = svg(picture, drawing, metrics, ascents)
-        if picture.box_max is None:
-            full_width[picture.name] = text
-        elif text == full_width.get(picture.name.removesuffix(f".box{BOX_LIMIT}")):
-            continue
-        path = PICTURES / f"{picture.name}.svg"
-        names.append(picture.name)
+        if picture.box_max is not None:
+            full_width = texts.get(picture.name.removesuffix(f".box{BOX_LIMIT}"))
+            if text == full_width:
+                continue
+        texts[picture.name] = text
+    return texts
+
+
+def saved() -> dict[str, str]:
+    """Return the SVG text of every picture in ``pictures/``, by name."""
+    return {
+        path.name.removesuffix(".svg"): path.read_text(encoding="utf-8")
+        for path in PICTURES.glob("*.svg")
+    }
+
+
+def draw() -> list[str]:
+    """Write every picture to ``pictures/`` and return their names.
+
+    The script writes a file only when its text changed. It removes each SVG in ``pictures/``
+    that no rung draws any more.
+    """
+    texts = drawn()
+    PICTURES.mkdir(exist_ok=True)
+    for name, text in texts.items():
+        path = PICTURES / f"{name}.svg"
         if not path.exists() or path.read_text(encoding="utf-8") != text:
             path.write_text(text, encoding="utf-8", newline="\n")
     for path in PICTURES.glob("*.svg"):
-        if path.name.removesuffix(".svg") not in names:
+        if path.name.removesuffix(".svg") not in texts:
             path.unlink()
-    return sorted(names)
+    return sorted(texts)
 
 
 # ---------------------------------------------------------------- compare

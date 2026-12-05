@@ -12,10 +12,11 @@ The command redraws every picture in `pictures/`. Then it writes `dist/specimen/
 shows only the pictures that differ from HEAD. To compare with another commit, pass
 `SPECIMEN_ARGS="--ref main"`.
 
-The run is not part of `make`, `make test` or CI. Run it by hand when you change `ladder/drawing.py`,
-`ladder/boxes.py` or the colours in `widgets/rung_canvas.py`. Commit the pictures that it changes with
-your code. Then `git diff` lists the changed pictures, and GitHub shows each one before and after in the
-pull request.
+`tests/test_specimen.py` draws every rung and fails when a drawing differs from its picture in
+`pictures/`. It takes a few seconds, and it runs in `make test` and on CI. When it fails, run
+`make specimen` and look at the compare page. If the new drawings are right, commit the pictures that
+it changed with your code. That commit is the approval. GitHub then shows each changed picture before
+and after in the pull request.
 
 ## The compare page
 

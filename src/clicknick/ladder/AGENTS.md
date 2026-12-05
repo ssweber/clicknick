@@ -122,7 +122,8 @@ The layout follows these rules:
 To add an instruction type, add a row to `BOXES`, and add a rung of it to `BOX_RUNGS` in
 `tests/ladder/drawing_samples.py`. `test_every_box_table_row_has_a_test` fails until you do.
 
-After you change the layout, the table of boxes or the colours, run `make specimen UV_NO_SYNC=1`. It redraws
+`tests/test_specimen.py` fails when a drawing no longer matches its saved picture. After you change the
+layout, the table of boxes or the colours, run `make specimen UV_NO_SYNC=1`. It redraws
 the rungs in `devtools/specimen/rungs/` as the SVGs in `devtools/specimen/pictures/`. Then it writes
 `dist/specimen/compare.html`. The page shows each picture that differs from HEAD. Look at it, and commit the
 changed pictures with your code. To add an instruction type, also add a rung of it to `devtools/specimen/rungs/`.
