@@ -113,8 +113,13 @@ The layout follows these rules:
 - A nickname from *nicknames* draws in blue above its address. A nickname that is too wide ends in "…", and
   its `Text` keeps the full name in `full`.
 - *marks* names the condition cells and the instruction rows that changed. Each one gets a filled rectangle
-  in the mark colour of its side behind it. If `marks.comment` is set, the comment's text gets one too. The
-  pale background of the whole rung is the pane's job.
+  in the mark colour of its side behind it (`mark_cell` for a condition cell):
+  - A changed contact fills its whole cell, the column's width and the row's height, so the marks of
+    neighbouring cells line up.
+  - A changed wire gets a band along the wire, `_WIRE_MARK_PAD` pixels on each side, so an added branch shows
+    as an added wire. A contact's wire down to the next row gets a band too.
+  - An instruction row and the comment get a rectangle around what they draw (`mark`).
+  The pale background of the whole rung is the pane's job.
 - Send and Receive show the Modbus function code from laddercodec's `shown_function_code`. That is the code
   that the rung sets, or the default code that CLICK shows when the rung sets none. ClickNick does not work
   out the default itself. If laddercodec cannot work it out, the box shows no code line.

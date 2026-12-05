@@ -143,7 +143,8 @@ stages them in the store instead.
   when it draws the panes, so it knows each rung's height. It paints a row's items only when the row comes
   near the view (`_Pane.paint`). So a program of 600 rungs opens in about 1 s.
 - `rung_diff` marks the cells that differ in a pair of rungs (`ShownRung.marks`, a `CellMarks`). The drawing
-  puts a darker red behind each marked cell in the left pane, and a darker green in the right pane. The pale
+  puts a darker red behind each marked cell in the left pane, and a darker green in the right pane. A marked
+  contact fills its cell, and a marked wire gets a band along it (`ladder/AGENTS.md`). The pale
   red or green behind the whole rung comes from the pane.
 - A cell is marked only if `compare_key` counts the change (`cell_marks`). So brackets in a Math formula and the
   leading zeros of a hex constant mark nothing. A contact or instruction that only one rung has is marked only in

@@ -252,6 +252,8 @@ def badge_letter(text: str, partner: str = "") -> str:
 
 # The space between a box's edge and its text, in pixels
 _BOX_PAD = 3
+# How far a changed wire's mark reaches past the wire on each side, in pixels
+_WIRE_MARK_PAD = 4
 # With a width limit for a box, the nickname of an output wraps at this share of the limit
 _OUTPUT_NICK_SHARE = 0.25
 # The tokens of a Math formula: spaces, MOD, a number (with its exponent), an operator, a
@@ -291,6 +293,8 @@ class _Layout:
         # Where each condition column starts, and how wide it is (run)
         self.lefts: list[float] = []
         self.widths: list[float] = []
+        # Where each row ends, for the mark of a changed contact (run)
+        self.row_bottoms: list[float] = []
 
     # ------------------------------------------------------------ small helpers
 
@@ -447,6 +451,7 @@ class _Layout:
             y += h
         bottom = y
         wires = [t + m.wire for t in tops]
+        self.row_bottoms = [t + h for t, h in zip(tops, heights, strict=True)]
 
         # Comment
         cy = round(0.3 * m.line)
@@ -520,20 +525,62 @@ class _Layout:
         x, wide = self.lefts[c], self.widths[c]
         y = wires[r]
         out: list[Shape] = []
+        down: Line | None = None
         if isinstance(token, str):
             if token in ("-", "T"):
                 out.append(Line(x, y, x + wide, y))
             if token in ("T", "|") and r + 1 < len(wires):
-                out.append(Line(x, y, x, wires[r + 1]))
+                down = Line(x, y, x, wires[r + 1])
+                out.append(down)
         else:
             if isinstance(token, Tee):
                 if r + 1 < len(wires):
-                    out.append(Line(x, y, x, wires[r + 1]))
+                    down = Line(x, y, x, wires[r + 1])
+                    out.append(down)
                 token = token.contact
             self.contact(out, token, x, y, wide)
         if self.marks is not None and (r, c) in self.marks.cells:
-            out = self.mark(out)
+            out = self.mark_cell(out, token, down, x, wide, tops[r], self.row_bottoms[r])
         self.shapes.extend(out)
+
+    def mark_cell(
+        self,
+        out: list[Shape],
+        token: Any,
+        down: Line | None,
+        x: float,
+        wide: float,
+        top: float,
+        bottom: float,
+    ) -> list[Shape]:
+        """Return *out*, the shapes of one changed condition cell, with its mark behind them.
+
+        A contact's mark fills its cell, the column's width and the row's height, so the marks of
+        neighbouring cells line up. A wire's mark is a band along the wire, so an added wire shows
+        as a wire. A contact's wire down to the next row gets a band too.
+        """
+        if not out or self.marks is None:
+            return out
+        fill = f"mark.{self.marks.side}"
+        pad = _WIRE_MARK_PAD
+        marks: list[Shape] = []
+        if isinstance(token, str):
+            for line in out:
+                if isinstance(line, Line):
+                    marks.append(
+                        Rect(
+                            min(line.x1, line.x2) - (0 if line.y1 == line.y2 else pad),
+                            min(line.y1, line.y2) - pad,
+                            max(line.x1, line.x2) + (0 if line.y1 == line.y2 else pad),
+                            max(line.y1, line.y2) + pad,
+                            fill=fill,
+                        )
+                    )
+        else:
+            marks.append(Rect(x, top, x + wide, bottom, fill=fill))
+            if down is not None:
+                marks.append(Rect(x - pad, down.y1, x + pad, down.y2 + pad, fill=fill))
+        return [*marks, *out]
 
     def contact(self, out: list[Shape], token: Any, x: float, y: float, wide: float) -> None:
         """Draw the contact *token* in a column that starts at *x* and is *wide* pixels wide."""
