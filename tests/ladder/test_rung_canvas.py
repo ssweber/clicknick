@@ -85,9 +85,13 @@ def test_a_wire_reaches_the_pixel_at_its_far_end():
     assert line_ends(Line(10, 30, 10, 5)) == (10, 5, 10, 31)
 
 
-def test_a_slanted_or_thick_line_keeps_its_ends():
+def test_a_contact_bar_reaches_its_bottom_pixel():
+    # The bars of a contact reach as far below the wire as above it
+    assert line_ends(Line(96, 70, 96, 88, width=2)) == (96, 70, 96, 89)
+
+
+def test_a_slanted_line_keeps_its_ends():
     assert line_ends(Line(0, 10, 10, 0)) == (0, 10, 10, 0)
-    assert line_ends(Line(5, 0, 5, 9, width=2)) == (5, 0, 5, 9)
 
 
 def test_a_triangle_is_outlined_in_its_fill_colour(tk_root):
