@@ -581,7 +581,11 @@ def write_all_page(names: list[str], out: Path) -> Path:
     ``pictures/``, so it holds no copies of them.
     """
     narrow = f".box{BOX_LIMIT}"
-    link = Path(os.path.relpath(PICTURES, out)).as_posix()
+    try:
+        link = Path(os.path.relpath(PICTURES, out)).as_posix()
+    except ValueError:
+        # A page on another drive has no relative path to the pictures.
+        link = PICTURES.as_uri()
     parts = [ALL_HEAD]
     for name in names:
         if name.endswith(narrow):

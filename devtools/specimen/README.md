@@ -31,7 +31,7 @@ Under the views, the page lists the lines of the SVG that changed.
 ## The page of all pictures
 
 `make specimen` also writes `dist/specimen/all.html`. It shows every picture, sorted by name, with the
-rung's name above it. A rung's 210 px copy sits right under its full-width picture. The page links to
+picture's name above it. A picture's 210 px copy sits right under it. The page links to
 the files in `pictures/`, so it always shows what is in the folder now.
 
 ## What is in the folder
