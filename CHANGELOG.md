@@ -20,15 +20,14 @@
 
 - `clicknick-cli rung diff` shows the rungs that your edits to `src/plc` change, before and after, and says why each one differs: logic, comment, an old encoding in CLICK or unreadable in CLICK. It also names rungs that differ only in comment spacing, brackets or leading hex zeros. It opens no window.
 
-- ClickNick writes two guides into the workspace. `README.clicknick.md` is a short note for you. `AGENTS.clicknick.md` tells an AI assistant how to work with ClickNick. It covers the `clicknick-cli` commands, Review Changes, the Simulator, the backups, and what happens to the folder when CLICK saves or closes. ClickNick writes both files again on every build. pyrung's `AGENTS.pyrung.md` and `README.pyrung.md` no longer talk about ClickNick. When you pick an existing folder as the workspace, ClickNick now replaces all four files there too.
-
-  Your own `AGENTS.md`, `README.md` and `CLAUDE.md` each have one line that links these guides. Each build now updates that line, and the rest of the file stays as you wrote it. A `CLAUDE.md` that holds only `@AGENTS.md` also gets a line that loads the guides. If you delete the line, the build no longer adds it back. 0.28.0 added it back to `AGENTS.md` and `README.md`.
-
 - `clicknick-cli rung verify` says, after you save in CLICK, how many of the rungs that `rung apply`, or the Workspace's **Review Changes** button, staged are in CLICK. It lists the missing rungs and the rungs that CLICK still has. It exits with code 1 if a rung is missing, if CLICK has extra rungs in a program that you exported, or if ClickNick cannot tell. A program that only CLICK has does not change the exit code.
 
 ### Behaviour changes
 
-- If pyrung warns about CLICK's program while ClickNick builds the workspace, the **Workspace** box now lists each warning once, such as a Fill with a termination code that the Simulator skips. `clicknick-cli check` prints the same list. 0.28.0 showed none of these warnings. A long list opens in a window that scrolls.
+- The workspace has two new guides from ClickNick. `README.clicknick.md` is a short note for you. `AGENTS.clicknick.md` tells an AI assistant how to use ClickNick with the workspace: the `clicknick-cli` commands, Review Changes, the Simulator, the backups, and what happens to the folder when CLICK saves or closes. pyrung's `AGENTS.pyrung.md` and `README.pyrung.md` no longer mention ClickNick. ClickNick writes all four files again on every build, and when you pick an existing folder as the workspace.
+  Your own `AGENTS.md`, `README.md` and `CLAUDE.md` each have one line that links to the guides. Each build updates that line and leaves the rest of the file alone. If you delete the line, the build does not add it back. 0.28.0 added it back to `AGENTS.md` and `README.md`. A `CLAUDE.md` that holds only `@AGENTS.md` also gets a line that loads the guides.
+- The **Workspace** box now shows each warning that pyrung gives about CLICK's program while ClickNick builds the workspace. One example is a Fill with a termination code. The Simulator skips that Fill. Each warning shows once, and a long list opens in a window that scrolls. `clicknick-cli check` prints the same list, with `NOTE:` at the start of each line. 0.28.0 showed none of these warnings.
+- The Console refuses a force or a patch on a read-only system point, such as SC1 or SD21, and says that the point is read-only. A CLICK program cannot write these points either.
 - Building the workspace takes less time after a save in CLICK, after you connect and after Reload from CLICK.
 - Review Changes shows the current step in one row at the top: a mark for the <kbd>Ctrl</kbd>+<kbd>C</kbd> check, what to do, and the step's buttons. The mark is in the same place at every step. A grey **Ctrl+C ?** waits for your copy. A green ✓ says the copy matches, and **Next** is then the default button. A red ✗ says it does not match, and the row says what you copied. An amber ✓ says that CLICK has the same rungs in another place too, or that you copied the new rungs, so CLICK may already hold the paste. A grey **?** says that ClickNick cannot tell.
 - Click **Steps ▾**, or press <kbd>F1</kbd>, to open the full card under that row. The card says what to do as numbered lines. Each rung number and each key on it is in a small box, such as **19** and <kbd>Ctrl+V</kbd>. The card opens by itself for the first 3 steps of each kind, such as a paste over rungs or a delete, and for a step that asks you to decide something. Once you open or close it with **Steps ▾** or <kbd>F1</kbd>, it stays that way at the next steps and in the next windows. A button such as **2 notes** opens it for this step only. A result of the check never opens it. In a low window the card stays closed until you open it.
@@ -43,13 +42,13 @@
   To keep the array, move the empty address to the end of each instance.
 - If `src/plc` holds files that 0.28.0 or earlier generated, for example after a restore, do not run `clicknick-cli tag apply`. That `tags.py` can hold wrong Retentive settings, initial values, comments and nicknames, and `tag apply` stages each one as your edit.
   Use **Workspace > Reload from CLICK** and make your edits again. If you already ran `tag apply`, undo it in the Address Editor before you Sync.
-- The Console lines that ClickNick writes now use the workspace's name for a CLICK system point, such as `rtc.month` for SD21. 0.28.0 used CLICK's nickname, which the Console refuses. In the Address Editor, `upstream:` and `downstream:` also accept the address or the nickname of a system point.
 - The message that stops a CLICK v4 rung from going to an older CLICK now says that CLICK may refuse the rung or change it. 0.28.0 said that CLICK would change it.
 
 ### Fixes
 
 - The Simulator now follows a force on a system point, such as SC51, that you set, change or release in the Console. 0.28.0 did not.
-- `input:`, `output:`, `pivot:`, `upstream:` and `downstream:` now find the system points that the program uses, such as SD21. 0.28.0 left them out.
+- When ClickNick writes a Console command for a CLICK system point, it now uses the workspace's name for that point, such as `rtc.month` for SD21. 0.28.0 used CLICK's nickname, and the Console refused it.
+- `input:`, `output:`, `pivot:`, `upstream:` and `downstream:` now find the system points that the program uses, such as SD21. 0.28.0 left them out. `upstream:` and `downstream:` also accept the address or the CLICK nickname of a system point.
 - If you save in CLICK just as ClickNick starts its first build, ClickNick now builds again from that save. 0.28.0 could miss the save. The address filters, Check Program, Review Changes and the Simulator could then use the program from before it.
 - If one of CLICK's program files disappears while ClickNick reads the program, ClickNick leaves the workspace as it was. The error names the file, and the number of others if there are more. 0.28.0 could build the program without that subroutine.
 - ClickNick now runs on Python 3.15. 0.28.0 did not support it, so uv could install an old ClickNick, such as 0.22.1, with no error.

@@ -20,6 +20,13 @@ from clicknick.services.project_workspace import (
     plc_source_is_modified,
     record_generated_plc_source,
 )
+from clicknick.services.workspace_guide import (
+    AGENTS_GUIDE,
+    README_GUIDE,
+    agents_guide,
+    readme_guide,
+    write_guides,
+)
 from clicknick.services.workspace_mirror import (
     ProjectWorkspaceConfig,
     WorkspacePairing,
@@ -373,19 +380,25 @@ def test_sync_replaces_pyrungs_guidance_and_keeps_the_users(tmp_path: Path) -> N
     assert (mirror / "AGENTS.md").read_text(encoding="utf-8") == "user notes\n"
 
 
-def test_sync_replaces_clicknicks_guides(tmp_path: Path) -> None:
+@pytest.mark.parametrize("old_mirror_guides", [False, True])
+def test_sync_writes_the_persistent_guides_into_the_mirror(
+    tmp_path: Path, old_mirror_guides: bool
+) -> None:
+    """The active workspace is temporary, so its guides say that CLICK deletes the folder."""
     source = _write_workspace(tmp_path / "active", main="proposal\n")
-    (source / "AGENTS.clicknick.md").write_text("agent guide\n", encoding="utf-8")
-    (source / "README.clicknick.md").write_text("engineer note\n", encoding="utf-8")
+    write_guides(source, "temporary")
     mirror = tmp_path / "Example Workspace"
     mirror.mkdir()
-    (mirror / "AGENTS.clicknick.md").write_text("old agent guide\n", encoding="utf-8")
-    (mirror / "README.clicknick.md").write_text("old engineer note\n", encoding="utf-8")
+    if old_mirror_guides:
+        (mirror / AGENTS_GUIDE).write_text("old agent guide\n", encoding="utf-8")
+        (mirror / README_GUIDE).write_text("old engineer note\n", encoding="utf-8")
 
     sync_workspace_to_mirror(source, mirror)
 
-    assert (mirror / "AGENTS.clicknick.md").read_text(encoding="utf-8") == "agent guide\n"
-    assert (mirror / "README.clicknick.md").read_text(encoding="utf-8") == "engineer note\n"
+    assert (mirror / AGENTS_GUIDE).read_text(encoding="utf-8") == agents_guide("persistent")
+    assert (mirror / README_GUIDE).read_text(encoding="utf-8") == readme_guide("persistent")
+    assert "deletes this folder" in readme_guide("temporary")
+    assert "deletes this folder" not in (mirror / README_GUIDE).read_text(encoding="utf-8")
 
 
 def test_keeping_a_mirrors_edited_source_keeps_its_earlier_backup(tmp_path: Path) -> None:

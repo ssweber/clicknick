@@ -55,7 +55,7 @@ and the nicknames from its database, and generates the workspace again.
   pyclickplc reads no option slot either, so the build has only the expansion modules' inputs. In both cases
   the build stores a warning in `AnalysisResult.warning` (`AnalysisService.build_warning`).
   `ConnectionSession.build_warning_to_report` hands it to the main window once, and `clicknick-cli check`
-  prints it as a `NOTE:` line. `OSError` still fails the build.
+  prints it with `NOTE:` at the start of each line. `OSError` still fails the build.
 - The build calls pyrung's importer twice, once for the code and once for the workspace's files. Each call
   runs inside `codec_warnings.recording_import()`. That block does not take the lock of `recording()`, so the
   Tk thread never waits for a build. The build keeps
@@ -76,11 +76,14 @@ and the nicknames from its database, and generates the workspace again.
   change that text too.
 - The workspace build writes `AGENTS.clicknick.md` (for an AI assistant) and `README.clicknick.md` (for the
   engineer) at the workspace root, before it calls `ladder_to_pyrung_project` (`write_guides(staged_dir,
-  workspace_kind)`). Nothing passes `additional_guide` or `workspace_kind` to pyrung. A build replaces both files,
-  and so does a mirror on every sync (`_GENERATED_FILE_NAMES`, `MIRROR_OWNED_FILES`). The build passes
-  `GUIDE_FILES` to pyrung as `host_guides`. pyrung then links both files, and leaves out its own text on
-  starting a session and on getting changes into CLICK.
-- The guides say nothing about starting a session without **Simulate**, or exporting without `rung apply`.
+  workspace_kind)`). A build replaces both files (`_GENERATED_FILE_NAMES`). A sync to a mirror writes the
+  persistent guides there with `write_guides(mirror, "persistent")`. It never copies the active workspace's
+  guides, because those can be the temporary ones.
+- The build passes `GUIDE_FILES` to pyrung as `host_guides`. pyrung links both guides from its own files.
+  `AGENTS.pyrung.md` then leaves out how to start a session and how to get changes into CLICK, and
+  `README.pyrung.md` leaves out its link on getting changes into CLICK. ClickNick's guides say both.
+- The guides do not say how to start a session without **Simulate**, or how to export the program without
+  `rung apply`.
 - pyrung's `.claude/settings.json` allows only `uv run pyrung live`. The build adds `Bash(clicknick-cli *)` to it
   (`allow_clicknick_cli`) before it publishes the folder. A workspace that already has the file keeps its own.
 - The user owns `AGENTS.md`, `README.md` and `CLAUDE.md`. pyrung updates only the line in each that holds

@@ -301,6 +301,20 @@ def _system_workspace(folder: Path) -> tuple[Path, Path]:
     return workspace, nicknames
 
 
+# Tag names written out by hand from pyrung's system tags, read-only and writable
+_SYSTEM_TAGS = {
+    "SC1": "sys.always_on",
+    "SC50": "sys.cmd_mode_stop",
+    "SC53": "rtc.apply_date",
+    "SC65": "storage.sd.eject_cmd",
+    "SD1": "fault.code",
+    "SD19": "rtc.year4",
+    "SD21": "rtc.month",
+    "SD29": "rtc.new_year4",
+    "SD31": "rtc.new_month",
+}
+
+
 def test_a_force_or_patch_on_a_system_point_takes_effect_or_is_refused(tmp_path):
     """Each SC and SD address is forced and patched by address, by tag name and by CLICK nickname.
 
@@ -316,6 +330,9 @@ def test_a_force_or_patch_on_a_system_point_takes_effect_or_is_refused(tmp_path)
     def live(command: str) -> str:
         return send_command(session, command)[1]
 
+    shown = {format_address_display(*parse_addr_key(key)): names[key] for key in keys}
+    assert {address: shown.get(address) for address in _SYSTEM_TAGS} == _SYSTEM_TAGS
+
     dap = DapService()
     try:
         dap.launch(workspace, session_name=session, start_mode="run")
@@ -323,7 +340,6 @@ def test_a_force_or_patch_on_a_system_point_takes_effect_or_is_refused(tmp_path)
         for slot, key in zip(slots, keys, strict=True):
             address = format_address_display(*parse_addr_key(key))
             tag = names[key]
-            assert tag == slot.logical_name
             nickname = AUTOMATIONDIRECT_SYSTEM_NICKNAMES[parse_addr_key(key)].nickname
             # False for a bit: a True on SC50 would stop the PLC, and SC65 ejects the card
             value = False if slot.memory_type == "SC" else 5

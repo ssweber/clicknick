@@ -113,6 +113,31 @@ def test_dispatch_check_prints_the_build_warning_as_a_note(tmp_path, monkeypatch
     )
 
 
+def test_dispatch_check_starts_every_line_of_the_build_warning_with_note(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        "clicknick.services.program_check.run_project_check",
+        lambda project_dir: f"checked {project_dir}",
+    )
+    analysis = _Analysis(tmp_path)
+    analysis.build_warning = (
+        "ClickNick could not read the hardware.\n\n"
+        "pyrung warned about CLICK's program while it built the workspace:\n"
+        "- First warning.\n"
+        "- Second warning."
+    )
+    ctx = DispatchContext(store=_Store(), analysis=analysis)
+
+    assert dispatch(ctx, "check").startswith(
+        "NOTE: ClickNick could not read the hardware.\n"
+        "NOTE: pyrung warned about CLICK's program while it built the workspace:\n"
+        "NOTE: - First warning.\n"
+        "NOTE: - Second warning.\n"
+        f"checked {tmp_path}"
+    )
+
+
 def test_dispatch_check_refreshes_app_defaults_before_running(tmp_path, monkeypatch):
     from pyrung.validation import CheckConfig, load_check_config
 
