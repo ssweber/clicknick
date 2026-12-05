@@ -555,9 +555,9 @@ class _Layout:
     ) -> list[Shape]:
         """Return *out*, the shapes of one changed condition cell, with its mark behind them.
 
-        A contact's mark fills its cell, the column's width and the row's height, so the marks of
-        neighbouring cells line up. A wire's mark is a band along the wire, so an added wire shows
-        as a wire. A contact's wire down to the next row gets a band too.
+        A contact's mark fills its cell: the column's width and the row's height. The marks of
+        neighbouring cells then line up. A wire's mark is a band along the wire. A contact's wire
+        down to the next row gets a band too.
         """
         if not out or self.marks is None:
             return out

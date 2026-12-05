@@ -1027,3 +1027,69 @@ def test_a_drum_too_wide_for_its_limit_keeps_the_steps_that_fit():
     assert _output_width(cut) <= 210
     assert "…" in texts(cut)
     assert 0 < len(squares) < len([s for s in whole.shapes if isinstance(s, Rect)])
+
+
+# ---------------------------------------------------------------- the marks of changed cells
+
+
+def _marks(drawing) -> list[Rect]:
+    return [s for s in drawing.shapes if isinstance(s, Rect) and s.fill.startswith("mark.")]
+
+
+def _new(*cells: tuple[int, int]) -> CellMarks:
+    return CellMarks("new", cells=frozenset(cells))
+
+
+def test_marks_of_contacts_side_by_side_fill_their_cells_and_line_up():
+    drawing = lay_out_rung(one_rung("out(C1)", "X001", "X002"), M, marks=_new((0, 0), (0, 1)))
+    first, second = sorted(_marks(drawing), key=lambda r: r.x1)
+    assert (first.y1, first.y2) == (second.y1, second.y2)
+    assert first.y1 == drawing.row_tops[0]
+    assert first.x2 == second.x1
+
+
+def test_marks_of_contacts_in_rows_one_above_the_other_meet():
+    rung = read_rungs(rung_lines([(wired("X001", "T"), "out(C1)"), (["X002"], "")]))[0]
+    drawing = lay_out_rung(rung, M, marks=_new((0, 0), (1, 0)))
+    upper, lower = sorted(_marks(drawing), key=lambda r: r.y1)
+    assert upper.y1 == drawing.row_tops[0]
+    assert upper.y2 == lower.y1 == drawing.row_tops[1]
+    assert (upper.x1, upper.x2) == (lower.x1, lower.x2)
+
+
+def test_a_contact_in_a_row_that_a_box_makes_taller_fills_the_whole_row():
+    rung = read_rungs(
+        rung_lines([(wired("X001", "T"), f"math({_LONG_FORMULA},DS100)"), (["X002"], "")])
+    )[0]
+    drawing = lay_out_rung(rung, M, box_max=210, marks=_new((0, 0)))
+    (mark,) = _marks(drawing)
+    top, second = drawing.row_tops
+    assert second - top > M.row
+    assert (mark.y1, mark.y2) == (top, second)
+
+
+def test_a_changed_junction_gets_two_bands_that_meet_at_its_corner():
+    rung = read_rungs(rung_lines([(wired("X001", "T"), "out(C1)"), (["X002"], "")]))[0]
+    drawing = lay_out_rung(rung, M, marks=_new((0, 1)))
+    across, down = sorted(_marks(drawing), key=lambda r: r.y2 - r.y1)
+    assert across.y2 - across.y1 == down.x2 - down.x1
+    assert down.x1 < across.x1 < down.x2
+    assert down.y1 == across.y1
+    assert down.y2 > drawing.row_tops[1]
+
+
+def test_a_changed_contact_with_a_wire_down_marks_its_cell_and_the_wire():
+    rung = read_rungs(rung_lines([(wired("X001", "T:X002"), "out(C1)"), (["", "X003"], "")]))[0]
+    drawing = lay_out_rung(rung, M, marks=_new((0, 1)))
+    cell, band = sorted(_marks(drawing), key=lambda r: r.x2 - r.x1, reverse=True)
+    assert cell.y1 == drawing.row_tops[0]
+    assert cell.y2 == drawing.row_tops[1]
+    assert band.x1 < cell.x1 < band.x2
+    assert band.y2 > drawing.row_tops[1]
+
+
+def test_a_changed_contact_on_the_last_row_gets_one_mark():
+    rung = read_rungs(rung_lines([(wired("X001", "T"), "out(C1)"), (["X002"], "")]))[0]
+    drawing = lay_out_rung(rung, M, marks=_new((1, 0)))
+    (mark,) = _marks(drawing)
+    assert mark.y1 == drawing.row_tops[1]

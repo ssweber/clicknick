@@ -112,12 +112,12 @@ The layout follows these rules:
   letter. A number gets the badge of the address beside it. In `DF1 >= 1.5`, both sides show F.
 - A nickname from *nicknames* draws in blue above its address. A nickname that is too wide ends in "…", and
   its `Text` keeps the full name in `full`.
-- *marks* names the condition cells and the instruction rows that changed. Each one gets a filled rectangle
-  in the mark colour of its side behind it (`mark_cell` for a condition cell):
-  - A changed contact fills its whole cell, the column's width and the row's height, so the marks of
-    neighbouring cells line up.
-  - A changed wire gets a band along the wire, `_WIRE_MARK_PAD` pixels on each side, so an added branch shows
-    as an added wire. A contact's wire down to the next row gets a band too.
+- *marks* names the condition cells and the instruction rows that changed. Each one gets one or more filled
+  rectangles in the mark colour of its side behind it (`mark_cell` for a condition cell):
+  - A changed contact fills its whole cell: the column's width and the row's height. The marks of
+    neighbouring cells then line up.
+  - A changed wire gets a band along it, `_WIRE_MARK_PAD` pixels on each side. An added branch then shows as
+    an added wire. A contact's wire down to the next row gets a band too.
   - An instruction row and the comment get a rectangle around what they draw (`mark`).
   The pale background of the whole rung is the pane's job.
 - Send and Receive show the Modbus function code from laddercodec's `shown_function_code`. That is the code
