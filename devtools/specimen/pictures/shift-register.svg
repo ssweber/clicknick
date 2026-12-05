@@ -4,25 +4,25 @@
 <line x1="5" y1="4" x2="5" y2="234" stroke="#000000" stroke-width="1"/>
 <text x="14" y="20" class="comment">Shift register</text>
 <line x1="5" y1="83" x2="100" y2="83" stroke="#000000" stroke-width="1"/>
-<line x1="112" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="113" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
 <line x1="100" y1="74" x2="100" y2="92" stroke="#000000" stroke-width="2"/>
-<line x1="112" y1="74" x2="112" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="113" y1="74" x2="113" y2="92" stroke="#000000" stroke-width="2"/>
 <rect x="90" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
 <text x="95" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
 <text x="102" y="69" class="addr">C59</text>
 <line x1="207" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
 <line x1="5" y1="150" x2="100" y2="150" stroke="#000000" stroke-width="1"/>
-<line x1="112" y1="150" x2="207" y2="150" stroke="#000000" stroke-width="1"/>
+<line x1="113" y1="150" x2="207" y2="150" stroke="#000000" stroke-width="1"/>
 <line x1="100" y1="141" x2="100" y2="159" stroke="#000000" stroke-width="2"/>
-<line x1="112" y1="141" x2="112" y2="159" stroke="#000000" stroke-width="2"/>
+<line x1="113" y1="141" x2="113" y2="159" stroke="#000000" stroke-width="2"/>
 <rect x="90" y="127" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
 <text x="95" y="135" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
 <text x="102" y="136" class="addr">C60</text>
 <line x1="207" y1="150" x2="207" y2="150" stroke="#000000" stroke-width="1"/>
 <line x1="5" y1="217" x2="100" y2="217" stroke="#000000" stroke-width="1"/>
-<line x1="112" y1="217" x2="207" y2="217" stroke="#000000" stroke-width="1"/>
+<line x1="113" y1="217" x2="207" y2="217" stroke="#000000" stroke-width="1"/>
 <line x1="100" y1="208" x2="100" y2="226" stroke="#000000" stroke-width="2"/>
-<line x1="112" y1="208" x2="112" y2="226" stroke="#000000" stroke-width="2"/>
+<line x1="113" y1="208" x2="113" y2="226" stroke="#000000" stroke-width="2"/>
 <rect x="90" y="194" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
 <text x="95" y="202" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
 <text x="102" y="203" class="addr">C61</text>

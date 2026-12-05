@@ -1027,3 +1027,126 @@ def test_a_drum_too_wide_for_its_limit_keeps_the_steps_that_fit():
     assert _output_width(cut) <= 210
     assert "…" in texts(cut)
     assert 0 < len(squares) < len([s for s in whole.shapes if isinstance(s, Rect)])
+
+
+# ---------------------------------------------------------------- the marks of changed cells
+
+
+def _marks(drawing) -> list[Rect]:
+    return [s for s in drawing.shapes if isinstance(s, Rect) and s.fill.startswith("mark.")]
+
+
+def _new(*cells: tuple[int, int]) -> CellMarks:
+    return CellMarks("new", cells=frozenset(cells))
+
+
+def test_marks_of_contacts_side_by_side_fill_their_cells_and_line_up():
+    drawing = lay_out_rung(one_rung("out(C1)", "X001", "X002"), M, marks=_new((0, 0), (0, 1)))
+    first, second = sorted(_marks(drawing), key=lambda r: r.x1)
+    assert (first.y1, first.y2) == (second.y1, second.y2)
+    assert first.y1 == drawing.row_tops[0]
+    assert first.x2 == second.x1
+
+
+def test_marks_of_contacts_in_rows_one_above_the_other_meet():
+    rung = read_rungs(rung_lines([(wired("X001", "T"), "out(C1)"), (["X002"], "")]))[0]
+    drawing = lay_out_rung(rung, M, marks=_new((0, 0), (1, 0)))
+    upper, lower = sorted(_marks(drawing), key=lambda r: r.y1)
+    assert upper.y1 == drawing.row_tops[0]
+    assert upper.y2 == lower.y1 == drawing.row_tops[1]
+    assert (upper.x1, upper.x2) == (lower.x1, lower.x2)
+
+
+def test_a_contact_in_a_row_that_a_box_makes_taller_fills_the_whole_row():
+    rung = read_rungs(
+        rung_lines([(wired("X001", "T"), f"math({_LONG_FORMULA},DS100)"), (["X002"], "")])
+    )[0]
+    drawing = lay_out_rung(rung, M, box_max=210, marks=_new((0, 0)))
+    (mark,) = _marks(drawing)
+    top, second = drawing.row_tops
+    assert second - top > M.row
+    assert (mark.y1, mark.y2) == (top, second)
+
+
+def test_a_changed_junction_gets_two_bands_that_meet_at_its_corner():
+    rung = read_rungs(rung_lines([(wired("X001", "T"), "out(C1)"), (["X002"], "")]))[0]
+    drawing = lay_out_rung(rung, M, marks=_new((0, 1)))
+    across, down = sorted(_marks(drawing), key=lambda r: r.y2 - r.y1)
+    assert across.y2 - across.y1 == down.x2 - down.x1
+    assert down.x1 < across.x1 < down.x2
+    assert down.y1 == across.y1
+    assert down.y2 > drawing.row_tops[1]
+
+
+def test_a_changed_contact_with_a_wire_down_marks_its_cell_and_the_wire():
+    rung = read_rungs(rung_lines([(wired("X001", "T:X002"), "out(C1)"), (["", "X003"], "")]))[0]
+    drawing = lay_out_rung(rung, M, marks=_new((0, 1)))
+    cell, band = sorted(_marks(drawing), key=lambda r: r.x2 - r.x1, reverse=True)
+    assert cell.y1 == drawing.row_tops[0]
+    assert cell.y2 == drawing.row_tops[1]
+    # The cell's mark reaches out to the band's edge, so the two make one straight edge
+    assert cell.x1 == band.x1
+    assert band.y2 > drawing.row_tops[1]
+    # The wire down runs at the column's left edge, with as many pixels of band on each side
+    x = 1 + M.cell
+    assert x - band.x1 == band.x2 - (x + 1)
+
+
+def test_a_contact_away_from_a_band_keeps_its_cell():
+    # The T's wire runs down from row 0 to row 1 only. The contacts on row 2 stay as wide as
+    # their cells.
+    rows = [(wired("X001", "T"), "out(C1)"), (["X002"], ""), (["X003", "X004"], "")]
+    rung = read_rungs(rung_lines(rows))[0]
+    drawing = lay_out_rung(rung, M, marks=_new((0, 1), (2, 0), (2, 1)))
+    row_two = sorted(
+        (r for r in _marks(drawing) if r.y1 == drawing.row_tops[2]), key=lambda r: r.x1
+    )
+    assert [(r.x1, r.x2) for r in row_two] == [(1, 1 + M.cell), (1 + M.cell, 1 + 2 * M.cell)]
+
+
+def test_a_band_holds_its_wire_in_the_middle():
+    rung = read_rungs(rung_lines([(wired("X001", "T"), "out(C1)"), (["X002"], "")]))[0]
+    drawing = lay_out_rung(rung, M, marks=_new((0, 1)))
+    across, down = sorted(_marks(drawing), key=lambda r: r.y2 - r.y1)
+    # A wire of 1 px covers the pixels from its position to its position + 1
+    assert drawing.first_wire - across.y1 == across.y2 - (drawing.first_wire + 1)
+    assert across.x1 - down.x1 == down.x2 - (across.x1 + 1)
+
+
+def test_a_contact_beside_a_changed_wire_down_reaches_the_band_edge():
+    rung = read_rungs(rung_lines([(wired("X001", "T"), "out(C1)"), (["X002"], "")]))[0]
+    drawing = lay_out_rung(rung, M, marks=_new((0, 1), (1, 0)))
+    marks = _marks(drawing)
+    down = max(marks, key=lambda r: (r.y2 - r.y1) / (r.x2 - r.x1))
+    cell = next(r for r in marks if r.y1 == drawing.row_tops[1])
+    assert cell.x2 == down.x2
+
+
+def test_a_changed_contact_on_the_last_row_gets_one_mark():
+    rung = read_rungs(rung_lines([(wired("X001", "T"), "out(C1)"), (["X002"], "")]))[0]
+    drawing = lay_out_rung(rung, M, marks=_new((1, 0)))
+    (mark,) = _marks(drawing)
+    assert mark.y1 == drawing.row_tops[1]
+
+
+def test_a_contacts_middle_has_as_many_empty_pixels_on_each_side():
+    # In Tk, a 2 px line at x covers the pixels x - 1 and x, and a 1 px line at x covers x
+    rung = read_rungs(rung_lines([(wired("rise(X001)"), "out(C1)")]))[0]
+    drawing = lay_out_rung(rung, M)
+    lines = [s for s in drawing.shapes if isinstance(s, Line) and s.x1 == s.x2]
+    left, right = sorted(s.x1 for s in lines if s.width == 2)
+    (shaft,) = [s.x1 for s in lines if s.width == 1 and left < s.x1 < right]
+    assert shaft - (left + 1) == (right - 2) - shaft
+
+
+@pytest.mark.parametrize("columns", [None, [201.0], [201.5], [237.0]])
+def test_a_compare_sign_sits_the_same_way_between_its_bars_at_any_column_width(columns):
+    # An odd column width puts the cell's middle on a half pixel. Tk rounds a half pixel one way
+    # for a line and another way for text, so the middle is rounded to a whole pixel first.
+    rung = read_rungs(rung_lines([(wired("DS1>5"), "out(C1)")]))[0]
+    drawing = lay_out_rung(rung, M, columns=columns)
+    left, right = sorted(s.x1 for s in drawing.shapes if isinstance(s, Line) and s.width == 2)[:2]
+    (sign,) = [s for s in drawing.shapes if isinstance(s, Text) and s.text == ">"]
+    assert left == int(left)
+    # The sign sits as far from the left bar as from the right one
+    assert sign.x - left == right - sign.x

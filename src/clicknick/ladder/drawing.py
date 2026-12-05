@@ -252,6 +252,8 @@ def badge_letter(text: str, partner: str = "") -> str:
 
 # The space between a box's edge and its text, in pixels
 _BOX_PAD = 3
+# How far a changed wire's mark reaches past the wire on each side, in pixels
+_WIRE_MARK_PAD = 4
 # With a width limit for a box, the nickname of an output wraps at this share of the limit
 _OUTPUT_NICK_SHARE = 0.25
 # The tokens of a Math formula: spaces, MOD, a number (with its exponent), an operator, a
@@ -291,6 +293,11 @@ class _Layout:
         # Where each condition column starts, and how wide it is (run)
         self.lefts: list[float] = []
         self.widths: list[float] = []
+        # Where each row ends, for the mark of a changed contact (run)
+        self.row_bottoms: list[float] = []
+        # The marks of changed contacts, and the bands along changed wires that run down (mark_cell)
+        self._cell_boxes: list[Rect] = []
+        self._down_bands: list[Rect] = []
 
     # ------------------------------------------------------------ small helpers
 
@@ -447,6 +454,7 @@ class _Layout:
             y += h
         bottom = y
         wires = [t + m.wire for t in tops]
+        self.row_bottoms = [t + h for t, h in zip(tops, heights, strict=True)]
 
         # Comment
         cy = round(0.3 * m.line)
@@ -492,6 +500,7 @@ class _Layout:
             self.shapes.extend(out)
             outputs.extend(out)
 
+        self.square_marks()
         # The left rail runs the full height, comment included, so stacked rungs show one rail.
         height = bottom + round(0.4 * m.line)
         self.shapes.insert(0, Line(1, 0, 1, height))
@@ -520,33 +529,111 @@ class _Layout:
         x, wide = self.lefts[c], self.widths[c]
         y = wires[r]
         out: list[Shape] = []
+        down: Line | None = None
         if isinstance(token, str):
             if token in ("-", "T"):
                 out.append(Line(x, y, x + wide, y))
             if token in ("T", "|") and r + 1 < len(wires):
-                out.append(Line(x, y, x, wires[r + 1]))
+                down = Line(x, y, x, wires[r + 1])
+                out.append(down)
         else:
             if isinstance(token, Tee):
                 if r + 1 < len(wires):
-                    out.append(Line(x, y, x, wires[r + 1]))
+                    down = Line(x, y, x, wires[r + 1])
+                    out.append(down)
                 token = token.contact
             self.contact(out, token, x, y, wide)
         if self.marks is not None and (r, c) in self.marks.cells:
-            out = self.mark(out)
+            out = self.mark_cell(out, token, down, x, wide, tops[r], self.row_bottoms[r])
         self.shapes.extend(out)
+
+    def mark_cell(
+        self,
+        out: list[Shape],
+        token: Any,
+        down: Line | None,
+        x: float,
+        wide: float,
+        top: float,
+        bottom: float,
+    ) -> list[Shape]:
+        """Return *out*, the shapes of one changed condition cell, with its mark behind them.
+
+        A contact's mark fills its cell: the column's width and the row's height. The marks of
+        neighbouring cells then line up. A wire's mark is a band along the wire. A contact's wire
+        down to the next row gets a band too.
+        """
+        if not out or self.marks is None:
+            return out
+        fill = f"mark.{self.marks.side}"
+        # A wire of 1 px covers the pixels from y to y + 1. Its band has *pad* pixels on each side.
+        pad = _WIRE_MARK_PAD
+        marks: list[Shape] = []
+        if isinstance(token, str):
+            for line in out:
+                if not isinstance(line, Line):
+                    continue
+                if line.y1 == line.y2:
+                    band = Rect(line.x1, line.y1 - pad, line.x2, line.y1 + pad + 1, fill=fill)
+                else:
+                    band = Rect(
+                        line.x1 - pad,
+                        line.y1 - pad,
+                        line.x1 + pad + 1,
+                        line.y2 + pad + 1,
+                        fill=fill,
+                    )
+                    self._down_bands.append(band)
+                marks.append(band)
+        else:
+            box = Rect(x, top, x + wide, bottom, fill=fill)
+            self._cell_boxes.append(box)
+            marks.append(box)
+            if down is not None:
+                band = Rect(x - pad, down.y1, x + pad + 1, down.y2 + pad + 1, fill=fill)
+                self._down_bands.append(band)
+                marks.append(band)
+        return [*marks, *out]
+
+    def square_marks(self) -> None:
+        """Widen a changed contact's mark to the outer edge of a band that runs down along its side.
+
+        A band along a wire down a column's edge reaches *pad* pixels into the cells on both sides.
+        Without this, the edge of a contact's mark next to the band would have a step in it.
+        """
+        swaps: dict[int, Rect] = {}
+        for box in self._cell_boxes:
+            x1, x2 = box.x1, box.x2
+            for band in self._down_bands:
+                if band.y1 >= box.y2 or band.y2 <= box.y1:
+                    continue
+                if band.x1 < x2 < band.x2:
+                    x2 = band.x2
+                if band.x1 < x1 < band.x2:
+                    x1 = band.x1
+            if (x1, x2) != (box.x1, box.x2):
+                swaps[id(box)] = replace(box, x1=x1, x2=x2)
+        if swaps:
+            self.shapes = [swaps.get(id(s), s) for s in self.shapes]
 
     def contact(self, out: list[Shape], token: Any, x: float, y: float, wide: float) -> None:
         """Draw the contact *token* in a column that starts at *x* and is *wide* pixels wide."""
         m = self.m
-        cx = x + wide / 2
+        # The middle is a whole pixel. Tk rounds a half pixel one way for a line and another way for
+        # text, and the bars, the arrow and the sign must all start from the same pixel.
+        cx = math.floor(x + wide / 2)
         g, h = m.gap / 2 + 2, m.bar
         out.append(Line(x, y, cx - g, y))
-        out.append(Line(cx + g, y, x + wide, y))
+        # A 2 px line at x covers the pixels x - 1 and x, and a 1 px line at cx covers the pixel cx.
+        # The right bar sits one pixel further out, so each bar is as far from the pixel at cx.
+        out.append(Line(cx + g + 1, y, x + wide, y))
         out.append(Line(cx - g, y - h, cx - g, y + h, width=2))
-        out.append(Line(cx + g, y - h, cx + g, y + h, width=2))
+        out.append(Line(cx + g + 1, y - h, cx + g + 1, y + h, width=2))
         label_bottom = y - h - 2
         if isinstance(token, CompareContact):
-            out.append(Text(cx, y, COMPARE_SIGNS.get(token.op, token.op), "addr", "ink", "center"))
+            out.append(
+                Text(cx + 0.5, y, COMPARE_SIGNS.get(token.op, token.op), "addr", "ink", "center")
+            )
             quarter = wide / 4
             lo, hi = x + 2, x + wide - 2
             # Each nickname keeps to its own half of the cell, even when the other side is a number.

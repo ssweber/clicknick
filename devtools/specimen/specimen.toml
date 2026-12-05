@@ -81,6 +81,11 @@ marks = { side = "goes", cells = [[0, 1]], rows = [0] }
 rung = "copy-single"
 marks = { side = "new", cells = [[0, 0]], rows = [0] }
 
+# An OR branch added to a rung: the new contact fills its cell, the new wire has a band along it
+[extra.changed-cells-new-branch]
+rung = "or-of-two-at-rail"
+marks = { side = "new", cells = [[0, 1], [1, 0]] }
+
 [extra.nicknames-off]
 rung = "copy-single"
 nicknames = "none"
