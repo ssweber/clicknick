@@ -10,6 +10,7 @@ import copy
 import re
 import time
 import tkinter as tk
+from tkinter import font as tkfont
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -217,14 +218,14 @@ def test_a_low_window_shows_three_rungs_to_replace_in_full(review, size) -> None
     assert _strip(window) == ""
 
 
-def test_a_taller_window_brings_the_bars_back(review) -> None:
+def test_a_taller_window_brings_the_bars_back(review, tk_root) -> None:
     """A window too low for the rungs to check and the bars leaves the bars out."""
     click = _coils(1, 60)
-    window = review("760x520", click, [*click[:20], *_coils(90, 91), *click[24:]])
-    # 4 red rungs just fit at 760x520 and the row of column letters, but not with the bars
-    letters = window._panes._letters_height()
-    _hide(window, f"760x{520 + letters}")
-    _settle(window)
+    # The row of column letters is one line of the default font high, plus 6 pixels
+    letters = tkfont.nametofont("TkDefaultFont", root=tk_root).metrics("linespace") + 6
+    # 4 red rungs and the row of letters just fit, but not with the bars
+    window = review(f"760x{520 + letters}", click, [*click[:20], *_coils(90, 91), *click[24:]])
+    assert window._panes._letters_height() == letters
     red = set(range(21, 25))
     assert _bars(window._panes.now) == []
     assert _in_full_rows(window) == red
