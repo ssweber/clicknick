@@ -37,6 +37,7 @@ from clicknick.services.rung_diff import (
 from clicknick.utils import mdb_operations
 from clicknick.views import review_changes_window
 from clicknick.views.review_changes_window import ProposalSource, ReviewChangesWindow
+from clicknick.views.review_file_list import FileCard
 from clicknick.views.review_step_card import CardLine, StepCard, plain
 from clicknick.views.rung_panes import PanesContent
 
@@ -150,7 +151,7 @@ def _bare_window(folder_names: list[str] = NAMES):
     window._saved_program = SavedProgram()
     window._before_sources = None
     window._after_sources = BundleSources()
-    window._sheet = Mock()
+    window._files = Mock()
     window._card_view = Mock()
     window._panes = Mock()
     window._message = ""
@@ -169,7 +170,6 @@ def _bare_window(folder_names: list[str] = NAMES):
     window._compare_lbl = Mock()
     window._copy_whole_var = _Var(False)
     window._take_var = _Var(True)
-    window._take_chk = Mock()
     window._bar_lbl = Mock()
     window._detail_lbl = Mock()
     window._review_lbl = Mock()
@@ -223,9 +223,20 @@ def _window(
     window._get_saved_program = lambda: window.current
     window._compare_with_click()
     window._project_session = window._saved_program.session
-    window._populate_sheet()
+    window._populate_list()
     window._advance_to_first_pending()
     return window
+
+
+def _keep_other_side(window) -> None:
+    """Click Keep on the pane that the user does not keep now, as the user would."""
+    window._take_var.set(not window._taken())
+    window._on_take()
+
+
+def _cards(window) -> dict[str, FileCard]:
+    """Return the cards that the list shows last, by file name."""
+    return {card.name: card for card in window._files.show.call_args.args[0]}
 
 
 def _told(window) -> str:
@@ -842,28 +853,28 @@ def test_whole_program_switch_stays_on_for_the_next_row(monkeypatch, copies) -> 
     assert _action(window) == "Copy"
 
 
-def test_sheet_selection_follows_the_current_step(monkeypatch, copies) -> None:
+def test_list_selection_follows_the_current_step(monkeypatch, copies) -> None:
     csv_dir = Path("workspace/csv")
     window = _window(
         monkeypatch,
         SavedProgram(object(), generation=1, csv_dir=csv_dir, note=""),
         {csv_dir: dict.fromkeys(NAMES, _rungs_differ(1))},
     )
-    window._sheet.select_cell.assert_called_with(0, 1, run_binding_func=False)
+    window._files.select.assert_called_with(0)
 
     window._on_action()  # Copy
     window._on_action()  # Next: on to the second program
 
     assert window._current_idx == 1
-    window._sheet.select_cell.assert_called_with(1, 1, run_binding_func=False)
-    window._sheet.see.assert_called_with(1, 1, keep_xscroll=True)
+    window._files.select.assert_called_with(1)
+    window._files.see.assert_called_with(1)
 
-    # A cell the user clicked in the row stays the selected one
-    window._sheet.select_cell.reset_mock()
-    window._sheet.get_currently_selected.return_value = SimpleNamespace(row=2, column=4)
-    window._on_cell_select(None)
+    # The card the user clicked is already selected, so the window does not select it again
+    window._files.select.reset_mock()
+    window._files.selected = 2
+    window._on_file_select(2)
     assert window._current_idx == 2
-    window._sheet.select_cell.assert_not_called()
+    window._files.select.assert_not_called()
 
 
 def test_program_click_lacks_is_copied_whole(monkeypatch, copies) -> None:
@@ -1202,11 +1213,11 @@ def test_unreadable_program_is_not_copied(monkeypatch, copies) -> None:
 
 
 # ---------------------------------------------------------------------------
-# The "vs CLICK" column and the diff pane
+# The Note column and the diff pane
 # ---------------------------------------------------------------------------
 
 
-def test_vs_click_column_says_how_each_program_differs(monkeypatch) -> None:
+def test_note_column_says_how_each_program_differs(monkeypatch) -> None:
     csv_dir = Path("workspace/csv")
     window = _window(
         monkeypatch,
@@ -1222,24 +1233,50 @@ def test_vs_click_column_says_how_each_program_differs(monkeypatch) -> None:
         only_in_click={"subroutines/old.csv": _rungs_removed(1, 2, 3)},
     )
 
-    rows = {row[1]: row for row in window._sheet.set_sheet_data.call_args.args[0]}
+    cards = _cards(window)
 
-    assert rows["subroutines/a.csv"][3] == "Up to date"
-    assert rows["subroutines/b.csv"][3] == "New"
-    assert rows["main.csv"][3] == "2 changed, 1 removed"
-    assert rows["subroutines/old.csv"][2:4] == ["4", "Only in CLICK"]
+    assert cards["subroutines/a.csv"].detail.endswith(" · Up to date")
+    assert cards["subroutines/b.csv"].detail.endswith(" · New")
+    assert cards["main.csv"].detail.endswith(" · 2 changed, 1 removed")
+    assert cards["subroutines/old.csv"].detail == "4 rungs · Only in CLICK"
+    assert cards["subroutines/old.csv"].comment == (
+        "Not in this folder: delete it in CLICK, or keep it"
+    )
     assert window._click_label("not compared.csv") == ""
+
+
+def test_a_card_shows_the_programs_own_description(monkeypatch) -> None:
+    """The comment at the top of a program's CSV shows under the grey line."""
+    csv_dir = Path("workspace/csv")
+    window = _window(
+        monkeypatch,
+        SavedProgram(object(), generation=1, csv_dir=csv_dir, note=""),
+        {csv_dir: {"main.csv": _rungs_differ(2), "subroutines/a.csv": ProgramChange()}},
+        missing=frozenset({"subroutines/b.csv"}),
+    )
+    window._items = [
+        (name, path, rungs, "Fills the tank" if name == "main.csv" else description)
+        for name, path, rungs, description in window._items
+    ]
+
+    window._populate_list()
+
+    cards = _cards(window)
+    assert cards["main.csv"].detail.endswith(" · 1 changed")
+    assert cards["main.csv"].comment == "Fills the tank"
+    assert cards["subroutines/a.csv"].detail.endswith(" · Up to date")
+    assert cards["subroutines/a.csv"].comment == ""
 
 
 @pytest.mark.parametrize(
     ("change", "label"),
     [
-        (_rungs_differ(2), "1 rung changed"),
-        (_rungs_differ(2, 3), "2 rungs changed"),
-        (_rungs_removed(1), "1 rung removed"),
+        (_rungs_differ(2), "1 changed"),
+        (_rungs_differ(2, 3), "2 changed"),
+        (_rungs_removed(1), "1 removed"),
     ],
 )
-def test_vs_click_column_counts_rungs(monkeypatch, change: ProgramChange, label: str) -> None:
+def test_note_column_counts_rungs(monkeypatch, change: ProgramChange, label: str) -> None:
     window = _on_main(monkeypatch, change)
 
     assert window._click_label("main.csv") == label
@@ -1332,12 +1369,12 @@ def test_a_look_at_another_step_shows_no_copy_and_no_next(monkeypatch, copies) -
 
 def test_a_look_at_a_skipped_difference_says_so(monkeypatch, copies) -> None:
     window = _on_main(monkeypatch, _rungs_differ(1, 3, 4))
-    window._on_take()  # Skip r1: the step for r3..4 is current
+    _keep_other_side(window)  # Skip r1: the step for r3..4 is current
     window._go_to_difference(1)
     window._go_to_difference(-1)
 
     assert _card(window).title == "Skipped: difference 1 of main.csv"
-    assert "The new rungs are not added. To paste it, tick Take this difference." in (
+    assert "The new rungs are not added. To paste it, choose Keep above the right pane." in (
         _card(window).text
     )
     assert _content(window).after_heading == "Skipped: these rungs are not pasted"
@@ -1526,9 +1563,9 @@ def test_a_program_only_in_click_is_not_blamed_on_the_folder_pyrung_refused(monk
 
 def test_clicking_a_program_only_in_click_makes_its_deletion_the_step(monkeypatch) -> None:
     window = _only_in_click_window(monkeypatch)
-    window._sheet.get_currently_selected.return_value = SimpleNamespace(row=OLD)
+    window._files.selected = OLD
 
-    window._on_cell_select(None)
+    window._on_file_select(OLD)
 
     assert window._current_idx == OLD
     content = _content(window)
@@ -1536,7 +1573,7 @@ def test_clicking_a_program_only_in_click_makes_its_deletion_the_step(monkeypatc
     assert _pane(content.panes.now) == [(1, "goes", "out(Y009)  # Y009")]
     assert content.check == "delete"
     assert _action(window) == "Next →"
-    window._take_chk.configure.assert_called_with(text="Delete it in CLICK", state="normal")
+    window._panes.show_keep.assert_called_with(True, enabled=True)
 
     window._on_action()  # Next: deleted
 
@@ -1551,7 +1588,7 @@ _DELETE_OLD = (
 _OLD_TITLE = (
     "Delete subroutine old in CLICK\nsubroutines/old.csv is in CLICK but not in this folder\n"
 )
-_KEEP_OLD = "To keep the program, untick Delete it in CLICK."
+_KEEP_OLD = "To keep the program, choose Keep above the left pane."
 
 
 def _assert_deletes_old(window, lead: str = "In CLICK, ") -> None:
@@ -1774,7 +1811,7 @@ def test_a_program_only_in_click_can_be_copied_only_while_it_is_deleted(monkeypa
     window._view_name = "subroutines/old.csv"
     assert window._copy_state("subroutines/old.csv", 0) == "differs"
 
-    window._on_take()  # Untick Delete it in CLICK
+    _keep_other_side(window)  # Keep the program in CLICK
 
     assert window._copy_state("subroutines/old.csv", 0) is None
 
@@ -1784,7 +1821,7 @@ def test_a_program_kept_in_click_does_not_hold_the_window_open(monkeypatch) -> N
     window._view_name = "subroutines/old.csv"
     assert window._needs_paste("subroutines/old.csv")
 
-    window._on_take()  # Untick Delete it in CLICK
+    _keep_other_side(window)  # Keep the program in CLICK
 
     assert not window._needs_paste("subroutines/old.csv")
     assert window._click_label("subroutines/old.csv") == "Only in CLICK, kept"
@@ -1864,10 +1901,10 @@ def test_another_plcs_programs_only_in_click_start_out_kept(monkeypatch) -> None
     assert window._kept("subroutines/old.csv")
     assert window._click_label("subroutines/old.csv") == "Only in CLICK, kept"
     window._view_name = "subroutines/old.csv"
-    window._on_take()  # Tick Delete it in CLICK
+    _keep_other_side(window)  # Delete the program in CLICK
     assert window._needs_paste("subroutines/old.csv")
 
-    window._on_take()  # Untick it again
+    _keep_other_side(window)  # Keep it again
     _change(window, window.saved_after)
     window.destroy.assert_called_once_with()  # Kept: nothing holds the window open
 
@@ -1984,9 +2021,7 @@ def _nicknames_window(tmp_path: Path, store: AddressStore | None):
 
 
 def _label(window, name: str = "nicknames.csv") -> str:
-    row = next(idx for idx, (item, *_) in enumerate(window._items) if item == name)
-    calls = [c for c in window._sheet.set_cell_data.call_args_list if c.args[:2] == (row, 3)]
-    return calls[-1].args[2]
+    return _cards(window)[name].detail
 
 
 def test_plain_folder_starts_with_its_nicknames(tmp_path: Path) -> None:
@@ -2082,7 +2117,7 @@ def test_skipped_nicknames_are_not_staged(tmp_path: Path) -> None:
     window._start()
     window._view_name = "nicknames.csv"
 
-    window._on_take()
+    _keep_other_side(window)
 
     assert window._nicknames_skipped
     assert _label(window) == "1 new, 1 renamed, skipped"
@@ -2205,7 +2240,7 @@ def test_program_whose_click_copy_has_a_legacy_encoding_needs_pasting(monkeypatc
         "CLICK's copy of rung 3 has an old encoding. Math H70000: it is stored as 16-bit and "
         "CLICK runs it as 4464. The paste replaces that rung." in status
     )
-    assert window._click_label("main.csv") == "1 rung changed, old encoding"
+    assert window._click_label("main.csv") == "1 changed, old encoding"
 
     window._on_action()
     assert copies == [(RUNGS[2:3], 3)]
@@ -2213,24 +2248,13 @@ def test_program_whose_click_copy_has_a_legacy_encoding_needs_pasting(monkeypatc
 
 def test_legacy_encoding_row_is_red_until_it_is_the_current_row(monkeypatch) -> None:
     window = _on_main(monkeypatch, _legacy_click_copy(3))
-    window._sheet.reset_mock()
-    window._current_idx = None
-    window._update_highlights()
+    assert _red(window) == {MAIN}
 
-    red = {
-        call.kwargs["row"]
-        for call in window._sheet.highlight_cells.call_args_list
-        if call.kwargs.get("bg") == "#f8d7da"
-    }
-    assert red == {MAIN}
-
-    window._sheet.reset_mock()
     window._current_idx = MAIN
     window._update_highlights()
-    assert {call.kwargs.get("bg") for call in window._sheet.highlight_cells.call_args_list} == {
-        "#cce5ff",
-        None,
-    }
+    cards = window._files.show.call_args.args[0]
+    assert cards[MAIN].background == "#cce5ff"
+    assert {card.background for index, card in enumerate(cards) if index != MAIN} == {None}
 
 
 def test_whole_copy_says_which_rungs_click_holds_in_a_legacy_encoding(monkeypatch) -> None:
@@ -2358,17 +2382,19 @@ def _review(window) -> str:
     return window._review_lbl.configure.call_args.kwargs["text"]
 
 
-def test_unticking_a_difference_skips_it_and_renumbers_the_steps(monkeypatch, copies) -> None:
+def test_keeping_clicks_side_skips_a_difference_and_renumbers_the_steps(
+    monkeypatch, copies
+) -> None:
     # CLICK has Y002 only: r1 and r3..4 are new, two differences
     window = _on_main(monkeypatch, _rungs_differ(1, 3, 4))
     assert _bar(window) == "Difference 1 of 2"
-    assert window._take_var.get() is True
+    window._panes.show_keep.assert_called_with(True, enabled=True)
 
-    window._on_take()  # Untick: skip r1
+    _keep_other_side(window)  # Keep CLICK's side: skip r1
 
-    assert window._take_var.get() is False
+    window._panes.show_keep.assert_called_with(False, enabled=True)
     assert _detail(window) == "Skipped: the new rungs are not added"
-    assert window._click_label("main.csv") == "3 rungs changed, 1 skipped"
+    assert window._click_label("main.csv") == "3 changed, 1 skipped"
     assert _action(window) == "Copy r3..4"
     assert _status(window).startswith(
         "Add 2 rungs after the last rung in CLICK\nmain.csv, step 1 of 1"
@@ -2382,7 +2408,7 @@ def test_unticking_a_difference_skips_it_and_renumbers_the_steps(monkeypatch, co
 def test_skipping_a_replacement_says_click_keeps_its_rungs(monkeypatch) -> None:
     window = _on_main(monkeypatch, compare_rungs(_coils("Y001", "Y007", "Y008"), RUNGS))
 
-    window._on_take()
+    _keep_other_side(window)
 
     assert _detail(window) == "Skipped: CLICK keeps its rungs 2 to 3"
 
@@ -2418,7 +2444,7 @@ def test_program_with_every_difference_skipped_is_left_as_click_has_it(monkeypat
     window._toggle("main.csv", 0)
     window._toggle("main.csv", 1)
 
-    assert window._click_label("main.csv") == "3 rungs changed, all skipped"
+    assert window._click_label("main.csv") == "3 changed, all skipped"
     assert _action(window) == "Next →"
     assert _status(window).startswith("Every difference of main.csv is skipped")
 
@@ -2480,7 +2506,7 @@ def test_a_difference_cannot_be_skipped_once_its_step_is_done(monkeypatch, copie
 
     assert window._skipped_in("main.csv") == 0
     assert "already pasted into CLICK" in _status(window)
-    window._take_chk.configure.assert_called_with(state="disabled")
+    window._panes.show_keep.assert_called_with(True, enabled=False)
     assert _detail(window) == "Pasted"
 
 
@@ -2651,14 +2677,11 @@ _DELETE_ALL = (
 
 
 def _red(window) -> set[int]:
-    window._sheet.reset_mock()
+    """Return the rows whose cards are red, with no row current."""
     window._current_idx = None
     window._update_highlights()
-    return {
-        call.kwargs["row"]
-        for call in window._sheet.highlight_cells.call_args_list
-        if call.kwargs.get("bg") == "#f8d7da"
-    }
+    cards = window._files.show.call_args.args[0]
+    return {index for index, card in enumerate(cards) if card.background == "#f8d7da"}
 
 
 def test_rung_clicknick_cannot_read_is_red_and_the_program_pasted_whole(
@@ -2674,7 +2697,7 @@ def test_rung_clicknick_cannot_read_is_red_and_the_program_pasted_whole(
         "CLICK's copy of rung 3 cannot be read. Paste the whole program again.",
         f"  rung 3, Compare: {_REFUSED}",
     ]
-    assert window._click_label("main.csv") == "1 rung changed, unreadable"
+    assert window._click_label("main.csv") == "1 changed, unreadable"
 
     window._on_action()
 
@@ -2726,7 +2749,7 @@ def test_click_copy_that_cannot_be_read_pastes_the_whole_program(monkeypatch) ->
 def test_label_names_both_faults_when_a_program_has_both(monkeypatch) -> None:
     window = _on_main(monkeypatch, compare_rungs(RUNGS, RUNGS, [_legacy(2), _unreadable(3)]))
 
-    assert window._click_label("main.csv") == "2 rungs changed, old encoding, unreadable"
+    assert window._click_label("main.csv") == "2 changed, old encoding, unreadable"
     assert "\n".join(_notes(window)).splitlines()[0] == (
         "CLICK's copy of rungs 2 to 3 cannot be read or has an old encoding. "
         "Paste the whole program again."
@@ -2758,9 +2781,7 @@ def test_a_program_only_in_click_that_cannot_be_read_is_one_to_delete(monkeypatc
         {csv_dir: _changes(dict.fromkeys(NAMES, True))},
         only_in_click={"subroutines/old.csv": compare_rungs(_coils("Y009"), [], [finding])},
     )
-    window._sheet.get_currently_selected.return_value = SimpleNamespace(row=len(NAMES))
-
-    window._on_cell_select(None)
+    _click_row(window, len(NAMES))
 
     note = "\n".join(_notes(window))
     assert note.splitlines()[0] == (
@@ -2768,7 +2789,7 @@ def test_a_program_only_in_click_that_cannot_be_read_is_one_to_delete(monkeypatc
     )
     assert "Paste" not in note
 
-    window._on_take()  # Untick Delete it in CLICK
+    _keep_other_side(window)  # Keep the program in CLICK
 
     assert "\n".join(_notes(window)).splitlines()[0] == (
         "CLICK's copy cannot be read. CLICK keeps it as it is."
@@ -2831,7 +2852,7 @@ def test_a_program_differing_only_by_its_stand_in_is_red_and_refused(monkeypatch
     assert not window._matches_click("main.csv")
     assert window._needs_paste("main.csv")
     assert not window._settled()
-    assert window._click_label("main.csv") == "1 rung changed, unreadable"
+    assert window._click_label("main.csv") == "1 changed, unreadable"
     assert "Rung 2 of Main Program is empty in this folder." in _status(window)
     assert _red(window) == {MAIN}
 
@@ -3039,9 +3060,9 @@ def test_nicknames_can_be_skipped_without_clicks_database(tmp_path: Path) -> Non
     window._start()
     window._view_name = "nicknames.csv"
     window._update_difference_bar()
-    window._take_chk.configure.assert_called_with(text="Take these nicknames", state="normal")
+    window._panes.show_keep.assert_called_with(True, enabled=True)
 
-    window._on_take()
+    _keep_other_side(window)
     window._on_action()  # Next
 
     assert window._items[window._current_idx][0] == "main.csv"
@@ -3511,7 +3532,7 @@ def test_a_csv_that_cannot_be_read_is_left_out(monkeypatch, copies) -> None:
     )
     window._programs[bad] = ProposedProgram(bad, Path(bad), None, 0, error="bad row 3")
     window._compare_with_click()
-    window._populate_sheet()
+    window._populate_list()
 
     assert not window._needs_paste(bad)
     assert window._click_label(bad) == "unreadable"
@@ -3648,7 +3669,7 @@ def test_button_row_has_no_skip(tk_root) -> None:
         while left:
             widget = left.pop()
             left += widget.winfo_children()
-            if isinstance(widget, ttk.Button):
+            if isinstance(widget, (ttk.Button, tk.Button)):
                 labels.add(str(widget.cget("text")))
     finally:
         tk.Toplevel.destroy(window)
@@ -3692,8 +3713,9 @@ def _two_programs_mid_paste(monkeypatch):
 
 
 def _click_row(window, row: int) -> None:
-    window._sheet.get_currently_selected.return_value = SimpleNamespace(row=row, column=1)
-    window._on_cell_select(None)
+    """Click the file's card in the list. The list selects the card before it tells the window."""
+    window._files.selected = row
+    window._on_file_select(row)
 
 
 def test_a_paste_over_several_rungs_shows_them_with_their_nicknames(monkeypatch, copies) -> None:
@@ -3831,7 +3853,7 @@ def test_clicking_another_row_mid_paste_asks(monkeypatch, copies, answer) -> Non
     assert window._done == ({"subroutines/a.csv"} if answer else set())
     if answer is None:
         assert window._copied
-        window._sheet.select_cell.assert_called_with(0, 1, run_binding_func=False)
+        window._files.select.assert_called_with(0)
 
 
 def test_looking_at_another_difference_keeps_the_copied_row(monkeypatch, copies) -> None:
@@ -4119,12 +4141,12 @@ def test_a_window_that_closes_during_the_question_does_nothing_more(monkeypatch,
     window = _mid_paste(monkeypatch)
     _answer(monkeypatch, True)
     window.winfo_exists = lambda: False
-    window._sheet.reset_mock()
+    window._files.reset_mock()
     window._card_view.reset_mock()
 
     _click_row(window, MAIN)
 
-    window._sheet.select_cell.assert_not_called()
+    window._files.select.assert_not_called()
     window._card_view.show.assert_not_called()
     assert window._pasted == {}
 
@@ -4188,7 +4210,7 @@ def ask(monkeypatch) -> Mock:
 
 
 # The end of the question before a step loses a comment that ClickNick could not read
-KEEP = "To leave CLICK's rungs as they are, click Cancel and untick Take this difference."
+KEEP = "To leave CLICK's rungs as they are, click Cancel and choose Keep above the left pane."
 
 
 def _unread(
@@ -4526,14 +4548,14 @@ def test_deleting_a_program_only_in_click_asks_first(monkeypatch, ask) -> None:
         "In this step, you delete subroutine old in CLICK. ClickNick could not read the comment "
         "on rung 2 of subroutines/old.csv in CLICK. That comment is lost with its rung. If you "
         "renamed the program or moved that rung, the copy that you paste has no comment.\n\n"
-        "To keep the program, click Cancel and untick Delete it in CLICK. Click OK. In "
+        "To keep the program, click Cancel and choose Keep above the left pane. Click OK. In "
         "CLICK, make sure that the main program no longer calls subroutine old. After that, "
         "right-click subroutine old in the list of programs and click Delete. Then click Next."
     )
 
-    window._on_take()  # Untick Delete it in CLICK
+    _keep_other_side(window)  # Keep the program in CLICK
     assert _action(window) == "Next →"
-    window._on_take()  # Tick it again
+    _keep_other_side(window)  # Delete it again
 
     ask.return_value = True
     window._on_action()  # Delete program…, then OK
@@ -4594,7 +4616,7 @@ def test_an_empty_program_already_pasted_asks_nothing(monkeypatch, copies, ask) 
     _empty_main(window)
 
     assert _action(window) == "Next →"
-    assert "to go on. To paste a difference, tick Take this difference." in _status(window)
+    assert "to go on. To paste a difference, choose Keep above the right pane." in _status(window)
     window._on_action()  # Next
     assert "main.csv" in window._done
     assert not ask.called
@@ -4682,7 +4704,7 @@ def test_a_program_that_differs_only_in_spacing_is_up_to_date_until_the_option_i
     assert window._settled()
 
     _flip(window, ignore=False)
-    assert window._click_label("main.csv") == "2 rungs changed"
+    assert window._click_label("main.csv") == "2 changed"
     assert _action(window) == "Copy r1"
     window._on_action()
     assert copies[-1][0] == (RUNGS[0],)
