@@ -10,10 +10,10 @@ import copy
 import re
 import time
 import tkinter as tk
-from tkinter import font as tkfont
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 from pathlib import Path
+from tkinter import font as tkfont
 from types import SimpleNamespace
 
 import pytest
@@ -76,6 +76,7 @@ def review(tk_root, monkeypatch, tmp_path: Path) -> Iterator[Callable[..., Revie
         **programs: Sequence[Rung],
     ) -> ReviewChangesWindow:
         """Open the window. *programs* are subroutines in the folder, *click_only* in CLICK."""
+
         class Hidden(ReviewChangesWindow):
             def geometry(self, newGeometry=None):  # noqa: N803 - Tk's name
                 _hide(self, size)

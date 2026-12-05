@@ -150,7 +150,8 @@ stages them in the store instead.
   that rung, because the empty cell across from it has nothing to show. A changed comment is marked too, unless
   only its spacing changed and **Ignore comment spacing** is on.
 - The pyrung text of a rung (`ShownRung.text`) shows in a tooltip when the pointer rests on the rung
-  (`_RungTip`). A right-click on a rung opens a menu that copies the text (`_Pane._open_menu`).
+  (`_RungTip`). Under the code, the tooltip lists the whole text of each name that the drawing cut or
+  wrapped (`_in_full`). A right-click on a rung opens a menu that copies the text (`_Pane._open_menu`).
 - **Copy Diff**, next to "Difference 1 of 2", copies the difference as markdown (`difference_markdown` in
   `services/rung_diff.py`). On a rung of a difference, the right-click menu has **Copy this difference** too.
   The menu calls the window through `on_copy_difference`. It shows the item only if `can_copy_difference`
