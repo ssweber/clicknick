@@ -2075,13 +2075,15 @@ class ReviewChangesWindow(tk.Toplevel):
             then = "After the delete: CLICK no longer has the program"
         else:
             then = f"After the paste: what changes in {name}"
-            if not panes.now:
-                # The heading carries a Keep button, so it says what that keeps
-                now = "Not in CLICK"
+        missing = name in self._missing_in_click
+        if missing:
+            # CLICK does not have the program. The heading carries a Keep button, so it shows
+            # over the empty pane and says what that Keep keeps.
+            now = "Not in CLICK"
         if not done and not kept:
             check = "delete" if name in self._only_in_click else "paste"
         return PanesContent(
-            now if panes.now or name not in self._only_in_click else "",
+            now if panes.now or missing else "",
             then if panes.after or name in self._only_in_click else "",
             panes,
             note,
@@ -4277,8 +4279,12 @@ class ReviewChangesWindow(tk.Toplevel):
         self._review_lbl = ShortLabel(info, text="", foreground=_MUTED, width=1, anchor="e")
         self._review_lbl.grid(row=0, column=1, sticky="ew")
         for label in (self._detail_lbl, self._review_lbl):
-            # A label that is cut short shows its whole text when the mouse rests on it
-            bind_tooltip(label, lambda label=label: label.whole if label.cut else "")
+            # A label that is cut short shows its whole text when the mouse rests on it. A
+            # label with too little room hides, and the card's notes show its text instead.
+            bind_tooltip(
+                label, lambda label=label: label.whole if label.cut and not label.hidden else ""
+            )
+            self._card_view.add_info_label(label)
         for sequence, offset in (
             ("<Alt-Down>", 1),
             ("<Alt-Up>", -1),

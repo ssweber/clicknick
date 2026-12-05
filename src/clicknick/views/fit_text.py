@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import tkinter as tk
+from collections.abc import Callable
 from tkinter import font as tkfont
 from tkinter import ttk
 
@@ -74,13 +75,26 @@ def _wrap(text: str, font: tkfont.Font, room: int, most: int, breaks: re.Pattern
 class ShortLabel(ttk.Label):
     """A label that shows as much of its text as fits in its width, ending in "…".
 
+    A cut text ends after a whole word and keeps at least LEAST_SHOWN characters. If less
+    than that fits, the label shows nothing and ``hidden`` is True. A few letters and "…"
+    would only look like noise. ``on_hidden`` is called each time ``hidden`` changes.
+
     ``configure(text=...)`` sets the whole text, and ``whole`` returns it.
     """
 
+    LEAST_SHOWN = 10
+
     def __init__(self, parent: tk.Misc, **options) -> None:
         self._whole = str(options.get("text", ""))
+        self._hidden = False
+        self.on_hidden: Callable[[], None] | None = None
         super().__init__(parent, **options)
         self.bind("<Configure>", lambda _event: self._shorten(), add="+")
+
+    @property
+    def hidden(self) -> bool:
+        """True if the label has text but too little room to show any of it."""
+        return self._hidden
 
     @property
     def whole(self) -> str:
@@ -95,8 +109,12 @@ class ShortLabel(ttk.Label):
     def configure(self, cnf=None, **options):  # noqa: ANN001, ANN201 - Tk's signature
         result = super().configure(cnf, **options)
         if "text" in options:
+            was_hidden = self._hidden
             self._whole = str(options["text"])
             self._shorten()
+            # A hidden label's new text has to reach the card's notes too
+            if was_hidden and self._hidden and self.on_hidden is not None:
+                self.on_hidden()
         return result
 
     config = configure
@@ -111,5 +129,17 @@ class ShortLabel(ttk.Label):
         except tk.TclError:
             font = tkfont.Font(root=self, font=name)
         shown = shorten(self._whole, font, width - 4)
+        hidden = False
+        if shown != self._whole:
+            kept = shown.removesuffix(_ELLIPSIS)
+            after = self._whole[len(kept) : len(kept) + 1]
+            whole_word = kept.endswith("/") or after in (" ", "")
+            hidden = len(kept) < self.LEAST_SHOWN or not whole_word
+        if hidden:
+            shown = ""
         if str(self.cget("text")) != shown:
             super().configure(text=shown)
+        if hidden != self._hidden:
+            self._hidden = hidden
+            if self.on_hidden is not None:
+                self.on_hidden()

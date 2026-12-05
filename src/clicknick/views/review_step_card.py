@@ -11,6 +11,7 @@ from tkinter import ttk
 from typing import Literal
 
 from ..widgets.tooltip import bind_tooltip
+from .fit_text import ShortLabel
 from .review_notice import bind_scroll_keys
 
 # What a line's button does. The window maps each one to a method.
@@ -249,6 +250,9 @@ class StepCardView(tk.Frame):
         self.spare: list[tk.Widget] = []
         # A label here gives up its width first when the toolbar is narrow
         self.info = ttk.Frame(bar, width=1)
+        # The labels in `info` that hide when they have too little room. While one is
+        # hidden, its text shows at the end of the card's notes.
+        self.info_labels: list[ShortLabel] = []
         self.info.grid(row=0, column=1, sticky="ew", padx=(6, 0))
         self._notes_btn = ttk.Button(bar, command=self._open_notes)
         self._button_row = ttk.Frame(bar)
@@ -368,6 +372,37 @@ class StepCardView(tk.Frame):
         more = bool(card.message) and plain(card.message) != plain(card.status) and not checked
         return len(card.notes) + more
 
+    def add_info_label(self, label: ShortLabel) -> None:
+        """Add *label* to the labels whose text the card's notes show while it is hidden."""
+        self.info_labels.append(label)
+        label.on_hidden = self._fill_notes
+
+    def _fill_notes(self) -> None:
+        """Fill the notes of the full card: the check's message, the notes, and hidden labels."""
+        card = self._card
+        if card is None:
+            return
+        self._notes.configure(state=tk.NORMAL)
+        self._notes.delete("1.0", tk.END)
+        # While the step waits for a check, a line holds the place of what the check finds.
+        # So the full card does not grow when the check's message comes.
+        hint = _WAIT_HINT if card.check == "wait" and not card.message else ""
+        hidden = [label.whole for label in self.info_labels if label.hidden]
+        for part, tag in (
+            (card.message, "message"),
+            (hint, "hint"),
+            ("\n".join(card.notes), ""),
+            ("\n".join(hidden), ""),
+        ):
+            if part:
+                gap = "\n" if self._notes.compare("end-1c", "!=", "1.0") else ""
+                _insert_marked(self._notes, gap + part, tag)
+        self._notes.configure(state=tk.DISABLED)
+        if card.message or card.notes or hint or hidden:
+            self._notes_frame.pack(fill=tk.X, before=self._lines)
+        else:
+            self._notes_frame.pack_forget()
+
     def _show_notes_button(self) -> None:
         count = self._note_count()
         if count and not self._open:
@@ -390,24 +425,7 @@ class StepCardView(tk.Frame):
         self._headline = card.headline
         self._title.configure(text=self._headline, foreground=_TEXT)
         self._where.configure(text=f"{card.where} · " if card.where else "")
-        self._notes.configure(state=tk.NORMAL)
-        self._notes.delete("1.0", tk.END)
-        # While the step waits for a check, a line holds the place of what the check finds.
-        # So the full card does not grow when the check's message comes.
-        hint = _WAIT_HINT if card.check == "wait" and not card.message else ""
-        for part, tag in (
-            (card.message, "message"),
-            (hint, "hint"),
-            ("\n".join(card.notes), ""),
-        ):
-            if part:
-                gap = "\n" if self._notes.compare("end-1c", "!=", "1.0") else ""
-                _insert_marked(self._notes, gap + part, tag)
-        self._notes.configure(state=tk.DISABLED)
-        if card.message or card.notes or hint:
-            self._notes_frame.pack(fill=tk.X, before=self._lines)
-        else:
-            self._notes_frame.pack_forget()
+        self._fill_notes()
         for child in (*self._lines.winfo_children(), *self._button_row.winfo_children()):
             child.destroy()
         self._buttons = {}

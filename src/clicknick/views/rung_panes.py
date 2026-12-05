@@ -15,6 +15,7 @@ from tkinter import ttk
 from laddercodec import Coil, Rung
 
 from ..ladder.drawing import (
+    WIRE_MARK_PAD,
     CellMarks,
     Line,
     Metrics,
@@ -228,8 +229,11 @@ def _lead_to_output(shapes: list[Shape], drawing: RungDrawing) -> list[Shape]:
 
     The canvas of the condition columns can be wider than the drawing, and the output column
     sits at the right edge of the pane. Without these shapes, a wire into the output column
-    would stop where the drawing's last column ends. If a mark sits behind the end of such a
-    wire, a mark of the same colour goes on with it. The rung's own *shapes* stay as they are.
+    would stop where the drawing's last column ends.
+
+    If the wire itself changed, its band goes on with it: the thin mark along the wire, as
+    wide as the wire plus WIRE_MARK_PAD pixels on each side. A changed contact's mark fills
+    its own cell only, so it does not go on. The rung's own *shapes* stay as they are.
     """
     end = drawing.output_x
     # The layout marks each row whose wire goes on into the output column with a line that
@@ -244,14 +248,16 @@ def _lead_to_output(shapes: list[Shape], drawing: RungDrawing) -> list[Shape]:
     }
     if not wires:
         return []
-    # The marks go first, so the wires are drawn over them
+    # The bands go first, so the wires are drawn over them. A band runs along the wire from
+    # WIRE_MARK_PAD pixels above it to WIRE_MARK_PAD pixels below it (a wire is 1 pixel high).
+    bands = {(wire - WIRE_MARK_PAD, wire + WIRE_MARK_PAD + 1) for wire in wires}
     lead: list[Shape] = [
         replace(shape, x1=end, x2=_FAR)
         for shape in shapes
         if isinstance(shape, Rect)
         and shape.fill.startswith("mark.")
         and shape.x2 >= end
-        and any(shape.y1 <= wire <= shape.y2 for wire in wires)
+        and (shape.y1, shape.y2) in bands
     ]
     lead.extend(Line(end, wire, _FAR, wire) for wire in sorted(wires))
     return lead

@@ -1315,35 +1315,72 @@ def _marks_to_edge(canvas: tk.Canvas, colour: str) -> list[tuple[float, float]]:
     ]
 
 
-def _short(folder: Path, name: str, contacts: Sequence[str]) -> list[Rung]:
-    """Return one rung for each contact: the contact in column A, a wire, then a coil."""
+def _short(folder: Path, name: str, rungs: Sequence[Sequence[Sequence[str]]]) -> list[Rung]:
+    """Return a rung for each of *rungs*, which holds the rung's rows of cells from column A.
+
+    The first row has a wire after its cells, up to a coil in the output column. The rows
+    under it have nothing after their cells.
+    """
     path = folder / f"{name}.csv"
     header = "marker," + ",".join(_COLUMNS)
-    wire = ",".join(["-"] * 30)
-    rows = [f"R,{contact},{wire},out(C{n})" for n, contact in enumerate(contacts, 1)]
-    path.write_text("\n".join([header, *rows]) + "\n", encoding="utf-8")
+    lines = []
+    for n, rows in enumerate(rungs, 1):
+        first, *rest = rows
+        lines.append("R," + ",".join([*first, *(["-"] * (31 - len(first)))]) + f",out(C{n})")
+        lines += ["," + ",".join([*cells, *([""] * (32 - len(cells)))]) for cells in rest]
+    path.write_text("\n".join([header, *lines]) + "\n", encoding="utf-8")
     return list(read_csv(path))
 
 
+_GOES, _NEW = "#fdb8c0", "#acf2bd"
+
+
 @pytest.mark.parametrize("size", ["900x600", "1600x600"])
-def test_each_wire_into_the_output_column_reaches_it(review, tmp_path: Path, size: str) -> None:
-    # One contact in column A, so the drawing ends long before the output column
-    click = _short(tmp_path, "click", ["X001", "X002", "X003", "X004", "X005"])
-    folder = _short(tmp_path, "folder", ["X001", "X002", "X009", "X004", "X005"])
+@pytest.mark.parametrize(
+    ("before", "after", "banded"),
+    [
+        # The contact in column B, the last column the rungs use, changes on both sides
+        ([["X003", "X004"]], [["X003", "X006"]], (False, False)),
+        # In CLICK, column B holds the top of an OR ("T"). In the folder, it is a plain wire.
+        ([["X003", "T"], ["X004", ""]], [["X003", "-"]], (True, True)),
+    ],
+)
+def test_each_wire_into_the_output_column_reaches_it(
+    review,
+    tmp_path: Path,
+    size: str,
+    before: list[list[str]],
+    after: list[list[str]],
+    banded: tuple[bool, bool],
+) -> None:
+    """Every wire reaches the output column. Past the drawing, only a changed wire is marked.
+
+    The rungs use columns A and B at most, so each drawing ends long before the output column.
+    """
+    click = _short(tmp_path, "click", [[["X001"]], [["X002"]], before, [["X005"]]])
+    folder = _short(tmp_path, "folder", [[["X001"]], [["X002"]], after, [["X005"]]])
     window = review(size, click, folder)
     panes = window._panes
-    for pane, colour in ((panes.now, "#fdb8c0"), (panes.after_pane, "#acf2bd")):
+    for pane, colour, band in zip(
+        (panes.now, panes.after_pane), (_GOES, _NEW), banded, strict=True
+    ):
         canvas = pane.canvas
         assert canvas.winfo_width() > 100
         for scroll in (0.0, 1.0):
             canvas.xview_moveto(scroll)
             # Every rung in the pane has its wire drawn to the right edge
-            assert len(_wires_to_edge(canvas)) >= len(_numbers(pane))
-            # The changed contact's darker band goes on along its wire
+            wires = _wires_to_edge(canvas)
+            assert len(wires) >= len(_numbers(pane))
             marks = _marks_to_edge(canvas, colour)
-            assert any(
-                top <= wire <= bottom for top, bottom in marks for wire in _wires_to_edge(canvas)
-            )
+            if band:
+                # The changed wire's thin band goes on along it
+                assert len(marks) == 1
+                top, bottom = marks[0]
+                assert any(top < wire < bottom for wire in wires)
+                assert bottom - top < 12
+            else:
+                # A changed contact's mark stays in its own cell
+                assert marks == []
 
 
 def test_tab_reaches_each_bar_in_turn(review) -> None:
@@ -2441,23 +2478,54 @@ def test_a_card_breaks_its_text_only_between_words(tk_root, width: int) -> None:
         assert "2 changed" in wrap("6 rungs · 2 changed", font, width).split("\n")[-1]
 
 
-def test_a_label_too_narrow_for_its_text_ends_it_in_an_ellipsis(tk_root) -> None:
+def test_a_label_too_narrow_for_its_text_ends_it_in_an_ellipsis_or_hides(tk_root) -> None:
+    text = "1 program not in CLICK, 2 skipped"
+    font = tkfont.nametofont("TkDefaultFont")
+    told = []
     label = ShortLabel(tk_root, text="")
-    label.place(x=0, y=0, width=80)
+    label.on_hidden = lambda: told.append(label.hidden)
+    label.place(x=0, y=0, width=font.measure("1 program not in…") + 8)
     label.update_idletasks()
-    label.configure(text="1 program not in CLICK, 2 skipped")
+    label.configure(text=text)
     label.update_idletasks()
 
+    # The cut ends after a whole word
     shown = str(label.cget("text"))
-    assert shown.endswith("…")
+    assert shown == "1 program not in…"
     assert label.cut
-    assert label.whole == "1 program not in CLICK, 2 skipped"
-    assert tkfont.nametofont("TkDefaultFont").measure(shown) <= 80
+    assert not label.hidden
+    assert label.whole == text
+
+    # With room for only a few letters, the label hides
+    label.place_configure(width=font.measure("1 progr…") + 8)
+    label.update_idletasks()
+    assert label.cget("text") == ""
+    assert label.hidden
+    assert told == [True]
+
     label.place_configure(width=600)
     label.update_idletasks()
-    assert label.cget("text") == label.whole
+    assert label.cget("text") == text
     assert not label.cut
+    assert not label.hidden
+    assert told == [True, False]
     label.destroy()
+
+
+def test_the_card_notes_show_the_text_of_a_hidden_label(review) -> None:
+    click = _coils(1, 5)
+    window = review("1400x600", click, [click[0], *_coils(40, 41), click[-1]])
+    window._panes.now.keep.invoke()
+    _settle(window)
+    card = window._card_view
+    whole = window._detail_lbl.whole
+    assert whole.startswith("Skipped")
+    assert whole not in card._notes.get("1.0", "end-1c")
+
+    window._detail_lbl.place(x=0, y=0, width=30)
+    window._detail_lbl.update_idletasks()
+    assert window._detail_lbl.hidden
+    assert whole in card._notes.get("1.0", "end-1c")
 
 
 def test_the_left_pane_of_a_new_program_says_it_is_not_in_click(review) -> None:
