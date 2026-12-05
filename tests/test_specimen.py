@@ -18,6 +18,7 @@ HOW_TO_APPROVE = (
 def test_every_rung_draws_its_saved_picture():
     drawn = specimen.drawn()
     saved = specimen.saved()
+    assert drawn, "devtools/specimen/rungs draws no picture"
     changed = sorted(name for name in drawn.keys() & saved.keys() if drawn[name] != saved[name])
     new = sorted(drawn.keys() - saved.keys())
     gone = sorted(saved.keys() - drawn.keys())

@@ -67,7 +67,7 @@ the count with one made by counting copies. `test_live_rung_verify.py` covers th
 - `ladder/test_rung_canvas.py` paints drawings on a hidden Tk root. It also checks that 600 rungs lay out and
   paint in under 5 seconds.
 - `ladder/drawing_samples.py` holds no tests. It builds rungs from CSV text for the two test files.
-- `test_specimen.py` draws the rungs in `devtools/specimen/rungs/` with the real text widths, and checks
+- `test_specimen.py` draws the rungs in `devtools/specimen/rungs/` with the text widths in `metrics.json`, and checks
   that each drawing matches its saved SVG. `devtools/specimen/README.md` says how to approve a change.
 
 ## User checks
