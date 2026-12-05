@@ -25,14 +25,17 @@
 <rect x="326" y="126" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
 <text x="331" y="134" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
 <text x="338" y="135" class="addr">1</text>
-<text x="223" y="150" class="bold">Slave Addr</text>
-<rect x="318" y="141" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
-<text x="323" y="149" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
-<text x="330" y="150" class="addr">C1</text>
-<text x="223" y="180" class="bold">Master</text>
-<rect x="290" y="171" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
-<text x="295" y="179" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
-<text x="302" y="180" class="addr">C140</text>
+<text x="223" y="150" class="bold">Modbus Function C…</text>
+<text x="223" y="165" class="bold"></text>
+<text x="344" y="165" class="addr" text-anchor="end">05</text>
+<text x="223" y="180" class="bold">Slave Addr</text>
+<rect x="318" y="171" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="323" y="179" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="330" y="180" class="addr">C1</text>
+<text x="223" y="210" class="bold">Master</text>
+<rect x="290" y="201" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="295" y="209" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="302" y="210" class="addr">C140</text>
 <line x1="347" y1="83" x2="383" y2="83" stroke="#000000" stroke-width="1"/>
 <text x="349" y="94" class="small">Sending</text>
 <ellipse cx="390" cy="83" rx="7" ry="7" fill="none" stroke="#000000"/>

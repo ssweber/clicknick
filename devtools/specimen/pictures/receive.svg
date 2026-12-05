@@ -20,18 +20,20 @@
 <rect x="430" y="81" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
 <text x="435" y="89" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
 <text x="442" y="90" class="addr">5</text>
-<text x="223" y="105" class="bold">Slave Addr</text>
-<rect x="416" y="96" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
-<text x="421" y="104" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
-<text x="428" y="105" class="addr">DS1</text>
-<text x="223" y="120" class="bold">NO. of Master Addresses</text>
-<text x="448" y="120" class="addr" text-anchor="end">5</text>
-<text x="223" y="135" class="bold">Word Swap</text>
-<text x="448" y="135" class="addr" text-anchor="end">OFF</text>
-<text x="223" y="165" class="bold">Master</text>
-<rect x="339" y="156" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
-<text x="344" y="164" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
-<text x="351" y="165" class="addr">DS150</text>
+<text x="223" y="105" class="bold">Modbus Function Code</text>
+<text x="448" y="105" class="addr" text-anchor="end">03</text>
+<text x="223" y="120" class="bold">Slave Addr</text>
+<rect x="416" y="111" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="421" y="119" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="428" y="120" class="addr">DS1</text>
+<text x="223" y="135" class="bold">NO. of Master Addresses</text>
+<text x="448" y="135" class="addr" text-anchor="end">5</text>
+<text x="223" y="150" class="bold">Word Swap</text>
+<text x="448" y="150" class="addr" text-anchor="end">OFF</text>
+<text x="223" y="180" class="bold">Master</text>
+<rect x="339" y="171" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="344" y="179" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="351" y="180" class="addr">DS150</text>
 <line x1="451" y1="83" x2="492" y2="83" stroke="#000000" stroke-width="1"/>
 <text x="453" y="94" class="small">Receiving</text>
 <ellipse cx="499" cy="83" rx="7" ry="7" fill="none" stroke="#000000"/>

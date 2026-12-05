@@ -20,19 +20,22 @@
 <rect x="321" y="81" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
 <text x="326" y="89" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
 <text x="333" y="90" class="addr">5</text>
-<text x="223" y="105" class="bold">Slave Addr</text>
-<rect x="307" y="96" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
-<text x="312" y="104" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
-<text x="319" y="105" class="addr">DS1</text>
-<text x="223" y="120" class="bold">NO. of Master Add…</text>
-<text x="223" y="135" class="bold"></text>
-<text x="339" y="135" class="addr" text-anchor="end">2</text>
-<text x="223" y="150" class="bold">Word Swap</text>
-<text x="339" y="150" class="addr" text-anchor="end">ON</text>
-<text x="223" y="180" class="bold">Master</text>
-<rect x="284.5" y="171" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
-<text x="289.5" y="179" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
-<text x="296.5" y="180" class="addr">DS172</text>
+<text x="223" y="105" class="bold">Modbus Function C…</text>
+<text x="223" y="120" class="bold"></text>
+<text x="339" y="120" class="addr" text-anchor="end">03</text>
+<text x="223" y="135" class="bold">Slave Addr</text>
+<rect x="307" y="126" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="312" y="134" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="319" y="135" class="addr">DS1</text>
+<text x="223" y="150" class="bold">NO. of Master Add…</text>
+<text x="223" y="165" class="bold"></text>
+<text x="339" y="165" class="addr" text-anchor="end">2</text>
+<text x="223" y="180" class="bold">Word Swap</text>
+<text x="339" y="180" class="addr" text-anchor="end">ON</text>
+<text x="223" y="210" class="bold">Master</text>
+<rect x="284.5" y="201" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="289.5" y="209" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="296.5" y="210" class="addr">DS172</text>
 <line x1="342" y1="83" x2="383" y2="83" stroke="#000000" stroke-width="1"/>
 <text x="344" y="94" class="small">Receiving</text>
 <ellipse cx="390" cy="83" rx="7" ry="7" fill="none" stroke="#000000"/>
