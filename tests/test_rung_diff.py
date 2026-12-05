@@ -33,6 +33,7 @@ from laddercodec import (
 )
 
 from clicknick.data.data_source import CsvDataSource
+from clicknick.ladder.drawing import CellMarks
 from clicknick.ladder.program import (
     STAND_IN_COMMENT,
     LegacyEncoding,
@@ -51,9 +52,11 @@ from clicknick.services.rung_diff import (
     ProgramChange,
     ShownRung,
     carry_skipped,
+    cell_marks,
     click_nicknames,
     compare_bundle,
     compare_rungs,
+    difference_markdown,
     difference_panes,
     format_group,
     load_bundle,
@@ -64,6 +67,7 @@ from clicknick.services.rung_diff import (
     render_diff,
     respaced_comments,
     rung_text,
+    step_rungs,
 )
 
 
@@ -2013,7 +2017,6 @@ def test_a_long_rung_keeps_every_condition_in_the_panes(tmp_path: Path) -> None:
     panes = _difference(compare_rungs(before, after), 0)
 
     assert panes.now[0].text == ", ".join([*conditions, "out(Y001)"])
-    assert panes.now[0].summary == panes.now[0].text
     assert panes.after[0].text == ", ".join([*conditions, "out(Y002)"])
 
 
@@ -2027,7 +2030,7 @@ def test_a_rung_without_source_shows_its_whole_comment_in_the_panes() -> None:
     assert panes.after[0].text == "# Motor\n# Other note\nout(Y001)"
 
 
-def test_the_panes_show_source_without_markers_and_mark_changed_words() -> None:
+def test_the_panes_show_source_without_markers_and_mark_the_changed_instruction() -> None:
     before = _program(("9", "Pump", "copy(DS1, DS101)"))
     after = _program(("10", "Pump", "copy(DS2, DS101)"))
 
@@ -2041,7 +2044,110 @@ def test_the_panes_show_source_without_markers_and_mark_changed_words() -> None:
 
     [old], [new] = panes.now, panes.after
     assert old.text == "comment('Pump')\nwith rung(C1):\n    copy(DS1, DS101)"
-    assert (old.words, new.words) == ({2: ((9, 12),)}, {2: ((9, 12),)})
+    assert old.marks == CellMarks("goes", frozenset(), frozenset({0}))
+    assert new.marks == CellMarks("new", frozenset(), frozenset({0}))
+
+
+def _grid(*rows: tuple[list[str], str]) -> Rung:
+    """Return a rung whose rows hold the condition cells and the coil of each pair."""
+    return Rung(
+        conditions=[[*cells, *(["-"] * (31 - len(cells)))] for cells, _coil in rows],
+        instructions=[Coil(coil) if coil else "" for _cells, coil in rows],
+        comment=None,
+    )
+
+
+def test_cell_marks_name_each_changed_contact_on_both_sides() -> None:
+    old = _grid((["X001", "X002"], "Y001"))
+    new = _grid((["X001", "X003"], "Y001"))
+
+    assert cell_marks(old, new) == (
+        CellMarks("goes", frozenset({(0, 1)})),
+        CellMarks("new", frozenset({(0, 1)})),
+    )
+
+
+def test_cell_marks_mark_a_row_that_only_one_rung_has_whole() -> None:
+    old = _grid((["X001", "T"], "Y001"), (["X002", "-"], ""))
+    new = _grid((["X001", "-"], "Y001"))
+
+    goes, arrives = cell_marks(old, new)
+
+    # The tee in row 0 became a wire, and row 1 is gone with its branch
+    assert goes.cells == {(0, 1)} | {(1, column) for column in range(31)}
+    assert goes.rows == {1}
+    assert arrives == CellMarks("new", frozenset({(0, 1)}))
+
+
+def test_cell_marks_mark_a_removed_contact_or_coil_only_where_it_is() -> None:
+    old = _grid((["X001", "X002"], "Y001"), (["X003"], "Y002"))
+    new = _grid((["X001", "-"], "Y001"), (["X003"], ""))
+
+    goes, arrives = cell_marks(old, new)
+
+    # The side that is only a wire now has nothing to mark
+    assert goes == CellMarks("goes", frozenset({(0, 1)}), frozenset({1}))
+    assert arrives == CellMarks("new")
+    # An added contact or coil is marked only in the new rung
+    assert cell_marks(new, old) == (
+        CellMarks("goes"),
+        CellMarks("new", frozenset({(0, 1)}), frozenset({1})),
+    )
+
+
+def test_cell_marks_mark_a_changed_comment() -> None:
+    old = replace(_grid((["X001"], "Y001")), comment="Fill the tank")
+    new = replace(old, comment="Fill the pump")
+    spaced = replace(old, comment="  Fill the tank\n")
+
+    assert cell_marks(old, new) == (CellMarks("goes", comment=True), CellMarks("new", comment=True))
+    # A comment that only one rung has is marked only in that rung
+    assert cell_marks(old, replace(old, comment=None)) == (
+        CellMarks("goes", comment=True),
+        CellMarks("new"),
+    )
+    # Spacing counts only when the comparison counts it
+    assert cell_marks(old, spaced)[0].comment
+    assert cell_marks(old, spaced, ignore_spacing=True) == (CellMarks("goes"), CellMarks("new"))
+
+
+def test_cell_marks_leave_out_what_the_comparison_does_not_count() -> None:
+    """Brackets in a Math formula and leading zeros of a hex constant mark nothing."""
+    wires = ["-"] * 29
+    old = Rung(
+        conditions=[
+            [CompareContact("==", "DH1", "0001h"), "X001", *wires],
+            [Tee(CompareContact("==", "DH2", "0002h")), "X001", *wires],
+        ],
+        instructions=[Math("( DS1 * 2 ) + DS2", "DS100"), Copy("0001h", "DH3")],
+        comment=None,
+    )
+    new = Rung(
+        conditions=[
+            [CompareContact("==", "DH1", "1h"), "X002", *wires],
+            [Tee(CompareContact("==", "DH2", "2h")), "X001", *wires],
+        ],
+        instructions=[Math("DS1 * 2 + DS2", "DS100"), Copy("1h", "DH3")],
+        comment=None,
+    )
+
+    # Only the contact that changed from X001 to X002 is marked
+    assert cell_marks(old, new) == (
+        CellMarks("goes", frozenset({(0, 1)})),
+        CellMarks("new", frozenset({(0, 1)})),
+    )
+
+
+def test_the_panes_pair_the_rungs_of_a_difference_in_order() -> None:
+    change = compare_rungs(_rungs("Y001", "Y002"), _rungs("Y009"))
+
+    panes = _difference(change, 0)
+
+    first, second = panes.now
+    assert first.marks == CellMarks("goes", frozenset(), frozenset({0}))
+    # The second rung that goes has no new rung opposite it, so only its band shows
+    assert second.marks is None
+    assert panes.after[0].marks == CellMarks("new", frozenset(), frozenset({0}))
 
 
 def test_the_panes_show_clicks_nicknames_on_both_sides() -> None:
@@ -2421,3 +2527,162 @@ def test_a_rung_in_the_programs_own_file_keeps_its_line_if_the_workspace_was_cop
 
     program = (source_dir / "main.py").read_text(encoding="utf-8")
     assert sources.lines("main.csv")[1] == [_line_of(program, "# R1")]
+
+
+# ---------------------------------------------------------------------------
+# A difference copied as markdown
+# ---------------------------------------------------------------------------
+
+_FIRST = ("1", "First", "copy(DS1, DS101)")
+_LAST = ("3", "Last", "copy(DS3, DS103)")
+
+
+def _markdown(
+    name: str,
+    before: list,
+    after: list,
+    coils: tuple[list[str], list[str]],
+    *,
+    left_out: bool = False,
+) -> str:
+    """Return the first difference between two programs as the Copy button copies it."""
+    old, new = coils
+    panes = difference_panes(
+        compare_rungs(_rungs(*old), _rungs(*new)),
+        name,
+        0,
+        before=BundleSources({name.casefold(): _program(*before)}),
+        after=BundleSources({name.casefold(): _program(*after)}),
+    )
+    return difference_markdown(name, panes, 0, left_out=left_out)
+
+
+def test_a_replaced_rung_copies_as_minus_and_plus_lines_between_its_neighbours() -> None:
+    text = _markdown(
+        "main.csv",
+        [_FIRST, ("2", "Pump", "copy(DS2, DS102)"), _LAST],
+        [_FIRST, ("2", "Pump", "copy(DS9, DS102)"), _LAST],
+        (["Y001", "Y002", "Y003"], ["Y001", "Y009", "Y003"]),
+    )
+
+    assert text == (
+        "## main\n"
+        "\n"
+        "Replace rung 2 in CLICK with 1 new rung.\n"
+        "\n"
+        "```diff\n"
+        " comment('First')\n"
+        " with rung(C1):\n"
+        "     copy(DS1, DS101)\n"
+        "-comment('Pump')\n"
+        "-with rung(C1):\n"
+        "-    copy(DS2, DS102)\n"
+        "+comment('Pump')\n"
+        "+with rung(C1):\n"
+        "+    copy(DS9, DS102)\n"
+        " comment('Last')\n"
+        " with rung(C1):\n"
+        "     copy(DS3, DS103)\n"
+        "```\n"
+    )
+
+
+def test_a_skipped_difference_copies_with_a_line_that_says_it_was_left_out() -> None:
+    text = _markdown(
+        "main.csv",
+        [_FIRST, ("2", "Pump", "copy(DS2, DS102)"), _LAST],
+        [_FIRST, ("2", "Pump", "copy(DS9, DS102)"), _LAST],
+        (["Y001", "Y002", "Y003"], ["Y001", "Y009", "Y003"]),
+        left_out=True,
+    )
+
+    assert text.splitlines()[2] == (
+        "You left this difference out: replace rung 2 in CLICK with 1 new rung."
+    )
+
+
+def test_an_inserted_rung_copies_as_plus_lines_only() -> None:
+    text = _markdown(
+        "main.csv",
+        [_FIRST, ("2", "Last", "copy(DS3, DS103)")],
+        [_FIRST, ("2", "Fill", "copy(DS2, DS102)"), _LAST],
+        (["Y001", "Y003"], ["Y001", "Y002", "Y003"]),
+    )
+
+    assert text == (
+        "## main\n"
+        "\n"
+        "Insert 1 new rung as rung 2.\n"
+        "\n"
+        "```diff\n"
+        " comment('First')\n"
+        " with rung(C1):\n"
+        "     copy(DS1, DS101)\n"
+        "+comment('Fill')\n"
+        "+with rung(C1):\n"
+        "+    copy(DS2, DS102)\n"
+        " comment('Last')\n"
+        " with rung(C1):\n"
+        "     copy(DS3, DS103)\n"
+        "```\n"
+    )
+
+
+def test_a_deleted_rung_copies_as_minus_lines_only() -> None:
+    text = _markdown(
+        "main.csv",
+        [_FIRST, ("2", "Drain", "copy(DS2, DS102)"), _LAST],
+        [_FIRST, ("2", "Last", "copy(DS3, DS103)")],
+        (["Y001", "Y002", "Y003"], ["Y001", "Y003"]),
+    )
+
+    assert text == (
+        "## main\n"
+        "\n"
+        "Delete rung 2 in CLICK.\n"
+        "\n"
+        "```diff\n"
+        " comment('First')\n"
+        " with rung(C1):\n"
+        "     copy(DS1, DS101)\n"
+        "-comment('Drain')\n"
+        "-with rung(C1):\n"
+        "-    copy(DS2, DS102)\n"
+        " comment('Last')\n"
+        " with rung(C1):\n"
+        "     copy(DS3, DS103)\n"
+        "```\n"
+    )
+
+
+def test_a_subroutines_difference_is_headed_by_the_subroutines_name() -> None:
+    text = _markdown(
+        "subroutines/Fill Tank.csv",
+        [("1", "Open", "copy(DS1, DS101)"), ("2", "Shut", "copy(DS2, DS102)")],
+        [("1", "Open", "copy(DS1, DS101)"), ("2", "Shut", "copy(DS7, DS102)")],
+        (["Y001", "Y002"], ["Y001", "Y007"]),
+    )
+
+    heading, blank, change, *_ = text.splitlines()
+    assert (heading, blank, change) == (
+        "## Fill Tank",
+        "",
+        "Replace rung 2 in CLICK with 1 new rung.",
+    )
+    assert "-    copy(DS2, DS102)" in text.splitlines()
+    assert "+    copy(DS7, DS102)" in text.splitlines()
+
+
+def test_a_step_holds_its_difference_and_the_unchanged_rungs_next_to_it() -> None:
+    click = _rungs("Y001", "Y002", "Y003", "Y004", "Y005", "Y006")
+    folder = _rungs("Y001", "Y009", "Y003", "Y004", "Y008", "Y006")
+    change = compare_rungs(click, folder)
+
+    # The first difference: Y001 above it, and Y003 and Y004 below it, up to the next one
+    before, after = step_rungs(change, 0)
+    assert [r.instructions[0].operand for r in before] == ["Y001", "Y002", "Y003", "Y004"]
+    assert [r.instructions[0].operand for r in after] == ["Y001", "Y009", "Y003", "Y004"]
+
+    before, after = step_rungs(change, 1)
+    assert [r.instructions[0].operand for r in before] == ["Y003", "Y004", "Y005", "Y006"]
+    assert [r.instructions[0].operand for r in after] == ["Y003", "Y004", "Y008", "Y006"]

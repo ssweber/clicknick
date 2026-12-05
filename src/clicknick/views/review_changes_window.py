@@ -65,6 +65,7 @@ from ..services.rung_diff import (
     click_nicknames,
     compare_bundle,
     compare_key,
+    difference_markdown,
     difference_panes,
     load_bundle,
     lost_ends,
@@ -73,6 +74,7 @@ from ..services.rung_diff import (
     recompare,
     respaced_comments,
     rungs_above,
+    step_rungs,
 )
 from ..utils.win32_utils import WIN32
 from ..widgets.long_message import work_area
@@ -1780,11 +1782,35 @@ class ReviewChangesWindow(tk.Toplevel):
         return self._before_sources
 
     def _nicknames(self) -> dict[str, str]:
-        """Return the nickname of each address in CLICK's last save, for rungs without source."""
+        """Return the nickname of each address in CLICK's last save.
+
+        The first pane draws these nicknames above the addresses. A rung of that pane without
+        source also shows them in its text.
+        """
         csv_dir = self._saved_program.csv_dir
         if self._click_nicknames is None and csv_dir is not None:
             self._click_nicknames = click_nicknames(csv_dir)
         return self._click_nicknames or {}
+
+    def _after_nicknames(self) -> dict[str, str]:
+        """Return the nickname of each address once the folder's nicknames are synced.
+
+        The second pane draws these. The folder's nicknames.csv sets the addresses it lists,
+        and an empty nickname there clears one. CLICK's last save names the other addresses.
+        If the nicknames are skipped, or the file has no nickname column, CLICK keeps its own.
+        """
+        names = dict(self._nicknames())
+        rows = self._nickname_rows
+        if rows is None or self._nicknames_skipped or "nickname" not in self._nickname_fields:
+            return names
+        for row in rows.values():
+            # CLICK stores a nickname without spaces or tabs at either end
+            nickname = row.nickname.strip(" \t")
+            if nickname:
+                names[row.display_address] = nickname
+            else:
+                names.pop(row.display_address, None)
+        return names
 
     def _proposed_sources(self) -> BundleSources:
         """Return the folder's programs as pyrung source.
@@ -1890,7 +1916,9 @@ class ReviewChangesWindow(tk.Toplevel):
             after=self._proposed_sources(),
             skipped=skipped,
             nicknames=self._nicknames(),
+            after_nicknames=self._after_nicknames(),
             extra=self._extra_rungs(name, change, block),
+            ignore_spacing=self._ignore_spacing_var.get() and not change.unreadable,
         )
         goes = sum(rung.state == "goes" for rung in panes.now)
         adds = sum(rung.block is not None for rung in panes.after)
@@ -1938,6 +1966,9 @@ class ReviewChangesWindow(tk.Toplevel):
             check,
             trim=True,
             about=(name, block),
+            now_nicknames=self._nicknames(),
+            after_nicknames=self._after_nicknames(),
+            rungs=step_rungs(change, block),
         )
 
     def _program_content(self, name: str, change: ProgramChange, note: str) -> PanesContent:
@@ -1956,7 +1987,9 @@ class ReviewChangesWindow(tk.Toplevel):
             pasted=pasted,
             numbered=numbered,
             nicknames=self._nicknames(),
+            after_nicknames=self._after_nicknames(),
             extra=self._extra_rungs(name, change, None),
+            ignore_spacing=self._ignore_spacing_var.get() and not change.unreadable,
         )
         saved = done or not numbered
         now = "In CLICK's last save" if saved else "In CLICK now"
@@ -1980,7 +2013,86 @@ class ReviewChangesWindow(tk.Toplevel):
             check,
             block=self._view_block,
             about=name,
+            now_nicknames=self._nicknames(),
+            after_nicknames=self._after_nicknames(),
+            rungs=(change.before, change.after),
         )
+
+    def _copy_state(self, name: str | None, block: int | None) -> str | None:
+        """Return whether difference *block* of program *name* can be copied.
+
+        Return "differs" for a difference that CLICK does not have yet, and "skipped" for
+        one that the user skipped. Return None for a difference already pasted, for any
+        difference of a done program, and for a program only in CLICK that CLICK keeps.
+        """
+        if name is None or block is None or name in self._done:
+            return None
+        if name in self._only_in_click:
+            if self._kept(name):
+                return None
+            change = self._only_in_click[name]
+        else:
+            change = self._changes.get(name)
+        if change is None or not 0 <= block < len(change.differences):
+            return None
+        key = change.differences[block]
+        if key in self._pasted.get(name, ()):
+            return None
+        return "skipped" if key in self._skipped_of(name) else "differs"
+
+    def _copy_target(self, block: int | None = None) -> tuple[str, int] | None:
+        """Return the program and the difference that Copy copies, or None if none can be copied.
+
+        *block* is a difference of the panes' program. None means the difference that the panes
+        are on.
+        """
+        content = self._panes.content
+        name, shown = content.about if isinstance(content.about, tuple) else (content.about, None)
+        if block is None:
+            block = shown if shown is not None else content.block
+        if not isinstance(name, str) or self._copy_state(name, block) is None:
+            return None
+        assert block is not None
+        return name, block
+
+    def _can_copy_difference(self, block: int) -> bool:
+        return self._copy_target(block) is not None
+
+    def _copy_difference(self, block: int | None = None) -> None:
+        """Copy a difference, as markdown with its pyrung code.
+
+        *block* is a difference of the panes' program. None copies the difference that the
+        panes are on. The text shows the rungs that the difference changes, also when the
+        user skipped it.
+        """
+        target = self._copy_target(block)
+        if target is None:
+            return
+        name, block = target
+        change = self._only_in_click.get(name) or self._changes[name]
+        key = change.differences[block]
+        panes = difference_panes(
+            change,
+            name,
+            block,
+            before=self._click_sources(),
+            after=self._proposed_sources(),
+            # Drawn as not skipped, so that the text shows what the difference changes
+            skipped=self._skipped_of(name) - {key},
+            nicknames=self._nicknames(),
+            after_nicknames=self._after_nicknames(),
+            ignore_spacing=self._ignore_spacing_var.get() and not change.unreadable,
+        )
+        text = difference_markdown(
+            name, panes, block, left_out=self._copy_state(name, block) == "skipped"
+        )
+        if text:
+            self._put_on_clipboard(text)
+
+    def _put_on_clipboard(self, text: str) -> None:
+        """Put *text* on the clipboard."""
+        self.clipboard_clear()
+        self.clipboard_append(text)
 
     def _update_difference_bar(self) -> None:
         """Say which difference is being looked at, and whether it is taken."""
@@ -1999,6 +2111,8 @@ class ReviewChangesWindow(tk.Toplevel):
         moving = "normal" if differences else "disabled"
         self._prev_btn.configure(state=moving)
         self._next_btn.configure(state=moving)
+        # Copy works only on a difference that still differs from CLICK
+        self._copy_btn.configure(state="disabled")
         if self._view_name == _NICKNAMES_NAME:
             # The nicknames are taken or skipped as a whole. Skipping stays available when
             # CLICK's database or a readable file is missing, so the user can go on.
@@ -2022,6 +2136,10 @@ class ReviewChangesWindow(tk.Toplevel):
                 state="disabled" if self._view_name in self._done else "normal",
             )
             self._detail_lbl.configure(text="Kept: CLICK keeps the program" if kept else "")
+            # As on the right-click menu, the delete can be copied until it is done. The panes
+            # still show the program before this one, so the check goes by the program's name.
+            if self._copy_state(self._view_name, self._view_block) is not None:
+                self._copy_btn.configure(state="normal")
             return
         self._take_chk.configure(text="Take this difference")
         change = self._choosable(self._view_name)
@@ -2035,6 +2153,8 @@ class ReviewChangesWindow(tk.Toplevel):
             self._detail_lbl.configure(text="")
             return
         self._bar_lbl.configure(text=f"Difference {here + 1} of {len(differences)}")
+        if self._copy_state(self._view_name, self._view_block) is not None:
+            self._copy_btn.configure(state="normal")
         key = change.differences[self._view_block]
         skipped = key in self._skipped_of(self._view_name)
         locked = self._locked(self._view_name, self._view_block)
@@ -4086,7 +4206,13 @@ class ReviewChangesWindow(tk.Toplevel):
         )
         self._card_view.pack(fill=tk.X, pady=(0, 3))
         self.bind("<F1>", lambda _event: self._on_toggle_card())
-        self._panes = RungPanesView(lower, self._on_gutter, self._on_more)
+        self._panes = RungPanesView(
+            lower,
+            self._on_gutter,
+            self._on_more,
+            on_copy_difference=self._copy_difference,
+            can_copy_difference=self._can_copy_difference,
+        )
         self._panes.pack(fill=tk.BOTH, expand=True)
         # The arrows and Take this difference go in the panes' heading
         bar = self._panes.tools
@@ -4100,8 +4226,11 @@ class ReviewChangesWindow(tk.Toplevel):
             bar, text="▶", width=3, command=lambda: self._go_to_difference(1)
         )
         self._next_btn.pack(side=tk.LEFT)
+        self._copy_btn = ttk.Button(bar, text="Copy Diff", command=self._copy_difference)
+        self._copy_btn.pack(side=tk.LEFT, padx=(6, 0))
         bind_tooltip(self._prev_btn, "Previous difference (Alt+Up, Shift+F7)")
         bind_tooltip(self._next_btn, "Next difference (Alt+Down, F7)")
+        bind_tooltip(self._copy_btn, "Copy this difference as text")
         self._take_var = tk.BooleanVar(value=False)
         self._take_chk = ttk.Checkbutton(
             bar, text="Take this difference", variable=self._take_var, command=self._on_take

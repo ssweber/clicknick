@@ -22,6 +22,7 @@ from clicknick.ladder.drawing import (
     Text,
     badge_letter,
     bbox,
+    column_widths,
     comment_runs,
     lay_out_rung,
     text_box,
@@ -88,6 +89,46 @@ def test_the_instruction_starts_after_the_used_columns():
     narrow = lay_out_rung(one_rung("out(Y001)", "X001"), M)
     wide = lay_out_rung(one_rung("out(Y001)", "X001", "X002", "X003"), M)
     assert wide.width - narrow.width == pytest.approx(2 * M.cell)
+
+
+def test_each_column_is_as_wide_as_the_widest_thing_in_it():
+    names = {"X001": "Start", "X003": "Door_Closed_Sensor"}
+    # Column B holds X003. Column C holds only the wires where the branch joins.
+    branch = read_rungs(
+        rung_lines([(wired("X001", "X003", "T"), "out(C1)"), (["X002", "-", "|"], "")])
+    )[0]
+    compare = one_rung("out(C2)", "DS1==100")
+    widths = column_widths([(branch, names), (compare, names)], M)
+    assert len(widths) == 3
+    assert widths[2] == 2 * M.line
+    # Column A fits the compare contact, which is wider than X001 and its nickname
+    assert widths[0] == column_widths([(compare, {})], M)[0]
+    assert widths[0] > M.width("Start", "nick")
+    # Column B fits the nickname of X003, wrapped onto two lines as CLICK wraps it
+    assert M.width("Door_Closed_Sensor", "nick") > widths[1] > M.width("Door_Close", "nick")
+    assert widths[1] < M.cell
+
+
+def test_one_column_table_lines_up_the_columns_of_every_rung():
+    first = one_rung("out(Y001)", "X001", "X002", "X004")
+    second = one_rung("out(C1)", "X003")
+    widths = column_widths([(first, {}), (second, {})], M)
+    drawings = [lay_out_rung(rung, M, columns=widths) for rung in (first, second)]
+    # Both rungs draw every column of the table, so their outputs start at the same place
+    assert drawings[0].output_x == drawings[1].output_x == 1 + sum(widths)
+    assert drawings[0].used == drawings[1].used == 3
+
+
+def test_the_outputs_are_the_shapes_of_the_output_column():
+    drawing = lay_out_rung(
+        one_rung("copy(DS1,DS20)", "X001"), M, marks=CellMarks("new", rows=frozenset({0}))
+    )
+    assert drawing.outputs
+    assert all(any(shape is kept for kept in drawing.shapes) for shape in drawing.outputs)
+    # The mark behind the box reaches 2 pixels left of the column
+    assert bbox(drawing.outputs, M)[0] >= drawing.output_x - 2
+    assert "Copy" in [s.text for s in drawing.outputs if isinstance(s, Text)]
+    assert "X001" not in [s.text for s in drawing.outputs if isinstance(s, Text)]
 
 
 def test_a_long_rung_draws_on_one_line():
@@ -587,9 +628,12 @@ def _cross(a, b) -> bool:
     return min(a[2], b[2]) - max(a[0], b[0]) > 0.5 and min(a[3], b[3]) - max(a[1], b[1]) > 0.5
 
 
+@pytest.mark.parametrize("measured", [False, True], ids=["full-columns", "measured-columns"])
 @pytest.mark.parametrize("csv", EVERY_SAMPLE)
-def test_no_text_covers_other_text_or_ink_and_all_stays_inside_the_drawing(csv):
-    drawing = lay_out_rung(read_rungs(csv)[0], M, nicknames=_long_names(csv))
+def test_no_text_covers_other_text_or_ink_and_all_stays_inside_the_drawing(csv, measured):
+    rung, names = read_rungs(csv)[0], _long_names(csv)
+    columns = column_widths([(rung, names)], M) if measured else None
+    drawing = lay_out_rung(rung, M, nicknames=names, columns=columns)
     words = [s for s in drawing.shapes if isinstance(s, Text)]
     strokes = _strokes(drawing)
     for i, a in enumerate(words):
@@ -718,6 +762,19 @@ def test_a_changed_wire_cell_is_marked():
     assert rects[0].x1 >= M.cell - 4
 
 
+def test_a_changed_comment_is_marked_behind_its_text():
+    rung = one_rung("out(Y001)", "X001", comment="Fill the tank\nthen stop")
+    drawing = lay_out_rung(rung, M, marks=CellMarks("new", comment=True))
+    (rect,) = [s for s in drawing.shapes if isinstance(s, Rect) and s.fill == "mark.new"]
+    texts = [s for s in drawing.shapes if isinstance(s, Text) and s.color == "comment"]
+    # One mark sits behind both lines of the comment, and above the first wire
+    assert rect.y1 <= min(t.y for t in texts)
+    assert rect.y2 < drawing.first_wire
+    # Without the flag, the comment has no mark
+    drawing = lay_out_rung(rung, M, marks=CellMarks("new"))
+    assert not any(isinstance(s, Rect) and s.fill == "mark.new" for s in drawing.shapes)
+
+
 def test_no_marks_no_mark_rectangles():
     drawing = lay_out_rung(one_rung("out(Y001)", "X001"), M)
     assert not any(isinstance(s, Rect) and s.fill.startswith("mark.") for s in drawing.shapes)
@@ -823,3 +880,105 @@ def test_badge_letters_follow_the_bank():
     assert badge_letter("DH1") == "H"
     assert badge_letter("TXT1") == "T"
     assert badge_letter("1.5", "DF1") == "F"
+
+
+# ---------------------------------------------------------------- boxes with a width limit
+
+_LONG_FORMULA = "DS1 + DS2 + DS3 + DS4 + DS5 + DS6 + DS7 + DS8 + DS9 + DS10 + DS11 + DS12"
+
+
+def _output_width(drawing) -> float:
+    return drawing.width - drawing.output_x
+
+
+@pytest.mark.parametrize("nickname", ["Main_Tank_Inlet_Valve_Op", "W" * 24])
+@pytest.mark.parametrize("kind", [*BOX_RUNGS, "LongMath"])
+def test_every_box_fits_in_its_width_limit(kind, nickname):
+    if kind == "LongMath":
+        text, extra = f"math({_LONG_FORMULA},DS100)", []
+    else:
+        text, extra = BOX_RUNGS[kind][0], PIN_ROWS.get(kind, [])
+    rung = one_rung(text, "X001", extra=extra)
+    # Every address has a nickname of 24 characters, the longest that CLICK takes
+    found = f"X001 {text} {extra}"
+    addresses = re.findall(r"\b(?:DS|DD|DF|DH|CTD|CT|TD|C|T|X|Y)\d+\b", found)
+    names = dict.fromkeys(addresses, nickname)
+    assert names
+    assert _output_width(lay_out_rung(rung, M, nicknames=names, box_max=210)) <= 210
+
+
+def test_a_box_without_a_limit_is_as_wide_as_click_draws_it():
+    rung = one_rung(f"math({_LONG_FORMULA},DS100)", "X001")
+    assert _output_width(lay_out_rung(rung, M)) > 400
+
+
+def test_a_long_formula_wraps_after_its_operators():
+    rung = one_rung(f"math({_LONG_FORMULA},DS100)", "X001")
+    drawing = lay_out_rung(rung, M, box_max=210)
+    lines = [s.text for s in drawing.outputs if isinstance(s, Text) and s.text.startswith("DS")]
+    lines = [line for line in lines if line != "DS100"]
+    assert len(lines) > 1
+    assert all(line.endswith("+") for line in lines[:-1])
+    assert " ".join(lines) == _LONG_FORMULA
+
+
+def _formula_lines(formula: str) -> list[str]:
+    """Return the lines of *formula* in a Math box at a 210 px limit."""
+    drawing = lay_out_rung(one_rung(f"math({formula},DS100)", "X001"), M, box_max=210)
+    texts = [s.text for s in drawing.outputs if isinstance(s, Text) and s.font == "addr"]
+    return [text for text in texts if text != "DS100"]
+
+
+def test_a_formula_wraps_after_mod():
+    formula = " MOD ".join(f"DS{n}" for n in range(1, 13))
+    lines = _formula_lines(formula)
+    assert len(lines) > 1
+    assert all(line.endswith("MOD") for line in lines[:-1])
+    assert " ".join(lines) == formula
+
+
+def test_a_formula_never_wraps_between_a_sign_and_its_number():
+    formula = " + ".join(f"DS{n} * ( -5 )" for n in range(1, 9))
+    lines = _formula_lines(formula)
+    assert len(lines) > 1
+    for line in lines[:-1]:
+        assert line.endswith("+") or line.endswith("*"), line
+        assert not line.endswith("-")
+    assert " ".join(lines) == formula
+
+
+def test_a_narrow_box_stacks_its_fields_under_their_names():
+    rung = one_rung("blockcopy(DS30..DS33,DS40..DS43)", "X001")
+    wide = lay_out_rung(rung, M)
+    narrow = lay_out_rung(rung, M, box_max=150)
+    assert _output_width(narrow) <= 150
+    # Every value is still drawn, one under the other
+    assert {"DS30", "DS33", "DS40", "DS43"} <= set(texts(narrow))
+    assert narrow.height > wide.height
+
+
+def test_a_nickname_too_long_for_its_box_is_cut_and_keeps_the_whole_name():
+    long_name = "Main_Tank_Inlet_Valve_Open_Feedback_Timer"
+    rung = one_rung("copy(DS1,DS20)", "X001")
+    drawing = lay_out_rung(rung, M, nicknames={"DS1": long_name}, box_max=210)
+    (shown,) = [s for s in drawing.shapes if isinstance(s, Text) and s.font == "nick"]
+    assert shown.text.endswith("…")
+    assert shown.full == long_name
+    assert _output_width(drawing) <= 210
+
+
+def test_a_drum_too_wide_for_its_limit_keeps_the_steps_that_fit():
+    outputs = ",".join(f"C{n}" for n in range(101, 117))
+    steps = ",".join(["[" + ",".join(["1"] * 16) + "]"] * 2)
+    rung = one_rung(
+        f"event_drum(outputs=[{outputs}],events=[C111,C112],pattern=[{steps}],current_step=DS120,"
+        "completion_flag=C120)",
+        "X001",
+        extra=[(wired("C1"), ".reset()")],
+    )
+    whole = lay_out_rung(rung, M)
+    cut = lay_out_rung(rung, M, box_max=210)
+    squares = [s for s in cut.shapes if isinstance(s, Rect) and s.x2 - s.x1 == M.badge]
+    assert _output_width(cut) <= 210
+    assert "…" in texts(cut)
+    assert 0 < len(squares) < len([s for s in whole.shapes if isinstance(s, Rect)])

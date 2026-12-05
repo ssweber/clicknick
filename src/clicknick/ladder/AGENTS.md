@@ -66,12 +66,55 @@ The layout follows these rules:
   `T` or a `|` counts as used.
 - A wide rung draws on one line. CLICK's Print Preview wraps it. The pane that shows the drawing scrolls
   sideways instead.
+- By default, each condition column is `metrics.cell` wide. A caller can pass `columns`, a table of widths
+  from `column_widths`. Then each column is as wide as the widest thing that any of the measured rungs puts
+  in it: a nickname line, an address with its badge, or a compare contact. A column with only wires is
+  `2 * metrics.line` pixels wide. Every rung laid out with the same table draws every column of it. The
+  columns and the outputs then line up from rung to rung.
+- `RungDrawing.output_x` is where the output column (AF) starts. `RungDrawing.outputs` holds the shapes of
+  the instructions, which are in `shapes` too. Review Changes draws them in a pane of their own that does not
+  scroll sideways.
+- `box_max` limits how wide an instruction is, from the start of the output column to the drawing's right
+  edge. Review Changes passes 40% of a pane's width, but never less than 210 px. When a box would be wider,
+  it changes the way CLICK does:
+  - A field with several values puts each value on a line of its own, under the field's name.
+  - A name and its text, such as Timer's `Unit  ms`, go on two lines.
+  - A Math formula wraps after an operator, MOD included. It never wraps between a sign and its number, as in
+    `DS1 * ( -5 )`.
+  - The Drum's output list takes fewer columns.
+  - The Drum's step grid keeps the squares that fit and ends each row with "…".
+  - The nickname on an output, such as a Timer's done bit, wraps at a quarter of the limit (52 px at 210 px).
+    This leaves the box room for its fields. A long nickname takes two lines and ends in "…".
+  - A name, a nickname or a title that still does not fit ends in "…". Its `Text` keeps the whole text in
+    `full`. The tooltip of a rung in Review Changes shows its pyrung code, which has the whole comment, the
+    whole formula and every address. Under the code, it lists each `full` (`_in_full` in
+    `views/rung_panes.py`).
+
+  Without `box_max`, a box is as wide as CLICK draws it.
+- At the smallest Review Changes window, 760x480, each pane is 361 px wide and the limit is 210 px. Without
+  a limit, these are the widths of the instructions in the output column, in Segoe UI 9:
+
+  | Instruction | Width (px) |
+  |---|---|
+  | A coil | 72 |
+  | For | 162 |
+  | Copy, Fill, Pack, Unpack, a raw box | 207 |
+  | Shift | 220 |
+  | Timer, Counter | 280 to 286 |
+  | Search, Send, Receive | 294 to 319 |
+  | Out with a mode, Math | 326 to 333 |
+  | Drum | 389 |
+  | Math with a 12-term formula | 526 |
+
+  With the limit, each of these is at most 210 px wide, and the condition columns keep about 80 px of the
+  pane.
 - Each address gets a type badge before it: B, I, D, F, H or T. The bank's data type in pyclickplc picks the
   letter. A number gets the badge of the address beside it. In `DF1 >= 1.5`, both sides show F.
 - A nickname from *nicknames* draws in blue above its address. A nickname that is too wide ends in "…", and
   its `Text` keeps the full name in `full`.
 - *marks* names the condition cells and the instruction rows that changed. Each one gets a filled rectangle
-  in the mark colour of its side behind it. The pale background of the whole rung is the pane's job.
+  in the mark colour of its side behind it. If `marks.comment` is set, the comment's text gets one too. The
+  pale background of the whole rung is the pane's job.
 - Send and Receive show a Modbus function code only when the rung sets one. laddercodec works out CLICK's
   default code in private functions, so ClickNick does not copy those rules.
 

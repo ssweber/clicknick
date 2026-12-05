@@ -98,6 +98,8 @@ class Pattern:
     heading: str
     steps: tuple[str, ...]
     rows: tuple[tuple[int, ...], ...]
+    # Set when the box is too narrow for every output's square. Each row then ends in "…".
+    cut: bool = False
 
 
 @dataclass(frozen=True)

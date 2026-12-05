@@ -18,6 +18,7 @@ from pyclickplc.addresses import get_addr_key
 from clicknick.connection_session import SavedProgram
 from clicknick.data.address_store import AddressStore
 from clicknick.data.data_source import CsvDataSource
+from clicknick.ladder.drawing import CellMarks
 from clicknick.ladder.program import STAND_IN_COMMENT, CopiedRungs, LegacyEncoding, empty_rung
 from clicknick.models.address_row import AddressRow
 from clicknick.services.rung_diff import (
@@ -31,6 +32,7 @@ from clicknick.services.rung_diff import (
     RungPanes,
     compare_rungs,
     format_group,
+    rung_text,
 )
 from clicknick.utils import mdb_operations
 from clicknick.views import review_changes_window
@@ -173,6 +175,7 @@ def _bare_window(folder_names: list[str] = NAMES):
     window._review_lbl = Mock()
     window._prev_btn = Mock()
     window._next_btn = Mock()
+    window._copy_btn = Mock()
     window._show_nicks_var = Mock()
     window._get_mdb_path = lambda: None
     window._get_click_hwnd = lambda: 0
@@ -290,12 +293,19 @@ def _content(window) -> PanesContent:
     return window._panes.show.call_args.args[0]
 
 
-def _pane(rungs) -> list[tuple[int | None, str, str]]:
+def _pane(rungs, nicknames=None) -> list[tuple[int | None, str, str]]:
     """Return the (number, state, one-line text) of each rung of a pane.
 
-    The rows that show more rungs are left out.
+    The text shows *nicknames*, as the drawn rung does. Bars that show more rungs are left out.
     """
-    return [(rung.number, rung.state, rung.summary) for rung in rungs if rung.more is None]
+    return [
+        (rung.number, rung.state, _one_line(rung, nicknames)) for rung in rungs if rung.more is None
+    ]
+
+
+def _one_line(rung, nicknames=None) -> str:
+    """Return a pane's rung on one line, or the text of a row that holds no rung."""
+    return rung.text if rung.rung is None else rung_text(rung.rung, nicknames)
 
 
 def _button(window, command: str):
@@ -934,7 +944,9 @@ def test_removed_rungs_are_a_step_with_nothing_to_copy(monkeypatch, copies) -> N
     assert content.now_heading == "In CLICK now: delete the 2 red rungs"
     assert content.after_heading == "After the delete: nothing in place of them"
     assert content.check == "delete"
-    assert [(rung.number, rung.summary) for rung in content.panes.now if rung.state == "goes"] == [
+    assert [
+        (rung.number, _one_line(rung)) for rung in content.panes.now if rung.state == "goes"
+    ] == [
         (2, "out(Y002)  # Y002"),
         (3, "out(Y003)  # Y003"),
     ]
@@ -1233,16 +1245,15 @@ def test_vs_click_column_counts_rungs(monkeypatch, change: ProgramChange, label:
     assert window._click_label("main.csv") == label
 
 
-def test_panes_mark_the_changed_words(monkeypatch) -> None:
+def test_panes_mark_the_changed_coil(monkeypatch) -> None:
     window = _on_main(monkeypatch, compare_rungs(_coils("Y001"), _coils("Y009")))
 
     (now,), (after,) = _content(window).panes.now, _content(window).panes.after
     assert (now.number, now.state, now.text) == (1, "goes", "# Y001\nout(Y001)")
     assert (after.number, after.state, after.text) == (1, "new", "# Y009\nout(Y009)")
-    for rung, out in ((now, "Y001"), (after, "Y009")):
-        lines = rung.text.split("\n")
-        marked = [lines[n][start:end] for n, spans in rung.words.items() for start, end in spans]
-        assert marked == [out, out]
+    # The coil changed, and so did the comment that names it
+    assert now.marks == CellMarks("goes", frozenset(), frozenset({0}), comment=True)
+    assert after.marks == CellMarks("new", frozenset(), frozenset({0}), comment=True)
 
 
 def test_panes_show_the_rungs_around_the_new_one(monkeypatch) -> None:
@@ -1758,6 +1769,16 @@ def test_a_save_keeps_a_message_that_is_not_the_step(monkeypatch) -> None:
     assert (_button(window, "action").enabled, _action(window)) == (True, "Next →")
 
 
+def test_a_program_only_in_click_can_be_copied_only_while_it_is_deleted(monkeypatch) -> None:
+    window = _only_in_click_window(monkeypatch)
+    window._view_name = "subroutines/old.csv"
+    assert window._copy_state("subroutines/old.csv", 0) == "differs"
+
+    window._on_take()  # Untick Delete it in CLICK
+
+    assert window._copy_state("subroutines/old.csv", 0) is None
+
+
 def test_a_program_kept_in_click_does_not_hold_the_window_open(monkeypatch) -> None:
     window = _only_in_click_window(monkeypatch)
     window._view_name = "subroutines/old.csv"
@@ -1978,6 +1999,20 @@ def test_plain_folder_starts_with_its_nicknames(tmp_path: Path) -> None:
     assert _action(window) == "Stage nicknames"
     assert _label(window) == "1 new, 1 renamed"
     assert "Sync before pasting" in _status(window)
+
+
+def test_the_after_pane_shows_the_nicknames_that_the_paste_leaves(tmp_path: Path) -> None:
+    window = _nicknames_window(tmp_path, _project_store())
+    window._start()
+    window._click_nicknames = {"X001": "Start", "X002": "Stop"}
+
+    # The folder renames X001 and names X003. CLICK names the rest.
+    assert window._nicknames() == {"X001": "Start", "X002": "Stop"}
+    assert window._after_nicknames() == {"X001": "Start_PB", "X002": "Stop", "X003": "Jog"}
+
+    # Skipped nicknames leave CLICK's in place
+    window._nicknames_skipped = True
+    assert window._after_nicknames() == {"X001": "Start", "X002": "Stop"}
 
 
 def test_nicknames_wait_for_clicks_database(tmp_path: Path) -> None:
@@ -3671,7 +3706,8 @@ def test_a_paste_over_several_rungs_shows_them_with_their_nicknames(monkeypatch,
     ]
 
     def _goes() -> list[tuple[int | None, str, str]]:
-        return [row for row in _pane(_content(window).panes.now) if row[1] == "goes"]
+        content = _content(window)
+        return [row for row in _pane(content.panes.now, content.now_nicknames) if row[1] == "goes"]
 
     assert _status(window).startswith("Replace rungs 2 to 4 in CLICK with 1 new rung\n")
     assert "ClickNick checks the copy against the red rungs below" in _told(window)

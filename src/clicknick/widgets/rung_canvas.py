@@ -7,9 +7,21 @@ the Tk fonts for that layout, and `paint` turns each shape into a Canvas item.
 from __future__ import annotations
 
 import tkinter as tk
+from collections.abc import Iterable
 from tkinter import font as tkfont
 
-from ..ladder.drawing import FONTS, Arc, Line, Metrics, Oval, Poly, Rect, RungDrawing, Text
+from ..ladder.drawing import (
+    FONTS,
+    Arc,
+    Line,
+    Metrics,
+    Oval,
+    Poly,
+    Rect,
+    RungDrawing,
+    Shape,
+    Text,
+)
 
 FAMILY = "Segoe UI"
 
@@ -84,11 +96,15 @@ def paint(
     x: float = 0,
     y: float = 0,
     tags: str | tuple[str, ...] = (),
+    shapes: Iterable[Shape] | None = None,
 ) -> None:
-    """Draw *drawing* on *canvas* with its top left corner at (*x*, *y*)."""
+    """Draw *drawing* on *canvas* with its top left corner at (*x*, *y*).
+
+    With *shapes*, draw only those shapes of the drawing.
+    """
     colors = COLORS
     names = fonts.names
-    for s in drawing.shapes:
+    for s in drawing.shapes if shapes is None else shapes:
         if isinstance(s, Line):
             canvas.create_line(
                 s.x1 + x,

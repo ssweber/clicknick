@@ -40,6 +40,7 @@ from pyclickplc.nicknames import read_csv as read_nicknames
 from pyrung.click import parse_click_formula
 
 from ..ladder.codec_warnings import pass_on, recording
+from ..ladder.drawing import CellMarks
 from ..ladder.program import (
     LegacyEncoding,
     count_csv_rungs,
@@ -70,10 +71,6 @@ _TYPED_QUOTES_RE = re.compile(r'".*"|\w+', re.DOTALL)
 _TYPED_QUOTE_CALLS = ("copy(", "search(")
 # What a condition cell of a ladder CSV holds when it has no condition: nothing, or a wire
 _WIRES = frozenset({"", "-", "|", "T"})
-# A line splits into words, runs of spaces, and single punctuation marks
-_WORD_RE = re.compile(r"\w+|\s+|[^\w\s]")
-# Paired lines whose similarity ratio is below this are shown as changed whole, not word by word
-_PAIRED_LINE_MIN_RATIO = 0.5
 
 # One SequenceMatcher step: (tag, CLICK start, CLICK end, proposed start, proposed end)
 Opcode = tuple[str, int, int, int, int]
@@ -1224,69 +1221,12 @@ def _render_rungs(
     return result
 
 
-# Column ranges (start, end) of one shown line
-Spans = tuple[tuple[int, int], ...]
-
-
 def _line_key(line: str) -> str:
     """Return a source line without its ``# Rn`` marker or trailing spaces.
 
     The marker can be stale, and it does not count the rungs as CLICK does.
     """
     return _RUNG_MARKER_RE.sub("", line).rstrip()
-
-
-def _changed_words(old: str, new: str) -> tuple[Spans, Spans]:
-    """Return where two paired lines differ, word by word, as column ranges in each.
-
-    Return empty ranges if the lines have too little in common for the words to mean
-    anything. The whole line is then the change.
-    """
-    old_words = _WORD_RE.findall(old)
-    new_words = _WORD_RE.findall(new)
-    matcher = difflib.SequenceMatcher(a=old_words, b=new_words, autojunk=False)
-    if matcher.ratio() < _PAIRED_LINE_MIN_RATIO:
-        return (), ()
-
-    def _columns(words: list[str]) -> list[int]:
-        columns = [0]
-        for word in words:
-            columns.append(columns[-1] + len(word))
-        return columns
-
-    old_columns, new_columns = _columns(old_words), _columns(new_words)
-    old_spans: list[tuple[int, int]] = []
-    new_spans: list[tuple[int, int]] = []
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        if tag == "equal":
-            continue
-        if i1 < i2:
-            old_spans.append((old_columns[i1], old_columns[i2]))
-        if j1 < j2:
-            new_spans.append((new_columns[j1], new_columns[j2]))
-    return tuple(old_spans), tuple(new_spans)
-
-
-def _word_spans(old: list[str], new: list[str]) -> tuple[dict[int, Spans], dict[int, Spans]]:
-    """Return the changed words of each old line and of each new line, by line index.
-
-    When a run of removed lines meets a run of added lines of the same length, the lines are
-    paired and their changed words are picked out. A line without an entry is unchanged, or
-    it changed whole.
-    """
-    matcher = difflib.SequenceMatcher(a=old, b=new, autojunk=False)
-    old_spans: dict[int, Spans] = {}
-    new_spans: dict[int, Spans] = {}
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        if tag != "replace" or i2 - i1 != j2 - j1:
-            continue
-        for i, j in zip(range(i1, i2), range(j1, j2), strict=True):
-            removed, added = _changed_words(old[i], new[j])
-            if removed:
-                old_spans[i] = removed
-            if added:
-                new_spans[j] = added
-    return old_spans, new_spans
 
 
 def _diff_lines(old: list[str], new: list[str]) -> list[tuple[str, str]]:
@@ -1551,12 +1491,11 @@ class ShownRung:
     rung: Rung | None
     state: RungState
     # The rung as pyrung source. If there is no source, its comment and then its logic on one
-    # line
+    # line. The panes show it as the drawn rung's tooltip.
     text: str
-    # All of the rung on one line
-    summary: str
-    # Line of *text*, counting from 0 -> column ranges of the words that changed on it
-    words: Mapping[int, Spans] = field(default_factory=dict)
+    # The cells and instruction rows that differ from the rung opposite it. None if the rung
+    # has no rung opposite it, or if it is not part of a difference.
+    marks: CellMarks | None = None
     # Which difference the rung belongs to, counting from 0. None for a rung outside one.
     block: int | None = None
     # Set if this is not a rung but a bar that shows more rungs
@@ -1613,7 +1552,6 @@ class _Side:
     ) -> ShownRung:
         """Return the rung at *index* (from 0) as CLICK's rung *number*."""
         rung = self.rungs[index]
-        summary = rung_text(rung, self.nicknames)
         lines = [
             _line_key(line)
             for chunk in self.chunks.get(index + 1, ())
@@ -1625,14 +1563,81 @@ class _Side:
             # The whole comment, because two rungs can differ in its last lines only
             comment = [f"# {line}" for line in (rung.comment or "").splitlines()]
             text = "\n".join([*comment, _rung_logic(rung, self.nicknames)])
-        return ShownRung(number, rung, state, text, summary, block=block)
+        return ShownRung(number, rung, state, text, block=block)
 
 
 def more_bar(more: MoreRungs) -> ShownRung:
     """Return the bar that shows the rungs of *more*, such as "▲ 5 more"."""
     arrow = "↕" if more.between else "▲" if more.place[1] == "above" else "▼"
     text = f"{arrow} {more.count} more"
-    return ShownRung(None, None, "same", text, text, more=more)
+    return ShownRung(None, None, "same", text, more=more)
+
+
+def difference_markdown(name: str, panes: RungPanes, block: int, *, left_out: bool = False) -> str:
+    """Return the difference *block* of *panes* as markdown, for the user to paste elsewhere.
+
+    *name* is the program's CSV, such as ``main.csv`` or ``subroutines/Fill Tank.csv``. The
+    text has a heading with the program's name, one line that says what changes, and a
+    diff block of pyrung code. Each line of a rung that goes away starts with "-", each line
+    of a new rung with "+". The unchanged rungs that the panes show next to the difference
+    are context, and their lines start with a space. If *left_out* is set, the user skipped
+    the difference, and the line that says what changes says so first.
+    """
+    rows = panes.rows
+    inside = [
+        i for i, row in enumerate(rows) if any(r.block == block for r in (*row.now, *row.after))
+    ]
+    if not inside:
+        return ""
+
+    def _context(places: Iterable[int]) -> list[ShownRung]:
+        found = []
+        for i in places:
+            row = rows[i]
+            if len(row.now) != 1 or row.now[0].block is not None or row.now[0].rung is None:
+                break
+            found.append(row.now[0])
+        return found
+
+    above = _context(range(inside[0] - 1, -1, -1))[::-1]
+    below = _context(range(inside[-1] + 1, len(rows)))
+    goes = [r for i in inside for r in rows[i].now if r.block == block and r.rung is not None]
+    new = [r for i in inside for r in rows[i].after if r.block == block and r.rung is not None]
+    lines = [
+        f"{sign}{line}"
+        for sign, rungs in ((" ", above), ("-", goes), ("+", new), (" ", below))
+        for line in _lines(rungs)
+    ]
+    what = _what_changes(goes, new)
+    if left_out:
+        what = f"You left this difference out: {what[0].lower()}{what[1:]}"
+    return "\n".join([f"## {Path(name).stem}", "", what, "", "```diff", *lines, "```", ""])
+
+
+def _lines(rungs: Sequence[ShownRung]) -> list[str]:
+    """Return every line of the pyrung code of *rungs*."""
+    return [line for rung in rungs for line in rung.text.splitlines()]
+
+
+def _what_changes(goes: Sequence[ShownRung], new: Sequence[ShownRung]) -> str:
+    """Say in one line which rungs of CLICK go away and how many new rungs come in."""
+
+    def _rungs(rungs: Sequence[ShownRung]) -> str:
+        numbers = [r.number for r in rungs]
+        if None in numbers:
+            return f"{len(rungs)} rung{'s' if len(rungs) != 1 else ''}"
+        if len(numbers) == 1:
+            return f"rung {numbers[0]}"
+        return f"rungs {numbers[0]} to {numbers[-1]}"
+
+    count = f"{len(new)} new rung{'s' if len(new) != 1 else ''}"
+    if goes and new:
+        return f"Replace {_rungs(goes)} in CLICK with {count}."
+    if goes:
+        return f"Delete {_rungs(goes)} in CLICK."
+    if None in (r.number for r in new):
+        return f"Insert {count}."
+    return f"Insert {count} as {_rungs(new)}."
 
 
 def _unchanged(
@@ -1678,30 +1683,127 @@ def _unchanged(
     return rows
 
 
-def _mark_words(
-    old: Sequence[ShownRung], new: Sequence[ShownRung]
+def cell_marks(
+    old: Rung, new: Rung, *, ignore_spacing: bool = False
+) -> tuple[CellMarks, CellMarks]:
+    """Return the parts of *old* and *new* that differ, cell by cell.
+
+    The two rungs stand opposite each other in the panes. A condition cell ``(row, column)``
+    is marked on both sides when its contact or wire differs. An instruction row is marked on
+    both sides when its instruction differs. A row that only one of the rungs has is marked
+    whole on that side. The first is the red mark of *old*, the second the green mark of *new*.
+
+    A cell differs by the rules of ``compare_key``. So brackets in a Math formula and leading
+    zeros of a hex constant mark nothing. A contact or instruction that only one rung has is
+    marked only in that rung (``_marked``).
+
+    A changed comment is marked too. If *ignore_spacing* is set, a change in the comment's
+    spacing does not count (``_comment_without_spacing``).
+    """
+    cells: tuple[set[tuple[int, int]], set[tuple[int, int]]] = (set(), set())
+    rows: tuple[set[int], set[int]] = (set(), set())
+    sides = (old, new)
+    for row in range(max(len(old.conditions), len(new.conditions))):
+        held = [row < len(rung.conditions) for rung in sides]
+        if not all(held):
+            side = held.index(True)
+            rung = sides[side]
+            cells[side].update((row, column) for column in range(len(rung.conditions[row])))
+            rows[side].add(row)
+            continue
+        before, after = old.conditions[row], new.conditions[row]
+        for column in range(max(len(before), len(after))):
+            pair = (_cell(before, column), _cell(after, column))
+            if _condition_key(pair[0]) != _condition_key(pair[1]):
+                for side, token in zip(cells, _marked(pair), strict=True):
+                    if token:
+                        side.add((row, column))
+        pair = (_cell(old.instructions, row), _cell(new.instructions, row))
+        if _instruction_key(pair[0]) != _instruction_key(pair[1]):
+            for side, token in zip(rows, _marked(pair), strict=True):
+                if token:
+                    side.add(row)
+    comments = (old.comment or "", new.comment or "")
+    if ignore_spacing:
+        comments = (_comment_without_spacing(comments[0]), _comment_without_spacing(comments[1]))
+    # A comment that only one rung has is marked only in that rung
+    comment = (False, False)
+    if comments[0] != comments[1]:
+        comment = (bool(comments[0]), bool(comments[1]))
+    return (
+        CellMarks("goes", frozenset(cells[0]), frozenset(rows[0]), comment[0]),
+        CellMarks("new", frozenset(cells[1]), frozenset(rows[1]), comment[1]),
+    )
+
+
+def _cell(cells: Sequence[object], index: int) -> object:
+    """Return the cell at *index*, or an empty cell past the end of *cells*."""
+    return cells[index] if index < len(cells) else ""
+
+
+def _empty(token: object) -> bool:
+    """Return whether *token* is no contact and no instruction: nothing, or only a wire."""
+    return token is None or (isinstance(token, str) and token in _WIRES)
+
+
+def _marked(pair: tuple[object, object]) -> tuple[bool, bool]:
+    """Return which side of two cells that differ gets a mark.
+
+    If one side holds a contact or an instruction and the other is empty, only the side
+    with something in it is marked. The empty side has nothing to mark. Otherwise both
+    sides are marked.
+    """
+    empty = tuple(_empty(token) for token in pair)
+    if any(empty) and not all(empty):
+        return (not empty[0], not empty[1])
+    return (True, True)
+
+
+def _after(
+    nicknames: Mapping[str, str] | None, after_nicknames: Mapping[str, str] | None
+) -> Mapping[str, str]:
+    """Return the nicknames of the second pane: *after_nicknames*, else *nicknames*."""
+    if after_nicknames is not None:
+        return after_nicknames
+    return nicknames or {}
+
+
+def _mark_cells(
+    old: Sequence[ShownRung], new: Sequence[ShownRung], *, ignore_spacing: bool
 ) -> tuple[list[ShownRung], list[ShownRung]]:
-    """Return the rungs of one difference with their changed words."""
+    """Return the rungs of one difference with the cells that changed marked.
 
-    def _lines(rungs: Sequence[ShownRung]) -> list[str]:
-        return [line for rung in rungs for line in rung.text.split("\n")]
-
-    def _marked(rungs: Sequence[ShownRung], spans: Mapping[int, Spans]) -> list[ShownRung]:
-        result, first = [], 0
-        for rung in rungs:
-            count = rung.text.count("\n") + 1
-            words = {line: spans[first + line] for line in range(count) if first + line in spans}
-            result.append(replace(rung, words=words))
-            first += count
-        return result
-
-    old_spans, new_spans = _word_spans(_lines(old), _lines(new))
-    return _marked(old, old_spans), _marked(new, new_spans)
+    The first rung that goes away pairs with the first new rung, the second with the second,
+    and so on. A rung that has no partner gets no marks.
+    """
+    old, new = list(old), list(new)
+    for place, (before, after) in enumerate(zip(old, new, strict=False)):
+        if before.rung is None or after.rung is None:
+            continue
+        goes, arrives = cell_marks(before.rung, after.rung, ignore_spacing=ignore_spacing)
+        old[place] = replace(before, marks=goes)
+        new[place] = replace(after, marks=arrives)
+    return old, new
 
 
 def _difference_opcodes(change: ProgramChange) -> list[tuple[int, Opcode]]:
     """Return each difference's opcode with its index, in ``differences`` order."""
     return [(i, opcode) for i, opcode in enumerate(change.opcodes) if opcode[0] != "equal"]
+
+
+def step_rungs(change: ProgramChange, block: int) -> tuple[tuple[Rung, ...], tuple[Rung, ...]]:
+    """Return the rungs that the step of difference *block* can show, in CLICK and in the folder.
+
+    They are the difference's rungs and the unchanged rungs right above and below it. The
+    bars next to the difference show those unchanged rungs when the user presses them.
+    """
+    opcodes = change.opcodes
+    index, (_tag, i1, i2, j1, j2) = _difference_opcodes(change)[block]
+    if index > 0 and opcodes[index - 1][0] == "equal":
+        _tag, i1, _i2, j1, _j2 = opcodes[index - 1]
+    if index + 1 < len(opcodes) and opcodes[index + 1][0] == "equal":
+        _tag, _i1, i2, _j1, j2 = opcodes[index + 1]
+    return change.before[i1:i2], change.after[j1:j2]
 
 
 def rungs_above(change: ProgramChange, block: int, skipped: Collection[DifferenceKey] = ()) -> int:
@@ -1748,7 +1850,9 @@ def difference_panes(
     after: BundleSources,
     skipped: Collection[DifferenceKey] = (),
     nicknames: Mapping[str, str] | None = None,
+    after_nicknames: Mapping[str, str] | None = None,
     extra: Extra | None = None,
+    ignore_spacing: bool = False,
 ) -> RungPanes:
     """Return the panes of the difference *block* (``PasteStep.block``).
 
@@ -1756,9 +1860,14 @@ def difference_panes(
     or skipped. A skipped difference removes no rungs, and its proposed rungs have no number.
     Both panes show one unchanged rung on each side of the difference, each with the number
     that CLICK shows before or after the paste. *extra* adds more unchanged rungs to both.
+    If *ignore_spacing* is set, a change in a comment's spacing is not marked.
+
+    A rung without source names its addresses in its text: by *nicknames* in the first pane,
+    and by *after_nicknames* in the second. If *after_nicknames* is None, the second pane
+    uses *nicknames* too.
     """
     old = _Side.of(change.before, before, name, nicknames or {})
-    new = _Side.of(change.after, after, name, nicknames or {})
+    new = _Side.of(change.after, after, name, _after(nicknames, after_nicknames))
     at = rungs_above(change, block, skipped)
     index, (_tag, i1, i2, j1, j2) = _difference_opcodes(change)[block]
     skip = change.differences[block] in skipped
@@ -1767,11 +1876,11 @@ def difference_panes(
         new.shown(j, None if skip else at + 1 + j - j1, "same" if skip else "new", block)
         for j in range(j1, j2)
     ]
-    goes, arrives = _mark_words(goes, arrives)
+    goes, arrives = _mark_cells(goes, arrives, ignore_spacing=ignore_spacing)
     now = goes
     if not goes and not skip:
         place = "insert an empty rung here"
-        now = [ShownRung(None, None, "new", place, place, block=block)]
+        now = [ShownRung(None, None, "new", place, block=block)]
     # CLICK keeps its own rungs for a skipped difference, so the rungs below keep their numbers
     under_now = at + 1 + i2 - i1
     under_after = under_now if skip else at + 1 + j2 - j1
@@ -1817,17 +1926,21 @@ def program_panes(
     pasted: Collection[DifferenceKey] = (),
     numbered: bool = True,
     nicknames: Mapping[str, str] | None = None,
+    after_nicknames: Mapping[str, str] | None = None,
     extra: Extra | None = None,
+    ignore_spacing: bool = False,
 ) -> RungPanes:
     """Return the panes of every difference of a program that is pasted or deleted whole.
 
     The first pane's numbers are the ones that CLICK shows while it holds the *pasted*
     differences. If *numbered* is False, ClickNick does not know them, and the pane has none.
     The second pane's numbers are the ones after the paste. One unchanged rung is shown on each
-    side of a difference. *extra* adds more unchanged rungs to either pane.
+    side of a difference. *extra* adds more unchanged rungs to either pane. If *ignore_spacing*
+    is set, a change in a comment's spacing is not marked. *nicknames* and *after_nicknames*
+    work as in ``difference_panes``.
     """
     old = _Side.of(change.before, before, name, nicknames or {})
-    new = _Side.of(change.after, after, name, nicknames or {})
+    new = _Side.of(change.after, after, name, _after(nicknames, after_nicknames))
     keys = iter(change.differences)
     rows: list[PaneRow] = []
     here = there = 0  # How many rungs CLICK has above the opcode, before and after the paste
@@ -1883,9 +1996,10 @@ def program_panes(
             here += i2 - i1
             there += i2 - i1
         else:
-            goes, arrives = _mark_words(
+            goes, arrives = _mark_cells(
                 [old.shown(i, _number(here + 1 + i - i1), "goes", block) for i in range(i1, i2)],
                 [new.shown(j, there + 1 + j - j1, "new", block) for j in range(j1, j2)],
+                ignore_spacing=ignore_spacing,
             )
             rows.append(PaneRow(tuple(goes), tuple(arrives)))
             here += i2 - i1
