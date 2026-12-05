@@ -4222,11 +4222,11 @@ class ReviewChangesWindow(tk.Toplevel):
             bar, text="▶", width=3, command=lambda: self._go_to_difference(1)
         )
         self._next_btn.pack(side=tk.LEFT)
-        self._copy_btn = ttk.Button(bar, text="Copy", width=5, command=self._copy_difference)
+        self._copy_btn = ttk.Button(bar, text="Copy Diff", command=self._copy_difference)
         self._copy_btn.pack(side=tk.LEFT, padx=(6, 0))
         bind_tooltip(self._prev_btn, "Previous difference (Alt+Up, Shift+F7)")
         bind_tooltip(self._next_btn, "Next difference (Alt+Down, F7)")
-        bind_tooltip(self._copy_btn, "Copy this difference as markdown, with its pyrung code")
+        bind_tooltip(self._copy_btn, "Copy this difference as text")
         self._take_var = tk.BooleanVar(value=False)
         self._take_chk = ttk.Checkbutton(
             bar, text="Take this difference", variable=self._take_var, command=self._on_take

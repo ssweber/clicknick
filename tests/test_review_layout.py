@@ -1825,6 +1825,8 @@ def test_the_copy_button_copies_the_difference_as_markdown(review, monkeypatch) 
     window = review("1280x800", click, [*click[:2], _coil("C40"), *click[3:]])
     copied = _copies(window, monkeypatch)
 
+    # Its name says "Diff", so that nobody takes it for the step's "Copy 1 rung" button
+    assert window._copy_btn.cget("text") == "Copy Diff"
     assert str(window._copy_btn.cget("state")) == "normal"
     window._copy_btn.invoke()
 
