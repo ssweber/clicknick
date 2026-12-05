@@ -98,6 +98,18 @@ Do each when a branch next touches its file.
 - Export Stripped Project does not notice a change to SC_.mdb during the export.
 - `silenced()` in `ladder/codec_warnings.py` changes the warning filters of the whole process. If another thread
   overlaps it, warnings can stay hidden on stderr for the rest of the session.
+- Review Changes, at the smallest width with the card closed: a grey label that hid leaves no sign. Its text is
+  only in the card's notes, and the "N notes" button is hidden too. Count hidden labels in `_note_count`
+  (`views/review_step_card.py`), or keep "N notes" in view while a label is hidden.
+- Value marks: renumbering a timer (T1/TD1 to T2/TD2) marks the whole box. laddercodec refuses each one-field swap,
+  because the two fields must match. Test linked fields together (`_changed_values` in `services/rung_diff.py`).
+  Counters (CT/CTD) likely do the same.
+- Value marks: two changed values on lines next to each other overlap by 2 px and look like one block. Clip each
+  mark to its own line (`drawing.py`, the value band).
+- Value marks: a constant's type badge comes from another field (`Field.partner`). It can change with no mark, as in
+  Copy(1, DS1) to Copy(1, DF1). This covers Copy Src, Fill Src and Search's value (`ladder/boxes.py`).
+- `test_tab_reaches_each_bar_in_turn` fails now and then because Tk can't read its own `focus.tcl`. It passes when
+  run again.
 - The Address Editor sets its filter notice only in `_apply_filters`. When a build finishes, it recomputes
   neither the notice nor the rows, so a notice can name a rung that the new build no longer has.
 - `tests/test_live_server.py` (`_session_in`, the "folder gone" case) sets the private `AnalysisService._status`
