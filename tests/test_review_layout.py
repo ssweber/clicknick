@@ -68,8 +68,13 @@ def review(tk_root, monkeypatch, tmp_path: Path) -> Iterator[Callable[..., Revie
     monkeypatch.setattr(ReviewChangesWindow, "_show_first_time_tips", lambda _self: None)
 
     def _open(
-        size: str, click: Sequence[Rung], folder: Sequence[Rung], **programs: Sequence[Rung]
+        size: str,
+        click: Sequence[Rung],
+        folder: Sequence[Rung],
+        click_only: dict[str, Sequence[Rung]] | None = None,
+        **programs: Sequence[Rung],
     ) -> ReviewChangesWindow:
+        """Open the window. *programs* are subroutines in the folder, *click_only* in CLICK."""
         class Hidden(ReviewChangesWindow):
             def geometry(self, newGeometry=None):  # noqa: N803 - Tk's name
                 _hide(self, size)
@@ -81,6 +86,8 @@ def review(tk_root, monkeypatch, tmp_path: Path) -> Iterator[Callable[..., Revie
             write_csv(place / "main.csv", list(rungs))
         for name, rungs in programs.items():
             write_csv(after / "subroutines" / f"{name}.csv", list(rungs))
+        for name, rungs in (click_only or {}).items():
+            write_csv(before / "subroutines" / f"{name}.csv", list(rungs))
         saved = SavedProgram(object(), generation=1, csv_dir=before, note="")
         window = Hidden(
             tk_root,
@@ -1869,11 +1876,14 @@ def test_a_right_click_on_a_changed_rung_copies_its_difference(review, monkeypat
     assert right_click(same).index("end") == 0
 
 
-def _menu_labels(window: ReviewChangesWindow, monkeypatch) -> list[str]:
-    """Return the labels of the right-click menu of the first rung of a difference, in the second pane."""
+def _menu_labels(window: ReviewChangesWindow, monkeypatch, *, left: bool = False) -> list[str]:
+    """Return the labels of the right-click menu of the first rung of a difference.
+
+    The rung is in the second pane, or in the first one if *left* is set.
+    """
     menus: list[tk.Menu] = []
     monkeypatch.setattr(tk.Menu, "tk_popup", lambda menu, _x, _y, *_rest: menus.append(menu))
-    pane = window._panes.after_pane
+    pane = window._panes.now if left else window._panes.after_pane
     entry = next(e for e in pane._entries if e.shown.block is not None and e.drawing)
     pane._open_menu(
         SimpleNamespace(widget=pane.canvas, y=entry.top + 2 - pane.scrolled(), x_root=0, y_root=0)
@@ -1917,6 +1927,28 @@ def test_a_difference_that_click_has_gets_no_copy(review, monkeypatch, state: st
     window._copy_difference()
     window._copy_difference(0)
     assert copied == []
+
+
+def test_a_program_only_in_click_can_be_copied_while_it_is_to_be_deleted(
+    review, monkeypatch
+) -> None:
+    click = _coils(1, 5)
+    window = review("1280x800", click, click, click_only={"old": _coils(20, 22)})
+    copied = _copies(window, monkeypatch)
+    row = [name for name, *_rest in window._items].index("subroutines/old.csv")
+    window._select_row(row)
+    _settle(window)
+
+    # The button and the right-click menu agree
+    assert str(window._copy_btn.cget("state")) == "normal"
+    assert "Copy this difference" in _menu_labels(window, monkeypatch, left=True)
+    window._copy_btn.invoke()
+    assert len(copied) == 1
+
+    window._take_var.set(False)
+    window._on_take()  # Untick "Delete it in CLICK"
+    _settle(window)
+    assert str(window._copy_btn.cget("state")) == "disabled"
 
 
 def test_the_changed_cells_are_marked_red_before_and_green_after(review) -> None:

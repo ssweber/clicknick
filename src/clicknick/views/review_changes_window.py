@@ -2136,6 +2136,9 @@ class ReviewChangesWindow(tk.Toplevel):
                 state="disabled" if self._view_name in self._done else "normal",
             )
             self._detail_lbl.configure(text="Kept: CLICK keeps the program" if kept else "")
+            # As on the right-click menu, the delete can be copied until it is done
+            if self._copy_target() is not None:
+                self._copy_btn.configure(state="normal")
             return
         self._take_chk.configure(text="Take this difference")
         change = self._choosable(self._view_name)
