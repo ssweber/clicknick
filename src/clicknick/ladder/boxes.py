@@ -236,8 +236,10 @@ def _modbus_lines(token: Send | Receive) -> list[Line]:
         lines.append(Info("IPAddress", target.ip))
         lines.append(Info("ServerPortNo", str(target.port)))
     lines.append(Info("Slave ID", str(target.device_id), badge=True))
-    if token.function_code is not None:
-        lines.append(Info("Modbus Function Code", f"{token.function_code:02}"))
+    # CLICK shows a code on a box that has none set, such as 16 on a Send of words.
+    code = token.shown_function_code
+    if code is not None:
+        lines.append(Info("Modbus Function Code", f"{code:02}"))
     lines.append(Info("Slave Addr", _remote(token), badge=True))
     # CLICK names the count by what moves. Word Swap shows only for words, as ON or OFF.
     bits = _moves_bits(token)

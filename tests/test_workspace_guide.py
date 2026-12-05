@@ -1,0 +1,175 @@
+"""ClickNick's workspace guides and its permission in the workspace's .claude/settings.json."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from clicknick.services.workspace_guide import (
+    AGENTS_GUIDE,
+    CLICKNICK_CLI_PERMISSION,
+    GUIDE_FILES,
+    README_GUIDE,
+    agents_guide,
+    allow_clicknick_cli,
+    readme_guide,
+    write_guides,
+)
+
+
+def test_allow_adds_the_permission_once_and_keeps_pyrungs(tmp_path):
+    settings = tmp_path / ".claude" / "settings.json"
+    settings.parent.mkdir()
+    settings.write_text(
+        '{"permissions": {"allow": ["Bash(uv run pyrung live *)"]}, "model": "x"}',
+        encoding="utf-8",
+    )
+
+    allow_clicknick_cli(settings)
+    allow_clicknick_cli(settings)
+
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    assert data["permissions"]["allow"] == ["Bash(uv run pyrung live *)", CLICKNICK_CLI_PERMISSION]
+    assert data["model"] == "x"
+
+
+def test_allow_writes_the_file_when_pyrung_wrote_none(tmp_path):
+    settings = tmp_path / ".claude" / "settings.json"
+
+    allow_clicknick_cli(settings)
+
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    assert data == {"permissions": {"allow": [CLICKNICK_CLI_PERMISSION]}}
+
+
+@pytest.mark.parametrize("text", ["[]", '{"permissions": []}', '{"permissions": {"allow": "x"}}'])
+def test_allow_refuses_a_file_of_another_shape(tmp_path, text):
+    settings = tmp_path / "settings.json"
+    settings.write_text(text, encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        allow_clicknick_cli(settings)
+
+
+@pytest.mark.parametrize("kind", ["temporary", "persistent"])
+def test_each_guide_teaches_the_commands_that_pyrung_no_longer_names(kind):
+    guide = agents_guide(kind)
+
+    assert guide.startswith("# ClickNick\n")
+    assert "ClickNick writes this file again on every build" in guide
+    for command in [
+        "clicknick-cli backup",
+        "clicknick-cli restore",
+        "clicknick-cli rung diff",
+        "clicknick-cli rung apply",
+        "clicknick-cli rung verify",
+        "clicknick-cli rung list",
+        "clicknick-cli check",
+        "clicknick-cli tag apply",
+        "clicknick-cli unused C",
+        "**Simulate**",
+        "**PLC Data...**",
+        "backup/older/<time>/src/plc/",
+    ]:
+        assert command in guide, command
+
+
+def _words(text: str) -> str:
+    """Return *text* with every run of spaces and line breaks as one space."""
+    return " ".join(text.split())
+
+
+def test_only_the_temporary_guides_say_that_closing_click_deletes_the_folder():
+    temporary = _words(agents_guide("temporary"))
+    persistent = _words(agents_guide("persistent"))
+
+    assert "When CLICK closes, it deletes this whole folder" in temporary
+    assert "When CLICK closes, it deletes the whole folder" in temporary
+    assert "whole folder" not in persistent
+    assert "When CLICK closes, the folder stays" in persistent
+    assert "When CLICK closes, it deletes this folder" in _words(readme_guide("temporary"))
+    assert "This folder stays when CLICK closes" in _words(readme_guide("persistent"))
+
+
+@pytest.mark.parametrize("kind", ["temporary", "persistent"])
+def test_each_guide_puts_the_costly_facts_first(kind):
+    guide = agents_guide(kind)
+
+    headings = [line for line in guide.splitlines() if line.startswith("## ")]
+    assert headings == [
+        "## First",
+        "## Reach ClickNick",
+        "## This folder",
+        "## Simulation",
+        "## Propose changes",
+        "## After the save",
+        "## Backups",
+    ]
+    first = _words(guide.split("## First")[1].split("## Reach ClickNick")[0])
+    facts = [
+        "When CLICK closes, it deletes this whole folder",
+        "Each time the engineer saves in CLICK, ClickNick builds this folder again",
+        "ask the engineer to click **Simulate**",
+        "`clicknick-cli tag apply` and `clicknick-cli rung apply`",
+    ]
+    if kind == "persistent":
+        assert facts[0] not in first
+        facts = facts[1:]
+    places = [first.find(fact) for fact in facts]
+    assert -1 not in places, facts
+    assert places == sorted(places)
+    this_folder = _words(guide.split("## This folder")[1].split("## Simulation")[0])
+    assert "ask them to save it before you edit `src/plc/`" in this_folder
+
+
+@pytest.mark.parametrize("kind", ["temporary", "persistent"])
+def test_each_guide_says_what_overrides_pyrungs_steps(kind):
+    guide = _words(agents_guide(kind))
+
+    # pyrung's text will name F5, project_to_csv.py and the precedence rule, not ClickNick's
+    assert "F5" not in guide
+    assert "Where the two differ" not in guide
+    assert "Before you run `uv run pyrung live`, ask the engineer to click **Simulate**" in guide
+    # The PLC data file goes in through PLC Data..., not run.py
+    assert "Do not load the file in `run.py`. The next build replaces `run.py`." in guide
+    # rung apply runs the export
+    assert "It runs this folder's `project_to_csv.py`" in guide
+    # The root nicknames.csv is CLICK's, and the agent edits tags.py
+    assert "Read both, but do not edit them. To change a tag, edit `src/plc/tags.py`." in guide
+    assert "clicknick-cli tag set-physical" in guide
+
+
+@pytest.mark.parametrize("kind", ["temporary", "persistent"])
+def test_each_guide_has_the_engineer_told_what_waits_before_a_save(kind):
+    guide = _words(agents_guide(kind))
+
+    assert (
+        "A save in CLICK drops every edit that the engineer has not taken in yet: rungs not "
+        "pasted and tags not synced. Before the engineer saves, tell them which edits still "
+        "wait."
+    ) in guide
+    assert "never let the engineer save" not in guide
+    assert "decides when to save" not in guide
+
+
+@pytest.mark.parametrize("kind", ["temporary", "persistent"])
+def test_the_engineers_note_is_short_and_says_to_save_in_click_last(kind):
+    readme = readme_guide(kind)
+
+    assert readme.startswith("# ClickNick\n")
+    assert "ClickNick writes this file again on every build" in readme
+    assert 5 <= len(readme.splitlines()) <= 10
+    words = _words(readme)
+    assert "click **Simulate** in ClickNick" in words
+    assert "https://pyrung.com/clicknick/help/#review-changes" in words
+    assert "Save in CLICK last." in words
+
+
+@pytest.mark.parametrize("kind", ["temporary", "persistent"])
+def test_write_guides_writes_both_files(tmp_path, kind):
+    write_guides(tmp_path, kind)
+
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted(GUIDE_FILES)
+    assert (tmp_path / AGENTS_GUIDE).read_text(encoding="utf-8") == agents_guide(kind)
+    assert (tmp_path / README_GUIDE).read_text(encoding="utf-8") == readme_guide(kind)

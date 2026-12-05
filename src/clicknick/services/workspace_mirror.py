@@ -21,6 +21,7 @@ from .project_workspace import (
     record_generated_plc_source,
     workspace_writing,
 )
+from .workspace_guide import GUIDE_FILES, write_guides
 
 SIDECAR_NAME = ".clicknick.toml"
 
@@ -30,7 +31,13 @@ MIRROR_OWNED_FILES = (
     Path("nicknames.csv"),
     Path("project_to_csv.py"),
     Path("run.py"),
+    # pyrung's guidance. ClickNick writes both files again on every build.
+    Path("AGENTS.pyrung.md"),
+    Path("README.pyrung.md"),
 )
+# ClickNick's guides. A sync writes them for a persistent workspace and never copies them,
+# because the active workspace's copies can describe a temporary folder.
+MIRROR_GUIDE_FILES = tuple(Path(name) for name in GUIDE_FILES)
 
 # Everything else is copied only when absent. This seeds a new mirror while
 # preserving user-owned tests, docs, environments, and editor configuration.
@@ -356,6 +363,7 @@ def _overlay_onto_mirror(source: Path, mirror: Path) -> MirrorSyncResult:
         source_file = source / relative
         if source_file.is_file():
             copied += _copy_file(source_file, mirror / relative, overwrite=True)
+    write_guides(mirror, "persistent")
 
     # Seed all other useful workspace files only when the mirror does not
     # already own a copy. No target file is ever removed.
@@ -365,7 +373,7 @@ def _overlay_onto_mirror(source: Path, mirror: Path) -> MirrorSyncResult:
             continue
         if any(relative == root or root in relative.parents for root in owned_roots):
             continue
-        if relative in MIRROR_OWNED_FILES:
+        if relative in MIRROR_OWNED_FILES or relative in MIRROR_GUIDE_FILES:
             continue
         copied += _copy_file(path, mirror / relative, overwrite=False)
 

@@ -21,7 +21,8 @@ from __future__ import annotations
 
 import queue
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from functools import partial
 from multiprocessing.connection import Listener
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -66,6 +67,20 @@ class _Request:
         self.command = command
         self.done = threading.Event()
         self.result: str = "ERROR: timed out waiting for the app"
+
+
+def _tag_key(tags: Mapping[str, int], store: AddressStore | None, name: str) -> int | None:
+    """Return the addr_key of *name* in *tags*, or of the system point that has it as nickname.
+
+    The workspace names a system point by its system tag, so its nickname is not in *tags*.
+    """
+    key = tags.get(name)
+    if key is not None or store is None:
+        return key
+    from ..services.tag_names import system_tag_keys
+
+    points = store.get_addr_keys_for_nickname(name) & system_tag_keys()
+    return next(iter(points)) if len(points) == 1 else None
 
 
 class LiveServer:
@@ -193,7 +208,7 @@ class LiveServer:
             # Resolve tag names against the workspace's names. A build that fails after
             # publishing the workspace keeps the previous build's analysis, and that
             # analysis has the previous build's names.
-            resolve_tag = analysis.project_tag_to_addr_key.get
+            resolve_tag = partial(_tag_key, analysis.project_tag_to_addr_key, self._get_store())
 
         show_address_editor = self._open_editor
 

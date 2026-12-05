@@ -610,7 +610,9 @@ def dispatch(ctx: DispatchContext, command: str) -> str:
         notes = ""
         warning = getattr(ctx.analysis, "build_warning", None)
         if warning:
-            notes = f"NOTE: {warning}\n"
+            # A warning can span lines. Every line starts with NOTE:, so a reader can tell
+            # the notes from the check's own output.
+            notes = "".join(f"NOTE: {line}\n" for line in warning.splitlines() if line.strip())
         if selection is not None:
             selection.sync(project_dir)
             notes += "".join(f"NOTE: {item.describe()}\n" for item in selection.take_dropped())

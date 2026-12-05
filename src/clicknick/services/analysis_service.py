@@ -7,22 +7,33 @@ return sets of addr_keys, and the address editor filters its rows by those sets.
 
 from __future__ import annotations
 
-import codecs
 import enum
 import json
 import shutil
 import tempfile
 import threading
 import traceback
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
-from pyclickplc.addresses import get_addr_key, iter_address_slots
+from pyclickplc.addresses import (
+    get_addr_key,
+    iter_address_slots,
+    normalize_address,
+    parse_address,
+)
 from pyrung.click import OldCommentFormError, SystemNicknameRepair, SystemNicknameRepairRequired
 
 from ..utils.click_temp import scr_files
+from .workspace_guide import (
+    GUIDE_FILES,
+    WorkspaceKind,
+    allow_clicknick_cli,
+    write_guides,
+)
 
 if TYPE_CHECKING:
     from pyclickplc import UnknownModule
@@ -31,8 +42,6 @@ if TYPE_CHECKING:
 
     from ..models.address_row import AddressRow
     from .program_check_selection import ProgramCheckSelection
-
-WorkspaceKind = Literal["temporary", "persistent"]
 
 
 def _is_old_comment_form(exc: BaseException) -> bool:
@@ -345,21 +354,19 @@ def read_analog_inputs(csv_dir: Path) -> frozenset[str]:
 _TagMaps = tuple[dict[str, int], dict[int, str]]
 
 
-def _build_tag_addr_key_map(
-    nickname_csv: Path | None,
-    nickname_rows: Mapping[int, AddressRow],
-) -> _TagMaps:
+def _build_tag_addr_key_map(nickname_csv: Path | None) -> _TagMaps:
     """Return the tag_name -> addr_key map and the addr_key -> tag_name map of every address.
 
     ``tag_names`` gets the names by asking pyrung to read *nickname_csv*. That file is the
     nicknames.csv of the snapshot that the code was generated from. The names therefore match
-    the code, whichever version of pyrung is installed. An address with no nickname is named
-    by its display address (e.g. "X001").
+    the code, whichever version of pyrung is installed. An SC or SD address with a system tag
+    has that tag's name, such as ``rtc.month`` for SD21. Any other address with no nickname is
+    named by its display address (e.g. "X001").
     """
     from .tag_names import tag_names
 
     keys = (get_addr_key(memory_type, address) for memory_type, address in iter_address_slots())
-    key_to_tag = tag_names(nickname_csv, nickname_rows, keys)
+    key_to_tag = tag_names(nickname_csv, keys)
     tag_to_key = {tag: addr_key for addr_key, tag in key_to_tag.items()}
     return tag_to_key, key_to_tag
 
@@ -372,17 +379,17 @@ _GENERATED_FILE_NAMES = {
     "nicknames.csv",
     "project_to_csv.py",
     "run.py",
-    # pyrung's own guidance, rewritten with the program on every save.
+    # pyrung's guidance and ClickNick's, rewritten with the program on every save.
     "AGENTS.pyrung.md",
     "README.pyrung.md",
+    *GUIDE_FILES,
 }
-#: The user's guidance files. ClickNick changes them only to put back a missing line that
-#: points to pyrung's guidance. There is one exception. A file that an older pyrung wrote in
-#: full is renamed to ``*.previous.md``, and pyrung's generated file takes its place.
-_WORKSPACE_GUIDANCE_FILES = {"AGENTS.md", "README.md"}
-#: The pointer line that pyrung writes into each of them starts with this.
-_GUIDANCE_MARKER = "<!-- pyrung:guidance -->"
-#: An older pyrung wrote all of the text in these files, and such a file contains this marker.
+#: The user's own files that pyrung seeds. In a file that is already there, pyrung rewrites
+#: only the line that holds its marker, so the build copies the workspace's files in first
+#: (``_stage_user_seeds``).
+_USER_SEEDS = ("AGENTS.md", "README.md", "CLAUDE.md")
+#: An older pyrung wrote all of the text in AGENTS.md or README.md, and such a file contains
+#: this marker. It has no marked line, so pyrung would leave its old text in place.
 _OLD_GUIDANCE_MARKER = "<!-- pyrung:workspace-lifecycle:start -->"
 _EXPORT_IGNORE = shutil.ignore_patterns(".venv", "__pycache__", "*.pyc")
 
@@ -421,63 +428,80 @@ def _copy_missing(source: Path, destination: Path) -> None:
         shutil.copy2(source, destination)
 
 
-def _refresh_workspace_guidance(source: Path, destination: Path) -> None:
-    """Keep the user's AGENTS.md / README.md pointing at pyrung's guidance file.
+def _written_whole_by_old_pyrung(raw: bytes) -> bool:
+    """Return True if *raw* is an AGENTS.md or README.md that an older pyrung wrote in full."""
+    return _OLD_GUIDANCE_MARKER.encode("utf-8") in raw
 
-    The file belongs to the user. If its pointer line is missing, put it back under the
-    file's title, or on top if the file has no title. Change nothing else, with one
-    exception. An older pyrung wrote all of the text in some of these files, and such a file
-    still contains that pyrung's marker. All of its text is out-of-date guidance. Rename it
-    to ``*.previous.md`` and write the file that pyrung has just generated in its place.
+
+def _stage_user_seeds(persist_dir: Path, staged_dir: Path) -> dict[str, bytes]:
+    """Copy the workspace's AGENTS.md, README.md and CLAUDE.md into *staged_dir*, unchanged.
+
+    pyrung then finds each file there and rewrites only its marked line. Return the bytes
+    of each file that was copied, so that the publish step can tell whether the user changed
+    the file during the build.
+
+    A file that an older pyrung wrote in full is not copied. pyrung then writes a fresh seed,
+    and the publish step moves the old file aside. A file that cannot be read is not copied
+    either, and the build leaves it as it is.
     """
-    generated = source.read_text(encoding="utf-8")
-    pointer = next(
-        (line for line in generated.splitlines() if line.startswith(_GUIDANCE_MARKER)), None
-    )
-    if pointer is None:
-        return
-    # Only a pointer line is at stake. If the file is not UTF-8 (an ANSI file), or cannot be
-    # read or replaced, leave it as it is and let the build go on.
-    try:
-        raw = destination.read_bytes()
-        existing = raw.decode("utf-8-sig")
-    except (OSError, UnicodeDecodeError):
-        return
-    if _GUIDANCE_MARKER in existing:
-        return
-    encoding = "utf-8-sig" if raw.startswith(codecs.BOM_UTF8) else "utf-8"
-    newline = "\r\n" if b"\r\n" in raw else "\n"
-    existing = existing.replace("\r\n", "\n")
-    try:
-        if _OLD_GUIDANCE_MARKER in existing:
-            destination.replace(destination.with_name(f"{destination.stem}.previous.md"))
-            refreshed = generated
-            encoding, newline = "utf-8", None
-        else:
-            # Put the pointer under the file's title if it opens with one, otherwise on top.
-            title, _, body = existing.partition("\n")
-            if title.startswith("# "):
-                body = body.lstrip("\n")
-                refreshed = f"{title}\n\n{pointer}\n\n{body}"
-            else:
-                refreshed = f"{pointer}\n\n{existing}"
-        staging = destination.with_suffix(f"{destination.suffix}.clicknick-guidance")
+    copied: dict[str, bytes] = {}
+    for name in _USER_SEEDS:
         try:
-            staging.write_text(refreshed, encoding=encoding, newline=newline)
-            staging.replace(destination)
-        finally:
-            staging.unlink(missing_ok=True)
+            raw = (persist_dir / name).read_bytes()
+        except OSError:
+            continue
+        if _written_whole_by_old_pyrung(raw):
+            continue
+        (staged_dir / name).write_bytes(raw)
+        copied[name] = raw
+    return copied
+
+
+def _publish_user_seed(staged: Path, destination: Path, copied: bytes | None) -> None:
+    """Copy the seed file *staged* to *destination* in the workspace, if that is safe.
+
+    *copied* holds the bytes that ``_stage_user_seeds`` copied from *destination*, or None.
+
+    - If the workspace has no such file, copy it.
+    - If the file was copied in, write pyrung's version only if the user has not changed the
+      file since. Otherwise the next build updates it.
+    - If an older pyrung wrote the whole file, rename it to ``*.previous.md`` and write
+      pyrung's fresh seed in its place. Its text is all out-of-date guidance.
+
+    Leave the file alone in every other case, and when it cannot be read or replaced.
+    """
+    try:
+        if not destination.exists():
+            shutil.copy2(staged, destination)
+            return
+        current = destination.read_bytes()
+        if copied is not None:
+            if current == copied and staged.read_bytes() != copied:
+                staging = destination.with_name(f"{destination.name}.clicknick-guidance")
+                try:
+                    shutil.copy2(staged, staging)
+                    staging.replace(destination)
+                finally:
+                    staging.unlink(missing_ok=True)
+        elif _written_whole_by_old_pyrung(current):
+            destination.replace(destination.with_name(f"{destination.stem}.previous.md"))
+            shutil.copy2(staged, destination)
     except OSError:
         pass
 
 
-def _publish_generated_project(staged_dir: Path, persist_dir: Path) -> None:
+def _publish_generated_project(
+    staged_dir: Path, persist_dir: Path, user_seeds: Mapping[str, bytes] | None = None
+) -> None:
     """Copy a fully generated project from *staged_dir* into the workspace *persist_dir*.
 
     If the user edited the workspace's src/plc, back it up first so that the edits are not
     lost. Wait for any backup or restore of the workspace that is under way. Hold the
     workspace's lock from that backup until the new source is recorded as generated.
+
+    *user_seeds* is what ``_stage_user_seeds`` returned (``_publish_user_seed``).
     """
+    user_seeds = user_seeds or {}
     from .project_workspace import (
         _replace_tree,
         _replace_trees,
@@ -506,8 +530,8 @@ def _publish_generated_project(staged_dir: Path, persist_dir: Path) -> None:
                 _replace_tree(child, destination)
             elif child.name in _GENERATED_FILE_NAMES:
                 shutil.copy2(child, destination)
-            elif child.name in _WORKSPACE_GUIDANCE_FILES and destination.is_file():
-                _refresh_workspace_guidance(child, destination)
+            elif child.name in _USER_SEEDS:
+                _publish_user_seed(child, destination, user_seeds.get(child.name))
             else:
                 _copy_missing(child, destination)
         # Remove outputs that this generation does not write, such as csv_output/.
@@ -563,6 +587,34 @@ def _read_program(scr_folder: Path, csv_dir: Path) -> None:
             raise _missing_files_error(scr_folder, missing)
 
 
+@contextmanager
+def _import_warnings(texts: list[str] | None) -> Iterator[None]:
+    """Add the text of each warning that pyrung issues in the block to *texts*, once.
+
+    If *texts* is None, pass pyrung's warnings on. Pass on each laddercodec warning too.
+    pyrung reads the CSVs that ``program_save`` wrote, and that save already reported what
+    laddercodec found in CLICK's rungs.
+    """
+    from ..ladder.codec_warnings import pass_on, recording_import
+
+    try:
+        with recording_import() as (found, own):
+            yield
+    finally:
+        # Also when the importer raises, so that no recorded warning is lost
+        pass_on(found)
+        if texts is None:
+            pass_on(own)
+        else:
+            texts.extend(text for text in dict.fromkeys(map(str, own)) if text not in texts)
+
+
+def _pyrung_warning_text(texts: list[str]) -> str:
+    """Return the build warning that lists pyrung's import warnings in *texts*."""
+    listed = "\n".join(f"- {text}" for text in texts)
+    return f"pyrung warned about CLICK's program while it built the workspace:\n{listed}"
+
+
 def _regenerate_persisted_project(
     csv_dir: Path,
     nickname_csv: Path | None,
@@ -570,6 +622,7 @@ def _regenerate_persisted_project(
     *,
     analog_inputs: frozenset[str],
     workspace_kind: WorkspaceKind = "temporary",
+    import_warnings: list[str] | None = None,
 ) -> Path:
     """Generate the pyrung project in a temporary folder beside *persist_dir*, then copy it in.
 
@@ -577,6 +630,12 @@ def _regenerate_persisted_project(
     *nickname_csv* if there is one. The workspace receives the project only after the whole
     project has been generated. The function records *analog_inputs* in csv/, because
     `tag apply` regenerates the code from csv/.
+
+    If *import_warnings* is a list, each warning that pyrung issues while it reads the CSVs
+    is added to it (``_import_warnings``). Otherwise those warnings are passed on.
+
+    *workspace_kind* picks the text about where the folder lives in ClickNick's guide files
+    (``write_guides``).
     """
     from pyrung.click import ladder_to_pyrung_project
 
@@ -590,16 +649,21 @@ def _regenerate_persisted_project(
         csv_persist.mkdir()
         _copy_missing(csv_dir, csv_persist)
         _write_analog_inputs(csv_persist, analog_inputs)
+        write_guides(staged_dir, workspace_kind)
+        user_seeds = _stage_user_seeds(persist_dir, staged_dir)
 
-        ladder_to_pyrung_project(
-            csv_persist,
-            nickname_csv=csv_persist / nickname_csv.name if nickname_csv is not None else None,
-            analog_inputs=analog_inputs,
-            output_dir=staged_dir,
-            index=True,
-            workspace_kind=workspace_kind,
-        )
-        _publish_generated_project(staged_dir, persist_dir)
+        with _import_warnings(import_warnings):
+            ladder_to_pyrung_project(
+                csv_persist,
+                nickname_csv=csv_persist / nickname_csv.name if nickname_csv is not None else None,
+                analog_inputs=analog_inputs,
+                output_dir=staged_dir,
+                index=True,
+                host_guides=list(GUIDE_FILES),
+            )
+        # pyrung no longer allows clicknick-cli. A workspace that has this file keeps its own.
+        allow_clicknick_cli(staged_dir / ".claude" / "settings.json")
+        _publish_generated_project(staged_dir, persist_dir, user_seeds)
     return persist_dir
 
 
@@ -623,6 +687,7 @@ def _build_graph(
     every address by its display address.
 
     *on_warning* receives a message when the build goes on without something it could not read.
+    It also receives one message that lists the warnings of pyrung's importer, each once.
     """
     from pyrung.click import ladder_to_pyrung
 
@@ -638,8 +703,11 @@ def _build_graph(
         if nickname_rows is not None:
             nickname_csv = _write_nicknames_csv(csv_dir, nickname_rows)
 
-        code = ladder_to_pyrung(csv_dir, nickname_csv=nickname_csv, analog_inputs=analog_inputs)
-        tag_maps = _build_tag_addr_key_map(nickname_csv, nickname_rows or {})
+        # pyrung's importer may warn twice about the same rung, once for each call below
+        import_warnings: list[str] = []
+        with _import_warnings(import_warnings):
+            code = ladder_to_pyrung(csv_dir, nickname_csv=nickname_csv, analog_inputs=analog_inputs)
+        tag_maps = _build_tag_addr_key_map(nickname_csv)
 
         # Write the generated source to the workspace before running it. The user can inspect
         # and repair the source even if running it does not produce a Program.
@@ -651,9 +719,13 @@ def _build_graph(
                 persist_dir,
                 analog_inputs=analog_inputs,
                 workspace_kind=workspace_kind,
+                import_warnings=import_warnings,
             )
             if on_project_generated is not None:
                 on_project_generated(project_dir, tag_maps)
+
+    if import_warnings and on_warning is not None:
+        on_warning(_pyrung_warning_text(import_warnings))
 
     namespace: dict[str, object] = {}
     exec(compile(code, "<analysis>", "exec"), namespace)  # noqa: S102
@@ -784,7 +856,8 @@ class AnalysisService:
         """The warning from the latest build that succeeded, or None.
 
         The build reads CLICK's Project.ini for the analog inputs. If pyclickplc cannot read it,
-        the build goes on without them and this property says so.
+        the build goes on without them and this property says so. It also lists the warnings
+        that pyrung issued while it read CLICK's program. A blank line separates two warnings.
         """
         result = self._result
         return result.warning if result is not None else None
@@ -989,8 +1062,7 @@ class AnalysisService:
 
         Call it from a background thread. The main thread reads the results that it stores.
         When *persist_dir* is given, the pyrung project is also written to disk.
-        *workspace_kind* chooses which lifecycle guidance pyrung writes into the generated
-        docs.
+        *workspace_kind* picks the text about where the folder lives in ClickNick's guide.
 
         If the pipeline raises, the status becomes FAILED and the reason is recorded, unless
         a newer build or request has taken over. Either way, the exception is raised again.
@@ -1060,7 +1132,7 @@ class AnalysisService:
                 tag_to_addr_key=tag_to_key,
                 addr_key_to_tag=key_to_tag,
                 project_dir=project_dir,
-                warning="\n".join(warnings) or None,
+                warning="\n\n".join(warnings) or None,
                 undecoded=undecoded,
                 undecoded_notice=notice,
             )
@@ -1091,6 +1163,20 @@ class AnalysisService:
         if self._result is None:
             return frozenset()
         return frozenset(self._result.dataview.tags) & frozenset(self._result.tag_to_addr_key)
+
+    def known_tag(self, text: str) -> str | None:
+        """Return the name in ``known_tag_names()`` that *text* stands for, or None.
+
+        *text* is a tag name or the address of an SC or SD point.
+        """
+        known = self.known_tag_names()
+        if text in known:
+            return text
+        address = normalize_address(text)
+        if address is None or not address.startswith(("SC", "SD")):
+            return None
+        tag = self.addr_key_to_tag.get(get_addr_key(*parse_address(address)))
+        return tag if tag in known else None
 
     def get_role_keys(self, role: str) -> set[int]:
         """Return addr_keys for tags with the given role.

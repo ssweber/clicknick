@@ -55,7 +55,14 @@ and the nicknames from its database, and generates the workspace again.
   pyclickplc reads no option slot either, so the build has only the expansion modules' inputs. In both cases
   the build stores a warning in `AnalysisResult.warning` (`AnalysisService.build_warning`).
   `ConnectionSession.build_warning_to_report` hands it to the main window once, and `clicknick-cli check`
-  prints it as a `NOTE:` line. `OSError` still fails the build.
+  prints it with `NOTE:` at the start of each line. `OSError` still fails the build.
+- The build calls pyrung's importer twice, once for the code and once for the workspace's files. Each call
+  runs inside `codec_warnings.recording_import()`. That block does not take the lock of `recording()`, so the
+  Tk thread never waits for a build. The build keeps
+  each UserWarning that its own thread issues, once by its text, and stores the list as one more entry of
+  `AnalysisResult.warning`. A blank line separates two entries. laddercodec's warnings in the same call are
+  passed on and stay out of the build warning, because `program_save` already reported those rungs. A warning
+  from another thread never reaches the build warning.
 - pyrung leaves every rung after an `undecoded()` marker out of the Program, in the same main program or
   subroutine. The build stores the CLICK rungs that the markers stand in for
   (`AnalysisService.undecoded_rungs`) and pyrung's `undecoded_notice()` (`undecoded_notice`) beside the
@@ -64,6 +71,33 @@ and the nicknames from its database, and generates the workspace again.
   at them. `AnalysisService.run_validation()` returns the findings together with the rungs from the same
   result. If a build finishes during the check, the rungs still describe the program that was checked.
   `clicknick-cli check` checks `src/plc/main.py`, so it reads the markers from that file.
+- pyrung's generated files say nothing about ClickNick. Everything that an AI assistant needs to know about
+  ClickNick is in `services/workspace_guide.py`. When ClickNick's commands, menus or workspace rules change,
+  change that text too.
+- The workspace build writes `AGENTS.clicknick.md` (for an AI assistant) and `README.clicknick.md` (for the
+  engineer) at the workspace root, before it calls `ladder_to_pyrung_project` (`write_guides(staged_dir,
+  workspace_kind)`). A build replaces both files (`_GENERATED_FILE_NAMES`). A sync to a mirror writes the
+  persistent guides there with `write_guides(mirror, "persistent")`. It never copies the active workspace's
+  guides, because those can be the temporary ones.
+- The build passes `GUIDE_FILES` to pyrung as `host_guides`. pyrung links both guides from its own files.
+  `AGENTS.pyrung.md` then leaves out how to start a session and how to get changes into CLICK, and
+  `README.pyrung.md` leaves out its link on getting changes into CLICK. ClickNick's guides say both.
+- The guides do not say how to start a session without **Simulate**, or how to export the program without
+  `rung apply`.
+- pyrung's `.claude/settings.json` allows only `uv run pyrung live`. The build adds `Bash(clicknick-cli *)` to it
+  (`allow_clicknick_cli`) before it publishes the folder. A workspace that already has the file keeps its own.
+- The user owns `AGENTS.md`, `README.md` and `CLAUDE.md`. pyrung updates only the line in each that holds
+  `<!-- pyrung:guidance -->`, and only in a file that is already in its output folder. So the build copies
+  the workspace's three files into the staging folder first (`_stage_user_seeds`), and pyrung updates them
+  there. ClickNick never edits that line itself. pyrung's rule decides every case: a file with no marked line
+  stays as it is, an old one-line `CLAUDE.md` gets the new seed, and a file that is not UTF-8 stays as it is.
+- The publish step writes a seed back only if the workspace's file still holds the bytes that were copied in
+  (`_publish_user_seed`). If the user changed it during the build, the next build updates it.
+- A file that an older pyrung wrote in full holds `<!-- pyrung:workspace-lifecycle:start -->` and no marked
+  line. pyrung would leave its old guidance in place, so the build does not copy it in. The publish step
+  renames it to `*.previous.md` and writes pyrung's new seed in its place.
+- A mirror sync copies these three files only when the mirror has none. The next build into the mirror updates
+  the marked line in the user's own copies.
 
 ## rung diff and rung verify
 

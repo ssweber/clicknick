@@ -211,8 +211,6 @@ def _generate(
             analog_inputs=analog_inputs,
             output_dir=project_dir,
             index=True,
-            # The copy lies outside CLICK's temp folder, and closing CLICK does not delete it
-            workspace_kind="persistent",
         )
     except ValueError as exc:
         # The temporary folder is gone by the time that the user reads this

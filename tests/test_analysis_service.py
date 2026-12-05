@@ -6,9 +6,11 @@ so these tests focus on the mapping and query layers using a mock graph.
 
 from __future__ import annotations
 
+import json
 import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -43,6 +45,16 @@ from clicknick.services.project_workspace import (
     older_plc_backups,
     plc_source_is_modified,
 )
+from clicknick.services.workspace_guide import (
+    AGENTS_GUIDE,
+    CLICKNICK_CLI_PERMISSION,
+    GUIDE_FILES,
+    README_GUIDE,
+    agents_guide,
+    allow_clicknick_cli,
+    readme_guide,
+    write_guides,
+)
 
 
 class TestBuildTagAddrKeyMap:
@@ -54,7 +66,7 @@ class TestBuildTagAddrKeyMap:
             y1: AddressRow(memory_type="Y", address=1, nickname="MotorOut"),
             y2: AddressRow(memory_type="Y", address=2, nickname="PumpRun"),
         }
-        tag_to_key, key_to_tag = _build_tag_addr_key_map(_write_nicknames_csv(tmp_path, rows), rows)
+        tag_to_key, key_to_tag = _build_tag_addr_key_map(_write_nicknames_csv(tmp_path, rows))
         assert tag_to_key["MotorOut"] == y1
         assert tag_to_key["PumpRun"] == y2
         assert key_to_tag[y1] == "MotorOut"
@@ -68,14 +80,12 @@ class TestBuildTagAddrKeyMap:
             )
         }
 
-        _tag_to_key, key_to_tag = _build_tag_addr_key_map(
-            _write_nicknames_csv(tmp_path, rows), rows
-        )
+        _tag_to_key, key_to_tag = _build_tag_addr_key_map(_write_nicknames_csv(tmp_path, rows))
 
         assert key_to_tag[sd132] == "SD132"
 
     def test_unnamed_addresses_fall_back_to_display_address(self):
-        tag_to_key, key_to_tag = _build_tag_addr_key_map(None, {})
+        tag_to_key, key_to_tag = _build_tag_addr_key_map(None)
         x1 = get_addr_key("X", 1)
         assert tag_to_key["X001"] == x1
         assert key_to_tag[x1] == "X001"
@@ -96,7 +106,7 @@ class TestBuildTagAddrKeyMap:
             for entry in TagMap.from_nickname_file(nickname_csv).tags()
         }
 
-        _tag_to_key, key_to_tag = _build_tag_addr_key_map(nickname_csv, rows)
+        _tag_to_key, key_to_tag = _build_tag_addr_key_map(nickname_csv)
 
         # If pyrung gives an address no tag, the map names it by its address. The generated code
         # does the same.
@@ -104,21 +114,29 @@ class TestBuildTagAddrKeyMap:
             key: pyrung_names.get(key, row.display_address) for key, row in rows.items()
         }
 
-    def test_clicks_system_points_keep_their_nicknames(self, tmp_path):
-        sc1, sd9 = get_addr_key("SC", 1), get_addr_key("SD", 9)
+    @pytest.mark.parametrize("named", [True, False])
+    def test_a_system_point_has_the_name_of_its_system_tag(self, tmp_path, named):
+        """The program names SC1 ``sys.always_on``, whatever CLICK calls it."""
+        sc1, sd21 = get_addr_key("SC", 1), get_addr_key("SD", 21)
+        sc20 = get_addr_key("SC", 20)
         rows = {
             sc1: AddressRow(memory_type="SC", address=1, nickname="_Always_ON"),
-            sd9: AddressRow(
-                memory_type="SD", address=9, nickname="_Scan_Counter", data_type=DataType.INT
+            sd21: AddressRow(
+                memory_type="SD", address=21, nickname="_RTC_Month", data_type=DataType.INT
             ),
+            sc20: AddressRow(memory_type="SC", address=20, nickname="_I/O Module Error"),
         }
 
-        _tag_to_key, key_to_tag = _build_tag_addr_key_map(
-            _write_nicknames_csv(tmp_path, rows), rows
+        tag_to_key, key_to_tag = _build_tag_addr_key_map(
+            _write_nicknames_csv(tmp_path, rows) if named else None
         )
 
-        assert (key_to_tag[sc1], key_to_tag[sd9]) == ("_Always_ON", "_Scan_Counter")
-        assert key_to_tag[get_addr_key("SC", 2)] == "SC2"
+        assert (key_to_tag[sc1], key_to_tag[sd21]) == ("sys.always_on", "rtc.month")
+        assert (tag_to_key["sys.always_on"], tag_to_key["rtc.month"]) == (sc1, sd21)
+        assert "_RTC_Month" not in tag_to_key
+        # pyrung has no system tag for SC20 or SC12
+        assert key_to_tag[sc20] == ("_I/O Module Error" if named else "SC20")
+        assert key_to_tag[get_addr_key("SC", 12)] == "SC12"
 
     def test_an_unnamed_slot_of_a_block_has_the_name_the_program_gives_it(self, tmp_path):
         """pyrung names the slots of a ``:block`` range after the block.
@@ -133,7 +151,7 @@ class TestBuildTagAddrKeyMap:
             ),
         }
 
-        tag_to_key, key_to_tag = _build_tag_addr_key_map(_write_nicknames_csv(tmp_path, rows), rows)
+        tag_to_key, key_to_tag = _build_tag_addr_key_map(_write_nicknames_csv(tmp_path, rows))
 
         names = [key_to_tag[get_addr_key("C", n)] for n in range(1, 6)]
         assert names == ["Fill_A", "Fill2", "Fill3", "Fill4", "C5"]
@@ -142,7 +160,7 @@ class TestBuildTagAddrKeyMap:
         assert "C3" not in tag_to_key
 
     def test_covers_every_address_slot(self):
-        tag_to_key, key_to_tag = _build_tag_addr_key_map(None, {})
+        tag_to_key, key_to_tag = _build_tag_addr_key_map(None)
         assert len(key_to_tag) == sum(1 for _ in iter_address_slots())
         assert len(tag_to_key) == len(key_to_tag)
 
@@ -561,6 +579,23 @@ class TestAnalysisServiceLifecycle:
         assert svc.is_available
         svc.invalidate()
         assert not svc.is_available
+
+    def test_a_system_point_is_found_by_tag_name_or_address(self):
+        sd21, sc4 = get_addr_key("SD", 21), get_addr_key("SC", 4)
+        svc = AnalysisService()
+        maps = {"rtc.month": sd21, "sys.clock_10ms": sc4, "Rinse": get_addr_key("C", 1)}
+        svc._result = AnalysisResult(
+            dataview=SimpleNamespace(tags={"rtc.month", "Rinse"}),
+            program=MagicMock(),
+            tag_to_addr_key=maps,
+            addr_key_to_tag={key: tag for tag, key in maps.items()},
+        )
+
+        for text in ("rtc.month", "SD21", "sd21"):
+            assert svc.known_tag(text) == "rtc.month", text
+        assert svc.known_tag("Rinse") == "Rinse"
+        for text in ("SC4", "C1", "Drain"):
+            assert svc.known_tag(text) is None, text
 
     def test_known_tag_names(self):
         svc = _make_service_with_mock_graph(
@@ -1191,22 +1226,6 @@ def test_regeneration_rewrites_pyrungs_guidance_and_keeps_the_users(tmp_path):
     assert (persist / "AGENTS.pyrung.md").read_text(encoding="utf-8") == "fresh guidance\n"
 
 
-def test_regeneration_puts_a_missing_pointer_back(tmp_path):
-    persist = tmp_path / "Example Workspace"
-    persist.mkdir()
-    (persist / "AGENTS.md").write_text("My own notes.\n", encoding="utf-8")
-
-    _publish_generated_project(_staged_guidance(tmp_path / "staged"), persist)
-
-    assert (persist / "AGENTS.md").read_text(encoding="utf-8") == f"{_POINTER}\n\nMy own notes.\n"
-
-    (persist / "AGENTS.md").write_text("# Line 1\n\nMy own notes.\n", encoding="utf-8")
-    _publish_generated_project(_staged_guidance(tmp_path / "staged-again"), persist)
-    assert (persist / "AGENTS.md").read_text(encoding="utf-8") == (
-        f"# Line 1\n\n{_POINTER}\n\nMy own notes.\n"
-    ), "under the user's title"
-
-
 def test_guidance_written_whole_by_an_older_pyrung_moves_aside(tmp_path):
     persist = tmp_path / "Example Workspace"
     persist.mkdir()
@@ -1247,16 +1266,103 @@ def test_an_ansi_guidance_file_does_not_stop_the_build(tmp_path):
     assert (persist / "src" / "plc" / "main.py").read_text(encoding="utf-8") == "generated two\n"
 
 
-def test_a_guidance_file_with_a_bom_gets_the_pointer_under_its_title(tmp_path):
+_MARKER = "<!-- pyrung:guidance -->"
+_SEEDS = ("AGENTS.md", "README.md", "CLAUDE.md")
+
+
+def _marked_line(text: str) -> str:
+    return next(line for line in text.splitlines() if _MARKER in line)
+
+
+def _fresh_seeds(tmp_path, monkeypatch):
+    """Return the CLICK files of an invented project, and the seeds of a new workspace."""
+    scr, _rows = _two_programs(tmp_path, monkeypatch)
+    fresh = tmp_path / "fresh"
+    assert AnalysisService().build(scr, scr / "made_up.mdb", fresh)
+    return scr, {name: (fresh / name).read_text(encoding="utf-8") for name in _SEEDS}
+
+
+@pytest.mark.parametrize(
+    ("bom", "newline"), [(b"", "\n"), (b"", "\r\n"), (b"\xef\xbb\xbf", "\r\n")]
+)
+def test_a_build_rewrites_only_the_marked_line_of_the_users_seeds(
+    tmp_path, monkeypatch, bom, newline
+) -> None:
+    """An older workspace gets the links to ClickNick's guides. The user's notes stay."""
+    scr, fresh = _fresh_seeds(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    old_line = f"{_MARKER} Read [AGENTS.pyrung.md](AGENTS.pyrung.md) first."
+    notes = ["## Notes", "", "Station 3 prox is flaky."]
+
+    def seed(line: str) -> bytes:
+        return bom + newline.join(["# Machine: Line1", "", line, "", *notes, ""]).encode("utf-8")
+
+    for name in ("AGENTS.md", "README.md"):
+        (workspace / name).write_bytes(seed(old_line))
+
+    assert AnalysisService().build(scr, scr / "made_up.mdb", workspace)
+
+    for name, guide in [("AGENTS.md", AGENTS_GUIDE), ("README.md", README_GUIDE)]:
+        new_line = _marked_line(fresh[name])
+        assert f"[{guide}]({guide})" in new_line
+        assert (workspace / name).read_bytes() == seed(new_line)
+
+
+def test_a_build_adds_the_guides_to_an_old_one_line_claude_md(tmp_path, monkeypatch) -> None:
+    scr, fresh = _fresh_seeds(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+
+    assert AnalysisService().build(scr, scr / "made_up.mdb", workspace)
+
+    claude = (workspace / "CLAUDE.md").read_text(encoding="utf-8")
+    assert claude == fresh["CLAUDE.md"]
+    assert f"@{AGENTS_GUIDE}" in _marked_line(claude)
+
+
+@pytest.mark.parametrize("marked", [True, False])
+def test_a_build_changes_a_users_claude_md_only_on_its_marked_line(
+    tmp_path, monkeypatch, marked
+) -> None:
+    """pyrung's rule: a file with a marked line gets the new line, and any other stays."""
+    scr, fresh = _fresh_seeds(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    old_line = f"@AGENTS.pyrung.md {_MARKER}" if marked else "@AGENTS.pyrung.md"
+    user = ["@AGENTS.md", "@notes/line1.md", old_line, "Ask before you change a timer.", ""]
+    (workspace / "CLAUDE.md").write_text("\n".join(user), encoding="utf-8")
+
+    assert AnalysisService().build(scr, scr / "made_up.mdb", workspace)
+
+    if marked:
+        user[2] = _marked_line(fresh["CLAUDE.md"])
+    assert (workspace / "CLAUDE.md").read_text(encoding="utf-8") == "\n".join(user)
+
+
+def test_a_build_leaves_an_ansi_seed_as_it_is(tmp_path, monkeypatch) -> None:
+    scr, _fresh = _fresh_seeds(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    ansi = f"# Line 1\r\n\r\n{_MARKER} Old words.\r\n\r\nOven at 180\N{DEGREE SIGN}C.\r\n"
+    (workspace / "AGENTS.md").write_bytes(ansi.encode("cp1252"))
+
+    assert AnalysisService().build(scr, scr / "made_up.mdb", workspace)
+
+    assert (workspace / "AGENTS.md").read_bytes() == ansi.encode("cp1252")
+    assert (workspace / "src" / "plc").is_dir()
+
+
+def test_a_seed_that_the_user_changed_during_the_build_stays(tmp_path):
     persist = tmp_path / "Example Workspace"
     persist.mkdir()
-    (persist / "AGENTS.md").write_bytes(b"\xef\xbb\xbf# Line 2\r\n\r\nMy own notes.\r\n")
+    (persist / "AGENTS.md").write_text("edited during the build\n", encoding="utf-8")
+    staged = _staged_guidance(tmp_path / "staged")
 
-    _publish_generated_project(_staged_guidance(tmp_path / "staged"), persist)
+    _publish_generated_project(staged, persist, {"AGENTS.md": b"as copied in\n"})
 
-    assert (persist / "AGENTS.md").read_bytes() == (
-        b"\xef\xbb\xbf# Line 2\r\n\r\n" + _POINTER.encode() + b"\r\n\r\nMy own notes.\r\n"
-    )
+    assert (persist / "AGENTS.md").read_text(encoding="utf-8") == "edited during the build\n"
 
 
 def test_a_folder_that_cannot_be_copied_leaves_the_last_one(tmp_path, monkeypatch):
@@ -1538,13 +1644,16 @@ def test_a_build_reads_clicks_files_once_and_publishes_every_file(tmp_path, monk
     expected = tmp_path / "expected"
     (expected / "csv").mkdir(parents=True)
     program.program_save(scr, expected / "csv", index=True)
+    write_guides(expected, "temporary")
     ladder_to_pyrung_project(
         expected / "csv",
         nickname_csv=_write_nicknames_csv(expected / "csv", rows),
         analog_inputs=frozenset(),
         output_dir=expected,
         index=True,
+        host_guides=list(GUIDE_FILES),
     )
+    allow_clicknick_cli(expected / ".claude" / "settings.json")
     (expected / "csv" / "analog_inputs.json").write_text("[]\n", encoding="utf-8")
     save = MagicMock(side_effect=program.program_save)
     monkeypatch.setattr("clicknick.ladder.program.program_save", save)
@@ -1558,6 +1667,60 @@ def test_a_build_reads_clicks_files_once_and_publishes_every_file(tmp_path, monk
     assert published == _files(expected)
     assert program.read_legacy_encodings(workspace / "csv")
     assert program.read_unread_comments(workspace / "csv")
+
+
+@pytest.mark.parametrize(
+    ("kind", "shown", "left_out"),
+    [
+        ("temporary", "When CLICK closes, it deletes the whole folder", "the folder stays"),
+        ("persistent", "When CLICK closes, the folder stays", "deletes the whole folder"),
+    ],
+)
+def test_a_build_writes_clicknicks_guides_beside_pyrungs(
+    tmp_path, monkeypatch, kind, shown, left_out
+) -> None:
+    scr, _rows = _two_programs(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+
+    assert AnalysisService().build(scr, scr / "made_up.mdb", workspace, kind)
+
+    agents = (workspace / AGENTS_GUIDE).read_text(encoding="utf-8")
+    readme = (workspace / README_GUIDE).read_text(encoding="utf-8")
+    assert agents == agents_guide(kind)
+    assert readme == readme_guide(kind)
+    words = " ".join(agents.split())
+    assert shown in words
+    assert left_out not in words
+    # pyrung's own files say nothing about ClickNick
+    for name in ("AGENTS.pyrung.md", "README.pyrung.md"):
+        assert "ClickNick" not in (workspace / name).read_text(encoding="utf-8")
+
+
+def test_a_build_replaces_clicknicks_guides_and_another_kind_rewrites_them(
+    tmp_path, monkeypatch
+) -> None:
+    scr, _rows = _two_programs(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+    assert AnalysisService().build(scr, scr / "made_up.mdb", workspace, "temporary")
+    (workspace / AGENTS_GUIDE).write_text("an edit\n", encoding="utf-8")
+
+    assert AnalysisService().build(scr, scr / "made_up.mdb", workspace, "persistent")
+
+    assert (workspace / AGENTS_GUIDE).read_text(encoding="utf-8") == agents_guide("persistent")
+    assert (workspace / README_GUIDE).read_text(encoding="utf-8") == readme_guide("persistent")
+
+
+def test_a_build_lets_claude_code_run_clicknick_cli(tmp_path, monkeypatch) -> None:
+    """pyrung's settings.json no longer allows clicknick-cli, so ClickNick adds it."""
+    scr, _rows = _two_programs(tmp_path, monkeypatch)
+    workspace = tmp_path / "workspace"
+
+    assert AnalysisService().build(scr, scr / "made_up.mdb", persist_dir=workspace)
+
+    settings = json.loads((workspace / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    allow = settings["permissions"]["allow"]
+    assert CLICKNICK_CLI_PERMISSION in allow
+    assert "Bash(uv run pyrung live *)" in allow
 
 
 def _lose_scr2(monkeypatch, scr, when: str) -> None:

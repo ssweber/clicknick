@@ -127,6 +127,6 @@ def linked_feedbacks(csv_dir: Path) -> frozenset[str]:
     try:
         rows = CsvDataSource(str(path)).load_all_addresses()
         linked = [key for key, row in rows.items() if declares_link(row.comment)]
-        return frozenset(tag_names(path, rows, linked).values()) if linked else frozenset()
+        return frozenset(tag_names(path, linked).values()) if linked else frozenset()
     except (OSError, ValueError):
         return frozenset()

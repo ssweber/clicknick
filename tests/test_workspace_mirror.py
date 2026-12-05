@@ -20,6 +20,13 @@ from clicknick.services.project_workspace import (
     plc_source_is_modified,
     record_generated_plc_source,
 )
+from clicknick.services.workspace_guide import (
+    AGENTS_GUIDE,
+    README_GUIDE,
+    agents_guide,
+    readme_guide,
+    write_guides,
+)
 from clicknick.services.workspace_mirror import (
     ProjectWorkspaceConfig,
     WorkspacePairing,
@@ -348,6 +355,50 @@ def test_sync_overwrites_only_owned_paths_and_never_deletes(tmp_path: Path) -> N
     assert not (mirror / "backup" / "src").exists()
     assert not (mirror / ".venv").exists()
     assert not (mirror / ".clicknick.toml").exists()
+
+
+def test_sync_replaces_pyrungs_guidance_and_keeps_the_users(tmp_path: Path) -> None:
+    """A mirror made before ClickNick added its guide used to keep pyrung's old files."""
+    source = _write_workspace(tmp_path / "active", main="proposal\n")
+    (source / "AGENTS.pyrung.md").write_text("guidance\n\n## ClickNick\n", encoding="utf-8")
+    (source / "README.pyrung.md").write_text("readme with the guide line\n", encoding="utf-8")
+    (source / "AGENTS.md").write_text("generated seed\n", encoding="utf-8")
+    mirror = tmp_path / "Example Workspace"
+    mirror.mkdir()
+    (mirror / "AGENTS.pyrung.md").write_text("old guidance\n", encoding="utf-8")
+    (mirror / "README.pyrung.md").write_text("old readme\n", encoding="utf-8")
+    (mirror / "AGENTS.md").write_text("user notes\n", encoding="utf-8")
+
+    sync_workspace_to_mirror(source, mirror)
+
+    assert (mirror / "AGENTS.pyrung.md").read_text(encoding="utf-8") == (
+        "guidance\n\n## ClickNick\n"
+    )
+    assert (mirror / "README.pyrung.md").read_text(encoding="utf-8") == (
+        "readme with the guide line\n"
+    )
+    assert (mirror / "AGENTS.md").read_text(encoding="utf-8") == "user notes\n"
+
+
+@pytest.mark.parametrize("old_mirror_guides", [False, True])
+def test_sync_writes_the_persistent_guides_into_the_mirror(
+    tmp_path: Path, old_mirror_guides: bool
+) -> None:
+    """The active workspace is temporary, so its guides say that CLICK deletes the folder."""
+    source = _write_workspace(tmp_path / "active", main="proposal\n")
+    write_guides(source, "temporary")
+    mirror = tmp_path / "Example Workspace"
+    mirror.mkdir()
+    if old_mirror_guides:
+        (mirror / AGENTS_GUIDE).write_text("old agent guide\n", encoding="utf-8")
+        (mirror / README_GUIDE).write_text("old engineer note\n", encoding="utf-8")
+
+    sync_workspace_to_mirror(source, mirror)
+
+    assert (mirror / AGENTS_GUIDE).read_text(encoding="utf-8") == agents_guide("persistent")
+    assert (mirror / README_GUIDE).read_text(encoding="utf-8") == readme_guide("persistent")
+    assert "deletes this folder" in readme_guide("temporary")
+    assert "deletes this folder" not in (mirror / README_GUIDE).read_text(encoding="utf-8")
 
 
 def test_keeping_a_mirrors_edited_source_keeps_its_earlier_backup(tmp_path: Path) -> None:

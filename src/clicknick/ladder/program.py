@@ -245,9 +245,10 @@ _V4_ONLY_LISTED = 5
 def check_click_version(rungs: list[Rung], *, click_v4: bool, first_rung: int = 1) -> None:
     """Raise NeedsClickV4Error if *rungs* need CLICK v4 and the target is older.
 
-    An older CLICK accepts a v4 rung on paste without complaint and silently changes it.
-    So this raises before anything reaches the clipboard. *first_rung* numbers the rungs in
-    the message.
+    An older CLICK accepts some v4 rungs on paste without complaint and silently changes
+    them. CLICK 3.92's Fill dialog refuses a hex digit into TXT, and nobody has tested a paste
+    of that Fill there. So this raises before anything reaches the clipboard. *first_rung*
+    numbers the rungs in the message.
     """
     if click_v4:
         return
@@ -258,9 +259,9 @@ def check_click_version(rungs: list[Rung], *, click_v4: bool, first_rung: int = 
     if len(lines) > _V4_ONLY_LISTED:
         lines[_V4_ONLY_LISTED:] = [f"  ...and {len(lines) - _V4_ONLY_LISTED} more"]
     raise NeedsClickV4Error(
-        "These rungs need CLICK v4. The CLICK window runs an older version, and it would "
-        "change them on paste without a warning. Paste them into CLICK v4 instead:\n"
-        + "\n".join(lines)
+        "These rungs need CLICK v4. The CLICK window runs an older version, and it may "
+        "refuse them, or change them on paste without a warning. Paste them into CLICK v4 "
+        "instead:\n" + "\n".join(lines)
     )
 
 

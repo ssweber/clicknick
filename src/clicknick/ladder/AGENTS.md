@@ -10,12 +10,12 @@ The encoder/decoder core lives in the standalone [`laddercodec`](https://github.
 - **codec_warnings.py** — Records every warning that laddercodec issues and gives each one a rule. Run every
   laddercodec call that reads CLICK's bytes or writes a CSV inside `recording()`, and pass what it records to
   `sort_warnings`. A laddercodec warning with no rule counts as a rung that ClickNick cannot read. When
-  laddercodec adds a warning class, add its rule there. Keep each block to one laddercodec call. One lock
-  guards every block, and the Tk thread waits for it while the build worker saves. A call whose result
-  ClickNick only shows, such as `csv_rows` in `_rung_summary` (`services/rung_diff.py`), records too and
-  passes everything on (`pass_on`). Never call `sort_warnings`, `pass_on` or `pass_on_legacy` inside a
-  `recording()` block. On the same thread, the block would record a laddercodec warning passed on there a
-  second time.
+  laddercodec adds a warning class, add its rule there. Keep each block to one laddercodec call. Only one
+  `recording()` block runs at a time, so the Tk thread can wait for one call by the build worker. A call
+  whose result ClickNick only shows, such as `csv_rows` in `_rung_summary` (`services/rung_diff.py`),
+  records too and passes everything on (`pass_on`). Never call `sort_warnings`, `pass_on` or
+  `pass_on_legacy` inside a `recording()` block. On the same thread, the block would record a laddercodec
+  warning passed on there a second time.
 
 `program_save` leaves out each rung comment that laddercodec cannot read (`Rule.COMMENT`). The rung keeps its
 logic. The save records each such comment, by program and CLICK rung number, in `unread_comments.json` beside
@@ -115,8 +115,9 @@ The layout follows these rules:
 - *marks* names the condition cells and the instruction rows that changed. Each one gets a filled rectangle
   in the mark colour of its side behind it. If `marks.comment` is set, the comment's text gets one too. The
   pale background of the whole rung is the pane's job.
-- Send and Receive show a Modbus function code only when the rung sets one. laddercodec works out CLICK's
-  default code in private functions, so ClickNick does not copy those rules.
+- Send and Receive show the Modbus function code from laddercodec's `shown_function_code`. That is the code
+  that the rung sets, or the default code that CLICK shows when the rung sets none. ClickNick does not work
+  out the default itself. If laddercodec cannot work it out, the box shows no code line.
 
 To add an instruction type, add a row to `BOXES`, and add a rung of it to `BOX_RUNGS` in
 `tests/ladder/drawing_samples.py`. `test_every_box_table_row_has_a_test` fails until you do.
