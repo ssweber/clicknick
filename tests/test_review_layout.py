@@ -19,6 +19,7 @@ import pytest
 from laddercodec import Coil, Rung, read_csv, write_csv
 
 from clicknick.connection_session import SavedProgram
+from clicknick.ladder.drawing import Text
 from clicknick.services.rung_diff import PaneRow, RungPanes, ShownRung
 from clicknick.views.review_changes_window import ProposalSource, ReviewChangesWindow
 from clicknick.views.review_step_card import CardLine, StepCard, StepCardView
@@ -1783,6 +1784,27 @@ def test_a_rung_shows_its_pyrung_text_when_the_pointer_rests_on_it(hidden, monke
     assert shown == ["out(Motor0)"]
     canvas.event_generate("<Leave>")
     assert view.now.tip._entry is None
+
+
+def test_the_tip_of_a_rung_has_each_cut_name_in_full(hidden, monkeypatch) -> None:
+    view = _panes(hidden, "600x500", _content(2, 1, trim=False))
+    shown: list[str] = []
+    monkeypatch.setattr(type(view.now.tip), "_show", lambda tip, text, _x, _y: shown.append(text))
+    entry = view.now._entries[1]
+    # A nickname on two lines, and a field name cut short. Both lines of the nickname keep it.
+    entry.drawing.shapes.extend(
+        [
+            Text(0, 0, "Main_Tank_Inl", "nick", full="Main_Tank_Inlet_Valve_Op"),
+            Text(0, 9, "et_Valve_Op", "nick", full="Main_Tank_Inlet_Valve_Op"),
+            Text(0, 20, "Preset_Val…", "bold", full="Preset_Value_Of_Step"),
+        ]
+    )
+
+    view.now.canvas.event_generate("<Motion>", x=40, y=entry.top + 5 - view.y())
+    time.sleep(0.7)
+    _settle(view)
+
+    assert shown == ["out(Motor0)\n\nIn full:\nMain_Tank_Inlet_Valve_Op\nPreset_Value_Of_Step"]
 
 
 def _copies(window: ReviewChangesWindow, monkeypatch) -> list[str]:

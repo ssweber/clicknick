@@ -85,8 +85,9 @@ The layout follows these rules:
   - The nickname on an output, such as a Timer's done bit, wraps at a quarter of the limit (52 px at 210 px).
     This leaves the box room for its fields. A long nickname takes two lines and ends in "…".
   - A name, a nickname or a title that still does not fit ends in "…". Its `Text` keeps the whole text in
-    `full`. Review Changes shows no tooltip for `full` yet. Its tooltip shows the rung's pyrung code, which
-    has the whole formula and every address.
+    `full`. The tooltip of a rung in Review Changes shows its pyrung code, which has the whole comment, the
+    whole formula and every address. Under the code, it lists each `full` (`_in_full` in
+    `views/rung_panes.py`).
 
   Without `box_max`, a box is as wide as CLICK draws it.
 - At the smallest Review Changes window, 760x480, each pane is 361 px wide and the limit is 210 px. Without

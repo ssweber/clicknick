@@ -292,6 +292,20 @@ def _band(rung: ShownRung) -> str:
     return "skipped" if rung.number is None else "kept"
 
 
+def _in_full(drawing: RungDrawing) -> str:
+    """Return the lines that add the whole text of each name that *drawing* cuts or wraps.
+
+    A nickname, a field name or a title that is too long ends in "…", or goes on two lines.
+    The pyrung code does not hold them. Return "" if *drawing* has none.
+    """
+    names = dict.fromkeys(
+        shape.full for shape in drawing.shapes if isinstance(shape, Text) and shape.full
+    )
+    if not names:
+        return ""
+    return "\n\nIn full:\n" + "\n".join(names)
+
+
 class _RungTip:
     """Shows a drawn rung's pyrung text while the pointer rests on the rung."""
 
@@ -315,9 +329,8 @@ class _RungTip:
         if entry is None or entry.drawing is None:
             return
         self._entry = entry
-        self._job = canvas.after(
-            _TIP_DELAY, lambda: self._show(entry.shown.text, event.x_root, event.y_root)
-        )
+        text = entry.shown.text + _in_full(entry.drawing)
+        self._job = canvas.after(_TIP_DELAY, lambda: self._show(text, event.x_root, event.y_root))
 
     def _show(self, text: str, x: int, y: int) -> None:
         self._job = ""
