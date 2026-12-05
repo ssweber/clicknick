@@ -172,14 +172,17 @@ class CellMarks:
     """The parts of one rung that changed, for Review Changes.
 
     *side* is ``"goes"`` (a rung that goes away, red) or ``"new"`` (a new rung, green). *cells* holds the
-    ``(row, column)`` condition cells that changed, and *rows* the rows whose instruction changed.
-    *comment* is set when the rung's comment changed.
+    ``(row, column)`` condition cells that changed, and *rows* the rows whose instruction changed as a
+    whole. *comment* is set when the rung's comment changed. *values* holds ``(row, field)`` pairs. Each
+    one names a value in the box of that row's instruction that changed, such as ``(0, "preset")``.
+    Only those values are marked, not the whole box.
     """
 
     side: str
     cells: frozenset[tuple[int, int]] = frozenset()
     rows: frozenset[int] = frozenset()
     comment: bool = False
+    values: frozenset[tuple[int, str]] = frozenset()
 
 
 @dataclass
@@ -298,6 +301,8 @@ class _Layout:
         # The marks of changed contacts, and the bands along changed wires that run down (mark_cell)
         self._cell_boxes: list[Rect] = []
         self._down_bands: list[Rect] = []
+        # The instruction rows whose changed values the box could not mark one by one (box)
+        self._whole: set[int] = set()
 
     # ------------------------------------------------------------ small helpers
 
@@ -426,6 +431,31 @@ class _Layout:
         x1, y1, x2, y2 = bbox(out, self.m)
         return [Rect(x1 - 2, y1 - 1, x2 + 2, y2 + 1, fill=f"mark.{self.marks.side}"), *out]
 
+    def changed_values(self, row: int) -> set[str]:
+        """Return the fields of the instruction in *row* whose values changed (`CellMarks.values`)."""
+        if self.marks is None:
+            return set()
+        return {key for r, key in self.marks.values if r == row}
+
+    def mark_values(
+        self, out: list[Shape], pieces: Sequence[tuple[str, list[Shape], tuple[float, float]]]
+    ) -> None:
+        """Put a mark behind each changed value of a box, at the front of *out*.
+
+        Each piece is a field's name, the shapes of its value with any nickname, and the top and
+        bottom of the mark. A mark starts and ends on whole pixels, 2 px out from the value's text.
+        """
+        if self.marks is None:
+            return
+        fill = f"mark.{self.marks.side}"
+        marks: list[Shape] = []
+        for _key, shapes, (top, bottom) in pieces:
+            x1, _y1, x2, _y2 = bbox(shapes, self.m)
+            marks.append(
+                Rect(math.floor(x1) - 2, math.floor(top), math.ceil(x2) + 2, math.ceil(bottom), fill=fill)
+            )
+        out[:0] = marks
+
     # ------------------------------------------------------------ the whole rung
 
     def run(self) -> RungDrawing:
@@ -495,7 +525,9 @@ class _Layout:
             self.instruction(
                 out, rung.instructions[r], kind, r0, r1, x_af, wires, tops, heights, reaches
             )
-            if self.marks is not None and r in self.marks.rows:
+            # Only a box marks its changed values one by one. Any other instruction is marked whole.
+            whole = r in self._whole or (kind != "box" and bool(self.changed_values(r)))
+            if self.marks is not None and (r in self.marks.rows or whole):
                 out = self.mark(out)
             self.shapes.extend(out)
             outputs.extend(out)
@@ -1057,12 +1089,13 @@ class _Layout:
                     fitted.append(Info(line.name, ""))
                 for i, value in enumerate(line.values):
                     head = heads[i] if i < len(heads) else ""
-                    fitted.append(Field(head, (value,), line.partner))
+                    keys = line.keys[i : i + 1]
+                    fitted.append(Field(head, (value,), line.partner, keys))
             elif isinstance(line, Info) and line.name and line.text:
                 badge = m.badge + 3 if line.badge else 0
                 wide = m.width(line.name, "bold") + m.line + badge + m.width(line.text, "addr")
                 if wide > room:
-                    fitted += [Info(line.name, ""), Info("", line.text, line.badge)]
+                    fitted += [Info(line.name, ""), Info("", line.text, line.badge, line.key)]
                 else:
                     fitted.append(line)
             elif isinstance(line, Plain):
@@ -1299,8 +1332,13 @@ class _Layout:
             out.append(Text(bx + pad + m.width(bold, "bold"), ty, plain, "addr", "ink", "nw"))
         if spec.oneshot and getattr(token, "oneshot", False):
             self.pulse(out, bx + pad + title_w + 3, ty + (m.line - m.badge) / 2)
+        # The values that changed: each one's field, its shapes, and the top and bottom of its mark
+        wanted = self.changed_values(r0)
+        pieces: list[tuple[str, list[Shape], tuple[float, float]]] = []
         if corner:
             out.append(Text(bx + w - pad, ty, corner, "addr", "ink", "ne"))
+            if spec.corner_key in wanted:
+                pieces.append((spec.corner_key, out[-1:], self.band(out[-1:])))
 
         # Lines
         y = ty + m.line
@@ -1316,9 +1354,12 @@ class _Layout:
             if isinstance(line, Field):
                 mid = y + 1.5 * m.line
                 out.append(self.fitted_text(bx + pad, mid, line.name, "bold", "w", name_w))
+                # Each value's field and its shapes, its nickname included
+                values: list[tuple[str, list[Shape]]] = []
                 for i, value in enumerate(line.values):
                     if not value:
                         continue
+                    start = len(out)
                     cx = col_x[i] + cols[i] / 2
                     vw = self.operand_width(value)
                     self.operand(out, cx - vw / 2, mid, value, line.partner)
@@ -1342,8 +1383,13 @@ class _Layout:
                                 nickname if shown != nickname else "",
                             )
                         )
+                    values.append((line.keys[i] if i < len(line.keys) else "", out[start:]))
+                # The marks of the values on one line share their top and bottom
+                band = self.band([s for _key, shapes in values for s in shapes])
+                pieces += [(key, shapes, band) for key, shapes in values if key in wanted]
             elif isinstance(line, Info):
                 out.append(self.fitted_text(bx + pad, y, line.name, "bold", "nw", w - 2 * pad))
+                first = len(out)
                 if not line.text:
                     pass  # A narrow box puts the text on the next line
                 elif line.badge:
@@ -1361,6 +1407,8 @@ class _Layout:
                             "ne",
                         )
                     )
+                if line.key in wanted and out[first:]:
+                    pieces.append((line.key, out[first:], self.band(out[first:])))
             elif isinstance(line, Plain):
                 out.append(
                     Text(bx + pad, y, self.fit(line.text, "addr", w - 2 * pad), "addr", "ink", "nw")
@@ -1375,24 +1423,50 @@ class _Layout:
                 self.numbered(out, line, bx + pad, y)
             y += h
 
-        self.outputs(out, token, spec, bx + w, wires[r0])
+        addresses = self.outputs(out, token, spec, bx + w, wires[r0])
+        pieces += [(key, shapes, self.band(shapes)) for key, shapes in addresses if key in wanted]
+        if not wanted:
+            return
+        if wanted <= {key for key, _shapes, _band in pieces}:
+            self.mark_values(out, pieces)
+        else:
+            # A changed value that the box does not show on its own: the whole box is marked
+            self._whole.add(r0)
 
-    def outputs(self, out: list[Shape], token: Any, spec: BoxSpec, x: float, y: float) -> None:
-        """Draw the outputs of a box whose right edge is at *x* and whose first wire is at *y*."""
+    def band(self, shapes: Sequence[Shape]) -> tuple[float, float]:
+        """Return the top and bottom of the mark behind *shapes*: 1 px out from them."""
+        _x1, y1, _x2, y2 = bbox(shapes, self.m)
+        return y1 - 1, y2 + 1
+
+    def outputs(
+        self, out: list[Shape], token: Any, spec: BoxSpec, x: float, y: float
+    ) -> list[tuple[str, list[Shape]]]:
+        """Draw the outputs of a box whose right edge is at *x* and whose first wire is at *y*.
+
+        Return the field of each output and the shapes of its address and nickname.
+        """
         m = self.m
         icon = spec.icon(token)
         # Like CLICK, the first output is on the box's first wire and each next one is a row lower. A
         # nickname keeps right of the label under the wire above it.
         above = ""
+        addresses: list[tuple[str, list[Shape]]] = []
         for i, output in enumerate(spec.outputs(token)):
             lo = x + (m.width(above, "small") + 4 if above else 2)
-            self.output(out, output, x, y + i * self.output_step(), icon if i == 0 else "", lo)
+            shapes = self.output(
+                out, output, x, y + i * self.output_step(), icon if i == 0 else "", lo
+            )
+            addresses.append((output.key, shapes))
             above = output.label
+        return addresses
 
     def output(
         self, out: list[Shape], output: Any, x: float, y: float, icon: str, lo: float
-    ) -> None:
-        """Draw one output of a box on its wire at *y*. Its nickname stays right of *lo*."""
+    ) -> list[Shape]:
+        """Draw one output of a box on its wire at *y*. Its nickname stays right of *lo*.
+
+        Return the shapes of the output's address and nickname.
+        """
         m = self.m
         # The label sits under the wire, so the wire is at least as long as the label.
         stub = max(round(2.4 * m.line), m.width(output.label, "small") + 4)
@@ -1403,6 +1477,7 @@ class _Layout:
             cx = x + stub + r
             out.append(Oval(x + stub, y - r, x + stub + 2 * r, y + r))
             bottom = y - r - 1
+            first = len(out)
             self.operand(
                 out,
                 cx - self.operand_width(output.address) / 2,
@@ -1412,24 +1487,31 @@ class _Layout:
             self.nickname(
                 out, output.address, cx, bottom - m.line, lo, cx + m.cell, self.output_nick_width()
             )
+            address = out[first:]
             if icon:
                 # CLICK draws the icon of an Out mode under the circle.
                 size = self.icon_size(icon)
                 self.icon(out, icon, x + stub + r - size / 2, y + r + 4 + size / 2)
-        elif isinstance(output, Word):
+            return address
+        if isinstance(output, Word):
             bracket = round(0.5 * m.line)
             out.append(Line(x + stub, y - bracket, x + stub, y + bracket))
             out.append(Line(x + stub, y - bracket, x + stub + 3, y - bracket))
             out.append(Line(x + stub, y + bracket, x + stub + 3, y + bracket))
+            first = len(out)
             end = self.operand(out, x + stub + 3, y, output.address) + 2
+            address = out[first:]
             out.append(Line(end + 2, y - bracket, end + 2, y + bracket))
             out.append(Line(end + 2, y - bracket, end - 1, y - bracket))
             out.append(Line(end + 2, y + bracket, end - 1, y + bracket))
             # CLICK puts the nickname of a word output above its bracket, as on a Search's Result.
             cx = (x + stub + end + 2) / 2
+            first = len(out)
             self.nickname(
                 out, output.address, cx, y - bracket - 1, lo, cx + m.cell, self.output_nick_width()
             )
+            return address + out[first:]
+        return []
 
     def pattern_width(self, line: Pattern) -> float:
         m = self.m
@@ -1510,13 +1592,18 @@ def used_columns(rung: Rung) -> int:
     return used
 
 
-def has_box(rung: Rung) -> bool:
-    """Return True if the output column of *rung* holds an instruction box.
+def is_box(token: object) -> bool:
+    """Return True if the instruction *token* draws as a box.
 
     These are not boxes: a coil, Out (Toggle), End, Return, Next, Break, Continue and Call. Every other
     instruction is a box, such as a Timer or a Copy.
     """
-    return any(not isinstance(token, str) and _kind(token) == "box" for token in rung.instructions)
+    return not isinstance(token, str) and _kind(token) == "box"
+
+
+def has_box(rung: Rung) -> bool:
+    """Return True if the output column of *rung* holds an instruction box (`is_box`)."""
+    return any(is_box(token) for token in rung.instructions)
 
 
 def comment_runs(comment: str | None) -> list[list[tuple[str, bool]]]:
@@ -1630,6 +1717,7 @@ __all__ = [
     "column_widths",
     "comment_runs",
     "is_address",
+    "is_box",
     "lay_out_rung",
     "used_columns",
 ]
