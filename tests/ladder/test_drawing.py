@@ -1137,3 +1137,16 @@ def test_a_contacts_middle_has_as_many_empty_pixels_on_each_side():
     left, right = sorted(s.x1 for s in lines if s.width == 2)
     (shaft,) = [s.x1 for s in lines if s.width == 1 and left < s.x1 < right]
     assert shaft - (left + 1) == (right - 2) - shaft
+
+
+@pytest.mark.parametrize("columns", [None, [201.0], [201.5], [237.0]])
+def test_a_compare_sign_sits_the_same_way_between_its_bars_at_any_column_width(columns):
+    # An odd column width puts the cell's middle on a half pixel. Tk rounds a half pixel one way
+    # for a line and another way for text, so the middle is rounded to a whole pixel first.
+    rung = read_rungs(rung_lines([(wired("DS1>5"), "out(C1)")]))[0]
+    drawing = lay_out_rung(rung, M, columns=columns)
+    left, right = sorted(s.x1 for s in drawing.shapes if isinstance(s, Line) and s.width == 2)[:2]
+    (sign,) = [s for s in drawing.shapes if isinstance(s, Text) and s.text == ">"]
+    assert left == int(left)
+    # The sign sits as far from the left bar as from the right one
+    assert sign.x - left == right - sign.x

@@ -619,7 +619,9 @@ class _Layout:
     def contact(self, out: list[Shape], token: Any, x: float, y: float, wide: float) -> None:
         """Draw the contact *token* in a column that starts at *x* and is *wide* pixels wide."""
         m = self.m
-        cx = x + wide / 2
+        # The middle is a whole pixel. Tk rounds a half pixel one way for a line and another way for
+        # text, and the bars, the arrow and the sign must all start from the same pixel.
+        cx = math.floor(x + wide / 2)
         g, h = m.gap / 2 + 2, m.bar
         out.append(Line(x, y, cx - g, y))
         # A 2 px line at x covers the pixels x - 1 and x, and a 1 px line at cx covers the pixel cx.
