@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 import tkinter as tk
 
-from clicknick.ladder.drawing import Arc, CellMarks, Line, lay_out_rung
+from clicknick.ladder.drawing import Arc, CellMarks, Line, Poly, lay_out_rung
 from clicknick.widgets.rung_canvas import COLORS, FontSet, arc_pixels, line_ends, paint
 
 from .drawing_samples import MIX, one_rung, read_rungs
@@ -77,16 +77,30 @@ def test_600_rungs_lay_out_and_paint_in_time(tk_root):
 
 
 def test_a_wire_reaches_the_pixel_at_its_far_end():
-    # Windows leaves out a line's last pixel, so the wire gets one more past its far end
+    # Windows leaves out the last pixel a line reaches. A wire drawn either way runs from its
+    # lower end to one pixel past its higher end, so it inks both ends.
     assert line_ends(Line(10, 5, 20, 5)) == (10, 5, 21, 5)
-    assert line_ends(Line(20, 5, 10, 5)) == (21, 5, 10, 5)
+    assert line_ends(Line(20, 5, 10, 5)) == (10, 5, 21, 5)
     assert line_ends(Line(10, 5, 10, 30)) == (10, 5, 10, 31)
-    assert line_ends(Line(10, 30, 10, 5)) == (10, 31, 10, 5)
+    assert line_ends(Line(10, 30, 10, 5)) == (10, 5, 10, 31)
 
 
 def test_a_slanted_or_thick_line_keeps_its_ends():
     assert line_ends(Line(0, 10, 10, 0)) == (0, 10, 10, 0)
     assert line_ends(Line(5, 0, 5, 9, width=2)) == (5, 0, 5, 9)
+
+
+def test_a_triangle_is_outlined_in_its_fill_colour(tk_root):
+    fonts = FontSet(tk_root)
+    canvas = tk.Canvas(tk_root)
+    try:
+        drawing = lay_out_rung(one_rung("out(Y001)", "X001"), fonts.metrics())
+        drawing.shapes[:] = [Poly((10, 10, 16, 10, 13, 17), fill="ink")]
+        paint(canvas, drawing, fonts)
+        (item,) = canvas.find_all()
+        assert canvas.itemcget(item, "outline") == canvas.itemcget(item, "fill")
+    finally:
+        canvas.destroy()
 
 
 def _pixels(runs):

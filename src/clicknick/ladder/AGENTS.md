@@ -60,8 +60,9 @@ The drawing has three parts:
 - **widgets/rung_canvas.py** is the Tk side. `FontSet` makes one Tk font for each role and measures text.
   `paint` makes a Canvas item for each shape. `COLORS` maps each colour role to a colour. Windows draws some
   shapes off by a pixel, so `paint` adjusts three of them:
-  - A 1 px wire across or down gets one more pixel past its far end (`line_ends`). Windows leaves out
-    the last pixel of a line, and corners would have a gap.
+  - A 1 px wire across or down runs from its lower end to one pixel past its higher end (`line_ends`),
+    whichever way the layout drew it. Windows leaves out the last pixel that a line reaches, and corners
+    would have a gap.
   - A 1 px arc, such as each half of a coil's ( ), is drawn as runs of pixels (`arc_pixels`). The two
     halves are then mirror images.
   - A triangle gets an outline in its fill colour. An arrowhead that points down then sits on its shaft

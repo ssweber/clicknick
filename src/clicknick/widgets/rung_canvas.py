@@ -94,16 +94,16 @@ def line_ends(s: Line) -> tuple[float, float, float, float]:
     """Return the two ends of *s* to give Tk, so that its pixels reach both ends.
 
     Windows leaves out the last pixel of a line. A 1 px wire across or down that should meet
-    another wire then stops one pixel short of it, and a corner has a gap. Such a wire gets one
-    more pixel past its far end.
+    another wire then stops one pixel short of it, and a corner has a gap. Such a wire runs from
+    its lower end to one pixel past its higher end, whichever way the layout drew it.
     """
     x1, y1, x2, y2 = s.x1, s.y1, s.x2, s.y2
     if s.width != 1:
         return x1, y1, x2, y2
     if y1 == y2 and x1 != x2:
-        return (x1, y1, x2 + 1, y2) if x2 > x1 else (x1 + 1, y1, x2, y2)
+        return min(x1, x2), y1, max(x1, x2) + 1, y2
     if x1 == x2 and y1 != y2:
-        return (x1, y1, x2, y2 + 1) if y2 > y1 else (x1, y1 + 1, x2, y2)
+        return x1, min(y1, y2), x2, max(y1, y2) + 1
     return x1, y1, x2, y2
 
 
