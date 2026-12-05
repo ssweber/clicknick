@@ -34,9 +34,10 @@ Under the views, the page lists the lines of the SVG that changed.
   name. `timer-on-delay.csv` draws as `pictures/timer-on-delay.svg`.
 - `specimen.toml` holds the invented nicknames that the pictures show. It also lists the extra pictures
   that draw a rung another way, for example with the changed cells marked, or with no nicknames.
-- `pictures/` holds the SVGs. A rung that has an instruction box draws twice. `<name>.svg` is at full
-  width. `<name>.box210.svg` uses the box limit that Review Changes uses in its smallest window (210 px),
-  so the box's text wraps.
+- `pictures/` holds the SVGs. `<name>.svg` is the rung at full width. A rung that has an instruction box
+  is also drawn with the box limit that Review Changes uses in its smallest window (210 px). The limit
+  makes a wide box stack its fields and wrap its text. If that changes the drawing, the script writes
+  it as `<name>.box210.svg`. If the drawing stays the same, there is no `.box210` file.
 - `metrics.json` holds the width of each character in each font, and each font's line height.
 - `specimen.py` is the script that the Make targets run.
 
@@ -64,8 +65,9 @@ make specimen-measure UV_NO_SYNC=1
 
 Run it only when the fonts or the app's font sizes change (`FAMILY` or `FONT_SPECS` in
 `widgets/rung_canvas.py`). It measures each printable ASCII character and "…" with the real Segoe UI. It
-also measures any other character in a text that the specimen draws, such as a comment or a nickname. Run it on Windows at 100% scale. Then run
-`make specimen` and commit `metrics.json` with the pictures. Most pictures will change.
+also measures any other character in a text that the specimen draws, such as a comment or a nickname. Run
+it on Windows at 100% scale. Then run `make specimen` and commit `metrics.json` with the pictures. Most
+pictures will change.
 
 If you add a rung with a character that `metrics.json` lacks, `make specimen` stops and tells you to
 measure again.
@@ -80,9 +82,10 @@ The pictures come from the shapes that `lay_out_rung` returns. They do not go th
 
 1. Write the rung as a CSV of one rung in `rungs/`. Name it after what it shows, such as
    `branch-after-compare.csv`. Use invented names only.
-2. Paste it into a CLICK that the runner starts (`devtools/click_runner.py paste CSV --add-end`). Add the
+2. Paste it into a CLICK that the runner starts:
+   `devtools/click_runner.py paste CSV --out DIR --add-end`. DIR must be a new or empty folder. Add the
    rung only if Syntax Check reports no errors and the saved rung matches the CSV (`rungs.same` in
-   `result.json`). Copy the rung as CLICK saved it, from the runner's `csv/main.csv`.
+   `DIR/result.json`). Copy the rung as CLICK saved it, from `DIR/csv/main.csv`.
 3. The rung uses the nickname set `plain`. To use another set, add a line for it under `[rungs]` in
    `specimen.toml`.
 4. Run `make specimen` and commit the CSV and its new pictures.

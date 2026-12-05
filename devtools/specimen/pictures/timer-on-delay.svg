@@ -10,7 +10,7 @@
 <rect x="90" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
 <text x="95" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
 <text x="102" y="69" class="addr">C40</text>
-<text x="106" y="54" class="nick" fill="#1a1aff" text-anchor="middle">_TUMBLER_Run</text>
+<text x="106" y="54" class="nick" fill="#1a1aff" text-anchor="middle">Mixer_Run</text>
 <line x1="207" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
 <rect x="238" y="62" width="186" height="113" fill="none" stroke="#000000"/>
 <line x1="207" y1="83" x2="238" y2="83" stroke="#000000" stroke-width="1"/>

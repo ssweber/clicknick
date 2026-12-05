@@ -124,7 +124,7 @@ To add an instruction type, add a row to `BOXES`, and add a rung of it to `BOX_R
 
 After you change the layout, the table of boxes or the colours, run `make specimen UV_NO_SYNC=1`. It redraws
 the rungs in `devtools/specimen/rungs/` as the SVGs in `devtools/specimen/pictures/`. Then it writes
-`dist/specimen/compare.html`, which shows each picture that differs from HEAD. Look at the page, and commit the
+`dist/specimen/compare.html`. The page shows each picture that differs from HEAD. Look at it, and commit the
 changed pictures with your code. To add an instruction type, also add a rung of it to `devtools/specimen/rungs/`.
 `devtools/specimen/README.md` says how.
 

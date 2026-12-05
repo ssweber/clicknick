@@ -145,8 +145,8 @@ def lay_out(picture: Picture, metrics: Metrics) -> RungDrawing:
 def every_picture(metrics: Metrics) -> list[tuple[Picture, RungDrawing]]:
     """Return each picture to draw with its layout.
 
-    A rung whose output column holds a box draws twice: at full width, and with the box limit
-    of Review Changes as ``<name>.box210``.
+    Each rung draws at full width. A rung whose output column holds a box also draws with the
+    box limit of Review Changes, as ``<name>.box210``.
     """
     out = []
     for picture in load_rungs():
@@ -240,9 +240,10 @@ def measure_table() -> int:
     print(
         f"Measured {sum(len(r['widths']) for r in table['roles'].values())} characters into {METRICS}."
     )
+    where = f" ({worst[1]!r} in {worst[2]!r})" if worst[0] else ""
     print(
         f"Over {len(texts)} texts, the sum of the characters' widths differs from Tk's width "
-        f"by at most {worst[0]} px ({worst[1]!r} in {worst[2]!r})."
+        f"by at most {worst[0]} px{where}."
     )
     return 0
 
@@ -358,16 +359,22 @@ def svg(picture: Picture, drawing: RungDrawing, m: Metrics, ascents: dict[str, i
 def draw() -> list[str]:
     """Write every picture to ``pictures/`` and return their names.
 
-    The script writes a file only when its text changed, and removes each SVG in
-    ``pictures/`` that no rung draws any more.
+    A ``.box210`` picture that is the same as the rung's full-width picture is left out. The
+    script writes a file only when its text changed. It removes each SVG in ``pictures/`` that
+    no rung draws any more.
     """
     table = json.loads(METRICS.read_text(encoding="utf-8"))
     metrics = table_metrics(table)
     ascents = {role: table["roles"][role]["ascent"] for role in FONTS}
     PICTURES.mkdir(exist_ok=True)
     names = []
+    full_width: dict[str, str] = {}
     for picture, drawing in every_picture(metrics):
         text = svg(picture, drawing, metrics, ascents)
+        if picture.box_max is None:
+            full_width[picture.name] = text
+        elif text == full_width.get(picture.name.removesuffix(f".box{BOX_LIMIT}")):
+            continue
         path = PICTURES / f"{picture.name}.svg"
         names.append(picture.name)
         if not path.exists() or path.read_text(encoding="utf-8") != text:
@@ -417,12 +424,22 @@ _COLOR = re.compile(r'(fill|stroke)="#[0-9a-fA-F]{6}"')
 
 
 def tinted(text: str, tint: str) -> str:
-    """Return the shapes of an SVG in one colour, with no background, for the overlay."""
-    lines = text.splitlines()
-    body = [
-        line for line in lines[1:-1] if 'class="bg"' not in line and not line.startswith("<style")
-    ]
-    return "\n".join(_COLOR.sub(lambda m: f'{m.group(1)}="{tint}"', line) for line in body)
+    """Return the shapes of an SVG in one colour, with no background, for the overlay.
+
+    Every shape and every text gets *tint*. A text with no fill is black, so it gets a fill
+    too. A badge's letter is white, so that it shows on its square, which gets *tint*.
+    """
+    out = []
+    for line in text.splitlines()[1:-1]:
+        if 'class="bg"' in line or line.startswith("<style"):
+            continue
+        line = _COLOR.sub(lambda m: f'{m.group(1)}="{tint}"', line)
+        if line.startswith("<text"):
+            fill = "#ffffff" if 'class="badge"' in line else tint
+            line = re.sub(r' fill="#[0-9a-fA-F]{6}"', "", line)
+            line = line.replace("<text ", f'<text fill="{fill}" ', 1)
+        out.append(line)
+    return "\n".join(out)
 
 
 def overlay(before: str, after: str) -> str:
@@ -550,6 +567,13 @@ def main() -> int:
     args = parser.parse_args()
     if args.command == "measure":
         return measure_table()
+    known = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", f"{args.ref}^{{commit}}"],
+        capture_output=True,
+    )
+    if known.returncode != 0:
+        print(f"git does not know the commit {args.ref}.", file=sys.stderr)
+        return 1
     try:
         names = draw()
     except MissingCharacter as exc:

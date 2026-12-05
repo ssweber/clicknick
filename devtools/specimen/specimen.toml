@@ -1,6 +1,6 @@
 # The settings of the specimen pictures. devtools/specimen/README.md says how to add a rung.
 #
-# Each CSV in rungs/ is one rung, and draws as pictures/<name>.png. It draws with the
+# Each CSV in rungs/ is one rung, and draws as pictures/<name>.svg. It draws with the
 # nickname set "plain", unless the [rungs] table names another set for it.
 
 # The nicknames that each set maps. These are invented names.
@@ -11,7 +11,7 @@ C10 = "Rinse_Done"
 DS1 = "Tank_Level"
 T1 = "Fill_Timer"
 CT1 = "Batch_Count"
-C40 = "_TUMBLER_Run"
+C40 = "Mixer_Run"
 DS20 = "Tank_Level_Copy"
 C5 = "Lamp_Toggle"
 TXT1 = "Batch_Name"
