@@ -21,7 +21,7 @@ from laddercodec import Coil, Rung, read_csv, write_csv
 
 from clicknick.connection_session import SavedProgram
 from clicknick.ladder.drawing import Text
-from clicknick.services.rung_diff import PaneRow, RungPanes, ShownRung
+from clicknick.services.rung_diff import MoreRungs, PaneRow, RungPanes, ShownRung, more_bar
 from clicknick.views.fit_text import ShortLabel, wrap
 from clicknick.views.review_changes_window import (
     _LIST_LEAST,
@@ -33,7 +33,7 @@ from clicknick.views.review_changes_window import (
     _open_geometry,
 )
 from clicknick.views.review_step_card import CardLine, StepCard, StepCardView
-from clicknick.views.rung_panes import PanesContent, RungPanesView, _cell_marks
+from clicknick.views.rung_panes import _MARGIN, PanesContent, RungPanesView, _cell_marks
 
 MODULE = "clicknick.views.review_changes_window"
 _SIZES = ("760x480", "900x480", "900x720")
@@ -275,15 +275,15 @@ def test_a_taller_window_brings_the_bars_back(review, tk_root, no_fill) -> None:
     click = _coils(1, 60)
     # The row of column letters is one line of the default font high, plus 6 pixels
     letters = tkfont.nametofont("TkDefaultFont", root=tk_root).metrics("linespace") + 6
-    # 4 red rungs and the row of letters just fit, but not with the bars
-    window = review(f"760x{484 + letters}", click, [*click[:20], *_coils(90, 91), *click[24:]])
+    # 4 red rungs and the row of letters fit, but not with the bars
+    window = review(f"760x{480 + letters}", click, [*click[:20], *_coils(90, 91), *click[24:]])
     assert window._panes._letters_height() == letters
     red = set(range(21, 25))
     assert _bars(window._panes.now) == []
     assert _in_full_rows(window) == red
     assert _strip(window) == ""
 
-    _hide(window, f"760x{504 + letters}")
+    _hide(window, f"760x{500 + letters}")
     _settle(window)
 
     assert [text for text, _label in _bars(window._panes.now)] == ["▲ 5 more", "▼ 5 more"]
@@ -623,10 +623,18 @@ def test_each_column_has_its_letter_over_it_and_the_letters_scroll_with_it(
         assert list(_letters(pane.output_letter)) == ["AF"]
         assert pane.output_letter.winfo_width() == pane.output.winfo_width()
 
+    def origin(canvas: tk.Canvas) -> float:
+        """Return where x 0 of *canvas* is on the screen."""
+        return canvas.winfo_rootx() - canvas.canvasx(0)
+
+    for pane in (panes.now, panes.after_pane):
+        assert origin(pane.column_letters) == origin(pane.canvas)
     panes._xview("moveto", "1.0")
     _settle(window)
     for pane in (panes.now, panes.after_pane):
-        assert pane.column_letters.canvasx(0) == panes._x
+        # Each letter stays over its column while the columns scroll sideways
+        assert panes._x > 0
+        assert origin(pane.column_letters) == origin(pane.canvas)
         # The row of letters stays over the rungs while they scroll up and down
         assert pane.letters.winfo_y() < pane.body.winfo_y()
 
@@ -1940,9 +1948,9 @@ def test_the_gutter_shows_each_rungs_number_and_mark_beside_it(hidden) -> None:
     view = _panes(hidden, "600x500", _content(2, 1, trim=False))
     now, after = view.now, view.after_pane
 
-    assert _gutter_numbers(now) == ["    1   ", "    2 - ", "    3 - ", "    4   "]
+    assert _gutter_numbers(now) == ["1  ", "2 -", "3 -", "4  "]
     # The second pane has one new rung opposite two that go, so grey fills the rest of the row
-    assert _gutter_numbers(after) == ["    1   ", "    2 + ", "    3   "]
+    assert _gutter_numbers(after) == ["1  ", "2 +", "3  "]
     assert after.canvas.find_withtag("filler")
 
     def heights(pane) -> dict[str, float]:
@@ -1952,8 +1960,113 @@ def test_the_gutter_shows_each_rungs_number_and_mark_beside_it(hidden) -> None:
         return {gutter.itemcget(item, "text"): gutter.coords(item)[1] for item in texts}
 
     # Rung 4 in CLICK is rung 3 after the paste, and their numbers are at the same height
-    assert heights(now)["    4   "] == heights(after)["    3   "]
-    assert heights(now)["    2 - "] == heights(after)["    2 + "]
+    assert heights(now)["4  "] == heights(after)["3  "]
+    assert heights(now)["2 -"] == heights(after)["2 +"]
+
+
+def _gutter_texts(pane) -> list[tuple[str, tuple[int, int, int, int], int]]:
+    """Return each number and mark in the gutter, with its box and its width in its font."""
+    gutter = pane.gutter
+    found = []
+    for item in gutter.find_withtag("number"):
+        if gutter.type(item) == "text":
+            text = gutter.itemcget(item, "text")
+            font = tkfont.Font(root=gutter, name=gutter.itemcget(item, "font"), exists=True)
+            found.append((text, gutter.bbox(item), font.measure(text)))
+    return found
+
+
+def _rail_x(pane) -> float:
+    """Return where the left rail of the first rung is, in screen pixels."""
+    canvas = pane.canvas
+    rails = [
+        canvas.coords(item)[0]
+        for item in canvas.find_withtag("rung")
+        if canvas.type(item) == "line" and canvas.coords(item)[0] == canvas.coords(item)[2]
+    ]
+    return canvas.winfo_rootx() - canvas.canvasx(0) + min(rails)
+
+
+def test_the_letter_row_has_a_blank_corner_over_the_gutter(hidden) -> None:
+    """CLICK shows a blank cell over its rung numbers, with a line on the left rail."""
+    view = _panes(hidden, "600x500", _content(2, 1, trim=False))
+    for pane in (view.now, view.after_pane):
+        corner = pane.corner
+        (line,) = corner.winfo_children()
+        line_x = line.winfo_rootx()
+        # The blank cell starts where the gutter starts, and its line sits on the rail
+        assert corner.winfo_rootx() == pane.gutter.winfo_rootx()
+        assert line.winfo_width() == 1
+        assert line_x == round(_rail_x(pane))
+        # The line looks like the line between two letters
+        letters = pane.column_letters
+        edges = [item for item in letters.find_all() if letters.type(item) == "line"]
+        assert line.cget("background") == letters.itemcget(edges[0], "fill")
+        # Every letter is right of the line, over its own column
+        left = letters.winfo_rootx() - letters.canvasx(0)
+        middles = [left + x for x in _letters(letters).values()]
+        assert middles
+        assert all(middle > line_x for middle in middles)
+
+
+def _bar_content(count: int) -> PanesContent:
+    """Return panes with a bar of *count* rungs above rung *count* + 1 and a change below it."""
+    bar = more_bar(MoreRungs((0, "above"), count))
+    same = _shown(count + 1, "out(Start)", "same")
+    return PanesContent(
+        "In CLICK now",
+        "After the paste",
+        RungPanes(
+            (
+                PaneRow((bar,), (bar,)),
+                PaneRow((same,), (same,)),
+                PaneRow(
+                    (_shown(count + 2, "out(Tank)"),), (_shown(count + 2, "out(Pump)", "new"),)
+                ),
+            )
+        ),
+        check="paste",
+    )
+
+
+def test_the_gutter_is_only_as_wide_as_its_numbers_and_bars(hidden) -> None:
+    """The gutter fits its widest text, and cuts no number, mark or bar."""
+    view = _panes(hidden, "600x500", _content(2, 1, trim=False))
+    now, after = view.now, view.after_pane
+    # No bars: the gutter fits "2 -" and a few pixels on each side
+    widest = max(width for _text, _box, width in _gutter_texts(now))
+    assert now.gutter_width == after.gutter_width == widest + 2 * _MARGIN
+    assert now.gutter.winfo_width() == now.gutter_width
+
+    many = 120
+    view.show(_bar_content(many))
+    _settle(view)
+    for pane in (now, after):
+        width = pane.gutter.winfo_width()
+        assert width == pane.gutter_width
+        # The bar's label is the widest thing in the gutter, and it fits
+        ((text, label),) = _bars(pane)
+        assert text == f"▲ {many} more"
+        assert label.winfo_reqwidth() == width
+        # Each number and mark is in full view, clear of the current difference's edge
+        for text, (left, _top, right, _bottom), size in _gutter_texts(pane):
+            assert size + 2 * _MARGIN < width, text
+            assert _MARGIN - 2 <= left and right <= width, text
+
+
+def test_the_gutter_keeps_its_width_while_the_user_stays_on_a_step(hidden) -> None:
+    """A press on a bar never moves the columns. Another step fits its own gutter."""
+    view = _panes(hidden, "600x500", _bar_content(120))
+    wide = view.now.gutter_width
+    # The press leaves 1 rung behind the bar, so its label is shorter
+    view.show_more(_bar_content(1), MoreRungs((0, "above"), 119))
+    _settle(view)
+    assert [text for text, _label in _bars(view.now)] == ["▲ 1 more"]
+    assert view.now.gutter_width == view.after_pane.gutter_width == wide
+
+    view.show(_content(2, 1, trim=False))
+    _settle(view)
+    assert view.now.gutter_width == view.after_pane.gutter_width < wide
 
 
 def test_a_rung_shows_its_pyrung_text_when_the_pointer_rests_on_it(hidden, monkeypatch) -> None:
