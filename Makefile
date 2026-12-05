@@ -46,7 +46,7 @@ smoke:
 	uv run python devtools/click_smoke.py $(SMOKE_ARGS)
 
 # Redraw the rung pictures in devtools/specimen/pictures. Then write dist/specimen/compare.html.
-# The page shows the pictures that differ from HEAD. Not part of make or make test, and not run in CI.
+# The page shows the pictures that differ from HEAD. tests/test_specimen.py fails until they are committed.
 # SPECIMEN_ARGS passes options, such as SPECIMEN_ARGS="--ref main". See devtools/specimen/README.md.
 specimen:
 	uv run python devtools/specimen/specimen.py draw $(SPECIMEN_ARGS)
