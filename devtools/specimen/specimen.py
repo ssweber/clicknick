@@ -10,7 +10,8 @@ devtools/specimen/README.md says what the pictures are for and when to measure.
 measures text with the widths in ``metrics.json``, not with Tk, so every machine gets the same
 layout. It writes each drawing to ``pictures/<name>.svg``. Then it compares each SVG with the one
 in *REF* (HEAD by default) and writes ``compare.html`` into *DIR* (``dist/specimen`` by default).
-The page shows only the pictures that changed, are new or are gone.
+The page shows only the pictures that changed, are new or are gone. Last, it writes ``all.html``
+into *DIR*. That page shows every picture, with links to the files in ``pictures/``.
 
 ``measure`` measures each character in each font role with Tk and writes ``metrics.json``.
 """
@@ -22,6 +23,7 @@ import difflib
 import html
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -559,6 +561,46 @@ def write_page(names: list[str], ref: str, out: Path) -> tuple[int, int, int, in
     return len(changed), len(new), len(same), len(gone)
 
 
+ALL_HEAD = """<!doctype html>
+<html><head><meta charset="utf-8"><title>All rung pictures</title>
+<style>
+body { font-family: Segoe UI, sans-serif; margin: 16px; background: #f4f4f4; }
+h1 { font-size: 18px; margin: 0 0 8px; }
+h2 { font-size: 13px; margin: 0 0 6px; }
+section { background: #fff; border: 1px solid #ccc; margin: 0 0 10px; padding: 8px; }
+img { display: block; margin: 0 0 6px; }
+</style></head><body>
+<h1>All rung pictures</h1>
+"""
+
+
+def write_all_page(names: list[str], out: Path) -> Path:
+    """Write ``all.html`` into *out*: every picture, in name order, under its rung's name.
+
+    A narrow copy sits right under its full-width picture. The page links to the files in
+    ``pictures/``, so it holds no copies of them.
+    """
+    narrow = f".box{BOX_LIMIT}"
+    link = Path(os.path.relpath(PICTURES, out)).as_posix()
+    parts = [ALL_HEAD]
+    for name in names:
+        if name.endswith(narrow):
+            continue
+        label = html.escape(name)
+        parts.append(f"<section><h2>{label}</h2>")
+        parts.append(f'<img src="{link}/{label}.svg" alt="{label}">')
+        if name + narrow in names:
+            parts.append(
+                f'<img src="{link}/{label}{narrow}.svg" alt="{label}, box limit {BOX_LIMIT} px">'
+            )
+        parts.append("</section>\n")
+    parts.append("</body></html>\n")
+    out.mkdir(parents=True, exist_ok=True)
+    page = out / "all.html"
+    page.write_text("".join(parts), encoding="utf-8")
+    return page
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("command", nargs="?", default="draw", choices=["draw", "measure"])
@@ -582,6 +624,7 @@ def main() -> int:
     changed, new, same, gone = write_page(names, args.ref, args.out)
     print(f"{len(names)} pictures: {changed} changed, {new} new, {same} the same, {gone} gone.")
     print(args.out / "compare.html")
+    print(write_all_page(names, args.out))
     return 0
 
 
