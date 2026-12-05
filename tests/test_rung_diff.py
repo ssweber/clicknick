@@ -931,10 +931,10 @@ def test_a_formula_compares_as_its_text_when_one_side_has_no_parse(monkeypatch) 
     assert _differs(_math("DS1 + DS2 * 3"), _math("DS1 + ( DS2 * 3 )"))
 
 
-# Every tumbler Math rung that CLICK holds in one form and pyrung's export writes in another,
-# as (rung, CLICK's formula, pyrung's formula, destination). The fixtures are in laddercodec's
+# Every Math rung of one sample program that CLICK holds in one form and pyrung's export writes in
+# another, as (rung, CLICK's formula, pyrung's formula, destination). The program is in laddercodec's
 # and pyrung's tests/fixtures/tumbler.
-_TUMBLER = [
+_MIXER = [
     (
         "PLCDateTime R6",
         "SD20 * 10000 + SD21 * 100 + SD22",
@@ -968,9 +968,9 @@ _TUMBLER = [
 
 @pytest.mark.parametrize(
     ("click", "proposed", "dest"),
-    [pytest.param(click, proposed, dest, id=name) for name, click, proposed, dest in _TUMBLER],
+    [pytest.param(click, proposed, dest, id=name) for name, click, proposed, dest in _MIXER],
 )
-def test_tumblers_math_rungs_are_the_same_as_pyrung_exports_them(
+def test_sample_math_rungs_are_the_same_as_pyrung_exports_them(
     click: str, proposed: str, dest: str
 ) -> None:
     assert rung_diff.parse_click_formula(click) is not None

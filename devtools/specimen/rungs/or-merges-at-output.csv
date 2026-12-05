@@ -1,0 +1,4 @@
+marker,A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W,X,Y,Z,AA,AB,AC,AD,AE,AF
+#,An OR whose short leg runs to the output
+R,X001,X002,X003,T,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,out(C36)
+,C1,-,-,,,,,,,,,,,,,,,,,,,,,,,,,,,,,

@@ -24,6 +24,7 @@ from clicknick.ladder.drawing import (
     bbox,
     column_widths,
     comment_runs,
+    has_box,
     lay_out_rung,
     text_box,
     used_columns,
@@ -83,6 +84,20 @@ def test_a_t_counts_as_a_used_column():
         rung_lines([(wired("X001", "T"), "out(C1)"), (["X002", "|"], ""), (["X003"], "")])
     )[0]
     assert used_columns(rung) == 2
+
+
+@pytest.mark.parametrize(
+    ("instruction", "box"),
+    [
+        ("out(Y001)", False),
+        ("toggle(C5)", False),
+        ('call("Rinse")', False),
+        ("on_delay(T1,TD1,preset=3000,unit=Tms)", True),
+        ("copy(DS1,DS20)", True),
+    ],
+)
+def test_has_box_is_true_only_for_an_instruction_box(instruction, box):
+    assert has_box(one_rung(instruction, "X001")) is box
 
 
 def test_the_instruction_starts_after_the_used_columns():

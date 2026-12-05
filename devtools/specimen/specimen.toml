@@ -1,0 +1,86 @@
+# The settings of the specimen pictures. devtools/specimen/README.md says how to add a rung.
+#
+# Each CSV in rungs/ is one rung, and draws as pictures/<name>.svg. It draws with the
+# nickname set "plain", unless the [rungs] table names another set for it.
+
+# The nicknames that each set maps. These are invented names.
+[nicknames.plain]
+X001 = "Start_Button"
+Y001 = "Pump"
+C10 = "Rinse_Done"
+DS1 = "Tank_Level"
+T1 = "Fill_Timer"
+CT1 = "Batch_Count"
+C40 = "Mixer_Run"
+DS20 = "Tank_Level_Copy"
+C5 = "Lamp_Toggle"
+TXT1 = "Batch_Name"
+
+# Long nicknames on compares and coils
+[nicknames.long-compare]
+X001 = "Start_Button"
+DS1 = "Mixer_Speed_Setpoint"
+DS2 = "Mixer_Speed_Feedback"
+DS3 = "Oven_Temp_Upper_Limit"
+DS4 = "Pump"
+DS5 = "Return_Flow_Total_Gal"
+C10 = "Conveyor_Motor_Start"
+C12 = "Conveyor_Motor_Stop_X"
+
+# Long nicknames on the fields and outputs of boxes
+[nicknames.long-box]
+DS1 = "Mixer_Speed_Setpoint"
+DS20 = "Mixer_Speed_Feedback"
+T1 = "Oven_Heat_Timer_Done"
+TD1 = "Oven_Heat_Timer_Accum"
+DS6 = "Oven_Heat_Time_Preset"
+C141 = "Conveyor_Send_Active"
+C142 = "Conveyor_Send_Success"
+C143 = "Conveyor_Send_Failed_X"
+DS160 = "Return_Flow_Total_Gal"
+DS99 = "Batch_Target_Value_X"
+DS110 = "Batch_Search_Result_X"
+C80 = "Batch_Search_Found_X"
+
+[nicknames.none]
+
+# The nickname set of each rung that does not use "plain"
+[rungs]
+compare-two-long-nicknames = "long-compare"
+compare-long-nickname-and-number = "long-compare"
+compare-short-then-long-nickname = "long-compare"
+contact-then-compare-long-nicknames = "long-compare"
+out-range-long-nicknames = "long-compare"
+send-words = "long-compare"
+send-bits = "long-compare"
+receive-words = "long-compare"
+receive-bits = "long-compare"
+send-words-word-swap = "long-compare"
+receive-words-word-swap = "long-compare"
+copy-long-nicknames = "long-box"
+timer-long-nicknames = "long-box"
+send-long-output-nicknames = "long-box"
+search-long-nicknames = "long-box"
+copy-dd-to-text = "long-box"
+copy-dh-to-text = "long-box"
+copy-dd-to-text-suppress-zero = "long-box"
+copy-real-to-text = "none"
+copy-real-to-text-exponential = "none"
+copy-number-to-text = "none"
+copy-number-to-text-suppress-zero = "none"
+copy-text-to-number-ascii = "none"
+
+# More pictures of a rung in rungs/, drawn another way. "rung" names the CSV.
+# "marks" marks changed cells as Review Changes does. "cells" holds [row, column] pairs,
+# and "rows" holds the rows whose instruction changed.
+[extra.changed-cells-goes]
+rung = "compare-contacts-reset-coil"
+marks = { side = "goes", cells = [[0, 1]], rows = [0] }
+
+[extra.changed-cells-new]
+rung = "copy-single"
+marks = { side = "new", cells = [[0, 0]], rows = [0] }
+
+[extra.nicknames-off]
+rung = "copy-single"
+nicknames = "none"

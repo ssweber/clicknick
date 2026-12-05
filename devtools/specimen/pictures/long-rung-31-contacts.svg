@@ -1,0 +1,232 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="6343" height="104" viewBox="0 0 6343 104" font-family="Segoe UI, sans-serif" xml:space="preserve">
+<style>line,rect{shape-rendering:crispEdges}.addr{font-size:12px}.nick{font-size:12px}.bold{font-size:12px;font-weight:bold}.small{font-size:9px}.badge{font-size:8px;font-weight:bold}.comment{font-size:12px}.comment_bold{font-size:12px;font-weight:bold}</style>
+<rect class="bg" x="0" y="0" width="6343" height="104" fill="#ffffff"/>
+<line x1="5" y1="4" x2="5" y2="100" stroke="#000000" stroke-width="1"/>
+<text x="14" y="20" class="comment">A long rung: 31 contacts</text>
+<line x1="5" y1="83" x2="100" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="74" x2="100" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="74" x2="112" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="90" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="95" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="102" y="69" class="addr">C72</text>
+<line x1="207" y1="83" x2="302" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="314" y1="83" x2="409" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="302" y1="74" x2="302" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="314" y1="74" x2="314" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="292" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="297" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="304" y="69" class="addr">C73</text>
+<line x1="409" y1="83" x2="504" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="516" y1="83" x2="611" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="504" y1="74" x2="504" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="516" y1="74" x2="516" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="494" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="499" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="506" y="69" class="addr">C74</text>
+<line x1="611" y1="83" x2="706" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="718" y1="83" x2="813" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="706" y1="74" x2="706" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="718" y1="74" x2="718" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="696" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="701" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="708" y="69" class="addr">C75</text>
+<line x1="813" y1="83" x2="908" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="920" y1="83" x2="1015" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="908" y1="74" x2="908" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="920" y1="74" x2="920" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="898" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="903" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="910" y="69" class="addr">C76</text>
+<line x1="1015" y1="83" x2="1110" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="1122" y1="83" x2="1217" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="1110" y1="74" x2="1110" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="1122" y1="74" x2="1122" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="1108" y1="91" x2="1124" y2="75" stroke="#000000" stroke-width="1"/>
+<rect x="1100" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="1105" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="1112" y="69" class="addr">C77</text>
+<line x1="1217" y1="83" x2="1312" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="1324" y1="83" x2="1419" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="1312" y1="74" x2="1312" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="1324" y1="74" x2="1324" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="1302" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="1307" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="1314" y="69" class="addr">C78</text>
+<line x1="1419" y1="83" x2="1514" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="1526" y1="83" x2="1621" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="1514" y1="74" x2="1514" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="1526" y1="74" x2="1526" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="1504" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="1509" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="1516" y="69" class="addr">C79</text>
+<line x1="1621" y1="83" x2="1716" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="1728" y1="83" x2="1823" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="1716" y1="74" x2="1716" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="1728" y1="74" x2="1728" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="1706" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="1711" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="1718" y="69" class="addr">C80</text>
+<line x1="1823" y1="83" x2="1918" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="1930" y1="83" x2="2025" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="1918" y1="74" x2="1918" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="1930" y1="74" x2="1930" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="1908" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="1913" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="1920" y="69" class="addr">C81</text>
+<line x1="2025" y1="83" x2="2120" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="2132" y1="83" x2="2227" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="2120" y1="74" x2="2120" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="2132" y1="74" x2="2132" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="2110" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="2115" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="2122" y="69" class="addr">C82</text>
+<line x1="2227" y1="83" x2="2322" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="2334" y1="83" x2="2429" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="2322" y1="74" x2="2322" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="2334" y1="74" x2="2334" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="2312" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="2317" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="2324" y="69" class="addr">C83</text>
+<line x1="2429" y1="83" x2="2524" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="2536" y1="83" x2="2631" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="2524" y1="74" x2="2524" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="2536" y1="74" x2="2536" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="2514" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="2519" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="2526" y="69" class="addr">C84</text>
+<line x1="2631" y1="83" x2="2726" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="2738" y1="83" x2="2833" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="2726" y1="74" x2="2726" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="2738" y1="74" x2="2738" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="2716" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="2721" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="2728" y="69" class="addr">C85</text>
+<line x1="2833" y1="83" x2="2928" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="2940" y1="83" x2="3035" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="2928" y1="74" x2="2928" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="2940" y1="74" x2="2940" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="2918" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="2923" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="2930" y="69" class="addr">C86</text>
+<line x1="3035" y1="83" x2="3130" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="3142" y1="83" x2="3237" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="3130" y1="74" x2="3130" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="3142" y1="74" x2="3142" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="3120" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="3125" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="3132" y="69" class="addr">C87</text>
+<line x1="3237" y1="83" x2="3332" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="3344" y1="83" x2="3439" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="3332" y1="74" x2="3332" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="3344" y1="74" x2="3344" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="3322" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="3327" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="3334" y="69" class="addr">C88</text>
+<line x1="3439" y1="83" x2="3534" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="3546" y1="83" x2="3641" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="3534" y1="74" x2="3534" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="3546" y1="74" x2="3546" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="3524" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="3529" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="3536" y="69" class="addr">C89</text>
+<line x1="3641" y1="83" x2="3736" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="3748" y1="83" x2="3843" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="3736" y1="74" x2="3736" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="3748" y1="74" x2="3748" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="3726" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="3731" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="3738" y="69" class="addr">C90</text>
+<line x1="3843" y1="83" x2="3938" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="3950" y1="83" x2="4045" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="3938" y1="74" x2="3938" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="3950" y1="74" x2="3950" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="3928" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="3933" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="3940" y="69" class="addr">C91</text>
+<line x1="4045" y1="83" x2="4140" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="4152" y1="83" x2="4247" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="4140" y1="74" x2="4140" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="4152" y1="74" x2="4152" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="4130" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="4135" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="4142" y="69" class="addr">C92</text>
+<line x1="4247" y1="83" x2="4342" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="4354" y1="83" x2="4449" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="4342" y1="74" x2="4342" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="4354" y1="74" x2="4354" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="4332" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="4337" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="4344" y="69" class="addr">C93</text>
+<line x1="4449" y1="83" x2="4544" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="4556" y1="83" x2="4651" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="4544" y1="74" x2="4544" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="4556" y1="74" x2="4556" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="4534" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="4539" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="4546" y="69" class="addr">C94</text>
+<line x1="4651" y1="83" x2="4746" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="4758" y1="83" x2="4853" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="4746" y1="74" x2="4746" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="4758" y1="74" x2="4758" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="4736" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="4741" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="4748" y="69" class="addr">C95</text>
+<line x1="4853" y1="83" x2="4948" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="4960" y1="83" x2="5055" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="4948" y1="74" x2="4948" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="4960" y1="74" x2="4960" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="4938" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="4943" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="4950" y="69" class="addr">C96</text>
+<line x1="5055" y1="83" x2="5150" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="5162" y1="83" x2="5257" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="5150" y1="74" x2="5150" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="5162" y1="74" x2="5162" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="5140" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="5145" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="5152" y="69" class="addr">C97</text>
+<line x1="5257" y1="83" x2="5352" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="5364" y1="83" x2="5459" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="5352" y1="74" x2="5352" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="5364" y1="74" x2="5364" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="5342" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="5347" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="5354" y="69" class="addr">C98</text>
+<line x1="5459" y1="83" x2="5554" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="5566" y1="83" x2="5661" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="5554" y1="74" x2="5554" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="5566" y1="74" x2="5566" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="5544" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="5549" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="5556" y="69" class="addr">C99</text>
+<line x1="5661" y1="83" x2="5756" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="5768" y1="83" x2="5863" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="5756" y1="74" x2="5756" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="5768" y1="74" x2="5768" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="5743" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="5748" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="5755" y="69" class="addr">C100</text>
+<line x1="5863" y1="83" x2="5958" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="5970" y1="83" x2="6065" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="5958" y1="74" x2="5958" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="5970" y1="74" x2="5970" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="5945" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="5950" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="5957" y="69" class="addr">C101</text>
+<line x1="6065" y1="83" x2="6160" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="6172" y1="83" x2="6267" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="6160" y1="74" x2="6160" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="6172" y1="74" x2="6172" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="6147" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="6152" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="6159" y="69" class="addr">C102</text>
+<line x1="6267" y1="83" x2="6267" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="6267" y1="83" x2="6276" y2="83" stroke="#000000" stroke-width="1"/>
+<path d="M6279.5 72.5 A5 11 0 0 0 6279.5 93.5" fill="none" stroke="#000000" stroke-width="1"/>
+<path d="M6327.5 93.5 A5 11 0 0 0 6327.5 72.5" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="6303.5" y="87.5" class="addr" text-anchor="middle">OUT</text>
+<rect x="6284.5" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="6289.5" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="6296.5" y="69" class="addr">C200</text>
+</svg>

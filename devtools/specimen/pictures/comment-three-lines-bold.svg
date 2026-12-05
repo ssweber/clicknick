@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="485" height="201" viewBox="0 0 485 201" font-family="Segoe UI, sans-serif" xml:space="preserve">
+<style>line,rect{shape-rendering:crispEdges}.addr{font-size:12px}.nick{font-size:12px}.bold{font-size:12px;font-weight:bold}.small{font-size:9px}.badge{font-size:8px;font-weight:bold}.comment{font-size:12px}.comment_bold{font-size:12px;font-weight:bold}</style>
+<rect class="bg" x="0" y="0" width="485" height="201" fill="#ffffff"/>
+<line x1="5" y1="4" x2="5" y2="197" stroke="#000000" stroke-width="1"/>
+<text x="14" y="20" class="comment">A long comment that runs on.</text>
+<text x="14" y="35" class="comment">Line two of the comment, with </text>
+<text x="180" y="35" class="comment_bold">bold</text>
+<text x="204" y="35" class="comment"> text.</text>
+<text x="14" y="50" class="comment">Line three.</text>
+<line x1="5" y1="113" x2="100" y2="113" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="113" x2="207" y2="113" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="104" x2="100" y2="122" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="104" x2="112" y2="122" stroke="#000000" stroke-width="2"/>
+<rect x="87.5" y="90" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="92.5" y="98" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="99.5" y="99" class="addr">X001</text>
+<text x="106" y="84" class="nick" fill="#1a1aff" text-anchor="middle">Start_Button</text>
+<line x1="207" y1="113" x2="409" y2="113" stroke="#000000" stroke-width="1"/>
+<line x1="207" y1="113" x2="207" y2="180" stroke="#000000" stroke-width="1"/>
+<line x1="409" y1="113" x2="409" y2="113" stroke="#000000" stroke-width="1"/>
+<line x1="5" y1="180" x2="100" y2="180" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="180" x2="207" y2="180" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="171" x2="100" y2="189" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="171" x2="112" y2="189" stroke="#000000" stroke-width="2"/>
+<rect x="93" y="157" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="98" y="165" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="105" y="166" class="addr">C1</text>
+<line x1="409" y1="113" x2="418" y2="113" stroke="#000000" stroke-width="1"/>
+<path d="M421.5 102.5 A5 11 0 0 0 421.5 123.5" fill="none" stroke="#000000" stroke-width="1"/>
+<path d="M469.5 123.5 A5 11 0 0 0 469.5 102.5" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="445.5" y="117.5" class="addr" text-anchor="middle">OUT</text>
+<rect x="426.5" y="90" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="431.5" y="98" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="438.5" y="99" class="addr">C201</text>
+</svg>

@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="421" height="238" viewBox="0 0 421 238" font-family="Segoe UI, sans-serif" xml:space="preserve">
+<style>line,rect{shape-rendering:crispEdges}.addr{font-size:12px}.nick{font-size:12px}.bold{font-size:12px;font-weight:bold}.small{font-size:9px}.badge{font-size:8px;font-weight:bold}.comment{font-size:12px}.comment_bold{font-size:12px;font-weight:bold}</style>
+<rect class="bg" x="0" y="0" width="421" height="238" fill="#ffffff"/>
+<line x1="5" y1="4" x2="5" y2="234" stroke="#000000" stroke-width="1"/>
+<text x="14" y="20" class="comment">Counter down</text>
+<line x1="5" y1="150" x2="100" y2="150" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="150" x2="207" y2="150" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="141" x2="100" y2="159" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="141" x2="112" y2="159" stroke="#000000" stroke-width="2"/>
+<rect x="90" y="127" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="95" y="135" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="102" y="136" class="addr">C47</text>
+<line x1="207" y1="150" x2="207" y2="150" stroke="#000000" stroke-width="1"/>
+<line x1="5" y1="217" x2="100" y2="217" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="217" x2="207" y2="217" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="208" x2="100" y2="226" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="208" x2="112" y2="226" stroke="#000000" stroke-width="2"/>
+<rect x="90" y="194" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="95" y="202" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="102" y="203" class="addr">C48</text>
+<line x1="207" y1="217" x2="207" y2="217" stroke="#000000" stroke-width="1"/>
+<rect x="234" y="62" width="108.5" height="162" fill="none" stroke="#000000"/>
+<line x1="207" y1="150" x2="234" y2="150" stroke="#000000" stroke-width="1"/>
+<text x="232" y="161" class="small" text-anchor="end">Down</text>
+<line x1="207" y1="217" x2="234" y2="217" stroke="#000000" stroke-width="1"/>
+<text x="232" y="228" class="small" text-anchor="end">Reset</text>
+<text x="237" y="75" class="bold">Counter</text>
+<text x="339.5" y="75" class="addr" text-anchor="end">CT2</text>
+<text x="237" y="105" class="bold">SetPoint</text>
+<rect x="306" y="96" width="9" height="9" fill="#1d5c26" stroke="#000000"/>
+<text x="311" y="104" class="badge" fill="#9be29b" text-anchor="middle">D</text>
+<text x="318" y="105" class="addr">50</text>
+<text x="237" y="135" class="bold">Current</text>
+<rect x="298" y="126" width="9" height="9" fill="#1d5c26" stroke="#000000"/>
+<text x="303" y="134" class="badge" fill="#9be29b" text-anchor="middle">D</text>
+<text x="310" y="135" class="addr">CTD2</text>
+<line x1="342.5" y1="83" x2="385.5" y2="83" stroke="#000000" stroke-width="1"/>
+<text x="344.5" y="94" class="small">Complete</text>
+<ellipse cx="392.5" cy="83" rx="7" ry="7" fill="none" stroke="#000000"/>
+<rect x="376" y="63" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="381" y="71" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="388" y="72" class="addr">CT2</text>
+</svg>

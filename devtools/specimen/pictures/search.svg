@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="505" height="174" viewBox="0 0 505 174" font-family="Segoe UI, sans-serif" xml:space="preserve">
+<style>line,rect{shape-rendering:crispEdges}.addr{font-size:12px}.nick{font-size:12px}.bold{font-size:12px;font-weight:bold}.small{font-size:9px}.badge{font-size:8px;font-weight:bold}.comment{font-size:12px}.comment_bold{font-size:12px;font-weight:bold}</style>
+<rect class="bg" x="0" y="0" width="505" height="174" fill="#ffffff"/>
+<line x1="5" y1="4" x2="5" y2="170" stroke="#000000" stroke-width="1"/>
+<text x="14" y="20" class="comment">Search</text>
+<line x1="5" y1="83" x2="100" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="74" x2="100" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="74" x2="112" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="90" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="95" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="102" y="69" class="addr">C58</text>
+<line x1="207" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<rect x="220" y="62" width="186" height="98" fill="none" stroke="#000000"/>
+<line x1="207" y1="83" x2="220" y2="83" stroke="#000000" stroke-width="1"/>
+<text x="223" y="75" class="bold">Search</text>
+<text x="223" y="90" class="bold">Continuous Search</text>
+<text x="403" y="90" class="addr" text-anchor="end">OFF</text>
+<text x="223" y="120" class="bold">Search  =</text>
+<rect x="295.5" y="111" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="300.5" y="119" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="307.5" y="120" class="addr">DS99</text>
+<text x="223" y="150" class="bold">Range</text>
+<rect x="292.5" y="141" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="297.5" y="149" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="304.5" y="150" class="addr">DS100</text>
+<rect x="353.5" y="141" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="358.5" y="149" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="365.5" y="150" class="addr">DS109</text>
+<line x1="406" y1="83" x2="442" y2="83" stroke="#000000" stroke-width="1"/>
+<text x="408" y="94" class="small">Result</text>
+<line x1="442" y1="75" x2="442" y2="91" stroke="#000000" stroke-width="1"/>
+<line x1="442" y1="75" x2="445" y2="75" stroke="#000000" stroke-width="1"/>
+<line x1="442" y1="91" x2="445" y2="91" stroke="#000000" stroke-width="1"/>
+<rect x="445" y="78.5" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="450" y="86.5" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="457" y="87.5" class="addr">DS110</text>
+<line x1="493" y1="75" x2="493" y2="91" stroke="#000000" stroke-width="1"/>
+<line x1="493" y1="75" x2="490" y2="75" stroke="#000000" stroke-width="1"/>
+<line x1="493" y1="91" x2="490" y2="91" stroke="#000000" stroke-width="1"/>
+<line x1="406" y1="150" x2="442" y2="150" stroke="#000000" stroke-width="1"/>
+<text x="408" y="161" class="small">Found</text>
+<ellipse cx="449" cy="150" rx="7" ry="7" fill="none" stroke="#000000"/>
+<rect x="433" y="130" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="438" y="138" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="445" y="139" class="addr">C80</text>
+</svg>

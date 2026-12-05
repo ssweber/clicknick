@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="431" height="238" viewBox="0 0 431 238" font-family="Segoe UI, sans-serif" xml:space="preserve">
+<style>line,rect{shape-rendering:crispEdges}.addr{font-size:12px}.nick{font-size:12px}.bold{font-size:12px;font-weight:bold}.small{font-size:9px}.badge{font-size:8px;font-weight:bold}.comment{font-size:12px}.comment_bold{font-size:12px;font-weight:bold}</style>
+<rect class="bg" x="0" y="0" width="431" height="238" fill="#ffffff"/>
+<line x1="5" y1="4" x2="5" y2="234" stroke="#000000" stroke-width="1"/>
+<text x="14" y="20" class="comment">Shift register</text>
+<line x1="5" y1="83" x2="100" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="74" x2="100" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="74" x2="112" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="90" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="95" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="102" y="69" class="addr">C59</text>
+<line x1="207" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="5" y1="150" x2="100" y2="150" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="150" x2="207" y2="150" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="141" x2="100" y2="159" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="141" x2="112" y2="159" stroke="#000000" stroke-width="2"/>
+<rect x="90" y="127" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="95" y="135" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="102" y="136" class="addr">C60</text>
+<line x1="207" y1="150" x2="207" y2="150" stroke="#000000" stroke-width="1"/>
+<line x1="5" y1="217" x2="100" y2="217" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="217" x2="207" y2="217" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="208" x2="100" y2="226" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="208" x2="112" y2="226" stroke="#000000" stroke-width="2"/>
+<rect x="90" y="194" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="95" y="202" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="102" y="203" class="addr">C61</text>
+<line x1="207" y1="217" x2="207" y2="217" stroke="#000000" stroke-width="1"/>
+<rect x="233" y="62" width="186" height="162" fill="none" stroke="#000000"/>
+<line x1="207" y1="83" x2="233" y2="83" stroke="#000000" stroke-width="1"/>
+<text x="231" y="94" class="small" text-anchor="end">Data</text>
+<line x1="207" y1="150" x2="233" y2="150" stroke="#000000" stroke-width="1"/>
+<text x="231" y="161" class="small" text-anchor="end">Clock</text>
+<line x1="207" y1="217" x2="233" y2="217" stroke="#000000" stroke-width="1"/>
+<text x="231" y="228" class="small" text-anchor="end">Reset</text>
+<text x="236" y="75" class="bold">Shift Register</text>
+<text x="236" y="105" class="bold">Start</text>
+<rect x="330" y="96" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="335" y="104" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="342" y="105" class="addr">C90</text>
+<text x="236" y="135" class="bold">End</text>
+<rect x="330" y="126" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="335" y="134" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="342" y="135" class="addr">C97</text>
+</svg>

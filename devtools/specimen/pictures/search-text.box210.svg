@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="421" height="249" viewBox="0 0 421 249" font-family="Segoe UI, sans-serif" xml:space="preserve">
+<style>line,rect{shape-rendering:crispEdges}.addr{font-size:12px}.nick{font-size:12px}.bold{font-size:12px;font-weight:bold}.small{font-size:9px}.badge{font-size:8px;font-weight:bold}.comment{font-size:12px}.comment_bold{font-size:12px;font-weight:bold}</style>
+<rect class="bg" x="0" y="0" width="421" height="249" fill="#ffffff"/>
+<line x1="5" y1="4" x2="5" y2="245" stroke="#000000" stroke-width="1"/>
+<text x="14" y="20" class="comment">Search on text</text>
+<line x1="5" y1="83" x2="100" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="74" x2="100" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="74" x2="112" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="87.5" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="92.5" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="99.5" y="69" class="addr">X004</text>
+<line x1="207" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<rect x="220" y="62" width="114" height="173" fill="none" stroke="#000000"/>
+<line x1="207" y1="83" x2="220" y2="83" stroke="#000000" stroke-width="1"/>
+<text x="223" y="75" class="bold">Search</text>
+<text x="223" y="90" class="bold">Continuous Search</text>
+<text x="223" y="105" class="bold"></text>
+<text x="331" y="105" class="addr" text-anchor="end">OFF</text>
+<text x="223" y="120" class="bold">Search  =</text>
+<text x="223" y="150" class="bold"></text>
+<rect x="260.5" y="141" width="9" height="9" fill="#f4f2a0" stroke="#000000"/>
+<text x="265.5" y="149" class="badge" fill="#3a3a20" text-anchor="middle">T</text>
+<text x="272.5" y="150" class="addr">TXT20</text>
+<text x="223" y="165" class="bold">Range</text>
+<text x="223" y="195" class="bold"></text>
+<rect x="263.5" y="186" width="9" height="9" fill="#f4f2a0" stroke="#000000"/>
+<text x="268.5" y="194" class="badge" fill="#3a3a20" text-anchor="middle">T</text>
+<text x="275.5" y="195" class="addr">TXT1</text>
+<text x="283" y="180" class="nick" fill="#1a1aff" text-anchor="middle">Batch_Name</text>
+<text x="223" y="225" class="bold"></text>
+<rect x="263.5" y="216" width="9" height="9" fill="#f4f2a0" stroke="#000000"/>
+<text x="268.5" y="224" class="badge" fill="#3a3a20" text-anchor="middle">T</text>
+<text x="275.5" y="225" class="addr">TXT9</text>
+<line x1="334" y1="83" x2="370" y2="83" stroke="#000000" stroke-width="1"/>
+<text x="336" y="94" class="small">Result</text>
+<line x1="370" y1="75" x2="370" y2="91" stroke="#000000" stroke-width="1"/>
+<line x1="370" y1="75" x2="373" y2="75" stroke="#000000" stroke-width="1"/>
+<line x1="370" y1="91" x2="373" y2="91" stroke="#000000" stroke-width="1"/>
+<rect x="373" y="78.5" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="378" y="86.5" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="385" y="87.5" class="addr">DS6</text>
+<line x1="409" y1="75" x2="409" y2="91" stroke="#000000" stroke-width="1"/>
+<line x1="409" y1="75" x2="406" y2="75" stroke="#000000" stroke-width="1"/>
+<line x1="409" y1="91" x2="406" y2="91" stroke="#000000" stroke-width="1"/>
+<line x1="334" y1="150" x2="370" y2="150" stroke="#000000" stroke-width="1"/>
+<text x="336" y="161" class="small">Found</text>
+<ellipse cx="377" cy="150" rx="7" ry="7" fill="none" stroke="#000000"/>
+<rect x="361" y="130" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="366" y="138" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="373" y="139" class="addr">C11</text>
+</svg>

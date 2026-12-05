@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="690" height="104" viewBox="0 0 690 104" font-family="Segoe UI, sans-serif" xml:space="preserve">
+<style>line,rect{shape-rendering:crispEdges}.addr{font-size:12px}.nick{font-size:12px}.bold{font-size:12px;font-weight:bold}.small{font-size:9px}.badge{font-size:8px;font-weight:bold}.comment{font-size:12px}.comment_bold{font-size:12px;font-weight:bold}</style>
+<rect class="bg" x="0" y="0" width="690" height="104" fill="#ffffff"/>
+<line x1="5" y1="4" x2="5" y2="100" stroke="#000000" stroke-width="1"/>
+<text x="14" y="20" class="comment">NC, Rise, Fall; Set coil</text>
+<line x1="5" y1="83" x2="100" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="74" x2="100" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="74" x2="112" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="98" y1="91" x2="114" y2="75" stroke="#000000" stroke-width="1"/>
+<rect x="87.5" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="92.5" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="99.5" y="69" class="addr">X002</text>
+<line x1="207" y1="83" x2="302" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="314" y1="83" x2="409" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="302" y1="74" x2="302" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="314" y1="74" x2="314" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="308" y1="90" x2="308" y2="76" stroke="#000000" stroke-width="1"/>
+<polygon points="305 82 311 82 308 75" fill="#000000"/>
+<rect x="295" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="300" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="307" y="69" class="addr">C1</text>
+<line x1="409" y1="83" x2="504" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="516" y1="83" x2="611" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="504" y1="74" x2="504" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="516" y1="74" x2="516" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="510" y1="76" x2="510" y2="90" stroke="#000000" stroke-width="1"/>
+<polygon points="507 84 513 84 510 91" fill="#000000"/>
+<rect x="497" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="502" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="509" y="69" class="addr">C2</text>
+<line x1="611" y1="83" x2="611" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="611" y1="83" x2="620" y2="83" stroke="#000000" stroke-width="1"/>
+<path d="M623.5 72.5 A5 11 0 0 0 623.5 93.5" fill="none" stroke="#000000" stroke-width="1"/>
+<path d="M671.5 93.5 A5 11 0 0 0 671.5 72.5" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="647.5" y="87.5" class="addr" text-anchor="middle">SET</text>
+<rect x="631.5" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="636.5" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="643.5" y="69" class="addr">C10</text>
+<text x="647.5" y="54" class="nick" fill="#1a1aff" text-anchor="middle">Rinse_Done</text>
+</svg>

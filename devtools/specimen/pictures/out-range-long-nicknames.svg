@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="411" height="104" viewBox="0 0 411 104" font-family="Segoe UI, sans-serif" xml:space="preserve">
+<style>line,rect{shape-rendering:crispEdges}.addr{font-size:12px}.nick{font-size:12px}.bold{font-size:12px;font-weight:bold}.small{font-size:9px}.badge{font-size:8px;font-weight:bold}.comment{font-size:12px}.comment_bold{font-size:12px;font-weight:bold}</style>
+<rect class="bg" x="0" y="0" width="411" height="104" fill="#ffffff"/>
+<line x1="5" y1="4" x2="5" y2="100" stroke="#000000" stroke-width="1"/>
+<text x="14" y="20" class="comment">Range coil with long nicknames</text>
+<line x1="5" y1="83" x2="100" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="74" x2="100" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="74" x2="112" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="87.5" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="92.5" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="99.5" y="69" class="addr">X001</text>
+<text x="106" y="54" class="nick" fill="#1a1aff" text-anchor="middle">Start_Button</text>
+<line x1="207" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="207" y1="83" x2="279" y2="83" stroke="#000000" stroke-width="1"/>
+<path d="M282.5 72.5 A5 11 0 0 0 282.5 93.5" fill="none" stroke="#000000" stroke-width="1"/>
+<path d="M341.5 93.5 A5 11 0 0 0 341.5 72.5" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="312" y="87.5" class="addr" text-anchor="middle">OUT</text>
+<rect x="268" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="273" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="280" y="69" class="addr">C10</text>
+<text x="267.5" y="54" class="nick" fill="#1a1aff" text-anchor="middle">r_Start</text>
+<text x="267.5" y="39" class="nick" fill="#1a1aff" text-anchor="middle">Conveyor_Moto</text>
+<rect x="324" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="329" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="336" y="69" class="addr">C12</text>
+<text x="356.5" y="54" class="nick" fill="#1a1aff" text-anchor="middle">r_Stop_X</text>
+<text x="356.5" y="39" class="nick" fill="#1a1aff" text-anchor="middle">Conveyor_Moto</text>
+</svg>

@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="421" height="494" viewBox="0 0 421 494" font-family="Segoe UI, sans-serif" xml:space="preserve">
+<style>line,rect{shape-rendering:crispEdges}.addr{font-size:12px}.nick{font-size:12px}.bold{font-size:12px;font-weight:bold}.small{font-size:9px}.badge{font-size:8px;font-weight:bold}.comment{font-size:12px}.comment_bold{font-size:12px;font-weight:bold}</style>
+<rect class="bg" x="0" y="0" width="421" height="494" fill="#ffffff"/>
+<line x1="5" y1="4" x2="5" y2="490" stroke="#000000" stroke-width="1"/>
+<text x="14" y="20" class="comment">Event drum</text>
+<line x1="5" y1="83" x2="100" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="74" x2="100" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="74" x2="112" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="90" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="95" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="102" y="69" class="addr">C62</text>
+<line x1="207" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="5" y1="150" x2="100" y2="150" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="150" x2="207" y2="150" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="141" x2="100" y2="159" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="141" x2="112" y2="159" stroke="#000000" stroke-width="2"/>
+<rect x="90" y="127" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="95" y="135" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="102" y="136" class="addr">C63</text>
+<line x1="207" y1="150" x2="207" y2="150" stroke="#000000" stroke-width="1"/>
+<line x1="5" y1="217" x2="100" y2="217" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="217" x2="207" y2="217" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="208" x2="100" y2="226" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="208" x2="112" y2="226" stroke="#000000" stroke-width="2"/>
+<rect x="90" y="194" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="95" y="202" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="102" y="203" class="addr">C64</text>
+<line x1="207" y1="217" x2="207" y2="217" stroke="#000000" stroke-width="1"/>
+<line x1="5" y1="284" x2="100" y2="284" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="284" x2="207" y2="284" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="275" x2="100" y2="293" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="275" x2="112" y2="293" stroke="#000000" stroke-width="2"/>
+<rect x="90" y="261" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="95" y="269" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="102" y="270" class="addr">C65</text>
+<line x1="207" y1="284" x2="207" y2="284" stroke="#000000" stroke-width="1"/>
+<rect x="241" y="62" width="99" height="418" fill="none" stroke="#000000"/>
+<line x1="207" y1="83" x2="241" y2="83" stroke="#000000" stroke-width="1"/>
+<text x="239" y="94" class="small" text-anchor="end">Enable</text>
+<line x1="207" y1="150" x2="241" y2="150" stroke="#000000" stroke-width="1"/>
+<text x="239" y="161" class="small" text-anchor="end">Reset</text>
+<line x1="207" y1="217" x2="241" y2="217" stroke="#000000" stroke-width="1"/>
+<text x="239" y="228" class="small" text-anchor="end">StepNo</text>
+<line x1="207" y1="284" x2="241" y2="284" stroke="#000000" stroke-width="1"/>
+<text x="239" y="295" class="small" text-anchor="end">Jog In</text>
+<text x="244" y="75" class="bold">Drum </text>
+<text x="279" y="75" class="addr">(Event…</text>
+<text x="244" y="88" class="small">Step</text>
+<text x="266" y="88" class="small">Event</text>
+<text x="307.5" y="88" class="small" text-anchor="middle">1</text>
+<text x="320.5" y="88" class="small" text-anchor="middle">2</text>
+<text x="244" y="100" class="small">1</text>
+<text x="266" y="100" class="small">C111</text>
+<text x="329" y="100" class="small">…</text>
+<rect x="303" y="91.5" width="9" height="9" fill="#000000" stroke="#000000"/>
+<rect x="316" y="91.5" width="9" height="9" fill="none" stroke="#000000"/>
+<text x="244" y="112" class="small">2</text>
+<text x="266" y="112" class="small">C112</text>
+<text x="329" y="112" class="small">…</text>
+<rect x="303" y="103.5" width="9" height="9" fill="none" stroke="#000000"/>
+<rect x="316" y="103.5" width="9" height="9" fill="#000000" stroke="#000000"/>
+<text x="244" y="124" class="small">3</text>
+<text x="266" y="124" class="small">C113</text>
+<text x="329" y="124" class="small">…</text>
+<rect x="303" y="115.5" width="9" height="9" fill="none" stroke="#000000"/>
+<rect x="316" y="115.5" width="9" height="9" fill="none" stroke="#000000"/>
+<text x="244" y="140" class="bold">Output</text>
+<text x="244" y="155" class="bold"></text>
+<text x="244" y="155" class="addr">1=C101</text>
+<text x="244" y="170" class="addr">2=C102</text>
+<text x="244" y="185" class="addr">3=C103</text>
+<text x="244" y="200" class="addr">4=</text>
+<text x="244" y="215" class="addr">5=</text>
+<text x="244" y="230" class="addr">6=</text>
+<text x="244" y="245" class="addr">7=</text>
+<text x="244" y="260" class="addr">8=</text>
+<text x="244" y="275" class="addr">9=</text>
+<text x="244" y="290" class="addr">10=</text>
+<text x="244" y="305" class="addr">11=</text>
+<text x="244" y="320" class="addr">12=</text>
+<text x="244" y="335" class="addr">13=</text>
+<text x="244" y="350" class="addr">14=</text>
+<text x="244" y="365" class="addr">15=</text>
+<text x="244" y="380" class="addr">16=</text>
+<text x="244" y="395" class="bold">New Step</text>
+<text x="244" y="425" class="bold"></text>
+<rect x="274.5" y="416" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="279.5" y="424" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="286.5" y="425" class="addr">DS121</text>
+<text x="244" y="440" class="bold">Current Step</text>
+<text x="244" y="470" class="bold"></text>
+<rect x="274.5" y="461" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="279.5" y="469" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="286.5" y="470" class="addr">DS120</text>
+<line x1="340" y1="83" x2="383" y2="83" stroke="#000000" stroke-width="1"/>
+<text x="342" y="94" class="small">Complete</text>
+<ellipse cx="390" cy="83" rx="7" ry="7" fill="none" stroke="#000000"/>
+<rect x="371" y="63" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="376" y="71" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="383" y="72" class="addr">C120</text>
+</svg>
