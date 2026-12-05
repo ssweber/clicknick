@@ -1084,8 +1084,27 @@ def test_a_changed_contact_with_a_wire_down_marks_its_cell_and_the_wire():
     cell, band = sorted(_marks(drawing), key=lambda r: r.x2 - r.x1, reverse=True)
     assert cell.y1 == drawing.row_tops[0]
     assert cell.y2 == drawing.row_tops[1]
-    assert band.x1 < cell.x1 < band.x2
+    # The cell's mark reaches out to the band's edge, so the two make one straight edge
+    assert cell.x1 == band.x1
     assert band.y2 > drawing.row_tops[1]
+
+
+def test_a_band_holds_its_wire_in_the_middle():
+    rung = read_rungs(rung_lines([(wired("X001", "T"), "out(C1)"), (["X002"], "")]))[0]
+    drawing = lay_out_rung(rung, M, marks=_new((0, 1)))
+    across, down = sorted(_marks(drawing), key=lambda r: r.y2 - r.y1)
+    # A wire of 1 px covers the pixels from its position to its position + 1
+    assert drawing.first_wire - across.y1 == across.y2 - (drawing.first_wire + 1)
+    assert across.x1 - down.x1 == down.x2 - (across.x1 + 1)
+
+
+def test_a_contact_beside_a_changed_wire_down_reaches_the_band_edge():
+    rung = read_rungs(rung_lines([(wired("X001", "T"), "out(C1)"), (["X002"], "")]))[0]
+    drawing = lay_out_rung(rung, M, marks=_new((0, 1), (1, 0)))
+    marks = _marks(drawing)
+    down = max(marks, key=lambda r: (r.y2 - r.y1) / (r.x2 - r.x1))
+    cell = next(r for r in marks if r.y1 == drawing.row_tops[1])
+    assert cell.x2 == down.x2
 
 
 def test_a_changed_contact_on_the_last_row_gets_one_mark():

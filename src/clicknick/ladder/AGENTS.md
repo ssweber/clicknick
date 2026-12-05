@@ -117,7 +117,10 @@ The layout follows these rules:
   - A changed contact fills its whole cell: the column's width and the row's height. The marks of
     neighbouring cells then line up.
   - A changed wire gets a band along it, `_WIRE_MARK_PAD` pixels on each side. An added branch then shows as
-    an added wire. A contact's wire down to the next row gets a band too.
+    an added wire. A contact's wire down to the next row gets a band too. A 1 px wire covers the pixels
+    from its position to its position + 1, so the band has `_WIRE_MARK_PAD` pixels on each side of it.
+  - Where a band runs down beside a changed contact, the contact's mark widens to the band's outer edge
+    (`square_marks`). The edge of the two marks is then one straight line.
   - An instruction row and the comment get a rectangle around what they draw (`mark`).
   The pale background of the whole rung is the pane's job.
 - Send and Receive show the Modbus function code from laddercodec's `shown_function_code`. That is the code

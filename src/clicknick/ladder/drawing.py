@@ -295,6 +295,9 @@ class _Layout:
         self.widths: list[float] = []
         # Where each row ends, for the mark of a changed contact (run)
         self.row_bottoms: list[float] = []
+        # The marks of changed contacts, and the bands along changed wires that run down (mark_cell)
+        self._cell_boxes: list[Rect] = []
+        self._down_bands: list[Rect] = []
 
     # ------------------------------------------------------------ small helpers
 
@@ -497,6 +500,7 @@ class _Layout:
             self.shapes.extend(out)
             outputs.extend(out)
 
+        self.square_marks()
         # The left rail runs the full height, comment included, so stacked rungs show one rail.
         height = bottom + round(0.4 * m.line)
         self.shapes.insert(0, Line(1, 0, 1, height))
@@ -562,25 +566,55 @@ class _Layout:
         if not out or self.marks is None:
             return out
         fill = f"mark.{self.marks.side}"
+        # A wire of 1 px covers the pixels from y to y + 1. Its band has *pad* pixels on each side.
         pad = _WIRE_MARK_PAD
         marks: list[Shape] = []
         if isinstance(token, str):
             for line in out:
-                if isinstance(line, Line):
-                    marks.append(
-                        Rect(
-                            min(line.x1, line.x2) - (0 if line.y1 == line.y2 else pad),
-                            min(line.y1, line.y2) - pad,
-                            max(line.x1, line.x2) + (0 if line.y1 == line.y2 else pad),
-                            max(line.y1, line.y2) + pad,
-                            fill=fill,
-                        )
+                if not isinstance(line, Line):
+                    continue
+                if line.y1 == line.y2:
+                    band = Rect(line.x1, line.y1 - pad, line.x2, line.y1 + pad + 1, fill=fill)
+                else:
+                    band = Rect(
+                        line.x1 - pad,
+                        line.y1 - pad,
+                        line.x1 + pad + 1,
+                        line.y2 + pad + 1,
+                        fill=fill,
                     )
+                    self._down_bands.append(band)
+                marks.append(band)
         else:
-            marks.append(Rect(x, top, x + wide, bottom, fill=fill))
+            box = Rect(x, top, x + wide, bottom, fill=fill)
+            self._cell_boxes.append(box)
+            marks.append(box)
             if down is not None:
-                marks.append(Rect(x - pad, down.y1, x + pad, down.y2 + pad, fill=fill))
+                band = Rect(x - pad, down.y1, x + pad + 1, down.y2 + pad + 1, fill=fill)
+                self._down_bands.append(band)
+                marks.append(band)
         return [*marks, *out]
+
+    def square_marks(self) -> None:
+        """Widen a changed contact's mark to the outer edge of a band that runs down along its side.
+
+        A band along a wire down a column's edge reaches *pad* pixels into the cells on both sides.
+        Without this, the edge of a contact's mark next to the band would have a step in it.
+        """
+        swaps: dict[int, Rect] = {}
+        for box in self._cell_boxes:
+            x1, x2 = box.x1, box.x2
+            for band in self._down_bands:
+                if band.y1 >= box.y2 or band.y2 <= box.y1:
+                    continue
+                if band.x1 < x2 < band.x2:
+                    x2 = band.x2
+                if band.x1 < x1 < band.x2:
+                    x1 = band.x1
+            if (x1, x2) != (box.x1, box.x2):
+                swaps[id(box)] = Rect(x1, box.y1, x2, box.y2, fill=box.fill)
+        if swaps:
+            self.shapes = [swaps.get(id(s), s) for s in self.shapes]
 
     def contact(self, out: list[Shape], token: Any, x: float, y: float, wide: float) -> None:
         """Draw the contact *token* in a column that starts at *x* and is *wide* pixels wide."""
