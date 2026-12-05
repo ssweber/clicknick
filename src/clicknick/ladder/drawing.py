@@ -629,7 +629,9 @@ class _Layout:
         out.append(Line(cx + g + 1, y - h, cx + g + 1, y + h, width=2))
         label_bottom = y - h - 2
         if isinstance(token, CompareContact):
-            out.append(Text(cx, y, COMPARE_SIGNS.get(token.op, token.op), "addr", "ink", "center"))
+            out.append(
+                Text(cx + 0.5, y, COMPARE_SIGNS.get(token.op, token.op), "addr", "ink", "center")
+            )
             quarter = wide / 4
             lo, hi = x + 2, x + wide - 2
             # Each nickname keeps to its own half of the cell, even when the other side is a number.

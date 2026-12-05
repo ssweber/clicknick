@@ -83,6 +83,8 @@ measure again.
 
 The pictures come from the shapes that `lay_out_rung` returns. They do not go through
 `rung_canvas.paint`, which turns the shapes into Tk Canvas items in the app.
+The layout places some shapes to suit Tk's pixels. For example, a contact's right bar sits 1 px
+further out. In the SVG, a contact's middle then sits half a pixel left of centre.
 `tests/ladder/test_rung_canvas.py` covers `paint`.
 
 ## Add a rung

@@ -1127,3 +1127,13 @@ def test_a_changed_contact_on_the_last_row_gets_one_mark():
     drawing = lay_out_rung(rung, M, marks=_new((1, 0)))
     (mark,) = _marks(drawing)
     assert mark.y1 == drawing.row_tops[1]
+
+
+def test_a_contacts_middle_has_as_many_empty_pixels_on_each_side():
+    # In Tk, a 2 px line at x covers the pixels x - 1 and x, and a 1 px line at x covers x
+    rung = read_rungs(rung_lines([(wired("rise(X001)"), "out(C1)")]))[0]
+    drawing = lay_out_rung(rung, M)
+    lines = [s for s in drawing.shapes if isinstance(s, Line) and s.x1 == s.x2]
+    left, right = sorted(s.x1 for s in lines if s.width == 2)
+    (shaft,) = [s.x1 for s in lines if s.width == 1 and left < s.x1 < right]
+    assert shaft - (left + 1) == (right - 2) - shaft
