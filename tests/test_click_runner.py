@@ -623,10 +623,20 @@ class FakeClick(cd.Desktop):
         self._control(main, "Edit", "", 1005, parent=floating.hwnd, visible=False)
         self._control(main, "Afx:StatusBar:2e0000:8:10003:10", "", 59393)
         self._control(main, "msctls_statusbar32", "", 59393)
-        # The visible ladder views, and a hidden one behind them
+        # The main program's MDI child holds the visible ladder views, and a hidden one
+        self.mdi_client = self._control(main, cd.MDI_CLIENT_CLASS, "", 59648)
+        self.mdi_child = self._control(
+            main,
+            "Afx:00A70000:b:00010003:00000006",
+            "Main Program",
+            65280,
+            parent=self.mdi_client.hwnd,
+        )
         for _ in range(self.ladder_views):
-            self._control(main, cd.LADDER_VIEW_CLASS, "", 59648)
-        self._control(main, cd.LADDER_VIEW_CLASS, "", 59649, visible=False)
+            self._control(main, cd.LADDER_VIEW_CLASS, "", 59648, parent=self.mdi_child.hwnd)
+        self._control(
+            main, cd.LADDER_VIEW_CLASS, "", 59649, parent=self.mdi_child.hwnd, visible=False
+        )
         main.on_close = self._close_main
         temp = self.temp_dir(main.hwnd)
         temp.mkdir()
@@ -2100,6 +2110,20 @@ class FakeClick(cd.Desktop):
             self.editor_keys(vk)
         return True
 
+    # The main program's MDI child is always the active one. Switching programs and the
+    # ladder keys are DrawClick's. No other test reaches them
+    def mdi_active(self, client: int) -> int | None:
+        if not self._message("WM_MDIGETACTIVE"):
+            return None
+        assert self.main is not None and client == self.mdi_client.hwnd
+        return self.mdi_child.hwnd
+
+    def mdi_activate(self, client: int, child: int) -> bool:
+        raise AssertionError("only DrawClick has MDI children")
+
+    def send_ctrl_key(self, hwnd: int, vk: int) -> bool:
+        raise AssertionError("only DrawClick draws wires")
+
     def post_key(self, hwnd: int, vk: int) -> None:
         self._message("WM_KEYDOWN")
         window = self.wins[hwnd]
@@ -2406,6 +2430,7 @@ def fast_poll(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cr, "IMPORT_SETTLE", 0.1)
     monkeypatch.setattr(cr, "NEW_SETTLE", 0.3)
     monkeypatch.setattr(cr, "FILL_SETTLE", 0.02)
+    monkeypatch.setattr(cr, "KEY_SETTLE", 0.01)
     monkeypatch.setattr(cr, "OPTION_WAIT", 0.2)
     monkeypatch.setattr(cr, "CPU_TYPE_WAIT", 0.5)
 
@@ -7839,7 +7864,7 @@ def test_commands_outside_the_allowlist_are_refused(
         target.command(1, command_id)
 
 
-def test_the_allowlist_is_the_thirty_one_commands():
+def test_the_allowlist_is_the_thirty_five_commands():
     assert cd.ALLOWED_COMMANDS == {
         0xE125: "Paste",
         0xE122: "Copy",
@@ -7873,6 +7898,11 @@ def test_the_allowlist_is_the_thirty_one_commands():
         50036: "Shift Register...",
         50052: "For...",
         50061: "Send...",
+        # The ids that the live runs on 2026-12-05 used to draw a rung offline
+        50003: "Edge Contact...",
+        50050: "Call...",
+        50051: "Return",
+        50054: "End",
     }
     # Nothing that reads a project from the PLC or writes anything into it
     assert not {32852, 32853, 32854} & set(cd.ALLOWED_COMMANDS)
@@ -7934,17 +7964,28 @@ def test_launch_puts_click_in_the_job(tmp_path, monkeypatch, fails):
 
 
 @pytest.mark.parametrize("views", [1, 0, 2])
-def test_the_ladder_click_is_posted_to_the_one_visible_view(monkeypatch, views):
+def test_the_ladder_click_is_posted_to_the_view_in_the_active_mdi_child(monkeypatch, views):
     target = cd.Win32Desktop()
     posted: list[tuple[int, ...]] = []
     monkeypatch.setattr(target, "_post", lambda *message: posted.append(message))
 
-    def control(hwnd: int, cls: str, visible: bool) -> cd.Control:
-        return cd.Control(hwnd, 1, cls, "", 59648, visible, True, (0, 0, 9, 9))
+    def control(hwnd: int, parent: int, cls: str, visible: bool = True) -> cd.Control:
+        return cd.Control(hwnd, parent, cls, "", 59648, visible, True, (0, 0, 9, 9))
 
-    shown = [control(10 + n, cd.LADDER_VIEW_CLASS, True) for n in range(views)]
-    others = [control(30, cd.LADDER_VIEW_CLASS, False), control(31, "msctls_statusbar32", True)]
+    # MDI child 6 is active. MDI child 7 holds a subroutine's view, which is also visible
+    shown = [control(10 + n, 6, cd.LADDER_VIEW_CLASS) for n in range(views)]
+    others = [
+        control(5, 1, "MDIClient"),
+        control(6, 5, "Afx:child"),
+        control(7, 5, "Afx:child"),
+        control(20, 7, cd.LADDER_VIEW_CLASS),
+        control(30, 6, cd.LADDER_VIEW_CLASS, visible=False),
+        control(31, 1, "msctls_statusbar32"),
+    ]
     monkeypatch.setattr(target, "controls", lambda hwnd: [*others, *shown])
+    monkeypatch.setattr(
+        target, "_send", lambda hwnd, msg, *rest: 6 if msg == cd.WM_MDIGETACTIVE else None
+    )
     if views != 1:
         with pytest.raises(cd.LadderViewError, match=f"{views} visible ladder views"):
             target.click_ladder(1, 25, 70)
@@ -8159,3 +8200,850 @@ def test_picker_offline_closes_startup_by_escape_and_never_connects(tmp_path, se
     assert result["mdb_copies"]["after"]["rows"]["X001"] == {"Nickname": "Test"}
     assert result["plc"] is None and not fake.connected and fake.terminated
     assert "disconnect" not in result["timings"]
+
+
+# ---------------------------------------------------------------------------
+# draw: a rung built cell by cell in CLICK's ladder editor
+# ---------------------------------------------------------------------------
+
+COLUMNS = [*"ABCDEFGHIJKLMNOPQRSTUVWXYZ", "AA", "AB", "AC", "AD", "AE", "AF"]
+AF = len(COLUMNS) - 1
+UP, RIGHT, END = cr._VIRTUAL_KEYS["UP"], cr._VIRTUAL_KEYS["RIGHT"], cr._VIRTUAL_KEYS["END"]
+KEY_NAMES = {vk: name for name, vk in cr._VIRTUAL_KEYS.items()}
+# What each dialog of the fake's ladder editor holds: its title and the ids of its edits
+DRAW_DIALOGS = {
+    cd.CONTACT_NO_DIALOG: ("Contact Normally Open", [5001]),
+    cd.OUT_DIALOG: ("Out", [5002]),
+    cd.COPY_DIALOG: ("Copy", [5006, 5014]),
+    cd.EDGE_DIALOG: ("Edge Contact", [1003]),
+    cd.CALL_DIALOG: ("Call", []),
+}
+
+
+@dataclass
+class FakeRung:
+    """One rung in the fake's ladder editor.
+
+    *cells* maps (row, column index) to an instruction's text, or "-" for a wire. Rows count
+    from 1. A Copy box also covers the cell below it, and *covered* maps that cell to the
+    box's own cell. *downs* holds each cell with a vertical wire from its left edge down to
+    the next row.
+    """
+
+    rows: int = 1
+    cells: dict[tuple[int, int], str] = field(default_factory=dict)
+    covered: dict[tuple[int, int], tuple[int, int]] = field(default_factory=dict)
+    downs: set[tuple[int, int]] = field(default_factory=set)
+
+
+@dataclass
+class FakeLadder:
+    """A program in the fake's ladder editor, and where its cursor is.
+
+    The last rung is always empty, as in CLICK. Below it the cursor can stand on row 0 of
+    the rung after it."""
+
+    rungs: list[FakeRung] = field(default_factory=lambda: [FakeRung()])
+    rung: int = 1
+    row: int = 1
+    col: int = 0
+
+    @property
+    def cursor(self) -> str:
+        return f"{self.rung}:{self.row}:{COLUMNS[self.col]}"
+
+
+class DrawClick(FakeClick):
+    """A fake CLICK whose ladder editor draws, as live runs on 2026-12-05 found CLICK 4.00's.
+
+    The main window holds an MDIClient with one MDI child per program. Each child holds its
+    program's ladder view. Keys sent to a view move its cursor: Home to column A, End to AF,
+    Up and Down by a row (keeping the column), and Right to the next object on the row, or
+    AF. Down from a Copy box in AF goes past the row that the box covers. Ctrl+Right draws
+    a wire to the next instruction on the row, or to AF. If a box from the row above covers
+    AF, Ctrl+Right draws nothing and moves the cursor onto that box. End does the same.
+    Ctrl+Up and Ctrl+Down draw a vertical wire and move a row, and Ctrl+Down adds a row at
+    the rung's end. The status bar shows the cursor as it last moved, so after
+    WM_MDIACTIVATE it still shows the cursor of the program shown before.
+
+    A contact goes in the cursor's cell, and the cursor moves one column right. An output
+    goes in column AF of the cursor's row. Below the last rung, the fake starts a rung and
+    places the instruction on its row 1. No live run has tried this, so it is an assumption.
+
+    OK in a dialog with a field set to a text in *refuse* shows a CLICK error box with that
+    code and message instead, owned by the dialog. Each save writes one Scr*.tmp per
+    program, with the program's rows as text.
+    """
+
+    def __init__(self, *args, refuse: dict[str, tuple[str, str]] | None = None, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.refuse = refuse or {}
+        self.ladders: dict[str, FakeLadder] = {"Main Program": FakeLadder()}
+        self.active = "Main Program"
+        self.shown_cursor = "1:1:A"
+        self.view_programs: dict[int, str] = {}
+        self.children: dict[int, str] = {}
+        self.client: FakeControl | None = None
+        self.ladder_keys: list[tuple[str, str]] = []  # (program, key) as each key arrived
+        self.saves = 0
+
+    # -- the windows ------------------------------------------------------------
+
+    def _show_main(self) -> None:
+        super()._show_main()
+        assert self.main is not None
+        self.client = self.mdi_client
+        view = next(c for c in self.main.controls if c.cls == cd.LADDER_VIEW_CLASS and c.visible)
+        self._add_child("Main Program", self.mdi_child, view)
+
+    def _add_child(
+        self, program: str, child: FakeControl | None = None, view: FakeControl | None = None
+    ) -> None:
+        assert self.main is not None and self.client is not None
+        if child is None:
+            child = self._control(
+                self.main,
+                "Afx:00A70000:b:00010003:00000006",
+                program,
+                65280,
+                parent=self.client.hwnd,
+            )
+        if view is None:
+            view = self._control(self.main, cd.LADDER_VIEW_CLASS, "", 59648, parent=child.hwnd)
+        view.on_key = lambda vk: self._key(program, vk, ctrl=False)
+        self.view_programs[view.hwnd] = program
+        self.children[child.hwnd] = program
+
+    def _title(self) -> None:
+        assert self.main is not None
+        project = cr._project_file(self.main.title)
+        self.main.title = f"CLICK Programming Software (Version4.00) - {project} - [{self.active}]"
+
+    def mdi_active(self, client: int) -> int | None:
+        if not self._message("WM_MDIGETACTIVE"):
+            return None
+        assert self.client is not None and client == self.client.hwnd
+        return next(h for h, p in self.children.items() if p == self.active)
+
+    def mdi_activate(self, client: int, child: int) -> bool:
+        if not self._message("WM_MDIACTIVATE"):
+            return False
+        assert self.client is not None and client == self.client.hwnd
+        self.active = self.children[child]
+        self._title()  # The status bar still shows the cursor of the program shown before
+        return True
+
+    def send_ctrl_key(self, hwnd: int, vk: int) -> bool:
+        if not self._message("WM_KEYDOWN"):
+            return False
+        self.keys.append((self._find(hwnd).cls, vk))
+        self._key(self.view_programs[hwnd], vk, ctrl=True)
+        return True
+
+    def status_bar(self, hwnd: int) -> list[str] | None:
+        panes = super().status_bar(hwnd)
+        if panes is not None:
+            panes[11] = self.shown_cursor
+        return panes
+
+    # -- the cursor and the wires ---------------------------------------------
+
+    def _key(self, program: str, vk: int, *, ctrl: bool) -> None:
+        name = ("ctrl+" if ctrl else "") + KEY_NAMES[vk]
+        self.ladder_keys.append((program, name))
+        ladder = self.ladders[program]
+        if ladder.rung > len(ladder.rungs):  # Row 0 below the last rung
+            if vk == UP and not ctrl:
+                ladder.rung = len(ladder.rungs)
+                ladder.row = ladder.rungs[-1].rows
+        elif ctrl:
+            self._draw(ladder, vk)
+        elif vk == cr._VIRTUAL_KEYS["HOME"]:
+            ladder.col = 0
+        elif vk == END:
+            covered = ladder.rungs[ladder.rung - 1].covered
+            if (ladder.row, AF) in covered:  # Onto the box above, as Ctrl+Right does
+                ladder.row = covered[(ladder.row, AF)][0]
+            ladder.col = AF
+        elif vk == DOWN:
+            rung = ladder.rungs[ladder.rung - 1]
+            below = ladder.row + 1
+            # Down from a box in AF goes past the rows that the box covers
+            while ladder.col == AF and (below, AF) in rung.covered:
+                below += 1
+            if below <= rung.rows:
+                ladder.row = below
+            else:
+                self._next_rung(ladder)
+        elif vk == UP:
+            if ladder.row > 1:
+                ladder.row -= 1
+            elif ladder.rung > 1:
+                ladder.rung -= 1
+                ladder.row = ladder.rungs[ladder.rung - 1].rows
+        elif vk == RIGHT:
+            if ladder.col == AF:
+                self._next_rung(ladder)
+                ladder.col = 0
+            else:
+                ladder.col = self._next_object(ladder.rungs[ladder.rung - 1], ladder)
+        else:
+            raise AssertionError(f"the fake's ladder view has no key {name}")
+        self.shown_cursor = ladder.cursor
+
+    @staticmethod
+    def _next_rung(ladder: FakeLadder) -> None:
+        ladder.rung += 1
+        if ladder.rung > len(ladder.rungs):
+            ladder.row, ladder.col = 0, 0
+        else:
+            ladder.row = 1
+
+    @staticmethod
+    def _next_object(rung: FakeRung, ladder: FakeLadder) -> int:
+        # An instruction, or the first cell of a wire
+        for col in range(ladder.col + 1, AF):
+            text = rung.cells.get((ladder.row, col))
+            if text not in (None, "-") or (
+                text == "-" and rung.cells.get((ladder.row, col - 1)) != "-"
+            ):
+                return col
+        return AF
+
+    def _draw(self, ladder: FakeLadder, vk: int) -> None:
+        rung = ladder.rungs[ladder.rung - 1]
+        here = (ladder.row, ladder.col)
+        if vk == RIGHT:
+            text = rung.cells.get(here)
+            if ladder.col == AF:
+                return
+            if text not in (None, "-"):
+                ladder.col += 1  # Over the instruction, drawing nothing
+                return
+            end = next(
+                (
+                    c
+                    for c in range(ladder.col + 1, AF)
+                    if rung.cells.get((ladder.row, c)) not in (None, "-")
+                ),
+                AF,
+            )
+            if end == AF and (ladder.row, AF) in rung.covered:
+                ladder.row = rung.covered[(ladder.row, AF)][0]  # Onto the box above
+                ladder.col = AF
+                return
+            for col in range(ladder.col, end):
+                rung.cells[(ladder.row, col)] = "-"
+            ladder.col = end
+        elif vk == DOWN:
+            rung.downs.add(here)
+            if ladder.row == rung.rows:
+                rung.rows += 1
+            ladder.row += 1
+        elif vk == UP:
+            if ladder.row == 1:
+                return
+            ladder.row -= 1
+            rung.downs.add((ladder.row, ladder.col))
+        else:
+            raise AssertionError(f"the fake draws no wire for key {vk}")
+        self._used(ladder)
+
+    def _used(self, ladder: FakeLadder) -> None:
+        if ladder.rung == len(ladder.rungs):
+            ladder.rungs.append(FakeRung())
+
+    # -- the instructions -----------------------------------------------------
+
+    def _post_command(self, hwnd: int, command_id: int) -> None:
+        if command_id in DRAW_DIALOGS:
+            self._message("WM_COMMAND")
+            self.commands.append(cd.ALLOWED_COMMANDS[command_id])
+            self._later("draw_dialog", lambda: self._show_draw_dialog(command_id))
+        elif command_id in (cd.RETURN_INSTRUCTION, cd.END_INSTRUCTION):
+            self._message("WM_COMMAND")
+            self.commands.append(cd.ALLOWED_COMMANDS[command_id])
+            text = "return()" if command_id == cd.RETURN_INSTRUCTION else "end()"
+            self._later("draw_place", lambda: self._place(text, output=True))
+        elif command_id == cd.ADD_SUBROUTINE:
+            self._message("WM_COMMAND")
+            self.commands.append(cd.ALLOWED_COMMANDS[command_id])
+            self._later("new_subroutine", self._show_new_subroutine)
+        else:
+            super()._post_command(hwnd, command_id)
+
+    def _show_draw_dialog(self, command_id: int) -> None:
+        assert self.main is not None
+        main = self.main
+        title, ids = DRAW_DIALOGS[command_id]
+        dialog = self._window("#32770", title, main.hwnd)
+        main.enabled = False
+        edits = [self._control(dialog, "Edit", "", id) for id in ids]
+        radios: list[FakeControl] = []
+        combo = None
+        if command_id == cd.EDGE_DIALOG:
+            for id, label in ((1000, "Rising Edge"), (1001, "Falling Edge")):
+
+                def check(id: int = id) -> None:
+                    for radio in radios:
+                        radio.checked = int(radio.id == id)
+
+                radios.append(
+                    self._control(
+                        dialog, "Button", label, id, checked=int(id == 1000), on_press=check
+                    )
+                )
+        if command_id == cd.CALL_DIALOG:
+            subroutines = [p for p in self.ladders if p != "Main Program"]
+            combo = self._control(
+                dialog, "ComboBox", "", 5001, options=subroutines, selected=0 if subroutines else -1
+            )
+            combo.on_key = lambda vk: setattr(
+                combo, "selected", combo.selected + (1 if vk == DOWN else -1)
+            )
+            self._control(dialog, "Button", "Add New Subroutine...", 5000)
+
+        def ok() -> None:
+            values = [e.value for e in edits]
+            refused = next((self.refuse[v] for v in values if v in self.refuse), None)
+            if refused is not None:
+                box = self._window("#32770", "CLICK Programming Software", dialog.hwnd)
+                dialog.enabled = False
+
+                def close_box() -> None:
+                    self._drop(box)
+                    dialog.enabled = True
+
+                self._control(
+                    box, "Button", "OK", 2, on_press=lambda: self._later("box_ok", close_box)
+                )
+                self._control(box, "Static", f"{refused[0]}\n{refused[1]}", 65535)
+                return
+            self._drop(dialog)
+            main.enabled = True
+            if command_id == cd.EDGE_DIALOG:
+                edge = "rise" if radios[0].checked else "fall"
+                self._place(f"{edge}({values[0]})", output=False)
+            elif command_id == cd.CONTACT_NO_DIALOG:
+                self._place(values[0], output=False)
+            elif command_id == cd.OUT_DIALOG:
+                self._place(f"out({values[0]})", output=True)
+            elif command_id == cd.COPY_DIALOG:
+                self._place(f"copy({values[0]},{values[1]})", output=True, box=True)
+            else:
+                assert combo is not None
+                self._place(f'call("{combo.options[combo.selected]}")', output=True)
+
+        def cancel() -> None:
+            self._drop(dialog)
+            main.enabled = True
+
+        self._control(dialog, "Button", "OK", 1, on_press=lambda: self._later("draw_ok", ok))
+        self._control(
+            dialog, "Button", "Cancel", 2, on_press=lambda: self._later("draw_cancel", cancel)
+        )
+
+    def _place(self, text: str, *, output: bool, box: bool = False) -> None:
+        ladder = self.ladders[self.active]
+        if ladder.rung > len(ladder.rungs):  # Below the last rung: start a rung there
+            ladder.rungs.append(FakeRung())
+            ladder.row = 1
+        rung = ladder.rungs[ladder.rung - 1]
+        if output:
+            ladder.col = AF
+            rung.cells[(ladder.row, AF)] = text
+            if box:
+                rung.covered[(ladder.row + 1, AF)] = (ladder.row, AF)
+                rung.rows = max(rung.rows, ladder.row + 1)
+        else:
+            rung.cells[(ladder.row, ladder.col)] = text
+            ladder.col += 1
+        self._used(ladder)
+        self.shown_cursor = ladder.cursor
+
+    def _show_new_subroutine(self) -> None:
+        assert self.main is not None
+        main = self.main
+        dialog = self._window("#32770", "New Subroutine Program", main.hwnd)
+        main.enabled = False
+        name = self._control(dialog, "Edit", "", 1019)
+
+        def ok() -> None:
+            self._drop(dialog)
+            main.enabled = True
+            self.ladders[name.value] = FakeLadder()
+            self._add_child(name.value)
+            self.active = name.value
+            self._title()
+            self.shown_cursor = "1:1:A"
+
+        self._control(dialog, "Button", "OK", 1, on_press=lambda: self._later("subroutine", ok))
+        self._control(dialog, "Button", "Cancel", 2)
+
+    # -- the save ---------------------------------------------------------------
+
+    def lines(self, program: str) -> list[str]:
+        """Return *program*'s rows as CSV lines: the rung marker, then one cell per column."""
+        lines = []
+        for rung in self.ladders[program].rungs[:-1]:
+            for row in range(1, rung.rows + 1):
+                cells = []
+                for col in range(len(COLUMNS)):
+                    text = rung.cells.get((row, col), "")
+                    if (row, col) in rung.downs:
+                        text = "T" if text == "-" else "|"
+                    cells.append(text)
+                out = io.StringIO()
+                csv_module.writer(out, lineterminator="").writerow(
+                    ["R" if row == 1 else "", *cells]
+                )
+                lines.append(out.getvalue())
+        return lines
+
+    def _show_save_as(self) -> None:
+        assert self.main is not None
+        main = self.main
+        dialog, name = self._show_save_dialog()
+
+        def save() -> None:
+            path = Path(name.value)
+            path.write_bytes(b"ckp")
+            temp = self.temp_dir(main.hwnd)
+            self.saves += 1
+            for number, program in enumerate(self.ladders, 1):
+                data = {"program": program, "lines": self.lines(program), "save": self.saves}
+                (temp / f"Scr{number}.tmp").write_text(json.dumps(data), encoding="utf-8")
+            self.ckps[path] = {p.name: p.read_bytes() for p in temp.iterdir()}
+            main.title = f"CLICK Programming Software (Version4.00) - {path.name} - [{self.active}]"
+            self._drop(dialog)
+            main.enabled = True
+            self.saved = True
+
+        self._control(dialog, "Button", "&Save", 1, on_press=lambda: self._later("save", save))
+        self._control(dialog, "Button", "Cancel", 2)
+
+
+def decode_drawing(click: Path, csv_dir: Path) -> Any:
+    """Write each program that DrawClick saved in *click* as a CSV in *csv_dir*.
+
+    The main program goes in main.csv and each subroutine in subroutines/, as
+    ``program_save`` writes them."""
+    from types import SimpleNamespace
+
+    csv_dir.mkdir(parents=True)
+    main, subroutines = None, []
+    for scr in sorted(click.glob("Scr*.tmp")):
+        data = json.loads(scr.read_text(encoding="utf-8"))
+        if data["program"] == "Main Program":
+            path = main = csv_dir / "main.csv"
+        else:
+            (csv_dir / "subroutines").mkdir(exist_ok=True)
+            path = csv_dir / "subroutines" / f"{data['program']}.csv"
+            subroutines.append(path)
+        path.write_text("".join(f"{line}\n" for line in ["marker,A,...,AF", *data["lines"]]))
+    return SimpleNamespace(main_csv=main, subroutine_csvs=subroutines)
+
+
+def run_draw(
+    fake: DrawClick, tmp_path: Path, exe: Path, steps: Any, *args: str
+) -> tuple[int, dict]:
+    path = tmp_path / "steps.json"
+    path.write_text(json.dumps(steps), encoding="utf-8")
+    return run_command(fake, tmp_path, exe, "draw", str(path), *args, decode=decode_drawing)
+
+
+# bobby's rung drawn where CLICK allows it. Copy C2 -> C4 sits on row 3, because Copy 1 -> DS1
+# covers rows 1 and 2. Call sits on row 5, because Copy C2 -> C4 covers rows 3 and 4.
+CLICK_SHAPE = {
+    "subroutines": {"DrawSub": [{"place": "return"}]},
+    "main": [
+        {"at": "1:1:A"},
+        {"place": "rise", "address": "C1"},
+        {"wire": "right", "to": "1:1:AF"},
+        {"place": "copy", "source": "1", "destination": "DS1"},
+        {"at": "1:1:A"},
+        {"at": "1:2:A"},
+        {"place": "fall", "address": "C2"},
+        {"wire": "up", "to": "1:1:B"},
+        {"at": "1:2:B"},
+        {"wire": "down", "to": "1:3:B"},
+        {"wire": "right", "to": "1:3:AF"},
+        {"place": "copy", "source": "C2", "destination": "C4"},
+        {"at": "1:3:B"},
+        {"wire": "down", "to": "1:4:B"},
+        {"wire": "down", "to": "1:5:B"},
+        {"wire": "right", "to": "1:5:AF"},
+        {"place": "call", "subroutine": "DrawSub"},
+        {"at": "2:1:A"},
+        {"place": "end"},
+    ],
+}
+
+
+def test_draw_builds_a_rung_cell_by_cell_then_checks_saves_and_decodes(tmp_path, setup):
+    _, exe = setup
+    fake = DrawClick(tmp_path)
+    code, result = run_draw(fake, tmp_path, exe, CLICK_SHAPE)
+    assert code == cr.EXIT_OK, result["reason"]
+    out = tmp_path / "out"
+    assert result["refused"] is None
+    rung = fake.ladders["Main Program"].rungs[0]
+    assert rung.rows == 5
+    assert {k: v for k, v in rung.cells.items() if v != "-"} == {
+        (1, 0): "rise(C1)",
+        (1, AF): "copy(1,DS1)",
+        (2, 0): "fall(C2)",
+        (3, AF): "copy(C2,C4)",
+        (5, AF): 'call("DrawSub")',
+    }
+    # The wires: across row 1 from B, across rows 3 and 5 from B, and down column B
+    for row in (1, 3, 5):
+        assert all(rung.cells[(row, col)] == "-" for col in range(1, AF))
+    assert rung.downs == {(1, 1), (2, 1), (3, 1), (4, 1)}
+    assert fake.ladders["Main Program"].rungs[1].cells == {(1, AF): "end()"}
+    assert fake.ladders["DrawSub"].rungs[0].cells == {(1, AF): "return()"}
+    # The ribbon's commands, in order. Nothing was pasted
+    assert fake.commands == [
+        "Save Project As",
+        "Add New Subroutine Program",
+        "Return",
+        "Edge Contact...",
+        "Copy...",
+        "Edge Contact...",
+        "Copy...",
+        "Call...",
+        "End",
+        "Syntax Check",
+        "Save Project As",
+    ]
+    # Each step, with the cursor before and after it
+    steps = result["steps"]
+    assert [(s["program"], s["index"]) for s in steps] == [("DrawSub", 1)] + [
+        ("Main Program", n) for n in range(1, 20)
+    ]
+    assert all(s["outcome"] == "done" for s in steps)
+    assert steps[0]["after"] == "1:1:AF"
+    assert steps[5]["keys"] == ["HOME"]  # 1:1:AF to 1:1:A
+    assert steps[6]["keys"] == ["DOWN"]  # 1:1:A to 1:2:A
+    assert steps[8] == {
+        "program": "Main Program",
+        "index": 8,
+        "step": {"wire": "up", "to": "1:1:B"},
+        "before": "1:2:B",
+        "keys": ["ctrl+UP"],
+        "after": "1:1:B",
+        "outcome": "done",
+    }
+    assert steps[9]["keys"] == ["DOWN"]  # 1:1:B to 1:2:B
+    assert steps[13]["keys"] == ["HOME", "RIGHT"]  # 1:3:AF to 1:3:B
+    # After WM_MDIACTIVATE the status bar showed DrawSub's cursor. End and Home moved Main's
+    # cursor, so the bar then showed Main's
+    main_keys = [k for p, k in fake.ladder_keys if p == "Main Program"]
+    assert main_keys[:2] == ["END", "HOME"]
+    assert result["syntax_check"]["project"] == "C2-03CPU"
+    drawn = result["drawn"]
+    assert Path(drawn["ckp"]) == (out / "drawn.ckp").resolve()
+    assert sorted(p.name for p in (out / "drawn" / "click").iterdir()) == [
+        "Project.ini",
+        "Scr1.tmp",
+        "Scr2.tmp",
+    ]
+    assert drawn["main"] == fake.lines("Main Program")
+    assert drawn["subroutines"] == {"DrawSub": fake.lines("DrawSub")}
+    rows = list(csv_module.reader(drawn["main"]))
+    assert [r[-1] for r in rows] == [
+        "copy(1,DS1)",
+        "",
+        "copy(C2,C4)",
+        "",
+        'call("DrawSub")',
+        "end()",
+    ]
+    assert [r[2] for r in rows[:5]] == ["T", "|", "T", "|", "-"]
+    assert list(result["timings"])[-6:] == [
+        "check",
+        "draw",
+        "syntax_check",
+        "save_drawn",
+        "close",
+        "decode",
+    ]
+    assert fake.exited_cleanly and not fake.terminated
+
+
+# pyrung's shape: Copy C2 -> C4 on row 2, beside Copy 1 -> DS1
+PYRUNG_SHAPE = {
+    "main": [
+        {"place": "rise", "address": "C1"},
+        {"wire": "right", "to": "1:1:AF"},
+        {"place": "copy", "source": "1", "destination": "DS1"},
+        {"at": "1:1:A"},
+        {"at": "1:2:A"},
+        {"place": "fall", "address": "C2"},
+        {"wire": "up", "to": "1:1:B"},
+        {"at": "1:2:B"},
+        {"wire": "right", "to": "1:2:AF"},
+        {"place": "copy", "source": "C2", "destination": "C4"},
+    ],
+}
+
+
+def test_draw_stops_where_a_wire_lands_elsewhere_and_still_checks_and_saves(tmp_path, setup):
+    _, exe = setup
+    fake = DrawClick(tmp_path)
+    code, result = run_draw(fake, tmp_path, exe, PYRUNG_SHAPE)
+    assert code == cr.EXIT_OK, result["reason"]
+    # Copy 1 -> DS1 covers AF on row 2. Ctrl+Right there moves the cursor onto that Copy
+    refused = result["refused"]
+    assert refused == {
+        "program": "Main Program",
+        "index": 9,
+        "reason": "Ctrl+Right moved the cursor from 1:2:B to 1:1:AF, not to 1:2:AF",
+    }
+    assert result["steps"][-1]["outcome"] == "refused"
+    assert len(result["steps"]) == 9  # The second Copy was never tried
+    assert fake.commands.count("Copy...") == 1
+    # What was drawn is still checked, saved and decoded
+    assert result["syntax_check"] is not None
+    assert result["drawn"]["main"] == fake.lines("Main Program")
+    assert fake.exited_cleanly
+
+
+def test_draw_refuses_down_from_a_copy_in_af_which_skips_to_the_next_rung(tmp_path, setup):
+    # The live run d1 on 2026-12-05: Down from Copy 1 -> DS1 at 1:1:AF went to 2:1:AF
+    _, exe = setup
+    fake = DrawClick(tmp_path)
+    steps = {
+        "main": [
+            {"place": "rise", "address": "C1"},
+            {"wire": "right", "to": "1:1:AF"},
+            {"place": "copy", "source": "1", "destination": "DS1"},
+            {"at": "1:2:A"},
+        ]
+    }
+    code, result = run_draw(fake, tmp_path, exe, steps)
+    assert code == cr.EXIT_OK, result["reason"]
+    assert result["refused"] == {
+        "program": "Main Program",
+        "index": 4,
+        "reason": "DOWN moved the cursor from 1:1:AF to 2:1:AF, past 1:2:A",
+    }
+
+
+def test_draw_refuses_end_where_a_copy_above_covers_af(tmp_path, setup):
+    # The live run d4 on 2026-12-05: End from 1:2:B went to Copy 1 -> DS1 at 1:1:AF
+    _, exe = setup
+    fake = DrawClick(tmp_path)
+    steps = {
+        "main": [
+            {"place": "rise", "address": "C1"},
+            {"wire": "right", "to": "1:1:AF"},
+            {"place": "copy", "source": "1", "destination": "DS1"},
+            {"at": "1:1:A"},
+            {"at": "1:2:A"},
+            {"place": "fall", "address": "C2"},
+            {"wire": "up", "to": "1:1:B"},
+            {"at": "1:2:AF"},
+        ]
+    }
+    code, result = run_draw(fake, tmp_path, exe, steps)
+    assert code == cr.EXIT_OK, result["reason"]
+    assert result["refused"] == {
+        "program": "Main Program",
+        "index": 8,
+        "reason": "the keys left the cursor at 1:1:AF, not at 1:2:AF",
+    }
+    assert result["steps"][-1]["keys"] == ["DOWN", "END"]
+
+
+@pytest.mark.parametrize(
+    ("place", "reason"),
+    [
+        ({"place": "out", "address": "Y1"}, "the cursor is at 2:1:AF after the out, not at 2:0:AF"),
+        (
+            {"place": "contact", "address": "X1"},
+            "the cursor is at 2:1:B after the contact, not at 2:0:B",
+        ),
+    ],
+)
+def test_draw_refuses_a_place_that_leaves_the_cursor_elsewhere(tmp_path, setup, place, reason):
+    # Below the last rung (row 0), the fake puts the instruction on row 1 of a new rung
+    _, exe = setup
+    fake = DrawClick(tmp_path)
+    code, result = run_draw(fake, tmp_path, exe, {"main": [{"at": "2:0:A"}, place]})
+    assert code == cr.EXIT_OK, result["reason"]
+    assert result["refused"] == {"program": "Main Program", "index": 2, "reason": reason}
+    assert result["steps"][-1]["outcome"] == "refused"
+
+
+@pytest.mark.parametrize(
+    ("at", "reason"),
+    [
+        # Rung 1 has one row. Down from it goes below the last rung
+        ("1:3:A", "DOWN moved the cursor from 1:1:A to 2:0:A, past 1:3:A"),
+        # Down below the last rung does not move
+        ("3:0:A", "DOWN does not move the cursor from 2:0:A"),
+        # Right on an empty row goes straight to AF
+        ("1:1:C", "RIGHT moved the cursor from 1:1:A to 1:1:AF, past 1:1:C"),
+    ],
+)
+def test_draw_refuses_a_cell_that_the_keys_cannot_reach(tmp_path, setup, at, reason):
+    _, exe = setup
+    fake = DrawClick(tmp_path)
+    steps = {"main": [{"at": at}, {"place": "end"}]}
+    code, result = run_draw(fake, tmp_path, exe, steps)
+    assert code == cr.EXIT_OK, result["reason"]
+    assert result["refused"] == {"program": "Main Program", "index": 1, "reason": reason}
+    assert "End" not in fake.commands
+
+
+def test_draw_takes_an_error_box_after_ok_as_a_refusal(tmp_path, setup):
+    _, exe = setup
+    fake = DrawClick(tmp_path, refuse={"C9999": ("OBJ-1001", "The address is out of range.")})
+    steps = {"main": [{"place": "rise", "address": "C9999"}, {"place": "end"}]}
+    code, result = run_draw(fake, tmp_path, exe, steps)
+    assert code == cr.EXIT_OK, result["reason"]
+    assert result["refused"] == {
+        "program": "Main Program",
+        "index": 1,
+        "reason": "CLICK answered OK with OBJ-1001 The address is out of range.",
+    }
+    step = result["steps"][0]
+    assert (step["code"], step["message"]) == ("OBJ-1001", "The address is out of range.")
+    # The runner pressed the box's OK, then the dialog's Cancel
+    assert fake.pressed[-3:] == ["OK", "Cancel", "&Save"]
+    assert fake.ladders["Main Program"].rungs[0].cells == {}
+
+
+def test_draw_presses_falling_and_picks_the_subroutine_in_call(tmp_path, setup):
+    _, exe = setup
+    fake = DrawClick(tmp_path)
+    steps = {
+        "subroutines": {"First": [{"place": "return"}], "Second": [{"place": "return"}]},
+        "main": [
+            {"place": "fall", "address": "C2"},
+            {"wire": "right", "to": "1:1:AF"},
+            {"place": "call", "subroutine": "Second"},
+        ],
+    }
+    code, result = run_draw(fake, tmp_path, exe, steps)
+    assert code == cr.EXIT_OK, result["reason"]
+    assert result["refused"] is None
+    cells = fake.ladders["Main Program"].rungs[0].cells
+    assert cells[(1, 0)] == "fall(C2)" and cells[(1, AF)] == 'call("Second")'
+    assert "Falling Edge" in fake.pressed
+    assert "Rising Edge" not in fake.pressed
+    assert ("ComboBox", DOWN) in fake.keys
+    assert sorted(result["drawn"]["subroutines"]) == ["First", "Second"]
+
+
+@pytest.mark.parametrize(
+    ("steps", "reason"),
+    [
+        ([], "STEPS.json must be an object"),
+        ({"main": [{"place": "jump"}]}, "main step 1: no instruction 'jump'"),
+        ({"main": [{"at": "1:1:AG"}]}, "main step 1: '1:1:AG' is not a cell"),
+        ({"main": [{"wire": "across", "to": "1:1:B"}]}, "main step 1: no wire 'across'"),
+        # No live run has drawn a wire with Ctrl+Left
+        ({"main": [{"wire": "left", "to": "1:1:A"}]}, "main step 1: no wire 'left'"),
+        ({"main": [{"wire": ["x"], "to": "1:1:B"}]}, "main step 1: no wire ['x']"),
+        ({"main": [{"wire": "right"}]}, "main step 1: a wire needs 'to'"),
+        ({"main": [{"place": "copy", "source": "1"}]}, "main step 1: copy needs destination"),
+        ({"main": [{"place": "end", "address": "X1"}]}, "main step 1: end takes no address"),
+        ({"main": [{"at": "1:1:A", "place": "end"}]}, "main step 1: give one of at, wire, place"),
+        ({"main": [], "other": []}, "STEPS.json has unknown keys: other"),
+        ({"main": [{"place": "end"}], "subroutines": {"": []}}, "a subroutine needs a name"),
+    ],
+)
+def test_draw_refuses_bad_steps_before_click_starts(tmp_path, setup, steps, reason):
+    _, exe = setup
+    fake = DrawClick(tmp_path)
+    code, result = run_draw(fake, tmp_path, exe, steps)
+    assert code == cr.EXIT_REFUSED
+    assert result["status"] == "refused"
+    assert reason in result["reason"]
+    assert not fake.is_running and fake.pid is None
+
+
+def test_draw_settings_default_to_a_c2_03cpu(tmp_path):
+    settings = cr.settings_from(["draw", "steps.json", "--out", str(tmp_path)])
+    assert settings.command == "draw"
+    assert settings.steps == Path("steps.json").resolve()
+    assert settings.cpu == "C2-03CPU"
+
+
+@pytest.mark.parametrize("active", [0, 1])
+def test_the_ladder_view_is_the_one_in_the_active_mdi_child(monkeypatch, active):
+    target = cd.Win32Desktop()
+
+    def control(hwnd: int, parent: int, cls: str, visible: bool = True) -> cd.Control:
+        return cd.Control(hwnd, parent, cls, "", 59648, visible, True, (0, 0, 9, 9))
+
+    controls = [
+        control(5, 1, "MDIClient"),
+        control(6, 5, "Afx:child"),
+        control(7, 5, "Afx:child"),
+        control(16, 6, cd.LADDER_VIEW_CLASS),
+        control(17, 7, cd.LADDER_VIEW_CLASS),
+        control(18, 7, cd.LADDER_VIEW_CLASS, visible=False),
+    ]
+    monkeypatch.setattr(target, "controls", lambda hwnd: controls)
+    sent: list[tuple[int, int]] = []
+
+    def send(hwnd: int, msg: int, wparam: int = 0, lparam: object = 0) -> int | None:
+        sent.append((hwnd, msg))
+        return (6, 7)[active]
+
+    monkeypatch.setattr(target, "_send", send)
+    assert target.ladder_view(1) == (16, 17)[active]
+    assert sent == [(5, cd.WM_MDIGETACTIVE)]
+
+
+def test_the_ladder_view_needs_an_active_mdi_child(monkeypatch):
+    target = cd.Win32Desktop()
+    client = cd.Control(5, 1, "MDIClient", "", 59648, True, True, (0, 0, 9, 9))
+    monkeypatch.setattr(target, "controls", lambda hwnd: [client])
+    monkeypatch.setattr(target, "_send", lambda *a: 0)
+    with pytest.raises(cd.LadderViewError, match="no active MDI child"):
+        target.ladder_view(1)
+
+
+@pytest.mark.parametrize("fails", [None, "set", "restore"])
+def test_send_ctrl_key_raises_when_the_key_state_does_not_change(monkeypatch, fails):
+    # A Ctrl+Down and a plain Down end on the same cell. So the cursor check cannot see
+    # a Ctrl that never went down, or one that stayed down.
+    from types import SimpleNamespace
+
+    target = cd.Win32Desktop()
+    calls: list[str] = []
+    answers = iter([fails != "set", fails != "restore"])
+
+    def attach(me: int, thread: int, attach: bool) -> bool:
+        calls.append(f"attach {attach}")
+        return True
+
+    def set_state(state: Any) -> bool:
+        calls.append("ctrl down" if state[cd.VK_CONTROL] & 0x80 else "ctrl up")
+        return next(answers)
+
+    def send_key(hwnd: int, vk: int) -> bool:
+        calls.append("key")
+        return True
+
+    fake = SimpleNamespace(
+        GetWindowThreadProcessId=lambda hwnd, pid: 9,
+        AttachThreadInput=attach,
+        GetKeyboardState=lambda state: True,
+        SetKeyboardState=set_state,
+    )
+    monkeypatch.setattr(target, "_user32", fake)
+    monkeypatch.setattr(target, "send_key", send_key)
+    if fails is None:
+        assert target.send_ctrl_key(5, DOWN) is True
+    else:
+        with pytest.raises(OSError):
+            target.send_ctrl_key(5, DOWN)
+    if fails == "set":
+        assert calls == ["attach True", "ctrl down", "attach False"]
+    else:
+        assert calls == ["attach True", "ctrl down", "key", "ctrl up", "attach False"]
