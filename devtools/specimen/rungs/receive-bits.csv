@@ -1,0 +1,3 @@
+marker,A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W,X,Y,Z,AA,AB,AC,AD,AE,AF
+#,Receive into bits
+R,C24,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,"receive(target=ModbusRtuTarget(name=""rtu"",com_port=""cpu2"",device_id=5),remote_start=""C1"",dest=C190..C193,receiving=C174,success=C175,error=C176)"

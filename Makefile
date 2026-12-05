@@ -4,7 +4,7 @@
 
 .DEFAULT_GOAL := default
 
-.PHONY: default install lint test test-backend user-checks smoke docs-serve docs-build docs-check upgrade build trust-report action-icons clean
+.PHONY: default install lint test test-backend user-checks smoke specimen specimen-measure docs-serve docs-build docs-check upgrade build trust-report action-icons clean
 
 DOCS_ADDR ?= localhost:8000
 
@@ -44,6 +44,17 @@ user-checks:
 # such as SMOKE_ARGS="--cpu C2-03CPU".
 smoke:
 	uv run python devtools/click_smoke.py $(SMOKE_ARGS)
+
+# Redraw the rung pictures in devtools/specimen/pictures and write dist/specimen/compare.html,
+# which shows the pictures that differ from HEAD. Not part of make or make test, and not run in CI.
+# SPECIMEN_ARGS passes options, such as SPECIMEN_ARGS="--ref main". See devtools/specimen/README.md.
+specimen:
+	uv run python devtools/specimen/specimen.py draw $(SPECIMEN_ARGS)
+
+# Measure the drawing fonts again and write devtools/specimen/metrics.json. Run it only when
+# the fonts or the app's font sizes change.
+specimen-measure:
+	uv run python devtools/specimen/specimen.py measure
 
 docs-serve:
 	uv run --group docs zensical serve --dev-addr $(DOCS_ADDR)

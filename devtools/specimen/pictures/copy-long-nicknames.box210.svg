@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="418" height="171" viewBox="0 0 418 171" font-family="Segoe UI, sans-serif" xml:space="preserve">
+<style>line,rect{shape-rendering:crispEdges}.addr{font-size:12px}.nick{font-size:12px}.bold{font-size:12px;font-weight:bold}.small{font-size:9px}.badge{font-size:8px;font-weight:bold}.comment{font-size:12px}.comment_bold{font-size:12px;font-weight:bold}</style>
+<rect class="bg" x="0" y="0" width="418" height="171" fill="#ffffff"/>
+<line x1="5" y1="4" x2="5" y2="167" stroke="#000000" stroke-width="1"/>
+<text x="14" y="20" class="comment">Copy with long nicknames</text>
+<line x1="5" y1="83" x2="100" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="74" x2="100" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="74" x2="112" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="87.5" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="92.5" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="99.5" y="69" class="addr">X001</text>
+<line x1="207" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<rect x="220" y="62" width="186" height="95" fill="none" stroke="#000000"/>
+<line x1="207" y1="83" x2="220" y2="83" stroke="#000000" stroke-width="1"/>
+<text x="223" y="75" class="bold">Copy</text>
+<text x="403" y="75" class="addr" text-anchor="end">Single</text>
+<text x="223" y="105" class="bold">Src</text>
+<rect x="313.5" y="96" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="318.5" y="104" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="325.5" y="105" class="addr">DS1</text>
+<text x="329.5" y="90" class="nick" fill="#1a1aff" text-anchor="middle">Mixer_Speed_Setpoint</text>
+<text x="223" y="135" class="bold">Des</text>
+<rect x="310.5" y="126" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="315.5" y="134" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="322.5" y="135" class="addr">DS20</text>
+<text x="329.5" y="120" class="nick" fill="#1a1aff" text-anchor="middle">Mixer_Speed_Feedback</text>
+</svg>

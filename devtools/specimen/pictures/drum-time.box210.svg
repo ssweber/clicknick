@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="421" height="482" viewBox="0 0 421 482" font-family="Segoe UI, sans-serif" xml:space="preserve">
+<style>line,rect{shape-rendering:crispEdges}.addr{font-size:12px}.nick{font-size:12px}.bold{font-size:12px;font-weight:bold}.small{font-size:9px}.badge{font-size:8px;font-weight:bold}.comment{font-size:12px}.comment_bold{font-size:12px;font-weight:bold}</style>
+<rect class="bg" x="0" y="0" width="421" height="482" fill="#ffffff"/>
+<line x1="5" y1="4" x2="5" y2="478" stroke="#000000" stroke-width="1"/>
+<text x="14" y="20" class="comment">Time drum</text>
+<line x1="5" y1="83" x2="100" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="74" x2="100" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="74" x2="112" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="90" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="95" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="102" y="69" class="addr">C66</text>
+<line x1="207" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="5" y1="150" x2="100" y2="150" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="150" x2="207" y2="150" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="141" x2="100" y2="159" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="141" x2="112" y2="159" stroke="#000000" stroke-width="2"/>
+<rect x="90" y="127" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="95" y="135" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="102" y="136" class="addr">C67</text>
+<line x1="207" y1="150" x2="207" y2="150" stroke="#000000" stroke-width="1"/>
+<rect x="238" y="62" width="102" height="406" fill="none" stroke="#000000"/>
+<line x1="207" y1="83" x2="238" y2="83" stroke="#000000" stroke-width="1"/>
+<text x="236" y="94" class="small" text-anchor="end">Enable</text>
+<line x1="207" y1="150" x2="238" y2="150" stroke="#000000" stroke-width="1"/>
+<text x="236" y="161" class="small" text-anchor="end">Reset</text>
+<text x="241" y="75" class="bold">Drum </text>
+<text x="276" y="75" class="addr">(Time…</text>
+<text x="241" y="88" class="small">Step</text>
+<text x="263" y="88" class="small">Duration</text>
+<text x="316.5" y="88" class="small" text-anchor="middle">1</text>
+<text x="241" y="100" class="small">1</text>
+<text x="263" y="100" class="small">DS131</text>
+<text x="325" y="100" class="small">…</text>
+<rect x="312" y="91.5" width="9" height="9" fill="#000000" stroke="#000000"/>
+<text x="241" y="112" class="small">2</text>
+<text x="263" y="112" class="small">DS132</text>
+<text x="325" y="112" class="small">…</text>
+<rect x="312" y="103.5" width="9" height="9" fill="none" stroke="#000000"/>
+<text x="241" y="128" class="bold">Output</text>
+<text x="241" y="143" class="bold"></text>
+<text x="241" y="143" class="addr">1=C131</text>
+<text x="241" y="158" class="addr">2=C132</text>
+<text x="241" y="173" class="addr">3=</text>
+<text x="241" y="188" class="addr">4=</text>
+<text x="241" y="203" class="addr">5=</text>
+<text x="241" y="218" class="addr">6=</text>
+<text x="241" y="233" class="addr">7=</text>
+<text x="241" y="248" class="addr">8=</text>
+<text x="241" y="263" class="addr">9=</text>
+<text x="241" y="278" class="addr">10=</text>
+<text x="241" y="293" class="addr">11=</text>
+<text x="241" y="308" class="addr">12=</text>
+<text x="241" y="323" class="addr">13=</text>
+<text x="241" y="338" class="addr">14=</text>
+<text x="241" y="353" class="addr">15=</text>
+<text x="241" y="368" class="addr">16=</text>
+<text x="241" y="383" class="bold">Current Step</text>
+<text x="241" y="413" class="bold"></text>
+<rect x="273" y="404" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="278" y="412" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="285" y="413" class="addr">DS130</text>
+<text x="241" y="428" class="bold">Elapsed Time</text>
+<text x="241" y="458" class="bold"></text>
+<rect x="275.5" y="449" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="280.5" y="457" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="287.5" y="458" class="addr">TD10</text>
+<line x1="340" y1="83" x2="383" y2="83" stroke="#000000" stroke-width="1"/>
+<text x="342" y="94" class="small">Complete</text>
+<ellipse cx="390" cy="83" rx="7" ry="7" fill="none" stroke="#000000"/>
+<rect x="371" y="63" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="376" y="71" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="383" y="72" class="addr">C130</text>
+</svg>

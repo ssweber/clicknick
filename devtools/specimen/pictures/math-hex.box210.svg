@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="421" height="114" viewBox="0 0 421 114" font-family="Segoe UI, sans-serif" xml:space="preserve">
+<style>line,rect{shape-rendering:crispEdges}.addr{font-size:12px}.nick{font-size:12px}.bold{font-size:12px;font-weight:bold}.small{font-size:9px}.badge{font-size:8px;font-weight:bold}.comment{font-size:12px}.comment_bold{font-size:12px;font-weight:bold}</style>
+<rect class="bg" x="0" y="0" width="421" height="114" fill="#ffffff"/>
+<line x1="5" y1="4" x2="5" y2="110" stroke="#000000" stroke-width="1"/>
+<text x="14" y="20" class="comment">Math hex</text>
+<line x1="5" y1="83" x2="100" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="74" x2="100" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="74" x2="112" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="90" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="95" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="102" y="69" class="addr">C57</text>
+<line x1="207" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<rect x="220" y="62" width="111" height="38" fill="none" stroke="#000000"/>
+<line x1="207" y1="83" x2="220" y2="83" stroke="#000000" stroke-width="1"/>
+<text x="223" y="75" class="bold">Math </text>
+<text x="255" y="75" class="addr">(Hex)</text>
+<text x="223" y="90" class="addr">DH1 + DH2</text>
+<line x1="331" y1="83" x2="367" y2="83" stroke="#000000" stroke-width="1"/>
+<text x="333" y="94" class="small">Result</text>
+<line x1="367" y1="75" x2="367" y2="91" stroke="#000000" stroke-width="1"/>
+<line x1="367" y1="75" x2="370" y2="75" stroke="#000000" stroke-width="1"/>
+<line x1="367" y1="91" x2="370" y2="91" stroke="#000000" stroke-width="1"/>
+<rect x="370" y="78.5" width="9" height="9" fill="#e86060" stroke="#000000"/>
+<text x="375" y="86.5" class="badge" fill="#4a0505" text-anchor="middle">H</text>
+<text x="382" y="87.5" class="addr">DH3</text>
+<line x1="409" y1="75" x2="409" y2="91" stroke="#000000" stroke-width="1"/>
+<line x1="409" y1="75" x2="406" y2="75" stroke="#000000" stroke-width="1"/>
+<line x1="409" y1="91" x2="406" y2="91" stroke="#000000" stroke-width="1"/>
+</svg>

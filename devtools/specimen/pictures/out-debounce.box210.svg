@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="421" height="264" viewBox="0 0 421 264" font-family="Segoe UI, sans-serif" xml:space="preserve">
+<style>line,rect{shape-rendering:crispEdges}.addr{font-size:12px}.nick{font-size:12px}.bold{font-size:12px;font-weight:bold}.small{font-size:9px}.badge{font-size:8px;font-weight:bold}.comment{font-size:12px}.comment_bold{font-size:12px;font-weight:bold}</style>
+<rect class="bg" x="0" y="0" width="421" height="264" fill="#ffffff"/>
+<line x1="5" y1="4" x2="5" y2="260" stroke="#000000" stroke-width="1"/>
+<text x="14" y="20" class="comment">Out debounce</text>
+<line x1="5" y1="83" x2="100" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="74" x2="100" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="74" x2="112" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="87.5" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="92.5" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="99.5" y="69" class="addr">X002</text>
+<line x1="207" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<rect x="238" y="62" width="115" height="188" fill="none" stroke="#000000"/>
+<line x1="207" y1="83" x2="238" y2="83" stroke="#000000" stroke-width="1"/>
+<text x="236" y="94" class="small" text-anchor="end">Enable</text>
+<text x="241" y="75" class="bold">Out</text>
+<text x="262" y="75" class="addr">(Debounce)</text>
+<text x="241" y="90" class="bold">Unit</text>
+<text x="350" y="90" class="addr" text-anchor="end">ms</text>
+<text x="241" y="105" class="bold">On Time</text>
+<text x="241" y="135" class="bold">Setpoint</text>
+<rect x="309.5" y="126" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="314.5" y="134" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="321.5" y="135" class="addr">DS1</text>
+<text x="321" y="120" class="nick" fill="#1a1aff" text-anchor="middle">Tank_Level</text>
+<text x="241" y="165" class="bold">Current</text>
+<rect x="309" y="156" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="314" y="164" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="321" y="165" class="addr">TD1</text>
+<text x="241" y="180" class="bold">Off Time</text>
+<text x="241" y="210" class="bold">Setpoint</text>
+<rect x="309.5" y="201" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="314.5" y="209" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="321.5" y="210" class="addr">DS2</text>
+<text x="241" y="240" class="bold">Current</text>
+<rect x="309" y="231" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="314" y="239" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="321" y="240" class="addr">TD2</text>
+<line x1="353" y1="83" x2="389" y2="83" stroke="#000000" stroke-width="1"/>
+<text x="355" y="94" class="small">Output</text>
+<ellipse cx="396" cy="83" rx="7" ry="7" fill="none" stroke="#000000"/>
+<rect x="383" y="63" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="388" y="71" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="395" y="72" class="addr">C7</text>
+<path d="M395 106.5 A4 9 0 0 0 387 106.5" fill="none" stroke="#000000" stroke-width="2"/>
+<line x1="387" y1="105.5" x2="387" y2="109.5" stroke="#000000" stroke-width="2"/>
+<path d="M401 106.5 A3 4.5 0 0 0 395 106.5" fill="none" stroke="#000000" stroke-width="2"/>
+<polygon points="401 110 398 106 404.5 106" fill="#000000"/>
+</svg>

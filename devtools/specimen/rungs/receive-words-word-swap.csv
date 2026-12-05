@@ -1,0 +1,3 @@
+marker,A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W,X,Y,Z,AA,AB,AC,AD,AE,AF
+#,Receive into words with word swap
+R,C26,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,"receive(target=ModbusRtuTarget(name=""rtu"",com_port=""cpu2"",device_id=5),remote_start=""DS1"",dest=DS172..DS173,receiving=C177,success=C178,error=C179,word_swap=1)"

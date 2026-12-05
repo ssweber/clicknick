@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="421" height="204" viewBox="0 0 421 204" font-family="Segoe UI, sans-serif" xml:space="preserve">
+<style>line,rect{shape-rendering:crispEdges}.addr{font-size:12px}.nick{font-size:12px}.bold{font-size:12px;font-weight:bold}.small{font-size:9px}.badge{font-size:8px;font-weight:bold}.comment{font-size:12px}.comment_bold{font-size:12px;font-weight:bold}</style>
+<rect class="bg" x="0" y="0" width="421" height="204" fill="#ffffff"/>
+<line x1="5" y1="4" x2="5" y2="200" stroke="#000000" stroke-width="1"/>
+<text x="14" y="20" class="comment">Retentive timer with reset</text>
+<line x1="5" y1="83" x2="100" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="74" x2="100" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="74" x2="112" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="90" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="95" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="102" y="69" class="addr">C41</text>
+<line x1="207" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="5" y1="150" x2="100" y2="150" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="150" x2="207" y2="150" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="141" x2="100" y2="159" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="141" x2="112" y2="159" stroke="#000000" stroke-width="2"/>
+<rect x="90" y="127" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="95" y="135" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="102" y="136" class="addr">C42</text>
+<line x1="207" y1="150" x2="207" y2="150" stroke="#000000" stroke-width="1"/>
+<rect x="238" y="62" width="115.5" height="128" fill="none" stroke="#000000"/>
+<line x1="207" y1="83" x2="238" y2="83" stroke="#000000" stroke-width="1"/>
+<text x="236" y="94" class="small" text-anchor="end">Enable</text>
+<line x1="207" y1="150" x2="238" y2="150" stroke="#000000" stroke-width="1"/>
+<text x="236" y="161" class="small" text-anchor="end">Reset</text>
+<text x="241" y="75" class="bold">Timer</text>
+<text x="274" y="75" class="addr">(ON De…</text>
+<text x="350.5" y="75" class="addr" text-anchor="end">T2</text>
+<text x="241" y="90" class="bold">Current Value</text>
+<text x="241" y="105" class="bold"></text>
+<text x="350.5" y="105" class="addr" text-anchor="end">Retained</text>
+<text x="241" y="120" class="bold">Unit</text>
+<text x="350.5" y="120" class="addr" text-anchor="end">sec</text>
+<text x="241" y="150" class="bold">SetPoint</text>
+<rect x="307" y="141" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="312" y="149" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="319" y="150" class="addr">DS10</text>
+<text x="241" y="180" class="bold">Current</text>
+<rect x="309" y="171" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="314" y="179" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="321" y="180" class="addr">TD2</text>
+<line x1="353.5" y1="83" x2="389.5" y2="83" stroke="#000000" stroke-width="1"/>
+<text x="355.5" y="94" class="small">Output</text>
+<ellipse cx="396.5" cy="83" rx="7" ry="7" fill="none" stroke="#000000"/>
+<rect x="384" y="63" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="389" y="71" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="396" y="72" class="addr">T2</text>
+</svg>

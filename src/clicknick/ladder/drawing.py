@@ -1423,6 +1423,15 @@ def used_columns(rung: Rung) -> int:
     return used
 
 
+def has_box(rung: Rung) -> bool:
+    """Return True if the output column of *rung* holds an instruction box.
+
+    These are not boxes: a coil, Out (Toggle), End, Return, Next, Break, Continue and Call. Every other
+    instruction is a box, such as a Timer or a Copy.
+    """
+    return any(not isinstance(token, str) and _kind(token) == "box" for token in rung.instructions)
+
+
 def comment_runs(comment: str | None) -> list[list[tuple[str, bool]]]:
     """Return each line of *comment* as runs of ``(text, bold)``. ``**`` starts and ends bold text."""
     if not comment:

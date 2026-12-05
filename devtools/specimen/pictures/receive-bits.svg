@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="530" height="238" viewBox="0 0 530 238" font-family="Segoe UI, sans-serif" xml:space="preserve">
+<style>line,rect{shape-rendering:crispEdges}.addr{font-size:12px}.nick{font-size:12px}.bold{font-size:12px;font-weight:bold}.small{font-size:9px}.badge{font-size:8px;font-weight:bold}.comment{font-size:12px}.comment_bold{font-size:12px;font-weight:bold}</style>
+<rect class="bg" x="0" y="0" width="530" height="238" fill="#ffffff"/>
+<line x1="5" y1="4" x2="5" y2="234" stroke="#000000" stroke-width="1"/>
+<text x="14" y="20" class="comment">Receive into bits</text>
+<line x1="5" y1="83" x2="100" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="112" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<line x1="100" y1="74" x2="100" y2="92" stroke="#000000" stroke-width="2"/>
+<line x1="112" y1="74" x2="112" y2="92" stroke="#000000" stroke-width="2"/>
+<rect x="90" y="60" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="95" y="68" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="102" y="69" class="addr">C24</text>
+<line x1="207" y1="83" x2="207" y2="83" stroke="#000000" stroke-width="1"/>
+<rect x="220" y="62" width="231" height="162" fill="none" stroke="#000000"/>
+<line x1="207" y1="83" x2="220" y2="83" stroke="#000000" stroke-width="1"/>
+<text x="223" y="75" class="bold">Receive </text>
+<text x="271" y="75" class="addr">(CPU Port:2)</text>
+<text x="448" y="75" class="addr" text-anchor="end">MODBUS</text>
+<text x="223" y="90" class="bold">Slave ID</text>
+<rect x="430" y="81" width="9" height="9" fill="#5ccf5c" stroke="#000000"/>
+<text x="435" y="89" class="badge" fill="#0d3b0d" text-anchor="middle">I</text>
+<text x="442" y="90" class="addr">5</text>
+<text x="223" y="105" class="bold">Slave Addr</text>
+<rect x="422" y="96" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="427" y="104" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="434" y="105" class="addr">C1</text>
+<text x="223" y="120" class="bold">NO. of Bits</text>
+<text x="448" y="120" class="addr" text-anchor="end">4</text>
+<text x="223" y="150" class="bold">Master</text>
+<rect x="342" y="141" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="347" y="149" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="354" y="150" class="addr">C190</text>
+<line x1="451" y1="83" x2="492" y2="83" stroke="#000000" stroke-width="1"/>
+<text x="453" y="94" class="small">Receiving</text>
+<ellipse cx="499" cy="83" rx="7" ry="7" fill="none" stroke="#000000"/>
+<rect x="480" y="63" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="485" y="71" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="492" y="72" class="addr">C174</text>
+<line x1="451" y1="150" x2="487" y2="150" stroke="#000000" stroke-width="1"/>
+<text x="453" y="161" class="small">Success</text>
+<ellipse cx="494" cy="150" rx="7" ry="7" fill="none" stroke="#000000"/>
+<rect x="475" y="130" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="480" y="138" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="487" y="139" class="addr">C175</text>
+<line x1="451" y1="217" x2="487" y2="217" stroke="#000000" stroke-width="1"/>
+<text x="453" y="228" class="small">Error</text>
+<ellipse cx="494" cy="217" rx="7" ry="7" fill="none" stroke="#000000"/>
+<rect x="475" y="197" width="9" height="9" fill="#2f4a46" stroke="#000000"/>
+<text x="480" y="205" class="badge" fill="#86e0d4" text-anchor="middle">B</text>
+<text x="487" y="206" class="addr">C176</text>
+</svg>

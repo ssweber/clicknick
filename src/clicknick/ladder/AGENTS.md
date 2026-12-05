@@ -122,8 +122,16 @@ The layout follows these rules:
 To add an instruction type, add a row to `BOXES`, and add a rung of it to `BOX_RUNGS` in
 `tests/ladder/drawing_samples.py`. `test_every_box_table_row_has_a_test` fails until you do.
 
-`devtools/ladder_specimen.py` builds `dist/specimen/ladder.html`. The page shows CLICK's picture of each element
-beside ClickNick's drawing. Rebuild it and look at it after you change the layout or the table.
+After you change the layout, the table of boxes or the colours, run `make specimen UV_NO_SYNC=1`. It redraws
+the rungs in `devtools/specimen/rungs/` as the SVGs in `devtools/specimen/pictures/`. Then it writes
+`dist/specimen/compare.html`, which shows each picture that differs from HEAD. Look at the page, and commit the
+changed pictures with your code. To add an instruction type, also add a rung of it to `devtools/specimen/rungs/`.
+`devtools/specimen/README.md` says how.
+
+The pictures use the text widths in `devtools/specimen/metrics.json`, not Tk's. The table was measured with Tk
+on Windows at 100% scale, in Segoe UI. So every machine writes the same SVGs. Measure again
+(`make specimen-measure`) only when `FAMILY` or `FONT_SPECS` in `widgets/rung_canvas.py` changes. The pictures do
+not go through `paint`. `tests/ladder/test_rung_canvas.py` covers `paint`.
 
 ## Dependency
 
