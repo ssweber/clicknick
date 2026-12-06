@@ -21,25 +21,67 @@ from laddercodec import Coil, Rung, read_csv, write_csv
 
 from clicknick.connection_session import SavedProgram
 from clicknick.ladder.drawing import Text
-from clicknick.services.rung_diff import PaneRow, RungPanes, ShownRung
-from clicknick.views.review_changes_window import ProposalSource, ReviewChangesWindow
+from clicknick.services.rung_diff import MoreRungs, PaneRow, RungPanes, ShownRung, more_bar
+from clicknick.views.fit_text import ShortLabel, wrap
+from clicknick.views.review_changes_window import (
+    _LIST_LEAST,
+    _RIGHT_LEAST,
+    _SASH,
+    ProposalSource,
+    ReviewChangesWindow,
+    _frame,
+    _open_geometry,
+)
 from clicknick.views.review_step_card import CardLine, StepCard, StepCardView
-from clicknick.views.rung_panes import PanesContent, RungPanesView, _cell_marks
+from clicknick.views.rung_panes import _MARGIN, PanesContent, RungPanesView, _cell_marks
 
 MODULE = "clicknick.views.review_changes_window"
 _SIZES = ("760x480", "900x480", "900x720")
+# The list of files sits left of the card and the panes, and takes this much width at least
+_LIST_ROOM = _LIST_LEAST + _SASH
 
 
 def _hide(window: tk.Toplevel, size: str) -> None:
-    """Map *window* outside the screen, see-through and without a taskbar button."""
+    """Map *window* outside the screen, see-through and without a taskbar button.
+
+    For Review Changes, *size* is the size that the window would have without the list of
+    files. The window gets _LIST_ROOM more width, so that the card and the panes get the width
+    of *size*. The tests of their layout then stay the same.
+    """
     window.overrideredirect(True)
     window.attributes("-alpha", 0)
+    if isinstance(window, ReviewChangesWindow):
+        wide, high = size.split("x")
+        size = f"{int(wide) + _LIST_ROOM}x{high}"
     tk.Wm.geometry(window, f"{size}+-9000+-9000")
 
 
 def _settle(window: tk.Misc) -> None:
     for _ in range(6):
         window.update()
+
+
+@pytest.fixture
+def no_fill(monkeypatch) -> None:
+    """Keep the panes from filling their empty room with unchanged rungs.
+
+    The tests of a press on a bar need the room under the rungs to stay empty until the press.
+    test_the_panes_fill_their_empty_room_with_unchanged_rungs tests the filling.
+    """
+    monkeypatch.setattr(ReviewChangesWindow, "_fill_panes", lambda _self: None)
+
+
+def _fit_now(window: ReviewChangesWindow) -> None:
+    """Ask for a layout, and let Tk run until the layout has run.
+
+    The layout waits on a 1 ms timer. A few quick calls to update() can end before it fires.
+    """
+    window._fit_later()
+    end = time.monotonic() + 2
+    while window._fit_timer.pending and time.monotonic() < end:
+        window.update()
+    assert not window._fit_timer.pending
+    _settle(window)
 
 
 def _coil(out: str, *conditions: str, comment: str | None = None) -> Rung:
@@ -73,9 +115,16 @@ def review(tk_root, monkeypatch, tmp_path: Path) -> Iterator[Callable[..., Revie
         click: Sequence[Rung],
         folder: Sequence[Rung],
         click_only: dict[str, Sequence[Rung]] | None = None,
+        *,
+        fit_list: bool = False,
         **programs: Sequence[Rung],
     ) -> ReviewChangesWindow:
-        """Open the window. *programs* are subroutines in the folder, *click_only* in CLICK."""
+        """Open the window. *programs* are subroutines in the folder, *click_only* in CLICK.
+
+        The list of files keeps its least width, as if the user dragged it there. So the card
+        and the panes get the width of *size*, as _hide says. With *fit_list*, the list is as
+        wide as the window makes it for its files.
+        """
 
         class Hidden(ReviewChangesWindow):
             def geometry(self, newGeometry=None):  # noqa: N803 - Tk's name
@@ -101,6 +150,8 @@ def review(tk_root, monkeypatch, tmp_path: Path) -> Iterator[Callable[..., Revie
             open_staged_nicknames=lambda: None,
             source=ProposalSource("bundle"),
         )
+        if not fit_list:
+            window._list_width = _LIST_LEAST
         made.append(window)
         _settle(window)
         return window
@@ -219,20 +270,20 @@ def test_a_low_window_shows_three_rungs_to_replace_in_full(review, size) -> None
     assert _strip(window) == ""
 
 
-def test_a_taller_window_brings_the_bars_back(review, tk_root) -> None:
+def test_a_taller_window_brings_the_bars_back(review, tk_root, no_fill) -> None:
     """A window too low for the rungs to check and the bars leaves the bars out."""
     click = _coils(1, 60)
     # The row of column letters is one line of the default font high, plus 6 pixels
     letters = tkfont.nametofont("TkDefaultFont", root=tk_root).metrics("linespace") + 6
-    # 4 red rungs and the row of letters just fit, but not with the bars
-    window = review(f"760x{520 + letters}", click, [*click[:20], *_coils(90, 91), *click[24:]])
+    # 4 red rungs and the row of letters fit, but not with the bars
+    window = review(f"760x{480 + letters}", click, [*click[:20], *_coils(90, 91), *click[24:]])
     assert window._panes._letters_height() == letters
     red = set(range(21, 25))
     assert _bars(window._panes.now) == []
     assert _in_full_rows(window) == red
     assert _strip(window) == ""
 
-    _hide(window, f"760x{540 + letters}")
+    _hide(window, f"760x{500 + letters}")
     _settle(window)
 
     assert [text for text, _label in _bars(window._panes.now)] == ["▲ 5 more", "▼ 5 more"]
@@ -572,10 +623,18 @@ def test_each_column_has_its_letter_over_it_and_the_letters_scroll_with_it(
         assert list(_letters(pane.output_letter)) == ["AF"]
         assert pane.output_letter.winfo_width() == pane.output.winfo_width()
 
+    def origin(canvas: tk.Canvas) -> float:
+        """Return where x 0 of *canvas* is on the screen."""
+        return canvas.winfo_rootx() - canvas.canvasx(0)
+
+    for pane in (panes.now, panes.after_pane):
+        assert origin(pane.column_letters) == origin(pane.canvas)
     panes._xview("moveto", "1.0")
     _settle(window)
     for pane in (panes.now, panes.after_pane):
-        assert pane.column_letters.canvasx(0) == panes._x
+        # Each letter stays over its column while the columns scroll sideways
+        assert panes._x > 0
+        assert origin(pane.column_letters) == origin(pane.canvas)
         # The row of letters stays over the rungs while they scroll up and down
         assert pane.letters.winfo_y() < pane.body.winfo_y()
 
@@ -593,9 +652,10 @@ def test_both_panes_have_the_same_width_and_share_one_sideways_bar(
     def check() -> None:
         assert now.body.winfo_width() == after.body.winfo_width()
         assert now.canvas.winfo_width() == after.canvas.winfo_width()
-        # Each heading starts over its own pane
-        assert now.heading.winfo_rootx() == now.body.winfo_rootx()
-        assert after.heading.winfo_rootx() == after.body.winfo_rootx() + 4
+        # Each heading bar runs over its own pane, from edge to edge
+        for pane in (now, after):
+            assert pane.heading_bar.winfo_rootx() == pane.body.winfo_rootx()
+            assert pane.heading_bar.winfo_width() == pane.body.winfo_width()
         # One bar runs under both panes, and the panes fill the view's width
         bar = panes._sideways
         right = after.body.winfo_rootx() + after.body.winfo_width()
@@ -1098,7 +1158,9 @@ def test_more_rungs_keep_the_red_rungs_in_view_and_bring_up_no_strip(review, siz
     assert panes.after_pane.canvas.winfo_ismapped() == after_open
 
 
-def test_an_upward_press_moves_the_rungs_down_into_the_empty_part_of_the_pane(review) -> None:
+def test_an_upward_press_moves_the_rungs_down_into_the_empty_part_of_the_pane(
+    review, no_fill
+) -> None:
     click = _coils(1, 12)
     window = review("900x900", click, [*click[:2], *_coils(90, 91), *click[5:]])
     panes = window._panes
@@ -1123,7 +1185,7 @@ def test_an_upward_press_moves_the_rungs_down_into_the_empty_part_of_the_pane(re
 
 @pytest.mark.parametrize("change", ["difference", "toggle", "save", "comparison"])
 def test_a_choice_or_a_new_comparison_starts_from_one_rung_again(
-    review, monkeypatch, change: str
+    review, monkeypatch, no_fill, change: str
 ) -> None:
     click = _coils(1, 40)
     folder = [*click[:10], *_coils(90, 91), *click[12:30], *_coils(92, 93), *click[32:]]
@@ -1138,8 +1200,8 @@ def test_a_choice_or_a_new_comparison_starts_from_one_rung_again(
         window._on_difference_key(1)
         window._on_difference_key(-1)
     elif change == "toggle":
-        window._on_take()
-        window._on_take()
+        window._panes.now.keep.invoke()  # Keep CLICK's rungs
+        window._panes.after_pane.keep.invoke()  # Take the difference again
     elif change == "save":
         saved = window._saved_program
         again = SavedProgram(
@@ -1155,7 +1217,9 @@ def test_a_choice_or_a_new_comparison_starts_from_one_rung_again(
     assert _numbers(panes.now) == first
 
 
-def test_the_next_step_starts_from_one_rung_also_if_its_rungs_look_the_same(review) -> None:
+def test_the_next_step_starts_from_one_rung_also_if_its_rungs_look_the_same(
+    review, no_fill
+) -> None:
     click = _coils(1, 12)
     folder = [*click[:6], _coil("C90"), *click[6:]]
     window = review("900x720", click, folder)
@@ -1189,7 +1253,9 @@ def test_the_same_panes_drawn_again_keep_the_rungs_and_the_scroll_position(revie
 
 
 @pytest.mark.parametrize("key", ["<Return>", "<KP_Enter>", "<space>"])
-def test_the_keyboard_reaches_a_bar_and_keeps_the_focus(review, monkeypatch, key: str) -> None:
+def test_the_keyboard_reaches_a_bar_and_keeps_the_focus(
+    review, monkeypatch, no_fill, key: str
+) -> None:
     """Run the key's binding directly, because another program can have the keyboard focus."""
     click = _coils(1, 40)
     # High enough that the bar below is still in view after the press
@@ -1209,6 +1275,120 @@ def test_the_keyboard_reaches_a_bar_and_keeps_the_focus(review, monkeypatch, key
 
     assert len(_numbers(pane)) == 8
     assert window.focus_lastfor() in {again for _text, again in _bars(pane)}
+
+
+def test_a_key_on_a_bar_keeps_the_focus_on_it_after_the_fill(review, monkeypatch) -> None:
+    """The fill has used the empty room, so the press makes the panes scroll."""
+    click = _coils(1, 40)
+    window = review("900x1100", click, [*click[:20], *_coils(90, 91), *click[20:]])
+    pane = window._panes.now
+    label = next(label for text, label in _bars(pane) if text.startswith("▼"))
+    more = next(more for more, again in pane._more.items() if again is label)
+    command = re.search(r"\[(\S+) ", label.bind("<Return>"))
+    assert command is not None
+
+    monkeypatch.setattr(pane, "focused", lambda: more)
+    assert label.tk.call(command.group(1), "") == "break"
+    monkeypatch.undo()
+    _settle(window)
+
+    below = [again for again in pane._more if again.place == more.place]
+    assert below, "the pane has more rungs below, so the bar stays"
+    assert window.focus_lastfor() is pane._more[below[0]]
+    assert pane.bar_in_view(below[0])
+
+
+def _wires_to_edge(canvas: tk.Canvas) -> list[float]:
+    """Return the height of each flat black line that reaches the right edge of *canvas*."""
+    right = canvas.canvasx(canvas.winfo_width())
+    wires = []
+    for item in canvas.find_all():
+        if canvas.type(item) != "line" or canvas.itemcget(item, "fill") != "#000000":
+            continue
+        x1, y1, x2, y2 = canvas.coords(item)
+        if y1 == y2 and max(x1, x2) >= right:
+            wires.append(y1)
+    return wires
+
+
+def _marks_to_edge(canvas: tk.Canvas, colour: str) -> list[tuple[float, float]]:
+    """Return the top and bottom of each *colour* box that reaches the right edge in view."""
+    right = canvas.canvasx(canvas.winfo_width())
+    return [
+        (canvas.coords(item)[1], canvas.coords(item)[3])
+        for item in canvas.find_all()
+        if canvas.type(item) == "rectangle"
+        and canvas.itemcget(item, "fill") == colour
+        and canvas.coords(item)[2] >= right
+    ]
+
+
+def _short(folder: Path, name: str, rungs: Sequence[Sequence[Sequence[str]]]) -> list[Rung]:
+    """Return a rung for each of *rungs*, which holds the rung's rows of cells from column A.
+
+    The first row has a wire after its cells, up to a coil in the output column. The rows
+    under it have nothing after their cells.
+    """
+    path = folder / f"{name}.csv"
+    header = "marker," + ",".join(_COLUMNS)
+    lines = []
+    for n, rows in enumerate(rungs, 1):
+        first, *rest = rows
+        lines.append("R," + ",".join([*first, *(["-"] * (31 - len(first)))]) + f",out(C{n})")
+        lines += ["," + ",".join([*cells, *([""] * (32 - len(cells)))]) for cells in rest]
+    path.write_text("\n".join([header, *lines]) + "\n", encoding="utf-8")
+    return list(read_csv(path))
+
+
+_GOES, _NEW = "#fdb8c0", "#acf2bd"
+
+
+@pytest.mark.parametrize("size", ["900x600", "1600x600"])
+@pytest.mark.parametrize(
+    ("before", "after", "banded"),
+    [
+        # The contact in column B, the last column the rungs use, changes on both sides
+        ([["X003", "X004"]], [["X003", "X006"]], (False, False)),
+        # In CLICK, column B holds the top of an OR ("T"). In the folder, it is a plain wire.
+        ([["X003", "T"], ["X004", ""]], [["X003", "-"]], (True, True)),
+    ],
+)
+def test_each_wire_into_the_output_column_reaches_it(
+    review,
+    tmp_path: Path,
+    size: str,
+    before: list[list[str]],
+    after: list[list[str]],
+    banded: tuple[bool, bool],
+) -> None:
+    """Every wire reaches the output column. Past the drawing, only a changed wire is marked.
+
+    The rungs use columns A and B at most, so each drawing ends long before the output column.
+    """
+    click = _short(tmp_path, "click", [[["X001"]], [["X002"]], before, [["X005"]]])
+    folder = _short(tmp_path, "folder", [[["X001"]], [["X002"]], after, [["X005"]]])
+    window = review(size, click, folder)
+    panes = window._panes
+    for pane, colour, band in zip(
+        (panes.now, panes.after_pane), (_GOES, _NEW), banded, strict=True
+    ):
+        canvas = pane.canvas
+        assert canvas.winfo_width() > 100
+        for scroll in (0.0, 1.0):
+            canvas.xview_moveto(scroll)
+            # Every rung in the pane has its wire drawn to the right edge
+            wires = _wires_to_edge(canvas)
+            assert len(wires) >= len(_numbers(pane))
+            marks = _marks_to_edge(canvas, colour)
+            if band:
+                # The changed wire's thin band goes on along it
+                assert len(marks) == 1
+                top, bottom = marks[0]
+                assert any(top < wire < bottom for wire in wires)
+                assert bottom - top < 12
+            else:
+                # A changed contact's mark stays in its own cell
+                assert marks == []
 
 
 def test_tab_reaches_each_bar_in_turn(review) -> None:
@@ -1254,7 +1434,7 @@ def test_a_bar_that_is_pressed_passes_the_focus_on(review, monkeypatch, mark: st
 
 def test_a_low_window_folds_the_unchanged_rungs_into_the_bars(review) -> None:
     click = _coils(1, 40)
-    window = review("760x500", click, [*click[:20], *_coils(90, 91), *click[23:]])
+    window = review("760x476", click, [*click[:20], *_coils(90, 91), *click[23:]])
     panes = window._panes
     assert _numbers(panes.now) == [21, 22, 23]
     # Each bar counts the rung beside the change that the pane leaves out
@@ -1278,7 +1458,7 @@ def test_a_low_window_folds_the_unchanged_rungs_into_the_bars(review) -> None:
 
 def test_a_fold_keeps_the_nearest_unchanged_rungs_that_fit(review) -> None:
     click = _coils(1, 40)
-    window = review("900x600", click, [*click[:16], *_coils(90, 91), *click[19:]])
+    window = review("900x520", click, [*click[:16], *_coils(90, 91), *click[19:]])
     panes = window._panes
     pane = panes.now
     numbers = [number for number in _numbers(pane) if number is not None]
@@ -1488,11 +1668,15 @@ def test_a_long_title_does_not_cut_refresh(review) -> None:
 
     button = window._refresh_btn
     assert button.winfo_width() >= button.winfo_reqwidth()
-    assert button.winfo_rootx() + button.winfo_width() <= window.winfo_rootx() + 760
+    assert (
+        button.winfo_rootx() + button.winfo_width() <= window.winfo_rootx() + window.winfo_width()
+    )
     for label in (window._progress_lbl, window._compare_lbl):
         assert label.cget("text")
         assert label.winfo_width() >= label.winfo_reqwidth()
-        assert label.winfo_rootx() + label.winfo_width() <= window.winfo_rootx() + 760
+        assert (
+            label.winfo_rootx() + label.winfo_width() <= window.winfo_rootx() + window.winfo_width()
+        )
 
 
 def test_a_long_compare_note_pushes_nothing_out_of_the_window(review) -> None:
@@ -1508,7 +1692,9 @@ def test_a_long_compare_note_pushes_nothing_out_of_the_window(review) -> None:
 
     for part in (window._refresh_btn, window._progress_lbl, window._compare_lbl):
         assert part.winfo_width() >= part.winfo_reqwidth()
-        assert part.winfo_rootx() + part.winfo_width() <= window.winfo_rootx() + 760
+        assert (
+            part.winfo_rootx() + part.winfo_width() <= window.winfo_rootx() + window.winfo_width()
+        )
 
 
 @pytest.mark.parametrize("height", [120, 180])
@@ -1526,13 +1712,13 @@ def test_a_resize_keeps_the_scroll_position(hidden, height: int) -> None:
 
 
 def test_the_list_takes_less_room_so_that_the_panes_have_theirs(review) -> None:
-    """The user can drag the list larger. The card still comes first."""
+    """The user can drag the list wider. The card and the panes keep their least width."""
     click = _coils(1, 12)
     window = review("760x480", click, [click[0], *_coils(40, 41), click[-1]])
-    window._list_height = 400
-    window._fit_later()
-    _settle(window)
+    window._list_width = 600
+    _fit_now(window)
 
+    assert window._lower.winfo_width() >= window._px(_RIGHT_LEAST)
     assert window._panes.winfo_height() >= 100
     _assert_card_uncut(window)
     _assert_told_of_every_red_rung(window)
@@ -1640,7 +1826,7 @@ def test_then_the_unchanged_rungs_go_and_then_the_bars(hidden) -> None:
     view = _panes(hidden, "1400x400", _content(1, 1, trim=True))
     assert _numbers(view.now) == [1, 2, 3]
     # Room for the headings, the column letters and one rung, but not for the bars too
-    height = view.tools.winfo_reqheight() + view._heading_height() + view._letters_height()
+    height = view._heading_height() + view._letters_height()
     height += view.row_height() + 7
 
     _hide(view.master, f"1400x{height}")
@@ -1762,9 +1948,9 @@ def test_the_gutter_shows_each_rungs_number_and_mark_beside_it(hidden) -> None:
     view = _panes(hidden, "600x500", _content(2, 1, trim=False))
     now, after = view.now, view.after_pane
 
-    assert _gutter_numbers(now) == ["    1   ", "    2 - ", "    3 - ", "    4   "]
+    assert _gutter_numbers(now) == ["1  ", "2 -", "3 -", "4  "]
     # The second pane has one new rung opposite two that go, so grey fills the rest of the row
-    assert _gutter_numbers(after) == ["    1   ", "    2 + ", "    3   "]
+    assert _gutter_numbers(after) == ["1  ", "2 +", "3  "]
     assert after.canvas.find_withtag("filler")
 
     def heights(pane) -> dict[str, float]:
@@ -1774,8 +1960,192 @@ def test_the_gutter_shows_each_rungs_number_and_mark_beside_it(hidden) -> None:
         return {gutter.itemcget(item, "text"): gutter.coords(item)[1] for item in texts}
 
     # Rung 4 in CLICK is rung 3 after the paste, and their numbers are at the same height
-    assert heights(now)["    4   "] == heights(after)["    3   "]
-    assert heights(now)["    2 - "] == heights(after)["    2 + "]
+    assert heights(now)["4  "] == heights(after)["3  "]
+    assert heights(now)["2 -"] == heights(after)["2 +"]
+
+
+def _gutter_texts(pane) -> list[tuple[str, tuple[int, int, int, int], int]]:
+    """Return each number and mark in the gutter, with its box and its width in its font."""
+    gutter = pane.gutter
+    found = []
+    for item in gutter.find_withtag("number"):
+        if gutter.type(item) == "text":
+            text = gutter.itemcget(item, "text")
+            font = tkfont.Font(root=gutter, name=gutter.itemcget(item, "font"), exists=True)
+            found.append((text, gutter.bbox(item), font.measure(text)))
+    return found
+
+
+def _rail_x(pane) -> float:
+    """Return where the left rail of the first rung is, in screen pixels."""
+    canvas = pane.canvas
+    rails = [
+        canvas.coords(item)[0]
+        for item in canvas.find_withtag("rung")
+        if canvas.type(item) == "line" and canvas.coords(item)[0] == canvas.coords(item)[2]
+    ]
+    return canvas.winfo_rootx() - canvas.canvasx(0) + min(rails)
+
+
+def test_the_letter_row_has_a_blank_corner_over_the_gutter(hidden) -> None:
+    """CLICK shows a blank cell over its rung numbers, with a line on the left rail."""
+    view = _panes(hidden, "600x500", _content(2, 1, trim=False))
+    for pane in (view.now, view.after_pane):
+        corner = pane.corner
+        (line,) = corner.winfo_children()
+        line_x = line.winfo_rootx()
+        # The blank cell starts where the gutter starts, and its line sits on the rail
+        assert corner.winfo_rootx() == pane.gutter.winfo_rootx()
+        assert line.winfo_width() == 1
+        assert line_x == round(_rail_x(pane))
+        # The line looks like the line between two letters
+        letters = pane.column_letters
+        edges = [item for item in letters.find_all() if letters.type(item) == "line"]
+        assert line.cget("background") == letters.itemcget(edges[0], "fill")
+        # Every letter is right of the line, over its own column
+        left = letters.winfo_rootx() - letters.canvasx(0)
+        middles = [left + x for x in _letters(letters).values()]
+        assert middles
+        assert all(middle > line_x for middle in middles)
+
+
+def _bar_content(count: int, last_number: int) -> PanesContent:
+    """Return panes with a bar of *count* rungs above rung *count* + 1 and a change below it.
+
+    *last_number* is the largest rung number that the step can show.
+    """
+    bar = more_bar(MoreRungs((0, "above"), count))
+    same = _shown(count + 1, "out(Start)", "same")
+    return PanesContent(
+        "In CLICK now",
+        "After the paste",
+        RungPanes(
+            (
+                PaneRow((bar,), (bar,)),
+                PaneRow((same,), (same,)),
+                PaneRow(
+                    (_shown(count + 2, "out(Tank)"),), (_shown(count + 2, "out(Pump)", "new"),)
+                ),
+            )
+        ),
+        check="paste",
+        about="main.csv",
+        last_number=last_number,
+    )
+
+
+def _assert_nothing_cut(pane) -> None:
+    """Check that every number, mark and bar label of *pane* is in full view."""
+    width = pane.gutter.winfo_width()
+    assert width == pane.gutter_width
+    for _text, label in _bars(pane):
+        assert label.winfo_reqwidth() <= width
+    # Each number and mark is clear of the current difference's edge
+    for text, (left, _top, right, _bottom), size in _gutter_texts(pane):
+        assert size + 2 * _MARGIN <= width, text
+        assert _MARGIN - 2 <= left and right <= width, text
+
+
+def test_the_gutter_is_as_wide_as_the_largest_number_of_the_step(hidden) -> None:
+    """The gutter fits the largest number that the step can show, with any mark."""
+    view = _panes(hidden, "600x500", replace(_content(2, 1, trim=False), last_number=5))
+    now, after = view.now, view.after_pane
+
+    def room(number: int) -> int:
+        return max(now.number_width(f"{number} {mark}") for mark in "-+◀")
+
+    # No bars: the gutter fits "5 -" and a few pixels on each side, not today's rungs only
+    assert now.gutter_width == after.gutter_width == room(5)
+    for pane in (now, after):
+        _assert_nothing_cut(pane)
+
+    view.show(replace(_content(2, 1, trim=False), last_number=12_345))
+    _settle(view)
+    assert now.gutter_width == after.gutter_width == room(12_345) > room(5)
+
+    # A step with bars has room for the widest label of 5 rungs
+    view.show(_bar_content(5, last_number=7))
+    _settle(view)
+    widest_bar = now.gutter_needs(
+        [more_bar(MoreRungs((0, "below"), 5, between=True)), more_bar(MoreRungs((0, "above"), 5))]
+    )
+    assert now.gutter_width == after.gutter_width == max(room(7), widest_bar)
+    for pane in (now, after):
+        assert [text for text, _label in _bars(pane)] == ["▲ 5 more"]
+        _assert_nothing_cut(pane)
+
+
+def test_the_gutter_keeps_its_width_while_the_user_stays_on_a_step(hidden) -> None:
+    """A press on a bar never moves the columns. Another step fits its own gutter."""
+    view = _panes(hidden, "600x500", _bar_content(5, last_number=99_999))
+    wide = view.now.gutter_width
+    # The press leaves 1 rung behind the bar
+    view.show_more(_bar_content(1, last_number=99_999), MoreRungs((0, "above"), 4))
+    _settle(view)
+    assert [text for text, _label in _bars(view.now)] == ["▲ 1 more"]
+    assert view.now.gutter_width == view.after_pane.gutter_width == wide
+
+    # Another difference, even one shown without a scroll back to the left, fits its own gutter
+    other = replace(_content(2, 1, trim=False), about=("main.csv", 1), last_number=5)
+    view.show(other, keep_scroll=True)
+    _settle(view)
+    assert view.now.gutter_width == view.after_pane.gutter_width < wide
+
+
+@pytest.fixture
+def big_fonts(tk_root) -> Iterator[None]:
+    """Draw at 16/9 points a pixel, where a 4-digit number is wider than "▼ 5 more"."""
+    old = tk_root.tk.call("tk", "scaling")
+    tk_root.tk.call("tk", "scaling", 16 / 9)
+    yield
+    tk_root.tk.call("tk", "scaling", old)
+
+
+def _columns_at(window: ReviewChangesWindow) -> tuple[list[int], list[int], int]:
+    """Return where the rungs start in each pane, each gutter's width, and the largest number."""
+    panes = (window._panes.now, window._panes.after_pane)
+    numbers = [entry.shown.number for entry in panes[0]._entries if entry.shown.number]
+    return (
+        [pane.canvas.winfo_rootx() for pane in panes],
+        [pane.gutter_width for pane in panes],
+        max(numbers),
+    )
+
+
+def test_presses_past_rung_999_do_not_move_the_columns(review, big_fonts, no_fill) -> None:
+    """Each press brings in 5 more rungs. The fourth one reaches rung 1000 and more."""
+    click = _coils(1, 1100)
+    window = review("900x700", click, [*click[:984], _coil("C1999"), *click[985:]])
+    lefts, widths, largest = _columns_at(window)
+    assert largest < 1000
+
+    for _ in range(5):
+        below = next(more for more in window._panes.bars() if more.place[1] == "below")
+        window._on_more(below)
+        _settle(window)
+        now_lefts, now_widths, largest = _columns_at(window)
+        assert (now_lefts, now_widths) == (lefts, widths)
+    assert largest >= 1000
+    for pane in (window._panes.now, window._panes.after_pane):
+        _assert_nothing_cut(pane)
+
+
+def test_rungs_that_fill_a_taller_window_do_not_move_the_columns(review, big_fonts) -> None:
+    """The window adds rungs past rung 999 as it grows taller. The columns stay where they are."""
+    click = _coils(1, 1100)
+    window = review("900x420", click, [*click[:995], _coil("C1999"), *click[996:]])
+    lefts, widths, largest = _columns_at(window)
+    assert largest < 1000
+
+    for size in ("900x700", "900x1000", "900x1400"):
+        _hide(window, size)
+        _fit_now(window)
+        _settle(window)
+        now_lefts, now_widths, largest = _columns_at(window)
+        assert (now_lefts, now_widths) == (lefts, widths)
+    assert largest >= 1000
+    for pane in (window._panes.now, window._panes.after_pane):
+        _assert_nothing_cut(pane)
 
 
 def test_a_rung_shows_its_pyrung_text_when_the_pointer_rests_on_it(hidden, monkeypatch) -> None:
@@ -1898,7 +2268,7 @@ def test_a_skipped_difference_copies_with_a_line_that_says_so(review, monkeypatc
     click = _coils(1, 5)
     window = review("1280x800", click, [*click[:2], _coil("C40"), *click[3:]])
     copied = _copies(window, monkeypatch)
-    window._on_take()  # Skip the difference
+    window._panes.now.keep.invoke()  # Keep CLICK's rungs: skip the difference
     _settle(window)
 
     assert str(window._copy_btn.cget("state")) == "normal"
@@ -1948,7 +2318,7 @@ def test_a_program_only_in_click_can_be_copied_while_it_is_to_be_deleted(
     assert len(copied) == 1
 
     window._take_var.set(False)
-    window._on_take()  # Untick "Delete it in CLICK"
+    window._on_take()  # Keep the program in CLICK
     _settle(window)
     assert str(window._copy_btn.cget("state")) == "disabled"
 
@@ -1967,7 +2337,7 @@ def test_the_copy_button_follows_the_program_it_moves_to(review, monkeypatch, fi
     window._select_row(names.index("subroutines/old.csv"))
     _settle(window)
     window._take_var.set(False)
-    window._on_take()  # Untick "Delete it in CLICK"
+    window._on_take()  # Keep the program in CLICK
     _settle(window)
     on = {"main.csv": "normal", "subroutines/old.csv": "disabled"}
 
@@ -2207,21 +2577,423 @@ def test_the_options_menu_says_what_ignore_comment_spacing_does(review) -> None:
             assert str(menu.entrycget(index, "state")) == "disabled"
 
 
-@pytest.mark.parametrize("size", ["900x600", "1280x800"])
-def test_the_list_selects_the_whole_file_cell(review, size: str) -> None:
-    window = review(size, _coils(1, 3), _coils(1, 2))
-    table = window._sheet.MT
+def test_the_arrow_keys_and_a_click_choose_a_file(review) -> None:
+    click = _coils(1, 5)
+    window = review(
+        "900x600",
+        click,
+        [click[0], *_coils(40, 41), click[-1]],
+        fit_list=True,
+        Pump=_coils(1, 2),
+        Tank=_coils(1, 2),
+    )
+    files = window._files
+    names = [card.name for card in files.cards]
+    assert names == [name for name, *_ in window._items]
+    main = names.index("main.csv")
+    # The first step is current at the start, and its card is the selected one
+    assert files.selected == window._current_idx == 0
+
+    assert _run_key(files.canvas, "<Home>") == "break"
+    _settle(window)
+    assert files.selected == 0 and window._view_name == names[0]
+    assert _run_key(files.canvas, "<Down>") == "break"
+    _settle(window)
+    assert files.selected == 1 and window._view_name == names[1]
+    assert _run_key(files.canvas, "<End>") == "break"
+    _settle(window)
+    # Alt+Down goes on to the window, which moves to the next difference
+    assert _run_key(files.canvas, "<Down>", state=0x20000) == "None"
+    assert files.selected == len(names) - 1 and window._view_name == names[-1]
+
+    files._views[main].name.event_generate("<Button-1>")
+    _settle(window)
+    assert files.selected == main and window._view_name == "main.csv"
+    # The selected card has the blue edge, and the others the grey one
+    edges = [int(view.frame.cget("highlightthickness")) for view in files._views]
+    assert edges == [2 if index == main else 1 for index in range(len(names))]
+
+
+def test_a_card_shows_the_mark_the_rung_count_and_what_changed(review) -> None:
+    click = _coils(1, 5)
+    window = review(
+        "900x600", click, [click[0], *_coils(40, 41), click[-1]], click_only={"old": _coils(1, 2)}
+    )
+    cards = {card.name: card for card in window._files.cards}
+
+    assert cards["main.csv"].mark == "▶"
+    assert cards["main.csv"].detail == f"4 rungs · {window._click_label('main.csv')}"
+    assert "changed" in cards["main.csv"].detail
+    assert cards["subroutines/old.csv"].detail == "2 rungs · Only in CLICK"
+    assert cards["subroutines/old.csv"].comment == (
+        "Not in this folder: delete it in CLICK, or keep it"
+    )
+
+
+def _assert_breaks_between_words(shown: str, whole: str) -> None:
+    """Check that *shown* is *whole* broken into lines between words, or cut with "…"."""
+    rest = whole
+    for line in shown.split("\n"):
+        if line.endswith("…"):
+            # The rest is cut. What shows of it is still the start of the rest.
+            assert rest.startswith(line[:-1]), (line, whole)
+            rest = rest[len(line[:-1]) :]
+            # The cut word ends at the next space, or just after the next "/"
+            ends = [rest.find(" ") + 1, rest.find("/") + 1]
+            ends = [end for end in ends if end > 0]
+            rest = rest[min(ends) :].lstrip(" ") if ends else ""
+            continue
+        assert rest.startswith(line), (line, whole)
+        rest = rest[len(line) :]
+        # A line ends at a space, after a "/", or at the end of the text
+        assert rest == "" or rest.startswith(" ") or line.endswith("/"), (line, whole)
+        rest = rest.lstrip(" ")
+
+
+@pytest.mark.parametrize("width", [60, 90, 120, 200])
+def test_a_card_breaks_its_text_only_between_words(tk_root, width: int) -> None:
+    font = tkfont.nametofont("TkDefaultFont", root=tk_root)
+    bold = font.copy()
+    bold.configure(weight="bold")
+    for text, used in (
+        ("subroutines/Sorter.csv", bold),
+        ("subroutines/A_very_long_program_name_with_no_spaces.csv", bold),
+        ("6 rungs · 2 changed", font),
+        ("Not in this folder: delete it in CLICK, or keep it", font),
+    ):
+        shown = wrap(text, used, width)
+        for line in shown.split("\n"):
+            assert used.measure(line) <= width, line
+        _assert_breaks_between_words(shown, text)
+    # Each part between "·" stays whole when the parts fit one to a line
+    if font.measure("2 changed") <= width:
+        assert "2 changed" in wrap("6 rungs · 2 changed", font, width).split("\n")[-1]
+
+
+def test_a_label_too_narrow_for_its_text_ends_it_in_an_ellipsis_or_hides(tk_root) -> None:
+    text = "1 program not in CLICK, 2 skipped"
+    font = tkfont.nametofont("TkDefaultFont")
+    told = []
+    label = ShortLabel(tk_root, text="")
+    label.on_hidden = lambda: told.append(label.hidden)
+    label.place(x=0, y=0, width=font.measure("1 program not in…") + 8)
+    label.update_idletasks()
+    label.configure(text=text)
+    label.update_idletasks()
+
+    # The cut ends after a whole word
+    shown = str(label.cget("text"))
+    assert shown == "1 program not in…"
+    assert label.cut
+    assert not label.hidden
+    assert label.whole == text
+
+    # With room for only a few letters, the label hides
+    label.place_configure(width=font.measure("1 progr…") + 8)
+    label.update_idletasks()
+    assert label.cget("text") == ""
+    assert label.hidden
+    assert told == [True]
+
+    label.place_configure(width=600)
+    label.update_idletasks()
+    assert label.cget("text") == text
+    assert not label.cut
+    assert not label.hidden
+    assert told == [True, False]
+    label.destroy()
+
+
+def test_the_card_notes_show_the_text_of_a_hidden_label(review) -> None:
+    click = _coils(1, 5)
+    window = review("1400x600", click, [click[0], *_coils(40, 41), click[-1]])
+    window._panes.now.keep.invoke()
+    _settle(window)
+    card = window._card_view
+    whole = window._detail_lbl.whole
+    assert whole.startswith("Skipped")
+    assert whole not in card._notes.get("1.0", "end-1c")
+
+    window._detail_lbl.place(x=0, y=0, width=30)
+    window._detail_lbl.update_idletasks()
+    assert window._detail_lbl.hidden
+    assert whole in card._notes.get("1.0", "end-1c")
+
+
+def test_the_left_pane_of_a_new_program_says_it_is_not_in_click(review) -> None:
+    click = _coils(1, 3)
+    window = review("1100x700", click, click, Sorter=_coils(1, 2))
+    names = [name for name, *_rest in window._items]
+    window._select_row(names.index("subroutines/Sorter.csv"))
+    _settle(window)
+    heading = window._panes.now.heading
+    assert heading.cget("text") == "Not in CLICK"
+
+
+_PROGRAMS = ("Pump", "Tank", "Motor", "Fill", "Drain", "Reset", "Mixer", "Heater", "Valve")
+
+
+@pytest.mark.parametrize("size", ["760x480", "1280x800"])
+def test_the_list_shows_every_file_left_of_the_card_and_the_panes(review, size: str) -> None:
+    """The list sits left of the card and the panes, and takes no height from the panes."""
+    click = _coils(1, 12)
+    subs = {name: _coils(1, 2) for name in _PROGRAMS}
+    window = review(size, click, [click[0], *_coils(40, 41), click[-1]], fit_list=True, **subs)
+    files = window._files
+
+    assert files.winfo_rootx() + files.winfo_width() <= window._lower.winfo_rootx()
+    assert files.winfo_rooty() == window._card_view.winfo_rooty()
+    assert _bottom(files) == _bottom(window._panes)
+    # The scroll bar shows only when the cards do not all fit
+    fits = files._inner.winfo_reqheight() <= files.canvas.winfo_height()
+    assert files.scroll.winfo_ismapped() is not fits
+    # Every name fits on one line, at the width that the window gives the list
+    if size == "1280x800":
+        line = tkfont.nametofont("TkDefaultFont").metrics("linespace")
+        for view in files._views:
+            assert view.name.winfo_reqheight() < 2 * line, view.name.cget("text")
+    # The list gives up its width first, so the card and the panes keep at least their least width
+    assert window._lower.winfo_width() >= window._px(_RIGHT_LEAST)
+    if size == "760x480":
+        assert window._files.winfo_width() <= window._px(_LIST_LEAST) + 2
+    _assert_card_uncut(window)
+    _assert_told_of_every_red_rung(window)
+
+
+def test_a_list_that_the_user_drags_keeps_its_width(review) -> None:
+    click = _coils(1, 12)
+    window = review("900x600", click, [click[0], *_coils(40, 41), click[-1]], fit_list=True)
+    assert window._split.sashpos(0) != 300
+
+    window._split.sashpos(0, 300)
+    window._on_sash(None)
+    _fit_now(window)
+    _hide(window, "900x640")
     _settle(window)
 
-    xs = table.coords(table.selected.iid)[0::2]
-    column = window._sheet.get_currently_selected().column
-    assert (min(xs), max(xs)) == (table.col_positions[column] + 1, table.col_positions[column + 1])
+    assert window._split.sashpos(0) == 300
+    _assert_card_uncut(window)
+    _assert_told_of_every_red_rung(window)
 
 
-def test_the_lists_first_column_has_no_heading(review) -> None:
+def test_the_window_has_a_size_grip_in_its_bottom_right_corner(review) -> None:
     window = review("900x600", _coils(1, 3), _coils(1, 2))
+    grip = window._grip
 
-    assert window._sheet.CH.cell_str(0) == ""
+    assert grip.winfo_ismapped()
+    assert grip.winfo_rootx() + grip.winfo_width() == window.winfo_rootx() + window.winfo_width()
+    assert _bottom(grip) == _bottom(window)
+    # The grip covers no part of the list, the panes or their scroll bars
+    panes = window._panes
+    for part in (window._files, panes, panes._sideways, panes._up_down, panes.strip):
+        if part.winfo_ismapped():
+            assert _bottom(part) <= grip.winfo_rooty() or (
+                part.winfo_rootx() + part.winfo_width() <= grip.winfo_rootx()
+            ), part
+
+
+def test_the_smallest_window_is_narrow_enough_for_a_laptop(review) -> None:
+    """At the smallest width, the list keeps its least width and the card is drawn in full.
+
+    The smallest width fits a screen 1280 pixels wide at 150% (853 pixels at 96 DPI).
+    """
+    click = _coils(1, 5)
+    window = review(
+        "900x480",
+        click,
+        [click[0], *_coils(40, 41), click[-1]],
+        fit_list=True,
+        Pump_control=_coils(1, 2),
+    )
+    least = window._least_wide()
+    assert window.minsize() == (least, window._px(480))
+    # The window's border on each side counts too
+    assert least + 2 * _frame()[0] <= window._px(853)
+
+    _hide(window, f"{least - _LIST_ROOM}x480")
+    _fit_now(window)
+
+    assert window.winfo_width() == least
+    assert window._files.winfo_width() >= window._px(_LIST_LEAST) - 2
+    _assert_card_uncut(window)
+    _assert_told_of_every_red_rung(window)
+
+
+def test_the_list_gives_up_its_width_first(review) -> None:
+    """A narrower window takes width from the list before the card and the panes."""
+    click = _coils(1, 5)
+    folder = [click[0], *_coils(40, 41), click[-1]]
+    long_name = "A_long_program_name_for_the_list"
+    wide = review("1400x600", click, folder, fit_list=True, **{long_name: _coils(1, 2)})
+    roomy = wide._files.winfo_width()
+    _hide(wide, "900x600")
+    _fit_now(wide)
+
+    assert wide._files.winfo_width() < roomy
+    assert wide._lower.winfo_width() >= wide._px(_RIGHT_LEAST)
+
+
+def test_the_toolbar_keeps_next_and_steps_in_view_at_the_smallest_width(review) -> None:
+    # A whole-program step with a skipped difference has the longest main button. With notes
+    # and a closed card, the toolbar holds the most buttons.
+    click = _coils(1, 20)
+    folder = [*click[:3], *_coils(40, 41), *click[5:12], *_coils(50, 51), *click[14:]]
+    window = review("900x480", click, folder, fit_list=True)
+    window._panes.now.keep.invoke()
+    _settle(window)
+    assert window._skipped_in("main.csv") == 1
+    window._copy_whole_var.set(True)
+    window._show_diff()
+    _settle(window)
+    card = window._card_view
+    if card.is_open:
+        card.toggle()
+    notes = ("The first note.", "The second note.")
+    card.show(replace(card._card, notes=(*card._card.notes, *notes)))
+    full = str(card._main_button.cget("text"))
+    assert "skipped" in full
+
+    _hide(window, f"{window._least_wide() - _LIST_ROOM}x480")
+    _fit_now(window)
+
+    assert window.winfo_width() == window._least_wide()
+    # The whole toolbar does not fit, so it gave up at least Copy Diff
+    assert not window._copy_btn.winfo_ismapped()
+    _assert_card_uncut(window)
+    assert card._steps_btn.winfo_ismapped()
+    assert any(str(button.cget("text")).startswith("Next") for button in card.buttons)
+    # The main button gives up only its part in brackets, or ends in "…"
+    shown = str(card._main_button.cget("text"))
+    assert shown == full or full.startswith(shown.rstrip("…").split(" (", 1)[0])
+
+    # With room again, the toolbar shows every button in full
+    _hide(window, "1400x480")
+    _fit_now(window)
+    assert card._main_button.cget("text") == full
+    assert card._notes_btn.winfo_ismapped()
+    assert window._copy_btn.winfo_ismapped()
+
+
+def test_keep_on_a_pane_heading_takes_or_skips_the_difference(review) -> None:
+    click = _coils(1, 5)
+    window = review("900x600", click, [click[0], *_coils(40, 41), click[-1]])
+    panes = window._panes
+    left, right = panes.now.keep, panes.after_pane.keep
+    assert left.winfo_ismapped() and right.winfo_ismapped()
+    # Keep right, the folder's side, is chosen at the start: the paste takes the difference
+    assert panes.keep.get() is True
+    assert window._skipped_in("main.csv") == 0
+
+    left.invoke()
+    _settle(window)
+    assert panes.keep.get() is False
+    assert window._skipped_in("main.csv") == 1
+    assert window._detail_lbl.cget("text").startswith("Skipped")
+
+    right.invoke()
+    _settle(window)
+    assert window._skipped_in("main.csv") == 0
+
+
+def test_a_program_with_nothing_to_choose_shows_no_keep(review) -> None:
+    window = review("900x600", _coils(1, 3), _coils(1, 3))
+
+    assert not window._panes.now.keep.winfo_ismapped()
+    assert not window._panes.after_pane.keep.winfo_ismapped()
+
+
+def test_the_heading_line_and_one_toolbar_sit_over_the_panes(review) -> None:
+    click = _coils(1, 5)
+    window = review("1280x800", click, [click[0], *_coils(40, 41), click[-1]])
+    view = window._card_view
+    main = [button for button in view.buttons if isinstance(button, tk.Button)]
+
+    # The heading line says the step, and the toolbar holds every button in one row
+    assert view._title.cget("text").startswith("Replace rungs")
+    tops = {widget.winfo_rooty() for widget in (window._copy_btn, view._steps_btn, *main)}
+    assert len(tops) == 1 or max(tops) - min(tops) < window._copy_btn.winfo_height()
+    assert _bottom(view._head) <= view._bar.winfo_rooty()
+    # The main button is the blue one
+    assert len(main) == 1
+    assert main[0].cget("background") == "#0067b8"
+    # The panes start under the toolbar, with a dark line between them
+    assert _bottom(view) <= window._panes.winfo_rooty()
+    now, after = window._panes.now.body, window._panes.after_pane.body
+    assert after.winfo_rootx() - (now.winfo_rootx() + now.winfo_width()) >= 2
+
+
+def test_the_panes_fill_their_empty_room_with_unchanged_rungs(review) -> None:
+    """A tall window shows more of CLICK's unchanged rungs, so the panes have no empty room."""
+    click = _coils(1, 40)
+    folder = [*click[:20], _coil("C99"), *click[21:]]
+    low = review("1280x480", click, folder)
+    _fit_now(low)
+    few = len(_numbers(low._panes.now))
+    _hide(low, "1280x900")
+    _fit_now(low)
+    _settle(low)
+    _fit_now(low)
+    panes = low._panes
+
+    assert len(_numbers(panes.now)) > few
+    # The rows still fit, so the panes do not scroll, and less than one rung's room is left
+    assert panes._total <= panes.seen()
+    assert panes.blank() < panes._small_rung or not panes.bars()
+
+
+@pytest.mark.parametrize(
+    ("work", "least", "geometry"),
+    [
+        # A laptop's work area: the window takes 85% of it, in the middle
+        ((0, 0, 1600, 900), (928, 480), "1346x726+119+64"),
+        # A work area that does not start at 0, such as with the taskbar at the left
+        ((100, 0, 1700, 900), (928, 480), "1346x726+219+64"),
+        # 85% would be under the smallest size, so the window gets the smallest size
+        ((0, 0, 1000, 600), (928, 480), "928x480+28+37"),
+    ],
+)
+def test_the_window_opens_large_and_in_the_middle_of_the_screen(
+    tk_root, monkeypatch, work, least, geometry: str
+) -> None:
+    monkeypatch.setattr(f"{MODULE}.work_area", lambda _parent: work)
+    monkeypatch.setattr(f"{MODULE}._frame", lambda: (8, 30))
+
+    assert _open_geometry(tk_root, least) == geometry
+
+
+@pytest.mark.parametrize(
+    ("size", "count", "in_full"),
+    [
+        # A tall window has room for every note
+        ("900x900", 2, True),
+        # A low window has room for only some of the notes. A line says to scroll for the rest.
+        ("900x480", 12, False),
+    ],
+)
+def test_the_notes_show_in_full_only_when_they_fit(
+    review, monkeypatch, size: str, count: int, in_full: bool
+) -> None:
+    notes = tuple(f"Note {n}: the paste removes the End on rung {n}." for n in range(count))
+    monkeypatch.setattr(ReviewChangesWindow, "_end_notes", lambda _self, _name, _step: notes)
+    click = _coils(1, 5)
+    window = review(size, click, [click[0], *_coils(40, 41), click[-1]])
+    view = window._card_view
+    if not view.is_open:
+        view._open_notes()
+        _fit_now(window)
+
+    assert view.is_open
+    assert view._notes.winfo_ismapped()
+    shown = view._notes.yview()
+    if in_full:
+        assert shown == (0.0, 1.0)
+        assert not view._notes_more.winfo_ismapped()
+    else:
+        assert shown[1] < 1.0
+        assert view._notes_more.winfo_ismapped()
+        assert view._notes_more.cget("text") == "Scroll to read every note"
+    _assert_card_uncut(window)
+    _assert_told_of_every_red_rung(window)
 
 
 @pytest.mark.parametrize("size", ["760x480", "900x480"])

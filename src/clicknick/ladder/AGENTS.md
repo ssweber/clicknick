@@ -125,9 +125,9 @@ The layout follows these rules:
   rectangles in the mark colour of its side behind it (`mark_cell` for a condition cell):
   - A changed contact fills its whole cell: the column's width and the row's height. The marks of
     neighbouring cells then line up.
-  - A changed wire gets a band along it, `_WIRE_MARK_PAD` pixels on each side. An added branch then shows as
+  - A changed wire gets a band along it, `WIRE_MARK_PAD` pixels on each side. An added branch then shows as
     an added wire. A contact's wire down to the next row gets a band too. A 1 px wire covers the pixels
-    from its position to its position + 1. The band reaches `_WIRE_MARK_PAD` pixels past each side of it.
+    from its position to its position + 1. The band reaches `WIRE_MARK_PAD` pixels past each side of it.
   - Where a band runs down beside a changed contact, the contact's mark widens to the band's outer edge
     (`square_marks`). The edge of the two marks is then one straight line.
   - An instruction row and the comment get a rectangle around what they draw (`mark`).

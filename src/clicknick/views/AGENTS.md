@@ -110,10 +110,17 @@ stages them in the store instead.
 ## The card and the panes
 
 - `_step_card` describes the current step as a `StepCard`: a title, notes and numbered lines. `_toolbar_card` adds
-  what the toolbar row shows: the mark of the Ctrl+C check (`check`), one short line (`status`), the step's kind
-  and whether a note asks the user to decide. `StepCardView` draws the toolbar row, and the full card under it.
-- The toolbar row never changes height. Its mark is always in the same place. After a check, the row shows
-  `short_check_text`, and the full card keeps the whole message. The row's buttons are the lines' buttons.
+  what the top of the card shows: the mark of the Ctrl+C check (`check`), one short line (`status`), the step's
+  kind and whether a note asks the user to decide. `StepCardView` draws a bold heading line, one toolbar under
+  it, and the full card under the toolbar.
+- The heading line holds the mark, the file and step ("main.csv, step 1 of 3"), the title or `status`, and the
+  progress at the right end. The file and step show only when the whole title still fits. After a check, the
+  line shows `short_check_text`, and the full card keeps the whole message.
+- The toolbar holds the window's ◀ ▶ and Copy Diff (`tools`), its short labels (`info`), "N notes", the lines'
+  buttons and Steps ▾. Neither row changes height, and the mark is always in the same place. If the toolbar
+  is too narrow, it hides its `spare` buttons (Copy Diff). The right-click menu on a rung still copies.
+- The main button is a blue `tk.Button`, because the Windows ttk theme cannot color a button. It is the first
+  enabled button of a current line, else the first enabled button (`_main_line`). The others are ttk buttons.
 - The full card shows (`_card_open`):
   1. at the step where the user clicked "N notes" (`_card_opened_at`). This button saves no choice;
   2. else when a note asks the user to decide, unless the user closed the card at this step;
@@ -191,6 +198,18 @@ stages them in the store instead.
 - Each pane has a gutter at its left. The gutter is a second Canvas that scrolls up and down with the rungs but
   never sideways. It holds the rung numbers, the - and + marks, the bars' labels, the current-difference edge
   and the number clicks.
+- Both gutters are the same width. When the panes show a difference, `show` sets that width once
+  (`_step_gutter`). The width never depends on the rungs in view. It makes room for two things:
+  - The largest rung number that the step can show (`PanesContent.last_number`), with the widest mark. The
+    window sets it from `ProgramChange.most_rungs`, plus one for the place where a new empty rung can go.
+    `most_rungs` counts the larger side of each difference, so it is the most rungs that CLICK can hold at
+    any step.
+  - The widest bar label, if the step can show bars. A bar never counts more than `MORE_RUNGS` rungs, so
+    its label is at most as wide as "↕ 5 more".
+
+  So a press on a bar or the fill never changes the width, and the columns never move. A number and its
+  mark have `_MARGIN` pixels on each side. The numbers end at the same place, so their digits line up. If a
+  layout ever holds a wider number or bar, `_draw_rows` widens the gutters, so nothing in them is cut.
 - Each pane has its output column (AF) at its right, behind a grey line, as CLICK has. It is a third Canvas
   (`_Pane.output`) that scrolls up and down with the rungs but never sideways. A rung's instructions
   (`RungDrawing.outputs`) go there, and the rest of the rung goes on the Canvas between (`_conditions`). Both
@@ -213,8 +232,12 @@ stages them in the store instead.
   program counts all its rungs. `show` measures the table, and a press on a bar (`show_more`) keeps it. The
   columns line up from rung to rung and never move while the user stays on a step.
 - Over each pane, a row of column letters stays in place while the rungs scroll up and down (`_Pane.letters`).
-  It is built like the body: a blank part over the gutter, a Canvas of letters over the condition columns
-  (`column_letters`), a grey line, and a Canvas with "AF" over the output column (`output_letter`).
+  It is built like the body: a blank cell over the gutter (`corner`), a Canvas of letters over the condition
+  columns (`column_letters`), a grey line, and a Canvas with "AF" over the output column (`output_letter`).
+  The blank cell reaches to the left rail. It ends in a line like the line between two letters. CLICK draws
+  the same blank cell over its rung numbers. The letters' Canvas starts `_LETTERS_IN` pixels right of the
+  rungs' Canvas. So `_move_sideways` scrolls the letters `_LETTERS_IN` pixels further than the rungs, and each
+  letter stays over its column.
   `_draw_rows` draws the letters from the column table (`_letter_widths`). A column that no rung draws gets no
   letter. `_move_sideways` scrolls the letters with the condition columns. Every sum of the view's height counts
   the row (`_letters_height`).
@@ -224,13 +247,23 @@ stages them in the store instead.
   presses one. A click on a bar on either side does the same.
 - A press on a bar shows up to `MORE_RUNGS` more unchanged rungs, above or below, in both panes. The bars stop at
   the next difference. An end with no rungs left has no bar.
-- The window remembers how many more rungs the user asked for (`_extra_rungs`). Another difference, step, choice,
+- The window remembers how many more rungs the user asked for (`_extra`). Another difference, step, choice,
   save or comparison starts again from none. When it does, the window calls `RungPanesView.forget_presses`, so the
   view forgets the same presses. A press on a bar draws only the panes (`show_more`). The card stays as it is.
 - The panes always fill the view's height, even when their rungs are shorter. Then the bottom of each pane is
   empty. Before a press, `show_more` shrinks the panes to their rungs, so the empty part counts as free room.
   After the press, if the rungs start at the top, the panes fill the view again. That only grows the empty part,
   so nothing moves.
+- When the empty part could hold a small rung and the panes show a bar, the view calls the window's `on_room`
+  (`_fill_panes`) from a timer. The window adds unchanged rungs at the bars, one at a time, to `_extra`.
+  The bar below goes first, and then the bars take turns. It adds a rung only while every row still fits
+  (`RungPanesView.rows_height` against `seen`), so the panes never start to scroll. It adds nothing while the
+  view leaves rungs out or scrolls (`blank` returns 0).
+- Each pane's heading is a grey bar with a **Keep** radio button (`show_keep`). Both radio buttons share
+  `RungPanesView.keep`: True is Keep on the right pane. Keep right takes the difference, the nicknames or the
+  delete. Keep left skips it. A click calls the window's `on_keep` (`_on_take`), which toggles the choice only
+  when it differs from `_taken`. With nothing to choose, the radio buttons are hidden. A dark line
+  (`_PANE_SPLIT`) divides the two panes.
 - A press keeps the rungs that the user sees in full view (`_Pane.anchor`, on the left pane). For a bar below
   them, they stay where they are, and the panes grow into free room. For a bar above them, the panes grow into
   free room and the rungs move down by as much (`grow_above`). The panes grow only as far as the start of a rung,
@@ -272,11 +305,28 @@ stages them in the store instead.
   Space opens it. An open notice that has too little room scrolls.
 - A layout calls `update_idletasks`, which runs idle callbacks. So `LayoutTimer` starts each layout from a timer,
   and no layout runs inside another.
-- `_fit` shares the height. The panes first get the height of their strip and one small rung
-  (`RungPanesView.least`), and the card gets its toolbar row, and its lines if it is open. Then the list, the
-  card's notes and the notice give up height. So the strip is always in view when a red rung is not. The list
-  shows only whole rows (`_whole_rows`), and its Description column takes the width that is left
-  (`_stretch_columns`).
+- The list of files is on the left, and the card and the panes are on the right. A divider between them
+  (`_split`) lets the user drag the list wider or narrower. The list runs down the whole height of the window,
+  so it takes no height from the card or the panes.
+- The list (`FileList` in `review_file_list.py`) shows each file as a card (`FileCard`, built by `_file_card`).
+  A card has a status mark, the file name, and a grey line with the rung count and how the file compares with
+  CLICK (`_detail`), such as "15 rungs · 4 changed". If the program's CSV starts with a comment, the card shows
+  it on a third line. A program only in CLICK shows `_DESC_ONLY_IN_CLICK` there, and the nicknames show
+  `_DESC_NICKNAMES`. The cards scroll when they do not fit. A click, the arrow keys, Page Up, Page Down, Home
+  and End choose a card. `FileList.select` changes the selection without calling the window back.
+- `_fit_list` sets the list's width. The list is as wide as its longest name and grey line need
+  (`FileList.wanted_width`), up to `_LIST_MOST`, or as wide as the user dragged it (`_list_width`). While the
+  right side is narrower than `_RIGHT_ROOMY`, the list gives up width first. The card and the panes always keep
+  at least `_RIGHT_LEAST`, and the list keeps at least `_LIST_LEAST`.
+- `_fit` shares the height between the card and the panes. The panes first get the height of their strip and
+  one small rung (`RungPanesView.least`), and the card gets its heading line and toolbar, and its lines if it
+  is open. Then the card's notes and the notice give up height. So the strip is always in view when a red rung
+  is not.
+- The window opens at `_OPEN_SHARE` (85%) of the screen's work area, in the middle of it (`_open_geometry`).
+  It never opens smaller than its smallest size, unless the screen is smaller. `minsize` sets that size
+  (`_least_wide` by `_LEAST_HIGH`, about 834 by 480 at 96 DPI, scaled for the screen). A size grip sits in the
+  bottom-right corner (`_grip`). The padding at the right and bottom edges is at least as wide as the grip
+  (`_pad_end`), so the grip covers none of the list or the panes.
 - After a plain folder's files change, the After pane shows no source from them, because Copy uses the rungs that
   the window read (`_proposed_sources`).
 - `tests/test_review_layout.py` measures all of this with real widgets that the user does not see.
@@ -491,7 +541,7 @@ stages them in the store instead.
   not hold the window open.
 - A program that is only in CLICK (`only_in_click`) is a row like the others. If it is taken, its step is
   deleting it in CLICK. "Next" marks it done, and a CLICK save that still has it makes it a step again. If you
-  untick **Delete it in CLICK**, the window keeps the program (`_kept`). A kept program does not hold the window
+  choose **Keep** on the left pane, the window keeps the program (`_kept`). A kept program does not hold the window
   open.
 - The step says to make sure that CLICK's main program no longer calls the subroutine, and then to right-click
   the subroutine in CLICK's list of programs and click Delete (`delete_subroutine` in `ladder/program.py`).

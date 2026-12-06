@@ -1,4 +1,4 @@
-"""The step card of Review Changes: a toolbar row, and the full card with numbered lines."""
+"""The step card of Review Changes: a heading line, a toolbar and the full card."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from tkinter import ttk
 from typing import Literal
 
 from ..widgets.tooltip import bind_tooltip
+from .fit_text import ShortLabel
 from .review_notice import bind_scroll_keys
 
 # What a line's button does. The window maps each one to a method.
@@ -29,9 +30,14 @@ _KEY = "#eceff3"
 _RUNG = "#fff8c5"
 _AMBER = "#9a6700"
 _RED = "#cf222e"
+# The colours of the step's main button
+_MAIN = "#0067b8"
+_MAIN_PRESSED = "#005499"
+_MAIN_TEXT = "#ffffff"
 # The mark of each state of the Ctrl+C check, and its colour
 _MARKS: dict[str, tuple[str, str]] = {
-    "wait": ("Ctrl+C ?", _MUTED),
+    # Until the user copies, the place of the mark stays empty. The step tells them to copy.
+    "wait": ("", _MUTED),
     "match": ("✓", _DONE),
     "differs": ("✗", _RED),
     "elsewhere": ("✓", _AMBER),
@@ -107,6 +113,16 @@ def _box_tags(text: tk.Text, bold: tkfont.Font) -> None:
     text.tag_configure("button", background=_KEY, relief=tk.SOLID, borderwidth=1)
 
 
+def _main_line(card: StepCard) -> CardLine | None:
+    """Return the line whose button is the step's main action, or None.
+
+    It is the first line with an enabled button that the card marks as the one to do now.
+    If no such line exists, it is the first line with an enabled button.
+    """
+    lines = [line for line in card.lines if line.button and line.enabled]
+    return next((line for line in lines if line.current), lines[0] if lines else None)
+
+
 def _rows(text: tk.Text) -> int:
     """Return how many rows *text* takes at its width, or 1 before Tk has laid it out."""
     if text.winfo_width() <= 1:
@@ -166,12 +182,14 @@ class StepCard:
 
 
 class StepCardView(tk.Frame):
-    """Draws a step card as a toolbar row, and the full card under it when it is open.
+    """Draws a step card as a heading line and a toolbar, and the full card under them.
 
-    The toolbar row is one row that never changes height. From the left, it holds the mark of
-    the Ctrl+C check, the title (or one short line in its place), where the step is, a button
-    that opens the notes, the buttons of the card's lines, and Steps ▾, which opens and
-    closes the full card.
+    The heading line and the toolbar never change height. The heading line holds the mark of
+    the Ctrl+C check, where the step is, the title (or one short line in its place) and, at
+    the right end, the window's progress. The toolbar holds, from the left, what the window
+    puts in ``tools`` and ``info``, a button that opens the notes, the buttons of the card's
+    lines, and Steps ▾, which opens and closes the full card. The button of the step's main
+    action is blue.
 
     The full card holds the message, the notes and the numbered lines. The lines are never
     cut. If the card gets less height than it needs (``fit``), only the notes shrink, and
@@ -183,7 +201,10 @@ class StepCardView(tk.Frame):
         self._commands = commands
         self._card: StepCard | None = None
         self._open = False
-        self._buttons: dict[str, ttk.Button] = {}
+        self._buttons: dict[str, ttk.Button | tk.Button] = {}
+        # The blue button, and the text of each button before the toolbar cut it to fit
+        self._main_button: tk.Button | None = None
+        self._full_texts: dict[str, str] = {}
         # The text of each numbered line. Fit sets the height of each one to its rows.
         self._line_texts: list[tk.Text] = []
         base = self._base = tkfont.nametofont("TkDefaultFont", root=self)
@@ -194,27 +215,50 @@ class StepCardView(tk.Frame):
         self._row = base.metrics("linespace")
         self._number_width = self._bold.measure("0") * 3
 
-        bar = self._bar = ttk.Frame(self)
-        bar.pack(fill=tk.X)
-        bar.columnconfigure(1, weight=1)
+        # The heading line says what to do in CLICK. It holds no buttons.
+        head = self._head = ttk.Frame(self)
+        head.pack(fill=tk.X)
+        head.columnconfigure(2, weight=1)
         # The mark is as wide as its widest text, so the title never moves
         width = max(self._bold.measure(text) for text, _colour in _MARKS.values()) + 8
-        self._mark_box = tk.Frame(bar, width=width, height=self._row + 4)
+        self._mark_box = tk.Frame(head, width=width, height=self._row + 4)
         self._mark_box.grid_propagate(False)
         self._mark_box.pack_propagate(False)
         self._mark_box.grid(row=0, column=0, sticky="w", padx=(0, 4))
         self._mark = tk.Label(self._mark_box, font=self._bold, anchor="w", padx=0, pady=0)
         self._mark.pack(fill=tk.BOTH, expand=True)
+        self._where = tk.Label(head, font=self._title_font, anchor="w", padx=0, pady=0)
         self._title = tk.Label(
-            bar, font=self._title_font, anchor="w", justify=tk.LEFT, padx=0, pady=0, width=1
+            head, font=self._title_font, anchor="w", justify=tk.LEFT, padx=0, pady=0, width=1
         )
-        self._title.grid(row=0, column=1, sticky="ew")
-        self._where = tk.Label(bar, foreground=_MUTED, anchor="w", padx=0, pady=0)
+        self._title.grid(row=0, column=2, sticky="ew")
+        # The window shows how far the user has got here, at the right end
+        self.progress = ttk.Label(head, text="")
+        self.progress.grid(row=0, column=3, sticky="e", padx=(10, 0))
+
+        # The toolbar reads from left to right in the order of the work. The window puts the
+        # controls that move through the differences in `tools`, and short labels in `info`.
+        # The step's buttons follow at the right end.
+        bar = self._bar = ttk.Frame(self)
+        bar.pack(fill=tk.X, pady=(4, 0))
+        bar.columnconfigure(1, weight=1)
+        self.tools = ttk.Frame(bar)
+        self.tools.grid(row=0, column=0, sticky="w")
+        # Buttons in `tools` that the user can do without, such as Copy Diff. When the toolbar
+        # is too narrow, it hides them, the last one first. Each one is packed at the left,
+        # 6 pixels after the widget before it.
+        self.spare: list[tk.Widget] = []
+        # A label here gives up its width first when the toolbar is narrow
+        self.info = ttk.Frame(bar, width=1)
+        # The labels in `info` that hide when they have too little room. While one is
+        # hidden, its text shows at the end of the card's notes.
+        self.info_labels: list[ShortLabel] = []
+        self.info.grid(row=0, column=1, sticky="ew", padx=(6, 0))
         self._notes_btn = ttk.Button(bar, command=self._open_notes)
         self._button_row = ttk.Frame(bar)
-        self._button_row.grid(row=0, column=4, sticky="e", padx=(6, 0))
+        self._button_row.grid(row=0, column=3, sticky="e", padx=(6, 0))
         self._steps_btn = ttk.Button(bar, text=_STEPS_CLOSED, command=self.toggle)
-        self._steps_btn.grid(row=0, column=5, sticky="e", padx=(6, 0))
+        self._steps_btn.grid(row=0, column=4, sticky="e", padx=(6, 0))
         for widget in (self._mark, self._title):
             bind_tooltip(widget, self._tooltip)
         # Each title, as it was before it was cut to fit
@@ -322,17 +366,48 @@ class StepCardView(tk.Frame):
         card = self._card
         if card is None:
             return 0
-        # A check's result is not a note: the toolbar row already says it, and the tooltip on
+        # A check's result is not a note: the heading line already says it, and the tooltip on
         # its mark shows all of it
         checked = card.check not in ("", "wait")
         more = bool(card.message) and plain(card.message) != plain(card.status) and not checked
         return len(card.notes) + more
 
+    def add_info_label(self, label: ShortLabel) -> None:
+        """Add *label* to the labels whose text the card's notes show while it is hidden."""
+        self.info_labels.append(label)
+        label.on_hidden = self._fill_notes
+
+    def _fill_notes(self) -> None:
+        """Fill the notes of the full card: the check's message, the notes, and hidden labels."""
+        card = self._card
+        if card is None:
+            return
+        self._notes.configure(state=tk.NORMAL)
+        self._notes.delete("1.0", tk.END)
+        # While the step waits for a check, a line holds the place of what the check finds.
+        # So the full card does not grow when the check's message comes.
+        hint = _WAIT_HINT if card.check == "wait" and not card.message else ""
+        hidden = [label.whole for label in self.info_labels if label.hidden]
+        for part, tag in (
+            (card.message, "message"),
+            (hint, "hint"),
+            ("\n".join(card.notes), ""),
+            ("\n".join(hidden), ""),
+        ):
+            if part:
+                gap = "\n" if self._notes.compare("end-1c", "!=", "1.0") else ""
+                _insert_marked(self._notes, gap + part, tag)
+        self._notes.configure(state=tk.DISABLED)
+        if card.message or card.notes or hint or hidden:
+            self._notes_frame.pack(fill=tk.X, before=self._lines)
+        else:
+            self._notes_frame.pack_forget()
+
     def _show_notes_button(self) -> None:
         count = self._note_count()
         if count and not self._open:
             self._notes_btn.configure(text="1 note" if count == 1 else f"{count} notes")
-            self._notes_btn.grid(row=0, column=3, sticky="e", padx=(6, 0))
+            self._notes_btn.grid(row=0, column=2, sticky="e", padx=(6, 0))
         else:
             self._notes_btn.grid_remove()
 
@@ -349,53 +424,62 @@ class StepCardView(tk.Frame):
         self._mark.configure(text=text, foreground=colour)
         self._headline = card.headline
         self._title.configure(text=self._headline, foreground=_TEXT)
-        self._where.configure(text=card.where)
-        self._notes.configure(state=tk.NORMAL)
-        self._notes.delete("1.0", tk.END)
-        # While the step waits for a check, a line holds the place of what the check finds.
-        # So the full card does not grow when the check's message comes.
-        hint = _WAIT_HINT if card.check == "wait" and not card.message else ""
-        for part, tag in (
-            (card.message, "message"),
-            (hint, "hint"),
-            ("\n".join(card.notes), ""),
-        ):
-            if part:
-                gap = "\n" if self._notes.compare("end-1c", "!=", "1.0") else ""
-                _insert_marked(self._notes, gap + part, tag)
-        self._notes.configure(state=tk.DISABLED)
-        if card.message or card.notes or hint:
-            self._notes_frame.pack(fill=tk.X, before=self._lines)
-        else:
-            self._notes_frame.pack_forget()
+        self._where.configure(text=f"{card.where} · " if card.where else "")
+        self._fill_notes()
         for child in (*self._lines.winfo_children(), *self._button_row.winfo_children()):
             child.destroy()
         self._buttons = {}
+        self._main_button = None
+        self._full_texts = {}
         self._line_texts = []
         number = 0
+        main = _main_line(card)
         for line in card.lines:
             number += line.numbered
             self._draw_line(line, number)
             if line.button:
-                self._add_button(line, default=card.check == "match")
+                self._add_button(line, default=card.check == "match", main=line is main)
         self._show_notes_button()
         if focused is not None:
             again = self._buttons.get(focused) or next(iter(self._buttons.values()), None)
             if again is not None:
                 again.focus_set()
 
-    def _add_button(self, line: CardLine, *, default: bool) -> None:
-        """Put the line's button in the toolbar row."""
+    def _add_button(self, line: CardLine, *, default: bool, main: bool) -> None:
+        """Put the line's button in the toolbar.
+
+        The *main* button is blue with white text, so it is the one that the eye finds first.
+        """
         shown = f"✓ {line.button}" if line.done else line.button
-        button = ttk.Button(
-            self._button_row,
-            text=shown,
-            state=tk.NORMAL if line.enabled else tk.DISABLED,
-            command=self._commands.get(line.command, lambda: None),
-        )
+        command = self._commands.get(line.command, lambda: None)
+        state = tk.NORMAL if line.enabled else tk.DISABLED
+        button: ttk.Button | tk.Button
+        if main:
+            button = tk.Button(
+                self._button_row,
+                text=shown,
+                state=state,
+                command=command,
+                font=self._bold,
+                background=_MAIN,
+                foreground=_MAIN_TEXT,
+                activebackground=_MAIN_PRESSED,
+                activeforeground=_MAIN_TEXT,
+                relief=tk.FLAT,
+                borderwidth=0,
+                padx=12,
+                pady=3,
+                cursor="hand2",
+            )
+            self._main_button = button
+        else:
+            button = ttk.Button(self._button_row, text=shown, state=state, command=command)
         if default and line.enabled and line.button.startswith("Next"):
             button.configure(default="active")
         button.pack(side=tk.LEFT, padx=(4, 0))
+        self._full_texts[str(button)] = shown
+        # A button that the toolbar cut to fit shows its whole text when the mouse rests on it
+        bind_tooltip(button, lambda: shown if button.cget("text") != shown else "")
         if line.enabled:
             self._buttons.setdefault(line.command, button)
 
@@ -436,7 +520,7 @@ class StepCardView(tk.Frame):
         )
         _box_tags(text, self._bold)
         if line.button:
-            # The button is in the toolbar row. The line names it, so the user knows which one.
+            # The button is in the toolbar. The line names it, so the user knows which one.
             text.insert(tk.END, f"{_PAD}{line.button}{_PAD}", "button")
             if line.text:
                 text.insert(tk.END, " ")
@@ -451,32 +535,33 @@ class StepCardView(tk.Frame):
         return list(self._line_texts)
 
     @property
-    def buttons(self) -> list[ttk.Button]:
-        """The buttons of the toolbar row, from the left, without Steps ▾."""
+    def buttons(self) -> list[tk.Widget]:
+        """The buttons of the toolbar, from the left, without Steps ▾."""
         return [child for child in self._button_row.winfo_children() if child.winfo_manager()]
 
     def bar_height(self) -> int:
-        """Return the toolbar row's height, which is the same for every card."""
+        """Return the height of the heading line and the toolbar. Every card has the same."""
         self.update_idletasks()
-        return self._bar.winfo_reqheight()
+        return self._head.winfo_reqheight() + self._bar.winfo_reqheight() + 4
 
     def _fit_bar(self, width: int) -> None:
-        """Cut the title to the width that the toolbar row leaves it, and end it in "…".
+        """Cut the title to the width that the heading line leaves it, and end it in "…".
 
-        Where the step is shows only if the title fits beside it.
+        Where the step is shows before the title only if the whole title fits beside it.
         """
+        self._fit_toolbar(width)
         self._where.grid_remove()
         self.update_idletasks()
         others = sum(
-            child.winfo_reqwidth() + 6
-            for child in self._bar.grid_slaves()
+            child.winfo_reqwidth() + 10
+            for child in self._head.grid_slaves()
             if child not in (self._title, self._where)
         )
         room = max(width - others - 4, 40)
         font = self._title_font
         where = self._where.cget("text")
-        if where and font.measure(self._headline) + self._base.measure(where) + 12 <= room:
-            self._where.grid(row=0, column=2, sticky="w", padx=(8, 0))
+        if where and font.measure(self._headline) + font.measure(where) <= room:
+            self._where.grid(row=0, column=1, sticky="w")
             self._title.configure(text=self._headline)
             return
         shown = self._headline
@@ -486,11 +571,60 @@ class StepCardView(tk.Frame):
             shown = f"{shown.rstrip()}…"
         self._title.configure(text=shown)
 
+    def _fit_toolbar(self, width: int) -> None:
+        """Make the toolbar fit in *width* pixels, so that Next and Steps ▾ are always in view.
+
+        The toolbar first shows everything. While it is too wide, it gives up these in turn:
+        1. the spare buttons, such as Copy Diff;
+        2. the "N notes" button, because Steps ▾ opens the same card;
+        3. the part in brackets of the main button, such as "(2 rungs)";
+        4. the end of the longest button text, which then ends in "…".
+        """
+        for widget in self.spare:
+            if not widget.winfo_manager():
+                widget.pack(side=tk.LEFT, padx=(6, 0))
+        self._show_notes_button()
+        buttons = [child for child in self._button_row.winfo_children() if child.winfo_exists()]
+        for button in buttons:
+            full = self._full_texts.get(str(button))
+            if full is not None and button.cget("text") != full:
+                button.configure(text=full)
+
+        def too_wide() -> bool:
+            self.update_idletasks()
+            return self._bar.winfo_reqwidth() > width
+
+        for widget in reversed(self.spare):
+            if not too_wide():
+                return
+            widget.pack_forget()
+        if too_wide():
+            self._notes_btn.grid_remove()
+        main = self._main_button
+        if main is not None and too_wide():
+            short = str(main.cget("text")).split(" (", 1)[0]
+            main.configure(text=short)
+        # Next keeps its text, so the user always finds it
+        cuttable = [
+            button
+            for button in buttons
+            if not self._full_texts.get(str(button), "").startswith("Next")
+        ]
+        while too_wide():
+            # Cut the longest text by one character at a time
+            longest = max(cuttable, key=lambda button: len(str(button.cget("text"))), default=None)
+            if longest is None:
+                return
+            text = str(longest.cget("text")).rstrip("…")
+            if len(text) <= 3:
+                return  # No text is left to cut
+            longest.configure(text=f"{text[:-1].rstrip()}…")
+
     def fit(self, width: int, height: int) -> int:
-        """Fit the toolbar row to *width*, and the full card to *width* and *height*.
+        """Fit the two rows to *width*, and the full card to *width* and *height*.
 
         The texts of the full card wrap to the width, and the notes shrink if the card is
-        higher than *height*. Return the height that the toolbar row and the card then need.
+        higher than *height*. Return the height that the two rows and the card then need.
         """
         self._fit_bar(width)
         if not self._open:

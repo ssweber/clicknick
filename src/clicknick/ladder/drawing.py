@@ -256,7 +256,7 @@ def badge_letter(text: str, partner: str = "") -> str:
 # The space between a box's edge and its text, in pixels
 _BOX_PAD = 3
 # How far a changed wire's mark reaches past the wire on each side, in pixels
-_WIRE_MARK_PAD = 4
+WIRE_MARK_PAD = 4
 # With a width limit for a box, the nickname of an output wraps at this share of the limit
 _OUTPUT_NICK_SHARE = 0.25
 # The tokens of a Math formula: spaces, MOD, a number (with its exponent), an operator, a
@@ -605,7 +605,7 @@ class _Layout:
             return out
         fill = f"mark.{self.marks.side}"
         # A wire of 1 px covers the pixels from y to y + 1. Its band has *pad* pixels on each side.
-        pad = _WIRE_MARK_PAD
+        pad = WIRE_MARK_PAD
         marks: list[Shape] = []
         if isinstance(token, str):
             for line in out:

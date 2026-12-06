@@ -322,6 +322,15 @@ def test_a_step_that_deletes_a_moved_rung_erases_its_unread_comment(tmp_path: Pa
     assert change.unread_comments_in(insert) == ((), ())
 
 
+def test_most_rungs_counts_the_larger_side_of_each_difference() -> None:
+    click = _rungs("Y001", "Y002", "Y003", "Y004")
+    # Rungs 2 and 3 become three rungs, and one rung is added at the end
+    change = compare_rungs(click, _rungs("Y001", "Y007", "Y008", "Y009", "Y004", "Y010"))
+    assert change.most_rungs == 6
+    assert compare_rungs(click, click).most_rungs == 4
+    assert compare_rungs([], _rungs("Y001", "Y002")).most_rungs == 2
+
+
 def test_a_paste_names_the_unread_comment_of_every_rung_that_it_replaces() -> None:
     click = _rungs("Y001", "Y002", "Y003", "Y004")
     change = replace(compare_rungs(click, _rungs("Y001", "Y009")), unread_comments_before=(1, 2, 4))

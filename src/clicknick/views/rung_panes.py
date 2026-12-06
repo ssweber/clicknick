@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import bisect
 import tkinter as tk
-from collections.abc import Callable, Hashable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from tkinter import font as tkfont
 from tkinter import ttk
@@ -15,7 +15,9 @@ from tkinter import ttk
 from laddercodec import Coil, Rung
 
 from ..ladder.drawing import (
+    WIRE_MARK_PAD,
     CellMarks,
+    Line,
     Metrics,
     Rect,
     RungDrawing,
@@ -57,6 +59,11 @@ _RUNG_EDGE = "#d8dee4"
 # The grey line before the output column, as in CLICK
 _DIVIDER = "#b4b4b4"
 _DIVIDER_WIDTH = 3
+# The bar behind each pane's heading, and the dark line between the two panes. Each pane
+# gives _SPLIT pixels to the line.
+_HEADING = "#dde3ea"
+_PANE_SPLIT = "#57606a"
+_SPLIT = 3
 # The row of column letters over each pane: its background, and the line between two columns
 _LETTERS = "#f0f0f0"
 _LETTER_EDGE = "#c8c8c8"
@@ -68,10 +75,16 @@ _BOX_LEAST = 210
 _CONDITIONS_LEAST = 40
 # The edge at the left of the gutter that marks the current difference
 _CURRENT = "#0969da"
-_MARGIN = 5  # Pixels left of the numbers, where the current difference's edge goes
-# Characters in the gutter: a rung's number, its mark, and a space on each side of the mark
-_GUTTER = 9
+# Pixels on each side of a rung's number and mark. The current difference's edge goes in the
+# pixels on the left.
+_MARGIN = 5
 _PAD = 4  # Pixels between the gutter and a rung's drawing
+# The pixels that a bar's label leaves on each side of its text
+_BAR_PADX = 2
+# The blank cell over the gutter is this many pixels wider than the gutter. Its last pixel is
+# the line left of column A. A rung's drawing puts the left rail at x 1. So the line sits on
+# the rail. CLICK puts the line there too.
+_LETTERS_IN = _PAD + 2
 _MARKS = {"goes": "-", "new": "+", "same": " "}
 _PRESS = ("<Button-1>", "<Return>", "<KP_Enter>", "<space>")
 # Pixels that one step of the sideways scroll bar's arrows, or of Shift and the wheel, moves
@@ -123,6 +136,10 @@ class PanesContent:
     # then the proposed ones. The columns are measured over them. A press on a bar then does
     # not change how wide the columns are.
     rungs: tuple[tuple[Rung, ...], tuple[Rung, ...]] = ((), ())
+    # The largest rung number that either pane can show at this step, after any number of
+    # presses on the bars. The place for a new empty rung counts too. The gutters are made
+    # wide enough for this number, so they never get wider while the user stays on the step.
+    last_number: int = 0
 
 
 @dataclass
@@ -217,6 +234,45 @@ def _fit_comment(
     return fitted
 
 
+def _lead_to_output(shapes: list[Shape], drawing: RungDrawing) -> list[Shape]:
+    """Return the shapes that carry each wire into the output column on to the right edge.
+
+    The canvas of the condition columns can be wider than the drawing, and the output column
+    sits at the right edge of the pane. Without these shapes, a wire into the output column
+    would stop where the drawing's last column ends.
+
+    If the wire itself changed, its band goes on with it: the thin mark along the wire, as
+    wide as the wire plus WIRE_MARK_PAD pixels on each side. A changed contact's mark fills
+    its own cell only, so it does not go on. The rung's own *shapes* stay as they are.
+    """
+    end = drawing.output_x
+    # The layout marks each row whose wire goes on into the output column with a line that
+    # ends at output_x: an empty line there, or the whole wire of an empty rung.
+    wires = {
+        shape.y1
+        for shape in shapes
+        if isinstance(shape, Line)
+        and shape.y1 == shape.y2
+        and shape.x2 == end
+        and shape.x1 in (end, 1)
+    }
+    if not wires:
+        return []
+    # The bands go first, so the wires are drawn over them. A band runs along the wire from
+    # WIRE_MARK_PAD pixels above it to WIRE_MARK_PAD pixels below it (a wire is 1 pixel high).
+    bands = {(wire - WIRE_MARK_PAD, wire + WIRE_MARK_PAD + 1) for wire in wires}
+    lead: list[Shape] = [
+        replace(shape, x1=end, x2=_FAR)
+        for shape in shapes
+        if isinstance(shape, Rect)
+        and shape.fill.startswith("mark.")
+        and shape.x2 >= end
+        and (shape.y1, shape.y2) in bands
+    ]
+    lead.extend(Line(end, wire, _FAR, wire) for wire in sorted(wires))
+    return lead
+
+
 def _output_width(drawing: RungDrawing, metrics: Metrics) -> float:
     """Return how wide the output column must be for *drawing*'s instructions.
 
@@ -290,6 +346,16 @@ def _band(rung: ShownRung) -> str:
     if rung.block is None:
         return "same"
     return "skipped" if rung.number is None else "kept"
+
+
+def _gutter_text(shown: ShownRung) -> str:
+    """Return the number and mark that the gutter shows beside *shown*, a rung.
+
+    The place where the user inserts an empty rung has no rung. Its mark is ◀.
+    """
+    number = "" if shown.number is None else str(shown.number)
+    mark = "◀" if shown.rung is None else _MARKS[shown.state]
+    return f"{number} {mark}"
 
 
 def _in_full(drawing: RungDrawing) -> str:
@@ -392,16 +458,37 @@ class _Pane:
         self._view = view
         self._heading_font = tkfont.nametofont("TkDefaultFont", root=parent).copy()
         self._heading_font.configure(weight="bold")
-        self.heading = tk.Label(
-            view.headings, anchor="w", justify=tk.LEFT, font=self._heading_font, padx=0, pady=1
+        # The pane's heading is a coloured bar: the Keep choice, then the heading's text
+        self.heading_bar = tk.Frame(view.headings, background=_HEADING, padx=4, pady=3)
+        self.keep = tk.Radiobutton(
+            self.heading_bar,
+            text="Keep",
+            font=self._heading_font,
+            background=_HEADING,
+            activebackground=_HEADING,
+            highlightthickness=1,
+            highlightbackground=_HEADING,
+            padx=0,
+            pady=0,
         )
+        self.heading = tk.Label(
+            self.heading_bar,
+            anchor="w",
+            justify=tk.LEFT,
+            font=self._heading_font,
+            background=_HEADING,
+            padx=0,
+            pady=1,
+        )
+        self.heading.pack(side=tk.RIGHT, fill=tk.X, expand=True)
         # The pane's frame, with its border: the gutter, then the rungs
         self.body = tk.Frame(parent, highlightthickness=1, highlightbackground=_EDGE)
         self._font = tkfont.Font(root=parent, family="Consolas", size=10)
         # A bar is thinner than a rung, so it does not look like one
         self._bar_font = tkfont.nametofont("TkDefaultFont", root=parent).copy()
         self._bar_font.configure(size=8)
-        self.gutter_width = _MARGIN + self._font.measure("0") * _GUTTER
+        # The view sets the width from what the gutter holds (`set_gutter_width`)
+        self.gutter_width = self.number_width("1 -")
         canvases = {
             "background": "#ffffff",
             "borderwidth": 0,
@@ -432,9 +519,14 @@ class _Pane:
         )
         self.letters.pack_propagate(False)
         letter_parts = {**canvases, "background": _LETTERS, "height": letter_height}
-        tk.Frame(self.letters, width=self.gutter_width, background=_LETTERS).pack(
-            side=tk.LEFT, fill=tk.Y
+        # A blank cell over the gutter, as far as the left rail, with the same line on its
+        # right as between two letters. CLICK has the same corner over its rung numbers.
+        self.corner = tk.Frame(
+            self.letters, width=self.gutter_width + _LETTERS_IN, background=_LETTERS
         )
+        self.corner.pack_propagate(False)
+        self.corner.pack(side=tk.LEFT, fill=tk.Y)
+        tk.Frame(self.corner, width=1, background=_LETTER_EDGE).pack(side=tk.RIGHT, fill=tk.Y)
         # The letters over the output column, and over the condition columns
         self.output_letter = tk.Canvas(self.letters, width=1, takefocus=False, **letter_parts)
         self.output_letter.pack(side=tk.RIGHT, fill=tk.Y)
@@ -484,6 +576,11 @@ class _Pane:
 
     def update_idletasks(self) -> None:
         self.canvas.update_idletasks()
+
+    @property
+    def rungs(self) -> list[ShownRung]:
+        """The rungs and bars that the pane draws, from the top."""
+        return list(self._rungs)
 
     # ------------------------------------------------------------------
     # Drawing
@@ -545,6 +642,28 @@ class _Pane:
             ),
             default=0,
         )
+
+    def number_width(self, text: str) -> int:
+        """Return how wide the gutter must be for *text*, a rung's number and mark."""
+        return _MARGIN + self._font.measure(text) + _MARGIN
+
+    def gutter_needs(self, rungs: Iterable[ShownRung]) -> int:
+        """Return how wide the gutter must be for the number and mark or the bar of each of *rungs*."""
+        widths = [self.number_width("1 -")]
+        for shown in rungs:
+            if shown.more is not None:
+                widths.append(self._bar_font.measure(shown.text) + 2 * _BAR_PADX)
+            else:
+                widths.append(self.number_width(_gutter_text(shown)))
+        return max(widths)
+
+    def set_gutter_width(self, width: int) -> None:
+        """Make the gutter *width* pixels wide, and the blank cell over it in the letter row."""
+        if width == self.gutter_width:
+            return
+        self.gutter_width = width
+        self.gutter.configure(width=width)
+        self.corner.configure(width=width + _LETTERS_IN)
 
     def draw_letters(self, widths: Sequence[float], output: int) -> None:
         """Draw the column letters: one over each condition column, and AF over the output column.
@@ -618,12 +737,15 @@ class _Pane:
             self.canvas.create_text(
                 _PAD, middle, text=shown.text, anchor="w", fill=_MUTED, font=self._bar_font
             )
-            mark, wire = "◀", middle
+            wire = middle
         else:
             fonts = self._view.fonts
             metrics = self._view.metrics
             shapes = _fit_comment(_conditions(drawing), drawing, self.comment_room, metrics)
             paint(self.canvas, drawing, fonts, _PAD, top, ("rung",), shapes)
+            # The wires into the output column, drawn on across the gap to it
+            lead = _lead_to_output(shapes, drawing)
+            paint(self.canvas, drawing, fonts, _PAD, top, ("lead",), lead)
             # The output column's canvas starts where the output column starts
             left = -drawing.output_x
             paint(self.output, drawing, fonts, left, top, ("rung",), drawing.outputs)
@@ -633,13 +755,13 @@ class _Pane:
                     canvas.create_rectangle(
                         0, top, _FAR, bottom, fill=_BAND["skipped"], outline="", stipple="gray50"
                     )
-            mark, wire = _MARKS[shown.state], top + drawing.first_wire
-        number = "" if shown.number is None else str(shown.number)
+            wire = top + drawing.first_wire
+        # The numbers end at the same place, so their digits line up, and so do the marks
         self.gutter.create_text(
-            _MARGIN,
+            self.gutter_width - _MARGIN,
             wire,
-            text=f"{number:>5} {mark} ",
-            anchor="w",
+            text=_gutter_text(shown),
+            anchor="e",
             font=self._font,
             fill=_MUTED if band == "same" else _TEXT,
             tags=number_tags,
@@ -665,7 +787,7 @@ class _Pane:
             borderwidth=0,
             highlightthickness=0,
             anchor="w",
-            padx=2,
+            padx=_BAR_PADX,
             pady=0,
         )
         for sequence, fore, back in (
@@ -823,14 +945,33 @@ class _Pane:
         )
 
     def focus_again(self, more: MoreRungs | None) -> None:
-        """Focus the bar *more* after the pane is drawn again, or the pane if it is not in view."""
+        """Focus the bar *more* after the pane is drawn again, or the pane if the bar is gone.
+
+        If the bar is out of view, the pane scrolls just far enough to show it. So a key that
+        presses a bar leaves the focus on that bar, and the next key presses it again.
+        """
         if more is None:
             return
         for again, label in self._more.items():
-            if again.place == more.place and self.bar_in_view(again):
-                label.focus_set()
-                return
+            if again.place != more.place:
+                continue
+            if not self.bar_in_view(again):
+                self._scroll_to_bar(again)
+            label.focus_set()
+            return
         self.canvas.focus_set()
+
+    def _scroll_to_bar(self, more: MoreRungs) -> None:
+        """Scroll the pane, as little as it can, so that the bar *more* is in full view."""
+        y, seen = self._view.y(), self.seen()
+        for entry in self._entries:
+            if entry.shown.more != more:
+                continue
+            if entry.top < y:
+                self._view.move_to(entry.top)
+            elif entry.top + entry.height > y + seen:
+                self._view.move_to(max(entry.top + entry.height - seen, 0))
+            return
 
     def _starts(self) -> list[int]:
         """Return where each rung, bar and row starts, from the top, in pixels."""
@@ -1060,8 +1201,18 @@ class RungPanesView(tk.Frame):
         on_more: Callable[[MoreRungs], None],
         on_copy_difference: Callable[[int], None] | None = None,
         can_copy_difference: Callable[[int], bool] | None = None,
+        on_keep: Callable[[], None] | None = None,
+        on_room: Callable[[], None] | None = None,
     ):
         super().__init__(parent)
+        # Called when the panes have empty room under their rows and a bar still has rungs.
+        # The window can then add rungs at the bars (see `blank`).
+        self._on_room = on_room
+        # Which side the user keeps: True for the right pane (after the paste), False for
+        # the left pane (CLICK as it is). The Keep buttons on the headings set it, and then
+        # call on_keep.
+        self.keep = tk.BooleanVar(self, value=True)
+        self._on_keep = on_keep
         self._content = PanesContent()
         self._asked = False  # The user pressed a bar
         self._on_more = on_more
@@ -1102,6 +1253,7 @@ class RungPanesView(tk.Frame):
         self._strip_timer = LayoutTimer(self, self._check_strip)
         # Notes the marks in view once the panes stop moving (_note_seen)
         self._seen_timer = LayoutTimer(self, self._note_seen)
+        self._room_timer = LayoutTimer(self, self._tell_room)
         self._strip_shown = False
         # The pixels that the strip takes from the panes when it shows. 0 if the panes do not
         # scroll, so every rung that goes away is always in view.
@@ -1113,20 +1265,21 @@ class RungPanesView(tk.Frame):
         # How many pixels the rungs are scrolled down and sideways
         self._y = 0
         self._x = 0
+        # How wide the gutters are at this difference. `show` sets it once for the whole
+        # difference (`_step_gutter`). A layout widens it only if it planned too little room.
+        self._gutter = 0
         # How many pixels high all the rows are
         self._total = 0
         # The window gives the view its size, and the view fits what it draws into it
         self.grid_propagate(False)
         self.columnconfigure(0, weight=1)
-        # The window puts the difference arrows and Take this difference here
-        self.tools = ttk.Frame(self)
-        self.tools.grid(row=0, column=0, sticky="ew", pady=(0, 2))
         # The headings and the panes have the same columns: two of the same width, then the
         # up and down scroll bar. So each heading sits over its pane, and the panes stay the
-        # same width at every window size.
-        self.headings = tk.Frame(self)
+        # same width at every window size. The frames' dark background shows in the gap
+        # between the two panes, as a line from the headings down.
+        self.headings = tk.Frame(self, background=_PANE_SPLIT)
         self.headings.grid(row=1, column=0, sticky="ew")
-        self._sides = tk.Frame(self)
+        self._sides = tk.Frame(self, background=_PANE_SPLIT)
         self._note = tk.Label(self, anchor="w", justify=tk.LEFT, foreground=_MUTED, padx=0)
         self.now = _Pane(self, self._sides, on_toggle, self.press, bars_take_focus=True)
         # The second pane's bars are the first pane's again, so Tab skips them
@@ -1145,14 +1298,16 @@ class RungPanesView(tk.Frame):
             frame.columnconfigure(1, weight=1, uniform="side")
             frame.columnconfigure(2, minsize=bar_width)
         self._sides.bind("<Configure>", lambda event: self._even_out(event.width, bar_width))
-        self.now.letters.grid(row=0, column=0, sticky="ew")
-        self.after_pane.letters.grid(row=0, column=1, sticky="ew")
-        self.now.body.grid(row=1, column=0, sticky="ew")
-        self.after_pane.body.grid(row=1, column=1, sticky="ew")
+        for column, pane in enumerate((self.now, self.after_pane)):
+            gap = (0, _SPLIT) if column == 0 else (_SPLIT, 0)
+            pane.heading_bar.grid(row=0, column=column, sticky="nsew", padx=gap)
+            pane.letters.grid(row=0, column=column, sticky="ew", padx=gap)
+            pane.body.grid(row=1, column=column, sticky="ew", padx=gap)
+            pane.keep.configure(variable=self.keep, value=column == 1, command=self._kept)
+        # The heading bars run on over the scroll bar's column
+        tk.Frame(self.headings, background=_HEADING).grid(row=0, column=2, sticky="nsew")
         # One sideways bar under both panes, because both scroll sideways together
         self._sideways = ttk.Scrollbar(self._sides, orient=tk.HORIZONTAL, command=self._xview)
-        self.now.heading.grid(row=0, column=0, sticky="ew", padx=(0, 4))
-        self.after_pane.heading.grid(row=0, column=1, sticky="ew", padx=(4, 0))
         self.strip = tk.Label(
             self,
             anchor="w",
@@ -1430,7 +1585,9 @@ class RungPanesView(tk.Frame):
         for pane in (self.now, self.after_pane):
             pane.canvas.configure(scrollregion=(0, 0, wide, max(self._total, 1)))
             pane.canvas.xview_moveto(self._x / wide)
-            pane.column_letters.xview_moveto(self._x / wide)
+            # The letters' Canvas starts _LETTERS_IN pixels right of the rungs' Canvas. So its
+            # view starts _LETTERS_IN pixels further in, and each letter stays over its column.
+            pane.column_letters.xview_moveto((self._x + _LETTERS_IN) / wide)
         self._sideways.set(self._x / wide, min((self._x + seen) / wide, 1.0))
         self._update_strip()
         self._seen_timer.start()
@@ -1489,6 +1646,7 @@ class RungPanesView(tk.Frame):
             # The drawings of another program are not needed again soon
             for drawings in self._drawings:
                 drawings.clear()
+        other = content.about != self._content.about
         self._content = content
         # Only here: a press on a bar (show_more) keeps the columns as they are
         self._measure_columns(content)
@@ -1496,6 +1654,9 @@ class RungPanesView(tk.Frame):
             # A new step: the user has seen none of its marks yet
             self._x = 0
             self._seen_marks = set()
+        # The gutter's width also stays the same until the panes show another difference
+        widest = self._step_gutter(content)
+        self._gutter = widest if other or not keep_scroll else max(self._gutter, widest)
         self.fit()
         if not keep_scroll:
             self.now.scroll_to(content.block)
@@ -1503,6 +1664,26 @@ class RungPanesView(tk.Frame):
             self.update_idletasks()
             self._check_strip()
             self._spare_the_rungs_to_check()
+
+    def _step_gutter(self, content: PanesContent) -> int:
+        """Return how wide the gutters must be for any number and bar that *content*'s step can show.
+
+        The widest number is ``last_number`` with the widest mark. It does not depend on
+        which rungs are in view. So a press on a bar or the fill cannot bring in a wider
+        number. A bar counts at most ``MORE_RUNGS`` rungs. So if the step can show bars, the
+        gutter makes room for the widest label of ``MORE_RUNGS``, such as "↕ 5 more".
+        """
+        number = content.last_number
+        widths = [self.now.number_width(f"{number} {mark}") for mark in ("-", "+", "◀")]
+        rows = content.panes.rows
+        if content.trim or any(_bar_of(row) is not None for row in rows):
+            bars = [
+                more_bar(MoreRungs((-1, end), MORE_RUNGS, between))
+                for end in ("above", "below")
+                for between in (False, True)
+            ]
+            widths.append(self.now.gutter_needs(bars))
+        return max(widths)
 
     def _show_first_change(self) -> None:
         """Scroll sideways so that the first marked cell of the difference is in view.
@@ -1614,6 +1795,7 @@ class RungPanesView(tk.Frame):
         self._fit_timer.cancel()
         self._strip_timer.cancel()
         self._seen_timer.cancel()
+        self._room_timer.cancel()
         for pane in (self.now, self.after_pane):
             pane.tip.hide()
         super().destroy()
@@ -1655,6 +1837,12 @@ class RungPanesView(tk.Frame):
             laid.append(_Row(top, height, *sides))
             top += height
         self._total = top
+        # `show` sizes the gutters for the whole step. They only grow here if this layout
+        # holds a wider number or bar than it planned for, so nothing in them is ever cut.
+        shown = [shown for row in rows for shown in (*row.now, *row.after)]
+        self._gutter = max(self._gutter, self.now.gutter_needs(shown))
+        for pane in (self.now, self.after_pane):
+            pane.set_gutter_width(self._gutter)
         block = self._content.block
         self.now.draw([(row.top, row.height, row.now) for row in laid], block=block)
         self.after_pane.draw([(row.top, row.height, row.after) for row in laid], block=block)
@@ -1774,11 +1962,34 @@ class RungPanesView(tk.Frame):
         self._check_strip()
         self._spare_the_rungs_to_check()
         self._seen_timer.start()
+        if self._on_room is not None and self.bars() and self.blank() >= self._small_rung:
+            self._room_timer.start()
+
+    def _tell_room(self) -> None:
+        if self._on_room is not None and self.winfo_exists():
+            self._on_room()
+
+    def blank(self) -> int:
+        """Return how many pixels under the last row of the panes are empty.
+
+        Return 0 if the panes scroll, leave out rungs next to the change, or are hidden.
+        """
+        if self._folded or self.body_height() == 0 or self._total > self.seen():
+            return 0
+        return self.seen() - self._total
+
+    def bars(self) -> list[MoreRungs]:
+        """Return the bars that the panes draw, from the top."""
+        return [more for shown in self.now.rungs if (more := shown.more) is not None]
+
+    def rows_height(self, content: PanesContent) -> int:
+        """Return how high the rows of *content* are, with no rung left out."""
+        return sum(self._row_height(row) for row in content.panes.rows)
 
     def least(self) -> int:
         """Return the height that shows the headings, the drawing of a small rung and the strip."""
         self.update_idletasks()
-        height = self.tools.winfo_reqheight() + self._heading_height() + self._letters_height()
+        height = self._heading_height() + self._letters_height()
         return height + self._strip_height() + self.row_height() + 4
 
     def wanted(self) -> int:
@@ -1799,7 +2010,7 @@ class RungPanesView(tk.Frame):
         self.update_idletasks()
         # The rows line up, so each row is as tall as its taller side
         rows_height = sum(self._row_height(row) for row in rows)
-        height = self.tools.winfo_reqheight() + self._heading_height() + self._letters_height()
+        height = self._heading_height() + self._letters_height()
         if self._note.winfo_manager():
             height += self._note.winfo_reqheight() + 2
         height += self._sideways_height()
@@ -1810,7 +2021,43 @@ class RungPanesView(tk.Frame):
         return self.now.letters.winfo_reqheight()
 
     def _heading_height(self) -> int:
-        return max(self.now.heading.winfo_reqheight(), self.after_pane.heading.winfo_reqheight())
+        """Return how high the heading bars are, or 0 if they are hidden."""
+        if not self.headings.winfo_manager():
+            return 0
+        return max(
+            self.now.heading_bar.winfo_reqheight(), self.after_pane.heading_bar.winfo_reqheight()
+        )
+
+    def _kept(self) -> None:
+        """Tell the window that the user picked Keep on one of the headings."""
+        if self._on_keep is not None:
+            self._on_keep()
+
+    def show_keep(self, keep_after: bool | None, *, enabled: bool = True) -> None:
+        """Show the Keep choice on both headings, or hide it if *keep_after* is None.
+
+        *keep_after* is True when the right pane (after the paste) is the side kept. If
+        *enabled* is False, the user cannot change the choice.
+        """
+        shown = keep_after is not None
+        if keep_after is not None:
+            self.keep.set(keep_after)
+        state = tk.NORMAL if enabled else tk.DISABLED
+        changed = False
+        for pane in (self.now, self.after_pane):
+            pane.keep.configure(state=state)
+            if shown != bool(pane.keep.winfo_manager()):
+                changed = True
+                if shown:
+                    pane.keep.pack(side=tk.LEFT, anchor="n", padx=(0, 8), before=pane.heading)
+                else:
+                    pane.keep.pack_forget()
+        if changed:
+            self._fit_timer.start()
+
+    def keep_shown(self) -> bool:
+        """Return whether the headings show the Keep choice."""
+        return bool(self.now.keep.winfo_manager())
 
     def _strip_height(self) -> int:
         """Return how high the strip is with its longest text, or 0 if it is not needed."""
@@ -1884,13 +2131,19 @@ class RungPanesView(tk.Frame):
         self._strip_room = 0
         self._aside_room = False
         self.strip.grid_remove()
-        half = max(width // 2 - 8, 100)
+        keep = self.keep_shown()
+        half = width // 2 - 16
+        if keep:
+            half -= self.now.keep.winfo_reqwidth() + 8
         for pane, heading in (
             (self.now, content.now_heading),
             (self.after_pane, content.after_heading),
         ):
-            pane.heading.configure(text=heading, wraplength=half)
-        self.headings.grid()  # _scroll may have removed them
+            pane.heading.configure(text=heading, wraplength=max(half, 100))
+        if keep or content.now_heading or content.after_heading:
+            self.headings.grid()  # _scroll may have removed them
+        else:
+            self.headings.grid_remove()
         if content.note:
             self._note.configure(text=content.note, wraplength=max(width - 8, 100))
             self._note.grid(row=2, column=0, sticky="ew", pady=(0, 2))
@@ -1902,7 +2155,7 @@ class RungPanesView(tk.Frame):
         now = self._draw_rows(trim=self._asked and self._folded)
         sideways = self._place_sideways()
         self.update_idletasks()
-        room = self.winfo_height() - 2 - self.tools.winfo_reqheight() - self._heading_height()
+        room = self.winfo_height() - 2 - self._heading_height()
         room -= self._letters_height()
         if content.note:
             room -= self._note.winfo_reqheight() + 2
