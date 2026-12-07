@@ -119,8 +119,6 @@ Do each when a branch next touches its file.
   docstring line near `devtools/click_runner.py:2398` is 137 columns.
 - These parts of `app.py` are candidates for a later split: the Tools and Repairs menu actions, launching
   Review Changes and Compare with, `_export_pyrung_project`, and the unused `_check_odbc_drivers_and_warn`.
-- pyclickplc's `parse_block_tag` misreads a comment with a `<`. The comment "Level < 5" with Add Block "Motor"
-  becomes "Level < 5 <Motor>", which reads as a block named `5 <Motor`. This waits on pyclickplc.
 - `jobs/hw-round/hw_write.py` and `jobs/fill-binary/fill_write.py` import `rung_fingerprint`, which ClickNick
   removed. Their decode step reports "aborted" after the write.
 - The workspace pairing is read once, when the connection session opens (`load_workspace_pairing`,

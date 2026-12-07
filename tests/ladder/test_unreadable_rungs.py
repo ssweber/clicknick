@@ -1279,3 +1279,24 @@ def test_save_names_a_program_whose_csv_laddercodec_cannot_read_back(
         "paste the program.\n"
     ) in printed
     assert "ClickNick cannot copy these rungs" not in printed
+
+
+def test_too_tall_rung_detail_names_no_rung() -> None:
+    """laddercodec names the rung by its place in a list of one. The detail leaves that out."""
+    from clicknick.ladder import program
+
+    conditions = []
+    for row in range(34):
+        contact = Contact(f"C{row + 1}")
+        wires = ["-"] * 30 if row == 0 else [""] * 30
+        conditions.append([Tee(contact) if row < 33 else contact, *wires])
+    rung = Rung(conditions=conditions, instructions=[Coil("Y001"), *[None] * 33], comment=None)
+
+    assert program._rung_problems(rung) == [
+        (
+            "",
+            "laddercodec cannot write this rung to a CSV: needs 34 rows, and a CLICK rung holds "
+            "at most 32. Split it into rungs of 32 rows or fewer. For example, move some of its "
+            "outputs, with the contacts that feed them, to a rung of their own.",
+        )
+    ]
