@@ -82,8 +82,8 @@ _RUNG_MARKER_RE = re.compile(r"R[0-9]*")
 CONDITION_COLUMNS = CSV_HEADER[1:-1]
 # How laddercodec ends the message of an error that it raised at a place in a CSV
 _CSV_LOCATION_RE = re.compile(r" \(at .*?, line [0-9]+.*\)$")
-# How a CsvWriteError message starts: the index of the rung in the list that it was given
-_ROWS_INDEX_RE = re.compile(r"^rungs\[[0-9]+\]:? *")
+# How a CsvWriteError message starts: the rung's place in the list that it was given, from 1
+_ROWS_INDEX_RE = re.compile(r"^Rung [0-9]+:? *")
 
 # Written beside a CSV bundle when CLICK holds rungs in a form an older laddercodec wrote
 LEGACY_ENCODINGS_FILE = "legacy_encodings.json"
@@ -1485,9 +1485,9 @@ def _encode_refusal(rungs: list[Rung], *, first_rung: int) -> ValueError | None:
 
     The error names the first rung that ``encode()`` refuses when it encodes that rung alone,
     numbered from *first_rung*. laddercodec's own message names no rung, or names the rung's
-    index from 0. A comment outside ASCII can make ``encode()`` refuse a rung, because CLICK
-    stores each such character in 4 to 16 bytes of its 1400-byte limit. If ``encode()``
-    accepts each rung alone, return None.
+    place in the list that it was given. A comment outside ASCII can make ``encode()`` refuse a
+    rung, because CLICK stores each such character in 4 to 16 bytes of its 1400-byte limit. If
+    ``encode()`` accepts each rung alone, return None.
     """
     for number, rung in enumerate(rungs, start=first_rung):
         try:

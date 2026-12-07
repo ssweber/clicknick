@@ -4781,12 +4781,12 @@ def test_wire_keep_names_what_laddercodec_cannot_write(tmp_path, setup, monkeypa
 
     def write_csv(path: Path, rungs: list) -> None:
         Path(path).write_text("marker,A", encoding="utf-8")  # Write part of the file, then refuse
-        raise laddercodec.CsvWriteError("rungs[0] needs more than 32 rows")
+        raise laddercodec.CsvWriteError("Rung 1 needs more than 32 rows")
 
     monkeypatch.setattr(laddercodec, "write_csv", write_csv)
     kept = keep_clip(tmp_path, exe, unknown_contact_payload())
     assert kept["clip_error"] == (
-        f"{UNKNOWN_CONTACT}; laddercodec: the CSV cannot be written: CsvWriteError: rungs[0]"
+        f"{UNKNOWN_CONTACT}; laddercodec: the CSV cannot be written: CsvWriteError: Rung 1"
         " needs more than 32 rows"
     )
     assert kept["clip_csv"] is None

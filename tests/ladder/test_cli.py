@@ -929,7 +929,7 @@ class TestMainArgparse:
         def mock_decode_to_csv(data, path):
             from laddercodec import CsvWriteError
 
-            raise CsvWriteError("rungs[0] needs more than 32 rows")
+            raise CsvWriteError("Rung 1 needs more than 32 rows")
 
         monkeypatch.setattr("clicknick.ladder.cli.decode_to_csv", mock_decode_to_csv)
         monkeypatch.setattr("sys.argv", ["clicknick-rung", "save", str(out)])
@@ -965,7 +965,7 @@ class TestMainArgparse:
         def mock_decode_to_csv(data, path):
             from laddercodec import CsvWriteError
 
-            raise CsvWriteError("rungs[0] needs more than 32 rows")
+            raise CsvWriteError("Rung 1 needs more than 32 rows")
 
         monkeypatch.setattr("clicknick.ladder.cli.decode_to_csv", mock_decode_to_csv)
         monkeypatch.setattr("sys.argv", ["clicknick-rung", "save", str(out)])
