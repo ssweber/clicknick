@@ -173,16 +173,11 @@ For another CLICK window, the nicknames and the deletion of programs it lacks st
 
 ## A rung that ClickNick cannot read { #unreadable-rung }
 
-Sometimes ClickNick cannot read a rung from CLICK. The workspace's `src/plc/` then holds an `undecoded(...)` call in place of that rung. Inside a For loop, it holds an empty rung instead.
+Rarely, ClickNick cannot read a rung from CLICK. Check Program, the Simulator and the Address Editor's filters then work only up to that rung, and Review Changes does not paste until you fix it. Each one names the rung.
 
-- **Check Program** checks only the rungs before it in that program. The report names that rung at the top. `clicknick-cli check` names it in a `NOTE:` line.
-- **The Simulator** runs that program only up to that rung. The PLC runs the rungs after it. While the program runs, a notice at the top of the Simulator names the rung. If only the rungs after it use an X or Y point, the panel can leave that point out. If the rung is inside a For loop, the Simulator does not run the program, and it tells you why.
-- **The Address Editor's filters** that read the program, such as `input:` and `upstream:`, look only at the rungs before it in that program. A notice above the table names the rung.
-- **Review Changes** shows the program's card in red. While `src/plc/` holds an `undecoded(...)` call, Review Changes refuses every program, and its message names the rung. If the rung is inside a For loop, Review Changes refuses only that program.
+To fix it, click the rung's number in CLICK to select it. Paste the rung again from your own copy of the program, and save.
 
-To fix it, click that rung's number in CLICK to select the rung. Then paste the rung again from your own copy of the program, and save. If you only click into the rung's logic, CLICK pastes above the rung and keeps it.
-
-You can also write the rung's logic in `src/plc/` in place of the `undecoded(...)` call. The Simulator's notice then goes away when you write the program, and Review Changes copies that program only whole. Do not delete the call and leave nothing in its place. Copying that program whole would delete the rung in CLICK, so Review Changes refuses it. To delete the rung, click its number in CLICK and press <kbd>Delete</kbd>. Then save.
+In the workspace, `src/plc/` holds an `undecoded(...)` call in place of the rung. You can also write the rung's logic there in place of the call.
 
 ## Share a copy without names { #export-stripped-project }
 
