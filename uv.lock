@@ -66,7 +66,7 @@ requires-dist = [
     { name = "pymodbus", specifier = "==3.12.1" },
     { name = "pyodbc", specifier = "==5.5.0" },
     { name = "pyrsistent", specifier = "==0.20.0" },
-    { name = "pyrung", specifier = "==0.22.0" },
+    { name = "pyrung", specifier = "==0.23.0" },
     { name = "pywin32", specifier = "==312" },
     { name = "tksheet", specifier = "==7.6.0" },
     { name = "tomlkit", specifier = "==0.15.3" },
@@ -369,7 +369,7 @@ wheels = [
 
 [[package]]
 name = "pyrung"
-version = "0.22.0"
+version = "0.23.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "executing" },
@@ -379,9 +379,9 @@ dependencies = [
     { name = "pyrsistent" },
     { name = "tomlkit" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/33/f4/e306b3117d2496bd1418871ec3c3a8ffeaab343af692c2484b5ce59202d9/pyrung-0.22.0.tar.gz", hash = "sha256:321af4fe113440ba40e1713edf0063ce3047bfcc846ccc74a528c49b210abdbf", size = 5762494, upload-time = "2026-12-05T01:38:56.357Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/20/7c/1cc8d25ec6e7b88e0718c4b0f07623e64c1eb3bc32b5cd22da6814c83c43/pyrung-0.23.0.tar.gz", hash = "sha256:310d2cc10117ad2a9d9067ce18643fa2b8d73051c94f108300710e57748a174f", size = 5791503, upload-time = "2026-12-08T15:55:00.292Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e4/de/7c75f6b6df1ec46b48254c1ec891077ddd4488165ad0cd1853be9b941904/pyrung-0.22.0-py3-none-any.whl", hash = "sha256:276b956f3e4f98b317acdc66c87b1e50c8c5a4ddb466b467fbef57de468ae4db", size = 2127442, upload-time = "2026-12-05T01:38:54.756Z" },
+    { url = "https://files.pythonhosted.org/packages/29/a6/d81b8367d984a93b77fb22c706aaae9795236e10302106cc00dcfece9799/pyrung-0.23.0-py3-none-any.whl", hash = "sha256:a4b1637acb2e87a89a7b202db9c6df65f97e581f70b9ceaaab40fe0f742f6368", size = 2140198, upload-time = "2026-12-08T15:54:58.609Z" },
 ]
 
 [[package]]
