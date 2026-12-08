@@ -113,20 +113,22 @@ stages them in the store instead.
 
 - `_step_card` describes the current step as a `StepCard`: a title, notes and numbered lines. `_toolbar_card` adds
   what the top of the card shows: the mark of the Ctrl+C check (`check`), one short line (`status`), the step's
-  kind and whether a note asks the user to decide. `StepCardView` draws a bold heading line, one toolbar under
-  it, and the full card under the toolbar.
+  kind and whether a note asks the user to decide. `StepCardView` draws a bold heading line over the panes.
+  Its `foot`, which the window packs under the panes, holds the full card over one toolbar. So the step's
+  buttons are at the bottom right, as in ClickNick's other windows, and the card's lines sit just above them.
 - The heading line holds the mark, the file and step ("main.csv, step 1 of 3"), the title or `status`, and the
   progress at the right end. The file and step show only when the whole title still fits. After a check, the
   line shows `short_check_text`, and the full card keeps the whole message.
-- The toolbar holds the window's ◀ ▶ and Copy Diff (`tools`), its short labels (`info_row`), "N notes", the lines'
-  buttons and Steps ▾. Neither row changes height, and the mark is always in the same place. If the toolbar
+- The toolbar holds, from the left, the window's short labels (`info_row`), which take the free width. At the
+  right end, together, it holds the window's ◀ ▶ and Copy Diff (`tools`), "N notes", the lines' buttons and
+  Steps ▴. Neither row changes height, and the mark is always in the same place. If the toolbar
   is too narrow, it hides its `spare` buttons (Copy Diff). The right-click menu on a rung still copies.
 - The main button is a blue `tk.Button`, because the Windows ttk theme cannot color a button. It is the first
   enabled button of a current line, else the first enabled button (`_main_line`). The others are ttk buttons.
 - The full card shows (`_card_open`):
   1. at the step where the user clicked "N notes" (`_card_opened_at`). This button saves no choice;
   2. else when a note asks the user to decide, unless the user closed the card at this step;
-  3. else as the user last chose, with Steps ▾ or F1 (`full_card` in `guided-paste.json`);
+  3. else as the user last chose, with Steps ▴ or F1 (`full_card` in `guided-paste.json`);
   4. else at every step that has a kind.
 
   A check's result never opens or closes it. In a low window, `_fit_card` keeps it closed unless the user opened
@@ -324,8 +326,8 @@ stages them in the store instead.
   at least `_RIGHT_LEAST`, and the list keeps at least `_LIST_LEAST`.
 - `_fit` shares the height between the card and the panes. The panes first get the height of their strip and
   one small rung (`RungPanesView.least`), and the card gets its heading line and toolbar, and its lines if it
-  is open. Then the card's notes and the notice give up height. So the strip is always in view when a red rung
-  is not.
+  is open. The card's height counts the heading line and the footer together (`StepCardView.fit`). Then the
+  card's notes and the notice give up height. So the strip is always in view when a red rung is not.
 - The window opens at `_OPEN_SHARE` (85%) of the screen's work area, in the middle of it (`_open_geometry`).
   It never opens smaller than its smallest size, unless the screen is smaller. `minsize` sets that size
   (`_least_wide` by `_LEAST_HIGH`, about 834 by 480 at 96 DPI, scaled for the screen). A size grip sits in the

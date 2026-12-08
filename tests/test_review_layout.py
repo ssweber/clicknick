@@ -2413,6 +2413,7 @@ def _draw_card(hidden, card: StepCard, *, width: int = 600) -> StepCardView:
     window = hidden(f"{width}x500")
     view = StepCardView(window, {"action": lambda: None})
     view.pack(fill=tk.X)
+    view.foot.pack(side=tk.BOTTOM, fill=tk.X)
     view.show(card)
     view.set_open(True)
     _settle(window)
@@ -2757,7 +2758,7 @@ _PROGRAMS = ("Pump", "Tank", "Motor", "Fill", "Drain", "Reset", "Mixer", "Heater
 
 @pytest.mark.parametrize("size", ["760x480", "1280x800"])
 def test_the_list_shows_every_file_left_of_the_card_and_the_panes(review, size: str) -> None:
-    """The list sits left of the card and the panes, and takes no height from the panes."""
+    """The list sits left of the card and the panes, and runs down as far as the toolbar."""
     click = _coils(1, 12)
     subs = {name: _coils(1, 2) for name in _PROGRAMS}
     window = review(size, click, [click[0], *_coils(40, 41), click[-1]], fit_list=True, **subs)
@@ -2765,7 +2766,8 @@ def test_the_list_shows_every_file_left_of_the_card_and_the_panes(review, size: 
 
     assert files.winfo_rootx() + files.winfo_width() <= window._lower.winfo_rootx()
     assert files.winfo_rooty() == window._card_view.winfo_rooty()
-    assert _bottom(files) == _bottom(window._panes)
+    assert _bottom(files) == _bottom(window._card_view.foot)
+    assert _bottom(window._panes) < window._card_view.foot.winfo_rooty()
     # The scroll bar shows only when the cards do not all fit
     fits = files._inner.winfo_reqheight() <= files.canvas.winfo_height()
     assert files.scroll.winfo_ismapped() is not fits

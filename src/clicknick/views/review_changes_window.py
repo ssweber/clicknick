@@ -230,10 +230,10 @@ _FIRST_TIME_TIPS = (
     "Review Changes\n\n"
     "Each step copies rungs to the clipboard. If CLICK does not have the program yet, the "
     "step copies the whole program. If CLICK has it, Options chooses between Copy: Changed "
-    "rungs and Copy: Whole program. The bold line beside the list says what to do in CLICK, "
-    "and the blue button does the step. "
+    "rungs and Copy: Whole program. The bold line beside the list says what to do in CLICK. "
     "The panes under it show the rungs in CLICK now and after the paste, with the numbers "
-    "that CLICK shows. Work down each program in order. "
+    "that CLICK shows. The steps and the blue button that does each step are at the "
+    "bottom. Work down each program in order. "
     "Select the rungs in CLICK and press Ctrl+C. ClickNick checks your selection, and if it "
     "matches, puts the new rungs on the clipboard. "
     "Paste into CLICK with Ctrl+V. Then wait until the rungs appear before you do anything "
@@ -374,7 +374,7 @@ def _select_line(step: PasteStep) -> str:
 def _check_line(step: PasteStep) -> str:
     """Say to press Ctrl+C in CLICK, and what ClickNick checks then."""
     if step.over or step.delete:
-        what = "the copy against the red rungs below"
+        what = "the copy against the red rungs in the left pane"
     else:
         what = "that the copy is one empty rung"
     return f"Press {key('Ctrl+C')}. ClickNick checks {what}."
@@ -4486,7 +4486,7 @@ class ReviewChangesWindow(tk.Toplevel):
         self._files = FileList(split, self._on_file_select)
         split.add(self._files, weight=0)
 
-        # --- the card, its toolbar and the panes ---
+        # --- the card's heading line, the panes, and the full card and toolbar under them ---
         lower = self._lower = ttk.Frame(split)
         split.add(lower, weight=1)
         self._card_view = StepCardView(
@@ -4502,6 +4502,7 @@ class ReviewChangesWindow(tk.Toplevel):
             },
         )
         self._card_view.pack(fill=tk.X, pady=(0, 3))
+        self._card_view.foot.pack(side=tk.BOTTOM, fill=tk.X, pady=(3, 0))
         self._progress_lbl = self._card_view.progress
         self.bind("<F1>", lambda _event: self._on_toggle_card())
         self._panes = RungPanesView(
@@ -4619,7 +4620,7 @@ class ReviewChangesWindow(tk.Toplevel):
         self.update_idletasks()
         width = self._lower.winfo_width()
         # The padding and the gaps between the parts
-        gaps = self._pad + self._pad_end + 5 + 5 + 3
+        gaps = self._pad + self._pad_end + 5 + 5 + 3 + 3
         room = self._main.winfo_height() - gaps - self._header.winfo_reqheight()
         rows = 0
         if self._notice:
@@ -4835,7 +4836,7 @@ class ReviewChangesWindow(tk.Toplevel):
         # the toolbar row and the whole message. None before the first check.
         self._checked: tuple[tuple[object, ...] | None, CheckMark, str, str] | None = None
         preferences = _read_preferences()
-        # Whether the user chose to show the full card (Steps ▾), or None if they never chose
+        # Whether the user chose to show the full card (Steps ▴), or None if they never chose
         choice = preferences.get("full_card")
         self._card_choice: bool | None = choice if isinstance(choice, bool) else None
         # Whether the full card shows for the current card (_card_open)

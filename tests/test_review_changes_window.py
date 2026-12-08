@@ -954,7 +954,8 @@ def test_removed_rungs_are_a_step_with_nothing_to_copy(monkeypatch, copies) -> N
     assert _told(window) == (
         "In CLICK, click the rung number [2]. Then press [Shift]+[↓] until rung [3] is "
         "selected too.\n"
-        "Press [Ctrl+C]. ClickNick checks the copy against the red rungs below. Or compare "
+        "Press [Ctrl+C]. ClickNick checks the copy against the red rungs in the left pane. "
+        "Or compare "
         "the selection with the red rungs by eye.\n"
         "If the selection does not match, do not delete. The delete may already be done. "
         "If it matches, press [Delete]."
@@ -987,7 +988,8 @@ def test_a_delete_below_new_rungs_numbers_its_rungs_as_click_shows_them(
     assert _status(window).startswith("Delete rung 5 in CLICK\nmain.csv, step 2 of 2\n")
     assert _told(window) == (
         "In CLICK, click the rung number [5] to select the rung.\n"
-        "Press [Ctrl+C]. ClickNick checks the copy against the red rungs below. Or compare "
+        "Press [Ctrl+C]. ClickNick checks the copy against the red rungs in the left pane. "
+        "Or compare "
         "the selection with the red rungs by eye.\n"
         "If the selection does not match, do not delete. The delete may already be done. "
         "If it matches, press [Delete]."
@@ -1022,7 +1024,8 @@ def test_each_step_says_where_its_rungs_go_in_click(monkeypatch, copies) -> None
         "If it matches, press [Ctrl+V] to paste over all 3 rungs."
     )
     assert _told(window) == (
-        f"{select}\nPress [Ctrl+C]. ClickNick checks the copy against the red rungs below.\n{paste}"
+        f"{select}\nPress [Ctrl+C]. ClickNick checks the copy against the red rungs in the left "
+        f"pane.\n{paste}"
     )
     assert _current_line(window) == select
 
@@ -1043,7 +1046,8 @@ def test_a_paste_over_one_rung_says_to_click_its_number(monkeypatch, copies) -> 
     paste = "When the selection matches, press [Ctrl+V] to paste over the rung."
     assert _told(window) == (
         "In CLICK, click the rung number [2] to select the rung.\n"
-        f"Press [Ctrl+C]. ClickNick checks the copy against the red rungs below.\n{paste}"
+        "Press [Ctrl+C]. ClickNick checks the copy against the red rungs in the left pane.\n"
+        f"{paste}"
     )
     assert not _next_enabled(window)
 
@@ -3741,7 +3745,7 @@ def test_a_paste_over_several_rungs_shows_them_with_their_nicknames(monkeypatch,
         return [row for row in _pane(content.panes.now, content.now_nicknames) if row[1] == "goes"]
 
     assert _status(window).startswith("Replace rungs 2 to 4 in CLICK with 1 new rung\n")
-    assert "ClickNick checks the copy against the red rungs below" in _told(window)
+    assert "ClickNick checks the copy against the red rungs in the left pane" in _told(window)
     assert _goes() == red
     assert _content(window).check == "paste"
 
@@ -4303,7 +4307,8 @@ def test_a_step_that_deletes_a_moved_rung_asks_before_the_delete(monkeypatch, co
     assert _action(window) == "Next →"
     assert _told(window) == (
         "In CLICK, click the rung number [1] to select the rung.\n"
-        "Press [Ctrl+C]. ClickNick checks the copy against the red rungs below. Or compare "
+        "Press [Ctrl+C]. ClickNick checks the copy against the red rungs in the left pane. "
+        "Or compare "
         "the selection with the red rungs by eye.\n"
         "If the selection does not match, do not delete. The delete may already be done. "
         "If it matches, press [Delete]."
