@@ -68,17 +68,8 @@ def test_immediate_contacts_round_trip(tmp_path):
     code, written = _round_trip(tmp_path, rows)
 
     assert "immediate(X116)" in code
-    contacts = [contact for contact, _ in written]
-    assert contacts == [
-        "immediate(X116)",
-        "X001",
-        "immediate(X002)",
-        "X003",
-        "~immediate(X004)",
-        "X005",
-        "immediate(X006)",
-        "immediate(X007)",
-    ]
+    # The export writes each contact as CLICK saves it, so the CSV comes back as it was read
+    assert [contact for contact, _ in written] == [row[1] for row in rows]
 
 
 @pytest.mark.parametrize("typed", ["Fh", "Eh", "1Eh"])
