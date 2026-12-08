@@ -46,8 +46,9 @@ _MARKS: dict[str, tuple[str, str]] = {
 }
 # When the full card has too little room, the notes keep this many rows and scroll
 _NOTE_ROWS_MIN = 1
-_STEPS_CLOSED = "Steps ▾"
-_STEPS_OPEN = "Hide steps ▴"
+# The full card opens above the toolbar, so the arrows point up to open and down to close
+_STEPS_CLOSED = "Steps ▴"
+_STEPS_OPEN = "Hide steps ▾"
 
 # A card's text marks a key as ⟦Ctrl+V⟧ and a rung number as ⟪19⟫. The card draws each one
 # as a small box.
@@ -195,14 +196,19 @@ class StepCard:
 
 
 class StepCardView(tk.Frame):
-    """Draws a step card as a heading line and a toolbar, and the full card under them.
+    """Draws a step card as a heading line, and a footer with the full card over a toolbar.
+
+    The view itself is the heading line. ``foot`` is a frame in the same parent, which the
+    window packs at the bottom, under the panes. So the step's buttons sit at the bottom
+    right, where ClickNick's other windows have theirs, and the card's lines sit just above
+    their buttons.
 
     The heading line and the toolbar never change height. The heading line holds the mark of
     the Ctrl+C check, where the step is, the title (or one short line in its place) and, at
     the right end, the window's progress. The toolbar holds, from the left, what the window
-    puts in ``tools`` and ``info``, a button that opens the notes, the buttons of the card's
-    lines, and Steps ▾, which opens and closes the full card. The button of the step's main
-    action is blue.
+    puts in ``info``, then at the right end what it puts in ``tools``, a button that opens the
+    notes, the buttons of the card's lines, and Steps ▴, which opens and closes the full card.
+    The button of the step's main action is blue.
 
     The full card holds the message, the notes and the numbered lines. The lines are never
     cut. If the card gets less height than it needs (``fit``), only the notes shrink, and
@@ -249,14 +255,16 @@ class StepCardView(tk.Frame):
         self.progress = ttk.Label(head, text="")
         self.progress.grid(row=0, column=3, sticky="e", padx=(10, 0))
 
-        # The toolbar reads from left to right in the order of the work. The window puts the
-        # controls that move through the differences in `tools`, and short labels in `info`.
-        # The step's buttons follow at the right end.
-        bar = self._bar = ttk.Frame(self)
-        bar.pack(fill=tk.X, pady=(4, 0))
-        bar.columnconfigure(1, weight=1)
+        # The footer: the full card, when it is open, over the toolbar
+        self.foot = ttk.Frame(parent)
+        # The window puts short labels in `info`, at the left, where they take the free width.
+        # Everything else sits together at the right end: the controls that move through the
+        # differences (`tools`), then the step's buttons.
+        bar = self._bar = ttk.Frame(self.foot)
+        bar.pack(side=tk.BOTTOM, fill=tk.X)
+        bar.columnconfigure(0, weight=1)
         self.tools = ttk.Frame(bar)
-        self.tools.grid(row=0, column=0, sticky="w")
+        self.tools.grid(row=0, column=1, sticky="e", padx=(6, 0))
         # Buttons in `tools` that the user can do without, such as Copy Diff. When the toolbar
         # is too narrow, it hides them, the last one first. Each one is packed at the left,
         # 6 pixels after the widget before it.
@@ -266,7 +274,7 @@ class StepCardView(tk.Frame):
         # The labels in `info` that hide when they have too little room. While one is
         # hidden, its text shows at the end of the card's notes.
         self.info_labels: list[ShortLabel] = []
-        self.info_row.grid(row=0, column=1, sticky="ew", padx=(6, 0))
+        self.info_row.grid(row=0, column=0, sticky="ew")
         self._notes_btn = ttk.Button(bar, command=self._open_notes)
         self._button_row = ttk.Frame(bar)
         self._button_row.grid(row=0, column=3, sticky="e", padx=(6, 0))
@@ -278,7 +286,7 @@ class StepCardView(tk.Frame):
         self._headline = ""
 
         full = self._full = tk.Frame(
-            self,
+            self.foot,
             background=_BACKGROUND,
             highlightbackground=_BORDER,
             highlightcolor=_BORDER,
@@ -345,7 +353,7 @@ class StepCardView(tk.Frame):
         return self._open
 
     def toggle(self) -> None:
-        """Open or close the full card, as the user asked with Steps ▾ or F1."""
+        """Open or close the full card, as the user asked with Steps ▴ or F1."""
         command = self._commands.get("toggle")
         if command is not None:
             command()
@@ -363,14 +371,14 @@ class StepCardView(tk.Frame):
     def set_open(self, is_open: bool, *, squeezed: bool = False) -> None:
         """Show or hide the full card.
 
-        *squeezed* says that the card is closed because the window is too low for it. Steps ▾
+        *squeezed* says that the card is closed because the window is too low for it. Steps ▴
         then looks pressed, so the user sees that there is more.
         """
         self._open = is_open
         self._steps_btn.configure(text=_STEPS_OPEN if is_open else _STEPS_CLOSED)
         self._steps_btn.state(["pressed"] if squeezed and not is_open else ["!pressed"])
         if is_open:
-            self._full.pack(fill=tk.X, pady=(3, 0))
+            self._full.pack(fill=tk.X, pady=(0, 4), before=self._bar)
         else:
             self._full.pack_forget()
         self._show_notes_button()
@@ -551,13 +559,17 @@ class StepCardView(tk.Frame):
 
     @property
     def buttons(self) -> list[tk.Widget]:
-        """The buttons of the toolbar, from the left, without Steps ▾."""
+        """The buttons of the toolbar, from the left, without Steps ▴."""
         return [child for child in self._button_row.winfo_children() if child.winfo_manager()]
 
     def bar_height(self) -> int:
         """Return the height of the heading line and the toolbar. Every card has the same."""
         self.update_idletasks()
-        return self._head.winfo_reqheight() + self._bar.winfo_reqheight() + 4
+        return self._head.winfo_reqheight() + self._bar.winfo_reqheight()
+
+    def _height(self) -> int:
+        """Return the height of the heading line and the footer together."""
+        return self.winfo_reqheight() + self.foot.winfo_reqheight()
 
     def _fit_bar(self, width: int) -> None:
         """Cut the title to the width that the heading line leaves it, and end it in "…".
@@ -587,11 +599,11 @@ class StepCardView(tk.Frame):
         self._title.configure(text=shown)
 
     def _fit_toolbar(self, width: int) -> None:
-        """Make the toolbar fit in *width* pixels, so that Next and Steps ▾ are always in view.
+        """Make the toolbar fit in *width* pixels, so that Next and Steps ▴ are always in view.
 
         The toolbar first shows everything. While it is too wide, it gives up these in turn:
         1. the spare buttons, such as Copy Diff;
-        2. the "N notes" button, because Steps ▾ opens the same card;
+        2. the "N notes" button, because Steps ▴ opens the same card;
         3. the part in brackets of the main button, such as "(2 rungs)";
         4. the end of the longest button text, which then ends in "…".
         """
@@ -644,14 +656,14 @@ class StepCardView(tk.Frame):
         self._fit_bar(width)
         if not self._open:
             self.update_idletasks()
-            return self.winfo_reqheight()
+            return self._height()
         if self._line_texts:
             self.update_idletasks()  # Each text must have its width before Tk counts its rows
             for text in self._line_texts:
                 text.configure(height=_rows(text))
         if not self._notes_frame.winfo_manager():
             self.update_idletasks()
-            return self.winfo_reqheight()
+            return self._height()
         self._notes_scroll.pack_forget()
         self._notes_more.pack_forget()
         self._notes_frame.pack_propagate(True)
@@ -661,7 +673,7 @@ class StepCardView(tk.Frame):
         rows = _rows(self._notes)
         self._notes.configure(height=rows)
         self.update_idletasks()
-        needed = self.winfo_reqheight()
+        needed = self._height()
         if needed > height and rows > _NOTE_ROWS_MIN:
             self._notes.pack_forget()
             self._notes_more.pack(side=tk.BOTTOM, fill=tk.X)
@@ -692,4 +704,4 @@ class StepCardView(tk.Frame):
         more = self._notes_more.winfo_reqheight() if self._notes_more.winfo_manager() else 0
         self._notes_frame.configure(height=self._notes.winfo_reqheight() + more)
         self.update_idletasks()
-        return self.winfo_reqheight()
+        return self._height()
