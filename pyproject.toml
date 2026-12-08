@@ -44,7 +44,7 @@ classifiers = [
 dependencies = [
     "laddercodec==0.10.0",
     "pyclickplc==0.13.1",
-    "pyrung==0.22.0",
+    "pyrung==0.23.0",
     "pywin32==312",
     "pyodbc==5.5.0",
     "tksheet==7.6.0",
