@@ -85,6 +85,10 @@ _BAR_PADX = 2
 # the line left of column A. A rung's drawing puts the left rail at x 1. So the line sits on
 # the rail. CLICK puts the line there too.
 _LETTERS_IN = _PAD + 2
+# The choice on each pane's heading. "Keep as is" skips what the panes show, so CLICK keeps
+# its rungs. "Use change" takes it.
+KEEP_AS_IS = "Keep as is"
+USE_CHANGE = "Use change"
 _MARKS = {"goes": "-", "new": "+", "same": " "}
 _PRESS = ("<Button-1>", "<Return>", "<KP_Enter>", "<space>")
 # Pixels that one step of the sideways scroll bar's arrows, or of Shift and the wheel, moves
@@ -453,16 +457,18 @@ class _Pane:
         on_gutter: Callable[[int], None],
         on_more: Callable[[MoreRungs], None],
         *,
+        choice: str,
         bars_take_focus: bool,
     ):
         self._view = view
         self._heading_font = tkfont.nametofont("TkDefaultFont", root=parent).copy()
         self._heading_font.configure(weight="bold")
-        # The pane's heading is a coloured bar: the Keep choice, then the heading's text
+        # The pane's heading is a coloured bar: the choice (*choice*, such as "Use change"),
+        # then the heading's text
         self.heading_bar = tk.Frame(view.headings, background=_HEADING, padx=4, pady=3)
         self.keep = tk.Radiobutton(
             self.heading_bar,
-            text="Keep",
+            text=choice,
             font=self._heading_font,
             background=_HEADING,
             activebackground=_HEADING,
@@ -1281,9 +1287,13 @@ class RungPanesView(tk.Frame):
         self.headings.grid(row=1, column=0, sticky="ew")
         self._sides = tk.Frame(self, background=_PANE_SPLIT)
         self._note = tk.Label(self, anchor="w", justify=tk.LEFT, foreground=_MUTED, padx=0)
-        self.now = _Pane(self, self._sides, on_toggle, self.press, bars_take_focus=True)
+        self.now = _Pane(
+            self, self._sides, on_toggle, self.press, choice=KEEP_AS_IS, bars_take_focus=True
+        )
         # The second pane's bars are the first pane's again, so Tab skips them
-        self.after_pane = _Pane(self, self._sides, on_toggle, self.press, bars_take_focus=False)
+        self.after_pane = _Pane(
+            self, self._sides, on_toggle, self.press, choice=USE_CHANGE, bars_take_focus=False
+        )
         # A scroll bar asks for more height than a low pane has. In a frame of the panes'
         # height, it cannot make the row of the panes taller.
         self._up_down_box = tk.Frame(self._sides)

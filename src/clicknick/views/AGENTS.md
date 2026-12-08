@@ -84,7 +84,8 @@ stages them in the store instead.
   one setting to the other. Rungs that were asked for by number count as skips of the rest, so a flip clears
   them too. A request for rungs that still waits for a comparison stays (`_selection`). If there are skips,
   other choices or done marks, the window asks first.
-- A flip is refused, with a message, while CLICK may hold unsaved pastes or a step or copy is under way
+- While a copied step waits for Next, `_sync_options` greys out every Options entry when the menu opens. A
+  flip is refused, with a message, while CLICK may hold unsaved pastes or a step or copy is under way
   (`_flip_refusal`). The option keeps its old setting until the flip happens, because a CLICK save can be
   compared while the question is open.
 - pyrung source does not show all spacing. The card's `_spacing_note` names each rung whose paste changes the
@@ -100,7 +101,8 @@ stages them in the store instead.
 - ClickNick reads the folder once (`load_bundle`) and compares and copies from memory. A CLICK save generates
   the workspace again and deletes `csv_output/`, and the window must still know whether what it pasted landed.
 - Given the workspace source (`source_dir`), each rung's tooltip in the panes shows that source, read from the
-  exporter's `rung_sources.json`. There is no nicknames step. Workspace tags go through `tag apply`.
+  exporter's `rung_sources.json`. There is no nicknames step. `rung apply` and `tag apply` stage the
+  workspace's tags.
 - For any other folder, ClickNick converts its CSVs with pyrung to get the tooltips' source. When pyrung
   refuses the conversion, the panes say why (`BundleSources.error`).
 - ClickNick reads that folder's `nicknames.csv` with the reader that pyrung uses (pyclickplc's `read_csv`,
@@ -116,7 +118,7 @@ stages them in the store instead.
 - The heading line holds the mark, the file and step ("main.csv, step 1 of 3"), the title or `status`, and the
   progress at the right end. The file and step show only when the whole title still fits. After a check, the
   line shows `short_check_text`, and the full card keeps the whole message.
-- The toolbar holds the window's ◀ ▶ and Copy Diff (`tools`), its short labels (`info`), "N notes", the lines'
+- The toolbar holds the window's ◀ ▶ and Copy Diff (`tools`), its short labels (`info_row`), "N notes", the lines'
   buttons and Steps ▾. Neither row changes height, and the mark is always in the same place. If the toolbar
   is too narrow, it hides its `spare` buttons (Copy Diff). The right-click menu on a rung still copies.
 - The main button is a blue `tk.Button`, because the Windows ttk theme cannot color a button. It is the first
@@ -125,7 +127,7 @@ stages them in the store instead.
   1. at the step where the user clicked "N notes" (`_card_opened_at`). This button saves no choice;
   2. else when a note asks the user to decide, unless the user closed the card at this step;
   3. else as the user last chose, with Steps ▾ or F1 (`full_card` in `guided-paste.json`);
-  4. else for the first `_CARD_TIMES` steps of each kind (`card_steps`).
+  4. else at every step that has a kind.
 
   A check's result never opens or closes it. In a low window, `_fit_card` keeps it closed unless the user opened
   it at this step. A window is low when the card leaves the panes less than `RungPanesView.wanted()`: the
@@ -172,7 +174,9 @@ stages them in the store instead.
   (`_RungTip`). Under the code, the tooltip lists the whole text of each name that the drawing cut or
   wrapped (`_in_full`). A right-click on a rung opens a menu that copies the text (`_Pane._open_menu`).
 - **Copy Diff**, next to "Difference 1 of 2", copies the difference as markdown (`difference_markdown` in
-  `services/rung_diff.py`). On a rung of a difference, the right-click menu has **Copy this difference** too.
+  `services/rung_diff.py`). While the panes show a program copied whole, the button copies every difference
+  of it whose `_copy_state` is "differs", under one heading (`heading=False` after the first). On a rung of a
+  difference, the right-click menu has **Copy this difference** too, which copies only that one.
   The menu calls the window through `on_copy_difference`. It shows the item only if `can_copy_difference`
   says yes. The button and the menu follow the same rule (`_copy_state`), also for a program that only
   CLICK has.
@@ -259,9 +263,9 @@ stages them in the store instead.
   The bar below goes first, and then the bars take turns. It adds a rung only while every row still fits
   (`RungPanesView.rows_height` against `seen`), so the panes never start to scroll. It adds nothing while the
   view leaves rungs out or scrolls (`blank` returns 0).
-- Each pane's heading is a grey bar with a **Keep** radio button (`show_keep`). Both radio buttons share
-  `RungPanesView.keep`: True is Keep on the right pane. Keep right takes the difference, the nicknames or the
-  delete. Keep left skips it. A click calls the window's `on_keep` (`_on_take`), which toggles the choice only
+- Each pane's heading is a grey bar with a radio button (`show_keep`): **Keep as is** on the left,
+  **Use change** on the right (`KEEP_AS_IS`, `USE_CHANGE`). Both share `RungPanesView.keep`: True is
+  **Use change**. **Use change** takes the difference, the nicknames or the delete. **Keep as is** skips it. A click calls the window's `on_keep` (`_on_take`), which toggles the choice only
   when it differs from `_taken`. With nothing to choose, the radio buttons are hidden. A dark line
   (`_PANE_SPLIT`) divides the two panes.
 - A press keeps the rungs that the user sees in full view (`_Pane.anchor`, on the left pane). For a bar below
@@ -472,6 +476,8 @@ stages them in the store instead.
   `Outcome.MATCH` and `Outcome.PASTED` need the copy to be found in one place only, and no program to be None.
   A step that adds rungs matches only if CLICK holds no other empty rung. Any new place where CLICK can hold
   rungs must go into `_in_click`.
+- Until the check finds something, the card's notes say what to select and copy for the step's kind, and
+  what the check then does (`_WAIT_HINTS` in `review_step_card.py`).
 - On a match, a step that pastes copies its new rungs through `_copy_rungs`, as Copy does. That sets `_copied`.
   So the window still asks before the user leaves the step, and before Restart. One case does not copy: a step
   whose Copy asks about a comment that ClickNick could not read. A question box must not open while the user

@@ -163,6 +163,64 @@ def test_tag_apply_no_changes_leaves_editor_closed(store, tmp_path, monkeypatch)
     assert opened == []
 
 
+def test_unstaged_tags_note_names_the_tags_until_tag_apply_stages_them(
+    store, tmp_path, monkeypatch
+):
+    k1, k2 = get_addr_key("C", 4), get_addr_key("Y", 4)
+    base = {k1: _row(store, "C", 4), k2: _row(store, "Y", 4)}
+    cur = {k1: replace(base[k1], nickname="JamFault"), k2: replace(base[k2], nickname="JamLight")}
+    _patch_exports(monkeypatch, base, cur)
+    ctx = DispatchContext(store=store, analysis=MockAnalysis(tmp_path))
+
+    note = tag_commands.unstaged_tags_note(ctx, tmp_path)
+    assert note.startswith("NOTE: src/plc/tags.py changes 2 tags that are not staged")
+    assert "C4" in note and "Y004" in note
+    assert note.endswith("rung apply and tag apply stage them.")
+
+    dispatch(ctx, "tag apply")
+    assert tag_commands.unstaged_tags_note(ctx, tmp_path) == ""
+
+
+def test_rung_apply_stages_the_tags_that_are_not_staged_yet(store, tmp_path, monkeypatch):
+    k1, k2 = get_addr_key("C", 4), get_addr_key("Y", 4)
+    base = {k1: _row(store, "C", 4), k2: _row(store, "Y", 4)}
+    cur = {k1: replace(base[k1], nickname="JamFault"), k2: replace(base[k2], nickname="JamLight")}
+    _patch_exports(monkeypatch, base, cur)
+    opened: list[str] = []
+    ctx = DispatchContext(
+        store=store, analysis=MockAnalysis(tmp_path), show_address_editor=opened.append
+    )
+
+    line = tag_commands.stage_tags_for_rung_apply(ctx, tmp_path)
+
+    assert line.startswith("Staged 2 tags from src/plc/tags.py (C4, Y004).")
+    assert store.get_visible_row(k1).nickname == "JamFault"
+    assert store.get_visible_row(k2).nickname == "JamLight"
+    assert opened == ["changed"]
+    # A second rung apply finds nothing left to stage, and leaves the editor alone
+    assert tag_commands.stage_tags_for_rung_apply(ctx, tmp_path) == ""
+    assert opened == ["changed"]
+
+
+def test_rung_apply_stages_no_tags_when_tags_py_cannot_be_read(store, tmp_path, monkeypatch):
+    def fail(_project_dir):
+        raise ValueError("tags.py did not define `mapping`")
+
+    monkeypatch.setattr(tag_commands, "_load_export_rows", fail)
+    ctx = DispatchContext(store=store, analysis=MockAnalysis(tmp_path))
+    line = tag_commands.stage_tags_for_rung_apply(ctx, tmp_path)
+    assert line.startswith("NOTE: ClickNick could not read src/plc/tags.py, so it staged no tags.")
+
+
+def test_unstaged_tags_note_says_nothing_when_tags_py_cannot_be_read(store, tmp_path, monkeypatch):
+    def fail(_project_dir):
+        raise ValueError("tags.py did not define `mapping`")
+
+    monkeypatch.setattr(tag_commands, "_load_export_rows", fail)
+    ctx = DispatchContext(store=store, analysis=MockAnalysis(tmp_path))
+    assert tag_commands.unstaged_tags_note(ctx, tmp_path) == ""
+
+
 def test_tag_apply_requires_project(store):
     # No analysis -> no persisted project dir -> clear error, not a crash.
     with pytest.raises(ValueError, match="There is no workspace. Connect to a CLICK window first."):

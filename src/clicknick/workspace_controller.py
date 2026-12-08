@@ -169,6 +169,7 @@ class WorkspaceController:
         self.add_open_entry(menu)
         menu.add_separator()
         menu.add_command(label="View/Setup Workspace...", command=self.open_setup_window)
+        menu.add_command(label="Restore Edits from Backup...", command=self.restore_edits)
 
     # -- Commands ------------------------------------------------------------
 
@@ -179,6 +180,8 @@ class WorkspaceController:
             app._report_no_project_session()
             return
         if app._live_server is None:
+            return
+        if self._offer_backup():
             return
 
         try:
@@ -195,6 +198,85 @@ class WorkspaceController:
             app._update_status(f"Reviewing {status.label}", "connected")
         else:
             app._update_status("No changed rungs to review", "connected")
+
+    def _offer_backup(self) -> bool:
+        """Offer the backup of src/plc when src/plc holds no edits but the backup does.
+
+        A build backs up the edits before a save in CLICK or Reload from CLICK replaces
+        them. Review Changes would then show nothing. Return True if the user restored the
+        backup, which opens Review Changes on it.
+        """
+        session = self._app._project_session()
+        project_dir = getattr(getattr(session, "analysis", None), "project_dir", None)
+        if session is None or project_dir is None:
+            return False
+
+        from .live.rung_commands import backup_differs_from_click
+        from .services.project_workspace import plc_source_is_modified
+
+        try:
+            if plc_source_is_modified(project_dir):
+                return False
+        except OSError:
+            return False
+        click_dir = session.saved_program().csv_dir
+        if click_dir is None or not backup_differs_from_click(project_dir, click_dir):
+            return False
+        return self.restore_edits(
+            question="src\\plc holds no edits to review. The backup of your edits holds "
+            "rungs that CLICK does not have."
+        )
+
+    def restore_edits(self, parent: tk.Misc | None = None, *, question: str = "") -> bool:
+        """Put the newest backup of src/plc back, then open Review Changes on it.
+
+        This is ``clicknick-cli restore``. It backs up the edits in src/plc first.
+        *question* goes before the question whether to restore. Return True if the backup
+        was restored.
+        """
+        app = self._app
+        parent = parent or app.root
+        session = app._project_session()
+        if session is None:
+            app._report_no_project_session()
+            return False
+        if app._live_server is None:
+            return False
+
+        from .services.project_workspace import plc_backup_time
+
+        project_dir = getattr(session.analysis, "project_dir", None)
+        when = plc_backup_time(project_dir) if project_dir is not None else None
+        if when is None:
+            messagebox.showinfo(
+                "Restore Edits",
+                "The workspace has no backup of src\\plc yet. ClickNick backs up your edits "
+                "before a save in CLICK or Reload from CLICK replaces them.",
+                parent=parent,
+            )
+            return False
+        confirmed = messagebox.askokcancel(
+            "Restore Edits",
+            (f"{question}\n\n" if question else "")
+            + f"Put back the edits backed up on {when.astimezone():%Y-%m-%d at %H:%M}?\n\n"
+            "This replaces the workspace's src\\plc folder with that backup. If src\\plc "
+            "holds other edits, ClickNick backs them up first. Review Changes then opens on "
+            "the restored edits.",
+            parent=parent,
+        )
+        if not confirmed:
+            return False
+        try:
+            app._live_server.dispatch_now("restore")
+        except Exception as exc:
+            messagebox.showerror(
+                "Restore Edits", f"Could not restore the edits: {exc}", parent=parent
+            )
+            app._update_status("Could not restore the edits", "error")
+            return False
+        app._update_status("Restored the edits from the backup", "connected")
+        self.review_changes()
+        return True
 
     def _reload_finished(self, success: bool, error: str | None) -> None:
         """Report completion of an explicit CLICK-to-workspace reload."""

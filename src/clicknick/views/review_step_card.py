@@ -58,8 +58,21 @@ _MARKED = re.compile(
 )
 # A space on each side keeps the text off the box's edge. Tk never breaks a line at this space.
 _PAD = " "
-# While a step waits for a check, this line holds the place of what the check finds
-_WAIT_HINT = f"What the {_KEY_OPEN}Ctrl+C{_KEY_CLOSE} check finds shows here."
+# While a step waits for a check, this line sums up the step by its kind. The numbered lines
+# say how. The check's message takes its place.
+_CTRL_C = f"{_KEY_OPEN}Ctrl+C{_KEY_CLOSE}"
+_WAIT_HINTS = {
+    "replace": (
+        f"Paste over rungs: {_CTRL_C} the red rungs in CLICK, and ClickNick puts the new "
+        "rungs on your clipboard."
+    ),
+    "add": (
+        f"Add rungs: {_CTRL_C} a new empty rung in CLICK, and ClickNick puts the new rungs "
+        "on your clipboard."
+    ),
+    "delete": f"Delete rungs: {_CTRL_C} the red rungs in CLICK, and ClickNick checks them.",
+}
+_WAIT_HINT = f"{_CTRL_C} the rungs in CLICK, and ClickNick checks them."
 
 
 def key(name: str) -> str:
@@ -161,7 +174,7 @@ class StepCard:
     check: CheckMark = ""
     # One short line that the toolbar shows in place of the title, such as what the check found
     status: str = ""
-    # The kind of step, such as "replace". The full card shows for the first steps of a kind.
+    # The kind of step, such as "replace". It picks the line that waits for the Ctrl+C check.
     kind: str = ""
     # Whether a note asks the user to decide something, so the full card shows
     decision: bool = False
@@ -249,11 +262,11 @@ class StepCardView(tk.Frame):
         # 6 pixels after the widget before it.
         self.spare: list[tk.Widget] = []
         # A label here gives up its width first when the toolbar is narrow
-        self.info = ttk.Frame(bar, width=1)
+        self.info_row = ttk.Frame(bar, width=1)
         # The labels in `info` that hide when they have too little room. While one is
         # hidden, its text shows at the end of the card's notes.
         self.info_labels: list[ShortLabel] = []
-        self.info.grid(row=0, column=1, sticky="ew", padx=(6, 0))
+        self.info_row.grid(row=0, column=1, sticky="ew", padx=(6, 0))
         self._notes_btn = ttk.Button(bar, command=self._open_notes)
         self._button_row = ttk.Frame(bar)
         self._button_row.grid(row=0, column=3, sticky="e", padx=(6, 0))
@@ -386,7 +399,9 @@ class StepCardView(tk.Frame):
         self._notes.delete("1.0", tk.END)
         # While the step waits for a check, a line holds the place of what the check finds.
         # So the full card does not grow when the check's message comes.
-        hint = _WAIT_HINT if card.check == "wait" and not card.message else ""
+        hint = ""
+        if card.check == "wait" and not card.message:
+            hint = _WAIT_HINTS.get(card.kind, _WAIT_HINT)
         hidden = [label.whole for label in self.info_labels if label.hidden]
         for part, tag in (
             (card.message, "message"),

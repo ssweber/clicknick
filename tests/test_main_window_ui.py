@@ -87,6 +87,10 @@ def test_workspace_options_menu_exposes_active_folder_and_setup() -> None:
             label="View/Setup Workspace...",
             command=workspace.open_setup_window,
         ),
+        call.add_command(
+            label="Restore Edits from Backup...",
+            command=workspace.restore_edits,
+        ),
     ]
 
 
@@ -432,3 +436,145 @@ def test_both_kinds_pop_up_together_and_offer_review_changes(monkeypatch) -> Non
         "Paste them into CLICK again. Review Changes lists them in red.\n\nOpen Review Changes now?"
     )
     app._workspace.review_changes.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    ("width", "state", "shown"),
+    [
+        (260, "Clean", "Workspace - Clean"),
+        (260, "6 changed rungs", "Workspace - 6 changed rungs"),
+        (190, "6 changed rungs", "Workspace"),
+        (260, "Run Tools > Repairs > System Nicknames", "Workspace"),
+    ],
+)
+def test_the_workspace_legend_keeps_options_whole(tk_root, width, state, shown):
+    import tkinter as tk
+    from tkinter import ttk
+
+    top = tk.Toplevel(tk_root)
+    top.overrideredirect(True)
+    top.attributes("-alpha", 0)
+    top.geometry(f"{width}x150+-9000+-9000")
+    try:
+        group = ttk.LabelFrame(top, padding=10)
+        header = ttk.Frame(group)
+        title = ttk.Label(header)
+        title.pack(side=tk.LEFT)
+        button = ttk.Menubutton(header, text="Options")
+        button.pack(side=tk.LEFT, padx=(8, 0))
+        group.configure(labelwidget=header)
+        ttk.Button(group, text="Review Changes").pack(fill=tk.X)
+        group.pack(fill=tk.BOTH, expand=True)
+        for _ in range(3):
+            top.update()
+            ClickNickApp._fit_legend(title, button, f"Workspace - {state}")
+        top.update()
+
+        assert title.cget("text") == shown
+        assert button.winfo_width() == button.winfo_reqwidth()
+        assert header.winfo_x() + button.winfo_x() + button.winfo_width() <= group.winfo_width()
+    finally:
+        top.destroy()
+
+
+def _restore_app(tmp_path, backup_time):
+    analysis = SimpleNamespace(project_dir=tmp_path)
+    app = SimpleNamespace(
+        root=None,
+        _project_session=lambda: SimpleNamespace(analysis=analysis),
+        _report_no_project_session=MagicMock(),
+        _live_server=MagicMock(),
+        _update_status=MagicMock(),
+    )
+    workspace = WorkspaceController(app)
+    workspace.review_changes = MagicMock()
+    return app, workspace
+
+
+def test_restore_edits_restores_the_backup_then_opens_review_changes(tmp_path, monkeypatch) -> None:
+    import datetime as dt
+
+    from clicknick import workspace_controller
+    from clicknick.services import project_workspace
+
+    when = dt.datetime(2026, 12, 8, 9, 30, tzinfo=dt.UTC)
+    monkeypatch.setattr(project_workspace, "plc_backup_time", lambda _dir: when)
+    asked: list[str] = []
+    monkeypatch.setattr(
+        workspace_controller.messagebox,
+        "askokcancel",
+        lambda _title, message, **_kw: asked.append(message) or True,
+    )
+    app, workspace = _restore_app(tmp_path, when)
+
+    workspace.restore_edits()
+
+    assert "Put back the edits backed up on 2026-12-08" in asked[0]
+    app._live_server.dispatch_now.assert_called_once_with("restore")
+    workspace.review_changes.assert_called_once_with()
+
+
+def test_restore_edits_without_a_backup_restores_nothing(tmp_path, monkeypatch) -> None:
+    from clicknick import workspace_controller
+    from clicknick.services import project_workspace
+
+    monkeypatch.setattr(project_workspace, "plc_backup_time", lambda _dir: None)
+    shown: list[str] = []
+    monkeypatch.setattr(
+        workspace_controller.messagebox,
+        "showinfo",
+        lambda _title, message, **_kw: shown.append(message),
+    )
+    app, workspace = _restore_app(tmp_path, None)
+
+    workspace.restore_edits()
+
+    assert shown and "no backup of src\plc yet" in shown[0]
+    app._live_server.dispatch_now.assert_not_called()
+    workspace.review_changes.assert_not_called()
+
+
+def _offer_app(tmp_path, *, modified, differs, monkeypatch):
+    from clicknick.live import rung_commands
+    from clicknick.services import project_workspace
+
+    monkeypatch.setattr(project_workspace, "plc_source_is_modified", lambda _dir: modified)
+    monkeypatch.setattr(rung_commands, "backup_differs_from_click", lambda _p, _c: differs)
+    session = SimpleNamespace(
+        analysis=SimpleNamespace(project_dir=tmp_path),
+        saved_program=lambda: SimpleNamespace(csv_dir=tmp_path / "csv"),
+    )
+    app = SimpleNamespace(
+        root=None,
+        _project_session=lambda: session,
+        _report_no_project_session=MagicMock(),
+        _live_server=MagicMock(),
+        _update_status=MagicMock(),
+    )
+    workspace = WorkspaceController(app)
+    workspace.restore_edits = MagicMock(return_value=True)
+    workspace.status = MagicMock(return_value=SimpleNamespace(changed_rungs=0, label="Clean"))
+    return app, workspace
+
+
+def test_review_changes_offers_a_backup_with_rungs_that_click_lacks(tmp_path, monkeypatch):
+    app, workspace = _offer_app(tmp_path, modified=False, differs=True, monkeypatch=monkeypatch)
+
+    workspace.review_changes()
+
+    assert "holds no edits to review" in workspace.restore_edits.call_args.kwargs["question"]
+    app._live_server.dispatch_now.assert_not_called()  # The restore opened Review Changes
+
+
+@pytest.mark.parametrize(("modified", "differs"), [(True, True), (False, False)])
+def test_review_changes_offers_no_backup_when_there_is_nothing_to_put_back(
+    tmp_path, monkeypatch, modified, differs
+):
+    app, workspace = _offer_app(
+        tmp_path, modified=modified, differs=differs, monkeypatch=monkeypatch
+    )
+
+    workspace.review_changes()
+
+    workspace.restore_edits.assert_not_called()
+    app._live_server.dispatch_now.assert_called_once_with("rung apply")

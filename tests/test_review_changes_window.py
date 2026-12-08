@@ -106,6 +106,8 @@ def _bare_window(folder_names: list[str] = NAMES):
     window.title = Mock()
     window._refresh_source = None
     window._refresh_btn = Mock()
+    window._restore_edits = None
+    window._options_menu = Mock()
     window._programs = {
         name: ProposedProgram(name, Path(name), RUNGS, len(RUNGS)) for name in folder_names
     }
@@ -186,7 +188,6 @@ def _bare_window(folder_names: list[str] = NAMES):
     window._copy_dropped = False
     window._checked = None
     window._card_choice = None
-    window._kind_counts = {}
     window._card_wanted = False
     window._card_closed_at = None
     window._card_opened_at = None
@@ -1374,7 +1375,7 @@ def test_a_look_at_a_skipped_difference_says_so(monkeypatch, copies) -> None:
     window._go_to_difference(-1)
 
     assert _card(window).title == "Skipped: difference 1 of main.csv"
-    assert "The new rungs are not added. To paste it, choose Keep above the right pane." in (
+    assert "The new rungs are not added. To paste it, choose Use change above the right pane." in (
         _card(window).text
     )
     assert _content(window).after_heading == "Skipped: these rungs are not pasted"
@@ -1588,7 +1589,7 @@ _DELETE_OLD = (
 _OLD_TITLE = (
     "Delete subroutine old in CLICK\nsubroutines/old.csv is in CLICK but not in this folder\n"
 )
-_KEEP_OLD = "To keep the program, choose Keep above the left pane."
+_KEEP_OLD = "To keep the program, choose Keep as is above the left pane."
 
 
 def _assert_deletes_old(window, lead: str = "In CLICK, ") -> None:
@@ -2647,6 +2648,7 @@ def test_skipped_workspace_edits_are_warned_of(monkeypatch, tmp_path: Path) -> N
     notice = window._notice_bar.show.call_args.args[0]
     assert notice.startswith("1 skipped difference is an edit in the workspace source.")
     assert "stay only in backup/src/plc" in notice
+    assert "Options > Restore Edits from Backup puts them back." in notice
     assert "For older backups, run clicknick-cli restore list." in notice
     assert window._pasted_message().endswith(
         ". Skipped edits are in backup/src/plc. For older backups, run clicknick-cli restore list"
@@ -4210,7 +4212,7 @@ def ask(monkeypatch) -> Mock:
 
 
 # The end of the question before a step loses a comment that ClickNick could not read
-KEEP = "To leave CLICK's rungs as they are, click Cancel and choose Keep above the left pane."
+KEEP = "To leave CLICK's rungs as they are, click Cancel and choose Keep as is above the left pane."
 
 
 def _unread(
@@ -4548,7 +4550,7 @@ def test_deleting_a_program_only_in_click_asks_first(monkeypatch, ask) -> None:
         "In this step, you delete subroutine old in CLICK. ClickNick could not read the comment "
         "on rung 2 of subroutines/old.csv in CLICK. That comment is lost with its rung. If you "
         "renamed the program or moved that rung, the copy that you paste has no comment.\n\n"
-        "To keep the program, click Cancel and choose Keep above the left pane. Click OK. In "
+        "To keep the program, click Cancel and choose Keep as is above the left pane. Click OK. In "
         "CLICK, make sure that the main program no longer calls subroutine old. After that, "
         "right-click subroutine old in the list of programs and click Delete. Then click Next."
     )
@@ -4616,7 +4618,9 @@ def test_an_empty_program_already_pasted_asks_nothing(monkeypatch, copies, ask) 
     _empty_main(window)
 
     assert _action(window) == "Next →"
-    assert "to go on. To paste a difference, choose Keep above the right pane." in _status(window)
+    assert "to go on. To paste a difference, choose Use change above the right pane." in _status(
+        window
+    )
     window._on_action()  # Next
     assert "main.csv" in window._done
     assert not ask.called
@@ -5069,18 +5073,15 @@ def test_a_step_with_no_check_shows_no_mark(monkeypatch, copies) -> None:
     assert window._card().check == ""
 
 
-def test_the_full_card_shows_for_the_first_three_steps_of_a_kind(monkeypatch, copies) -> None:
-    window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
-    card = window._card()
-    assert card.kind == "replace"
-    assert window._card_open(card)
+def test_the_full_card_shows_at_every_step_until_the_user_hides_it(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, _rungs_differ(1, 3, 5))
+    assert window._card_open(window._card())
 
-    for count in (1, 2, 3):
-        window._count_step_kind()
-        assert _preferences()["card_steps"] == {"replace": count}
-    assert not window._card_open(card)
-    # Another kind still opens it
-    assert window._card_open(dataclasses.replace(card, kind="add"))
+    window._on_action()  # Copy
+    window._on_action()  # Next
+    window._on_action()  # Copy
+    window._on_action()  # Next
+    assert window._card_open(window._card())
 
 
 def test_the_users_choice_holds_and_keeps_the_other_preferences(monkeypatch, copies) -> None:
@@ -5269,3 +5270,36 @@ def test_a_copy_off_the_step_is_not_checked(monkeypatch, copies) -> None:
 
     assert copies == [(RUNGS[1:], 2)]
     assert _status(window) == told
+
+
+def _option_states(window) -> dict[str, str]:
+    return {
+        call.args[0]: call.kwargs["state"]
+        for call in window._options_menu.entryconfigure.call_args_list
+        if "state" in call.kwargs
+    }
+
+
+def test_the_options_are_grey_while_a_copied_step_waits_for_next(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, _rungs_differ(1, 3))
+    window._source_dir = Path("src/plc")
+    window._restore_edits = Mock()
+
+    window._sync_options()
+    assert set(_option_states(window).values()) == {"normal"}
+
+    window._on_action()  # Copy
+    window._options_menu.entryconfigure.reset_mock()
+    window._sync_options()
+    assert _option_states(window) == {
+        "Copy: Changed rungs": "disabled",
+        "Copy: Whole program": "disabled",
+        "Show nicknames in math": "disabled",
+        "Ignore comment spacing": "disabled",
+        "Restore Edits from Backup...": "disabled",
+    }
+
+    window._on_action()  # Next
+    window._options_menu.entryconfigure.reset_mock()
+    window._sync_options()
+    assert set(_option_states(window).values()) == {"normal"}
