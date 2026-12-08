@@ -15,7 +15,7 @@ from .fit_text import ShortLabel
 from .review_notice import bind_scroll_keys
 
 # What a line's button does. The window maps each one to a method.
-CardCommand = Literal["", "action", "new_subroutine", "step_through", "go"]
+CardCommand = Literal["", "action", "new_subroutine", "step_through", "go", "skip_tags"]
 # The state of the Ctrl+C check. Empty for a step that has no check.
 CheckMark = Literal["", "wait", "match", "differs", "elsewhere", "pasted", "unknown"]
 

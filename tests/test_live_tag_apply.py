@@ -193,12 +193,41 @@ def test_rung_apply_stages_the_tags_that_are_not_staged_yet(store, tmp_path, mon
 
     line = tag_commands.stage_tags_for_rung_apply(ctx, tmp_path)
 
-    assert line.startswith("Staged 2 tags from src/plc/tags.py (C4, Y004).")
+    assert line == "Staged 2 tags from src/plc/tags.py (C4, Y004)."
     assert store.get_visible_row(k1).nickname == "JamFault"
     assert store.get_visible_row(k2).nickname == "JamLight"
-    assert opened == ["changed"]
-    # A second rung apply finds nothing left to stage, and leaves the editor alone
+    assert opened == []
+    # A second rung apply finds nothing left to stage
     assert tag_commands.stage_tags_for_rung_apply(ctx, tmp_path) == ""
+
+
+def test_staged_tags_show_in_review_changes_when_it_opens(store, tmp_path):
+    opened: list[str] = []
+    ctx = DispatchContext(
+        store=store,
+        analysis=MockAnalysis(tmp_path),
+        show_address_editor=opened.append,
+        show_proposal=lambda *_args: None,
+    )
+
+    where = tag_commands.show_staged_tags(ctx, in_review_changes=True)
+
+    assert where == "Review Changes shows them under Tags. Sync them there."
+    assert opened == []
+
+
+def test_staged_tags_open_the_address_editor_when_review_changes_does_not(store, tmp_path):
+    opened: list[str] = []
+    ctx = DispatchContext(
+        store=store,
+        analysis=MockAnalysis(tmp_path),
+        show_address_editor=opened.append,
+        show_proposal=lambda *_args: None,
+    )
+
+    where = tag_commands.show_staged_tags(ctx, in_review_changes=False)
+
+    assert where.startswith("Review them in the Address Editor under Changed")
     assert opened == ["changed"]
 
 

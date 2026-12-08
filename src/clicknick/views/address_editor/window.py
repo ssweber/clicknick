@@ -33,7 +33,7 @@ from ...widgets.new_tab_dialog import ask_new_tab
 from ..nav_window.outline_logic import outline_filter
 from ..nav_window.window import NavWindow
 from .jump_sidebar import JumpSidebar
-from .panel import AddressPanel
+from .panel import AddressPanel, commit_cell_editor
 from .panel_constants import COL_NICKNAME
 from .tab_state import TabState
 from .view_builder import COMBINED_TYPES, build_unified_view
@@ -1427,14 +1427,7 @@ class AddressEditorWindow(tk.Toplevel):
         this method takes focus and tries a second time.
         """
         for panel, *_ in self._tabs.values():
-            mt = panel.sheet.MT
-            if not mt.text_editor.open:
-                continue
-            mt.mouseclick_outside_editor_or_dropdown_all_canvases()
-            if mt.text_editor.open:
-                self.focus_force()
-                mt.mouseclick_outside_editor_or_dropdown_all_canvases()
-            if mt.text_editor.open:
+            if not commit_cell_editor(panel.sheet, self.focus_force):
                 messagebox.showwarning(
                     "Cell Being Edited",
                     "A cell is still being edited. Press Enter to keep the edit or Esc to "
@@ -1476,8 +1469,7 @@ class AddressEditorWindow(tk.Toplevel):
             return
         panel.filter_enabled_var.set(False)
         panel.filter_var.set("")
-        panel.row_filter_var.set(row_filter)
-        panel._apply_filters()
+        panel.show_rows(row_filter)
 
         # Tk may not map a new Toplevel until it is idle. Windows can ignore a request to
         # activate the window before then.

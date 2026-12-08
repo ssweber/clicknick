@@ -379,12 +379,14 @@ def _proposed_program(
 
 
 def _open_proposal(
-    ctx: DispatchContext, parts: list[str]
+    ctx: DispatchContext, parts: list[str], *, unsynced: bool = False
 ) -> tuple[str, int, tuple[list[ProposedProgram], BundleComparison]]:
     """Compare the exported proposal with CLICK's program and show it in Review Changes.
 
     The comparison ignores comment spacing, as the window does when it opens. If nothing else
-    differs, the window still opens, because the user can turn that option off there.
+    differs, the window still opens, because the user can turn that option off there. It also
+    opens when *unsynced* says that the Address Editor holds edits to Sync, because its Tags
+    row shows them.
     Return the reply, the number of rungs that the proposal changes, and the proposal with
     its comparison.
     """
@@ -446,7 +448,9 @@ def _open_proposal(
             )
         spacing = any(change.spacing_only for change in comparison.changes.values())
         if ctx.show_proposal is not None:
-            ctx.show_proposal(proposal_dir, source_dir, None, None, bool(lines) or spacing)
+            ctx.show_proposal(
+                proposal_dir, source_dir, None, None, bool(lines) or spacing or unsynced
+            )
         return "\n".join(lines) or _no_changes(spacing), staged_rungs, proposal
 
     label = file_stem or "main"
@@ -456,7 +460,7 @@ def _open_proposal(
     if not (change.touches(rungs) if rungs else change.differs):
         spacing = bool(set(rungs or change.spacing_only).intersection(change.spacing_only))
         if ctx.show_proposal is not None:
-            ctx.show_proposal(proposal_dir, source_dir, None, None, spacing)
+            ctx.show_proposal(proposal_dir, source_dir, None, None, spacing or unsynced)
         return _no_changes(spacing), 0, proposal
     if change.unreadable:
         # A program that ClickNick cannot fully read in CLICK is pasted whole.
@@ -851,7 +855,22 @@ def _cmd_apply(ctx: DispatchContext, parts: list[str]) -> str:
     save_count = session.saved_program().save_count if session is not None else 0
     modified = _source_is_modified(project_dir)
     pending_dir = _run_export(project_dir)
-    proposal_status, staged_rungs, (programs, comparison) = _open_proposal(ctx, parts)
+    # Stage the tags before Review Changes opens, so the window starts on its Tags row
+    from .tag_commands import show_staged_tags, stage_tags_for_rung_apply
+
+    staged_tags = stage_tags_for_rung_apply(ctx, project_dir)
+    store = ctx.store
+    unsynced = store is not None and bool(store.get_dirty_keys())
+    try:
+        proposal_status, staged_rungs, (programs, comparison) = _open_proposal(
+            ctx, parts, unsynced=unsynced
+        )
+    except ValueError as exc:
+        if not staged_tags.startswith("Staged"):
+            raise
+        # No window shows the tags that were staged, so open the Address Editor on them
+        where = show_staged_tags(ctx, in_review_changes=False)
+        raise ValueError(f"{exc} {staged_tags} {where}") from exc
     if session is not None and modified:
         staged = StagedExport.of(programs, comparison, save_count=save_count, staged_at=_now())
         if staged.has_changes:
@@ -859,11 +878,11 @@ def _cmd_apply(ctx: DispatchContext, parts: list[str]) -> str:
     ctx.staged_rungs = staged_rungs
     if ctx.record_staged_rungs is not None:
         ctx.record_staged_rungs(staged_rungs)
-    from .tag_commands import stage_tags_for_rung_apply
-
     reply = f"OK: wrote ladder CSVs to {pending_dir}\n{proposal_status}"
-    if staged := stage_tags_for_rung_apply(ctx, project_dir):
-        reply += f"\n{staged}"
+    if staged_tags.startswith("Staged"):
+        reply += f"\n{staged_tags} {show_staged_tags(ctx, in_review_changes=True)}"
+    elif staged_tags:
+        reply += f"\n{staged_tags}"
     return reply
 
 
