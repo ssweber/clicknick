@@ -1243,11 +1243,11 @@ class DataviewEditorWindow(tk.Toplevel):
         )
 
         # Right panel: Notebook with tabs
-        self.content = ttk.Frame(self.paned)
-        self.paned.add(self.content, weight=1)
+        self.main_area = ttk.Frame(self.paned)
+        self.paned.add(self.main_area, weight=1)
 
         # Top toolbar with nickname combobox and insert button
-        toolbar = ttk.Frame(self.content)
+        toolbar = ttk.Frame(self.main_area)
         toolbar.pack(fill=tk.X, padx=5, pady=(5, 0))
 
         ttk.Label(toolbar, text="Nickname:").pack(side=tk.LEFT, padx=(0, 5))
@@ -1280,7 +1280,7 @@ class DataviewEditorWindow(tk.Toplevel):
         modbus_cb.pack(side=tk.RIGHT, padx=(5, 0))
 
         # Modbus toolbar (separate row, hidden by default)
-        self.modbus_toolbar = ttk.Frame(self.content)
+        self.modbus_toolbar = ttk.Frame(self.main_area)
 
         ttk.Label(self.modbus_toolbar, text="Host:").pack(side=tk.LEFT)
         self.host_entry = ttk.Entry(
@@ -1320,7 +1320,7 @@ class DataviewEditorWindow(tk.Toplevel):
         self.write_all_button.pack(side=tk.LEFT)
 
         # Notebook for tabs (with close buttons)
-        self.notebook = CustomNotebook(self.content, on_close_callback=self._on_tab_close_request)
+        self.notebook = CustomNotebook(self.main_area, on_close_callback=self._on_tab_close_request)
         self.notebook.pack(fill=tk.BOTH, expand=True, pady=(5, 0))
 
         self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
