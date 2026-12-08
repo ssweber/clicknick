@@ -139,9 +139,9 @@ only the rows that changed, as unsaved edits, and opens the Address Editor on it
 Changed filter. For a single change, a `tag set-*` command does the same without
 the file, such as `clicknick-cli "tag set-choices ExampleState IDLE:0 FILLING:1"`.
 The engineer then clicks Sync in the Address Editor. `rung apply` stages the
-edits in `tags.py` too, so the rungs and the tags that they use go to CLICK
-together. `rung diff` ends with a `NOTE:` line while `tags.py` holds edits that
-are not staged.
+edits in `tags.py` too. Review Changes then starts on its Tags row, where the
+engineer checks the tags and clicks Sync before pasting the rungs. `rung diff`
+ends with a `NOTE:` line while `tags.py` holds edits that are not staged.
 
 For rungs, edit `src/plc/` and then:
 

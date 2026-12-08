@@ -210,6 +210,37 @@ def test_new_subroutine_file_is_found_by_its_title(project) -> None:
     assert ctx.show_proposal.call_args.args[2] == "subroutines/Rinse Cycle.csv"
 
 
+def test_unsynced_tags_open_review_changes_when_the_rungs_match(project, tmp_path: Path) -> None:
+    ctx, propose, _staged = project
+    propose(CLICK)
+    ctx.store.get_dirty_keys = lambda: {1}
+    ctx.store.is_database = True
+
+    dispatch(ctx, "rung apply")
+
+    # The Tags row is the only thing to do, so the window opens for it
+    ctx.show_proposal.assert_called_once_with(
+        tmp_path / "csv_output", tmp_path / "src" / "plc", None, None, True
+    )
+
+
+def test_a_rejected_rung_apply_still_says_which_tags_it_staged(project, monkeypatch) -> None:
+    ctx, propose, _staged = project
+    propose(CLICK)
+    from clicknick.live import tag_commands
+
+    monkeypatch.setattr(tag_commands, "stage_tags_for_rung_apply", lambda *_a: "Staged 1 tag (C5).")
+    opened: list[str] = []
+    ctx.show_address_editor = opened.append
+    ctx.store.is_database = True
+
+    staged = r"rinse_cycle was not exported.* Staged 1 tag \(C5\)\. Review them"
+    with pytest.raises(ValueError, match=staged):
+        dispatch(ctx, "rung apply rinse_cycle")
+    # No Review Changes window opens, so the Address Editor shows the staged tags
+    assert opened == ["changed"]
+
+
 def test_file_the_export_left_out_is_an_error(project) -> None:
     ctx, propose, _staged = project
     propose(CLICK)

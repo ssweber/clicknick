@@ -22,7 +22,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from tkinter import messagebox, ttk
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import win32api
 import win32con
@@ -93,6 +93,9 @@ from .review_step_card import (
 )
 from .rung_panes import KEEP_AS_IS, USE_CHANGE, PanesContent, RungPanesView
 
+if TYPE_CHECKING:
+    from .address_editor.panel import AddressPanel
+
 # A paste of this many rungs or more can leave CLICK's editor frozen for a long time.
 _SLOW_PASTE_RUNGS = 100
 
@@ -123,6 +126,11 @@ _CLICK_ONLY = "Only in CLICK"
 # The last line of a card in the list, for a file that has no comment of its own
 _DESC_ONLY_IN_CLICK = "Not in this folder: delete it in CLICK, or keep it"
 _DESC_NICKNAMES = "Nicknames, staged in the Address Editor for you to Sync"
+# The workspace's row for the edits in the Address Editor. rung apply and tag apply stage
+# the workspace's tags there.
+_TAGS_NAME = "Tags"
+_DESC_TAGS = "Edits in the Address Editor, to Sync before you paste"
+_SYNC = "Sync"
 
 # Card colours in the list
 _BG_DONE = "#d4edda"
@@ -819,6 +827,21 @@ class ReviewChangesWindow(tk.Toplevel):
         self._nickname_plans = plans
         return changed
 
+    def _has_tags_row(self) -> bool:
+        return self._source_dir is not None
+
+    def _refresh_tags(self) -> bool:
+        """Count the rows of the store that are not synced yet, and return True if it changed."""
+        store = self._get_project_store()
+        count = None if store is None or not self._has_tags_row() else len(store.get_dirty_keys())
+        changed = count != self._tags_unsynced
+        self._tags_unsynced = count
+        if self._tags_panel is not None and store is not self._tags_store:
+            # The data was replaced or closed, so the sheet must not edit the old store
+            self._drop_tags_sheet()
+            self._show_tags_sheet(self._view_name == _TAGS_NAME)
+        return changed
+
     # ------------------------------------------------------------------
     # Folder scanning
     # ------------------------------------------------------------------
@@ -839,8 +862,10 @@ class ReviewChangesWindow(tk.Toplevel):
         self._read_files = files
         self._read_at = datetime.now().strftime("%H:%M")
         self._folder_items = []
-        # A workspace's tags reach CLICK through the Address Editor (tag apply),
-        # so only a plain folder gets the nicknames row.
+        # The workspace's tags reach CLICK through the Address Editor, so the workspace gets
+        # the Tags row, and only a plain folder gets the nicknames row.
+        if self._source_dir is not None:
+            self._folder_items.append((_TAGS_NAME, self._source_dir, 0, _DESC_TAGS))
         nicks = self._folder / _NICKNAMES_NAME
         self._nickname_path = nicks if self._source_dir is None and nicks.exists() else None
         self._nickname_rows, self._nickname_error = None, ""
@@ -854,6 +879,7 @@ class ReviewChangesWindow(tk.Toplevel):
                 self._nickname_error = str(exc) or type(exc).__name__
             self._folder_items.append((_NICKNAMES_NAME, nicks, 0, _DESC_NICKNAMES))
         self._refresh_nicknames()
+        self._refresh_tags()
         self._folder_items.extend(
             (program.name, program.path, program.rung_count, program.description)
             for program in programs
@@ -931,7 +957,7 @@ class ReviewChangesWindow(tk.Toplevel):
             return self._nicknames_skipped
         if name in self._only_in_click:
             return self._kept(name)
-        if name in self._unplaced:
+        if name in self._unplaced or name == _TAGS_NAME:
             return False
         change = self._choosable(name)
         return change is not None and set(change.differences) <= self._skipped_of(name)
@@ -997,6 +1023,7 @@ class ReviewChangesWindow(tk.Toplevel):
         if program.session is None:
             return
         if self._save_count is not None and program.save_count != self._save_count:
+            self._tags_synced = False
             self._pasted.clear()
             self._unplaced.clear()
             self._done_unchecked = True
@@ -1070,6 +1097,178 @@ class ReviewChangesWindow(tk.Toplevel):
         if self._unread_comments(name, None)[0]:
             return False
         return name in self._missing_in_click or not self._click_compared
+
+    # ------------------------------------------------------------------
+    # The Tags row
+    # ------------------------------------------------------------------
+
+    def _tags_label(self) -> str:
+        """Return what the Tags row's card says, such as "3 rows to Sync"."""
+        count = self._tags_unsynced
+        if count is None:
+            return "needs CLICK's database"
+        if not count:
+            return "Synced"
+        return f"{count} {'row' if count == 1 else 'rows'} to Sync"
+
+    def _other_work(self) -> bool:
+        """Return whether a row other than Tags still has something to paste or delete."""
+        return any(name != _TAGS_NAME and self._needs_paste(name) for name, *_ in self._items)
+
+    def _tags_card(self) -> StepCard:
+        """Return what the user should do on the Tags row.
+
+        Each Next → on this row has its own command, because "action" on this row is Sync.
+        """
+        count = self._tags_unsynced
+        if count is None:
+            return StepCard(
+                "Connect to the CLICK project to Sync the tags",
+                _TAGS_NAME,
+                self._message,
+                ("The tags are edits to CLICK's database.",),
+                (CardLine("to go on without them", "Next →", "skip_tags", current=True),),
+            )
+        if not count:
+            return StepCard(
+                "The tags are synced",
+                _TAGS_NAME,
+                self._message,
+                ("CLICK's database has every edit in the Address Editor.",),
+                (CardLine(button="Next →", command="skip_tags", current=True),),
+            )
+        rows = "row" if count == 1 else "rows"
+        notes = [
+            "These are the edits in the Address Editor that CLICK's database does not have "
+            "yet. You can change them here or in the Address Editor."
+        ]
+        if self._other_work():
+            notes.append("Sync before you paste, so that the pasted rungs show their nicknames.")
+            skip = "to paste the rungs first. Sync before you save in CLICK."
+        else:
+            skip = "to leave the tags unsynced for now"
+        lines = (
+            CardLine(f"{count} {rows} to CLICK's database", _SYNC, "action", True, True),
+            CardLine(skip, "Next →", "skip_tags"),
+        )
+        title = f"Sync the tags ({count} {rows})"
+        return StepCard(title, _TAGS_NAME, self._message, tuple(notes), lines)
+
+    def _skip_tags(self) -> None:
+        """Go on from the Tags row without a Sync, to the next row with work or to the end."""
+        for idx, (name, *_) in enumerate(self._items):
+            if name != _TAGS_NAME and self._needs_paste(name):
+                self._select_row(idx)
+                return
+        self._all_done()
+
+    def _sync_tags(self) -> None:
+        """Write the store's edits to CLICK's database, then go on to the next row.
+
+        The window stays open after the Sync. A CLICK save must still hold the tags.
+        """
+        store = self._get_project_store()
+        if store is None or self._sync_edits is None:
+            self._say("Connect to the CLICK project to Sync the tags.")
+            return
+        if self._tags_panel is not None and not self._tags_panel.commit_open_cell_editor():
+            self._say(
+                "A cell is still being edited. Press Enter to keep the edit or Esc to cancel it, "
+                "then Sync again."
+            )
+            return
+        if store.has_errors():
+            self._say(
+                "Some rows have errors, so ClickNick did not Sync. Fix them, then Sync again. "
+                "In the Address Editor, Show: Errors lists them."
+            )
+            return
+        try:
+            synced = self._sync_edits()
+        except Exception as exc:
+            self._say(f"Could not Sync the edits: {exc}")
+            return
+        if synced is None:
+            return  # A cell in the Address Editor is still being edited, and the editor said so
+        self._tags_synced = True
+        self._refresh_tags()
+        self._on_tags_changed()
+        rows = "row" if len(synced) == 1 else "rows"
+        self._say(f"Synced {len(synced)} {rows} to CLICK's database.")
+
+    def _on_tags_changed(self) -> None:
+        """Bring the Tags row up to date after an edit, a Sync or a discard."""
+        self._update_highlights()
+        idx = self._current_idx
+        if idx is not None and self._items[idx][0] == _TAGS_NAME:
+            if not self._needs_paste(_TAGS_NAME):
+                self._skip_tags()
+                return
+            self._update_card()
+        elif idx is None and self._needs_paste(_TAGS_NAME):
+            self._advance_to_first_pending()
+        else:
+            self._update_card()
+
+    def _show_tags_sheet(self, shown: bool) -> None:
+        """Show the Address Editor's sheet on Changed in place of the panes, or the panes again.
+
+        The sheet stays built while the user looks at other rows, and is built again only for
+        another store.
+        """
+        if shown:
+            store = self._get_project_store()
+            if store is not self._tags_store:
+                self._drop_tags_sheet()
+            if store is not None and self._tags_panel is None:
+                self._tags_panel = self._make_tags_sheet(store)
+            shown = self._tags_panel is not None
+        if shown and self._tags_panel is not None:
+            # Filter again, so rows synced or edited since the sheet last showed come and go
+            self._tags_panel.show_rows(self._tags_panel.row_filter_var.get())
+        if shown == bool(self._tags_frame.winfo_manager()):
+            return
+        if shown:
+            self._panes.pack_forget()
+            self._tags_frame.pack(fill=tk.BOTH, expand=True)
+        else:
+            self._tags_frame.pack_forget()
+            self._panes.pack(fill=tk.BOTH, expand=True)
+
+    def _make_tags_sheet(self, store: AddressStore) -> AddressPanel:
+        from .address_editor.panel import AddressPanel
+        from .address_editor.view_builder import build_unified_view
+
+        view = store.get_unified_view()
+        if view is None:
+            view = build_unified_view(store.visible_state)
+            store.set_unified_view(view)
+        panel = AddressPanel(self._tags_frame, store, section_boundaries=view.section_boundaries)
+        panel.pack(fill=tk.BOTH, expand=True)
+        panel.initialize_from_view(view.rows)
+        panel.row_filter_var.set("changed")
+        store.add_observer(self._on_tags_store_changed)
+        self._tags_store = store
+        return panel
+
+    def _on_tags_store_changed(
+        self, _sender: object = None, affected: set[int] | None = None
+    ) -> None:
+        """Redraw the sheet's rows that the store changed, as the Address Editor does."""
+        panel = self._tags_panel
+        if panel is None:
+            return
+        if affected is None:
+            panel.refresh_from_external()
+        else:
+            panel.refresh_targeted(affected)
+
+    def _drop_tags_sheet(self) -> None:
+        if self._tags_store is not None:
+            self._tags_store.remove_observer(self._on_tags_store_changed)
+        if self._tags_panel is not None:
+            self._tags_panel.destroy()
+        self._tags_panel = self._tags_store = None
 
     def _is_nickname_step(self, idx: int | None) -> bool:
         return idx is not None and idx < len(self._items) and self._items[idx][0] == _NICKNAMES_NAME
@@ -1365,6 +1564,8 @@ class ReviewChangesWindow(tk.Toplevel):
     def _matches_click(self, name: str) -> bool:
         if name == _NICKNAMES_NAME:
             return self._nickname_path is not None and self._nicknames_in_click()
+        if name == _TAGS_NAME:
+            return not self._tags_unsynced
         if name in self._unplaced:
             return False  # CLICK holds unsaved pastes of it
         change = self._changes.get(name)
@@ -1757,13 +1958,15 @@ class ReviewChangesWindow(tk.Toplevel):
 
     def _detail(self, name: str, rungs: int) -> str:
         """Return the grey line of a file's card, such as "15 rungs · 4 changed"."""
-        count = "" if name == _NICKNAMES_NAME else _count_rungs(rungs)
+        count = "" if name in (_NICKNAMES_NAME, _TAGS_NAME) else _count_rungs(rungs)
         return " · ".join(part for part in (count, self._click_label(name)) if part)
 
     def _click_label(self, name: str) -> str:
         """Return a short text that says how the file compares with CLICK, such as "New"."""
         if name == _NICKNAMES_NAME:
             return self._nicknames_label()
+        if name == _TAGS_NAME:
+            return self._tags_label()
         if self._left_out(name):
             return "unreadable"
         if name in self._only_in_click:
@@ -1785,13 +1988,16 @@ class ReviewChangesWindow(tk.Toplevel):
         todo = [
             name
             for name, *_ in self._items
-            if not self._matches_click(name)
+            if name != _TAGS_NAME
+            and not self._matches_click(name)
             and not self._all_skipped(name)
             and not self._left_out(name)
         ]
         done_n = sum(1 for name in todo if name in self._done)
         text = f"{done_n} of {len(todo)} done"
-        matching = sum(1 for name, *_ in self._items if self._matches_click(name))
+        matching = sum(
+            1 for name, *_ in self._items if name != _TAGS_NAME and self._matches_click(name)
+        )
         if matching:
             text += f" · {matching} up to date in CLICK"
         skipped = self._skipped_count()
@@ -1866,6 +2072,8 @@ class ReviewChangesWindow(tk.Toplevel):
         name = self._view_name
         if name is None:
             return PanesContent()
+        if name == _TAGS_NAME:
+            return PanesContent()  # The Address Editor's sheet shows in place of the panes
         if name == _NICKNAMES_NAME:
             # The headings carry the Keep buttons, so they show with no rungs under them
             return PanesContent(
@@ -2230,6 +2438,11 @@ class ReviewChangesWindow(tk.Toplevel):
         self._next_btn.configure(state=moving)
         # Copy works only on a difference that still differs from CLICK
         self._copy_btn.configure(state="disabled")
+        if self._view_name == _TAGS_NAME:
+            self._bar_lbl.configure(text=_TAGS_NAME)
+            self._panes.show_keep(None)
+            self._detail_lbl.configure(text="")
+            return
         if self._view_name == _NICKNAMES_NAME:
             # The nicknames are taken or skipped as a whole. Skipping stays available when
             # CLICK's database or a readable file is missing, so the user can go on.
@@ -2292,6 +2505,7 @@ class ReviewChangesWindow(tk.Toplevel):
         self._update_difference_bar()
         self._update_card()
         self._panes.show(content, keep_scroll=keep_scroll)
+        self._show_tags_sheet(name == _TAGS_NAME)
 
     # ------------------------------------------------------------------
     # Row highlighting
@@ -2442,6 +2656,8 @@ class ReviewChangesWindow(tk.Toplevel):
         """Return the kind of the current step, such as "replace" or "delete"."""
         if self._is_nickname_step(self._current_idx):
             return "nicknames"
+        if name == _TAGS_NAME:
+            return "tags"
         if name in self._only_in_click:
             return "delete_program"
         if step is None:
@@ -2827,6 +3043,8 @@ class ReviewChangesWindow(tk.Toplevel):
         name, _path, rung_count, _ = self._items[idx]
         if self._is_nickname_step(idx):
             return self._nicknames_card()
+        if name == _TAGS_NAME:
+            return self._tags_card()
         if name in self._only_in_click:
             return self._only_in_click_card(name)
         if self._rest_skipped(name):
@@ -3079,6 +3297,7 @@ class ReviewChangesWindow(tk.Toplevel):
         self._show_diff()
 
     def _all_done(self) -> None:
+        self._show_tags_sheet(False)
         self._current_idx = None
         self._copied = False
         self._files.select(None)
@@ -3090,12 +3309,18 @@ class ReviewChangesWindow(tk.Toplevel):
         """Return the card for when no row is left to do."""
         if any(not self._kept(name) for name in self._only_in_click):
             title = "Every change has been made in CLICK."
-        elif any(self._matches_click(name) for name, *_ in self._items):
+        elif any(self._matches_click(name) for name, *_ in self._items if name != _TAGS_NAME):
             title = "Every changed program has been pasted."
         else:
             title = "All CSVs have been pasted."
         notes = []
-        if self._unsaved_pastes():
+        if self._tags_unsynced:
+            rows = "row is" if self._tags_unsynced == 1 else "rows are"
+            notes.append(
+                f"On the Tags row, {self._tags_unsynced} {rows} not synced yet. Sync them "
+                "before you save in CLICK."
+            )
+        if self._unsaved_pastes() or self._tags_synced:
             notes.append(
                 "Save in CLICK now (Ctrl+S). If the save holds every change, this window closes."
             )
@@ -3159,7 +3384,14 @@ class ReviewChangesWindow(tk.Toplevel):
     # ------------------------------------------------------------------
 
     def _settled(self) -> bool:
-        """Return whether CLICK's last save holds everything taken from the folder and no more."""
+        """Return whether CLICK's last save holds everything taken from the folder and no more.
+
+        That includes the tags. They must be synced, and CLICK must have saved since the Sync.
+        """
+        return self._rungs_settled() and not self._tags_unsynced and not self._tags_synced
+
+    def _rungs_settled(self) -> bool:
+        """Return whether CLICK's last save holds every program and nickname taken, tags aside."""
         return (
             self._click_compared
             and all(self._kept(name) for name in self._only_in_click)
@@ -3196,7 +3428,7 @@ class ReviewChangesWindow(tk.Toplevel):
             program.path.is_file() for program in self._programs.values()
         )
         lines: list[str] = []
-        if gone and not self._settled():
+        if gone and not self._rungs_settled():
             if self._source_dir is None:
                 lines.append(
                     "This folder's CSVs are gone. The window still holds them as read at "
@@ -3714,7 +3946,12 @@ class ReviewChangesWindow(tk.Toplevel):
 
     def _perform_action(self, idx: int) -> None:
         """Copy the row's rungs, or stage its nicknames."""
-        if self._is_nickname_step(idx):
+        if self._items[idx][0] == _TAGS_NAME:
+            if self._tags_unsynced:
+                self._sync_tags()
+            else:
+                self._skip_tags()
+        elif self._is_nickname_step(idx):
             if self._nicknames_staged():
                 self._open_staged_nicknames()
                 self._copied = True
@@ -3906,13 +4143,19 @@ class ReviewChangesWindow(tk.Toplevel):
                 self._watch = self.after(_WATCH_INTERVAL_MS, self._watch_saved_program)
 
     def _follow_saved_program(self) -> None:
-        """Bring the window up to date if CLICK's last save or the nicknames changed."""
+        """Bring the window up to date if CLICK's last save, the nicknames or the tags changed."""
         # Pick up nicknames that the user staged, Synced or discarded in the Address Editor
         was_pending = self._click_compared and not self._settled()
-        if self._refresh_nicknames():
-            if self._close_if_settled(was_pending):
+        nicknames = self._refresh_nicknames()
+        tags = self._refresh_tags()
+        if nicknames or tags:
+            # A Sync of the tags does not close the window, because CLICK must save them first
+            if nicknames and self._close_if_settled(was_pending):
                 return
-            self._on_nicknames_changed()
+            if nicknames:
+                self._on_nicknames_changed()
+            if tags:
+                self._on_tags_changed()
         program = self._get_saved_program()
         if program != self._saved_program:
             self._on_saved_program_changed(program)
@@ -4001,7 +4244,7 @@ class ReviewChangesWindow(tk.Toplevel):
                 return
         # "Next": mark the row done and advance. The nicknames are done once CLICK's
         # database has them (_matches_click), not when they are staged.
-        if not self._is_nickname_step(idx):
+        if not self._is_nickname_step(idx) and name != _TAGS_NAME:
             if step is None:
                 self._record_whole_paste(name)
             self._done.add(name)
@@ -4255,6 +4498,7 @@ class ReviewChangesWindow(tk.Toplevel):
                 "go": self._on_go_to_step,
                 "toggle": self._on_toggle_card,
                 "notes": self._on_open_notes,
+                "skip_tags": self._skip_tags,
             },
         )
         self._card_view.pack(fill=tk.X, pady=(0, 3))
@@ -4270,6 +4514,8 @@ class ReviewChangesWindow(tk.Toplevel):
             on_room=self._fill_panes,
         )
         self._panes.pack(fill=tk.BOTH, expand=True)
+        # The Tags row shows the Address Editor's sheet here, in place of the panes
+        self._tags_frame = ttk.Frame(lower)
         # True while the user keeps the right pane: the difference, the nicknames or the
         # delete is taken. The Keep buttons on the panes' headings set it.
         self._take_var = self._panes.keep
@@ -4349,6 +4595,7 @@ class ReviewChangesWindow(tk.Toplevel):
         self._fit_timer.start()
 
     def destroy(self) -> None:
+        self._drop_tags_sheet()
         self._fit_timer.cancel()
         self._copy_watch.stop()
         if self._watch:
@@ -4500,6 +4747,7 @@ class ReviewChangesWindow(tk.Toplevel):
         select: tuple[str, list[int] | None] | None = None,
         on_pasted: Callable[[str], None] | None = None,
         restore_edits: Callable[[tk.Misc], None] | None = None,
+        sync_edits: Callable[[], set[int] | None] | None = None,
     ):
         """Open the window on *folder*.
 
@@ -4520,6 +4768,10 @@ class ReviewChangesWindow(tk.Toplevel):
         returns. That store holds the data of CLICK's database. *get_project_store* returns
         None when there is no such store. *open_staged_nicknames* opens the Address Editor on
         the staged nicknames so that the user can Sync.
+
+        For the workspace, the Tags row shows the edits in that store that are not synced
+        yet. *sync_edits* writes them to CLICK's database and returns the keys that it wrote.
+        It returns None, and writes nothing, while a cell in the Address Editor is being edited.
         """
         super().__init__(parent)
 
@@ -4537,6 +4789,14 @@ class ReviewChangesWindow(tk.Toplevel):
         self._on_pasted = on_pasted
         self._get_project_store = get_project_store
         self._open_staged_nicknames = open_staged_nicknames
+        self._sync_edits = sync_edits
+        # How many rows of the store are not synced yet, or None without the Tags row or a store
+        self._tags_unsynced: int | None = None
+        # The Address Editor's sheet that the Tags row shows, and the store that it shows
+        self._tags_panel: AddressPanel | None = None
+        self._tags_store: AddressStore | None = None
+        # True after a Sync on the Tags row until CLICK saves, so the window waits for the save
+        self._tags_synced = False
 
         # The folder's ladder CSVs as read, by name, and the time they were read
         self._programs: dict[str, ProposedProgram] = {}
