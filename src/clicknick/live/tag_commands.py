@@ -560,9 +560,10 @@ def stage_tags_for_rung_apply(ctx: DispatchContext, project_dir) -> str:
     """Stage the edits in src/plc/tags.py that the Address Editor does not hold yet.
 
     ``rung apply`` calls this, so that the rungs and the tags that they use reach CLICK
-    together. Return the line of the reply that says what was staged, or an empty string when
-    nothing was left to stage. If ClickNick cannot read tags.py, stage nothing and return a
-    note that says so.
+    together. Return the sentence of the reply that says what was staged, such as "Staged 2
+    tags from src/plc/tags.py (C5, C6).". ``show_staged_tags`` says where to see them. Return
+    an empty string when nothing was left to stage. If ClickNick cannot read tags.py, stage
+    nothing and return a note that says so.
     """
     if ctx.store is None:
         return ""
@@ -581,10 +582,22 @@ def stage_tags_for_rung_apply(ctx: DispatchContext, project_dir) -> str:
     with store.edit_session("AI: tag apply") as session:
         for addr_key, field_name, value in changes:
             session.set_field(addr_key, field_name, value)
+    tags = "tag" if len(left) == 1 else "tags"
+    return f"Staged {len(left)} {tags} from src/plc/tags.py ({_listed(left)})."
+
+
+def show_staged_tags(ctx: DispatchContext, *, in_review_changes: bool) -> str:
+    """Return the sentence that says where the user reviews and Syncs the staged tags.
+
+    With *in_review_changes*, Review Changes opens and shows them on its Tags row, with a Sync
+    button. Otherwise open the Address Editor on Changed.
+    """
+    assert ctx.store is not None
+    if in_review_changes and ctx.show_proposal is not None and ctx.store.is_database:
+        return "Review Changes shows them under Tags. Sync them there."
     if ctx.show_address_editor is not None:
         ctx.show_address_editor("changed")
-    tags = "tag" if len(left) == 1 else "tags"
-    return f"Staged {len(left)} {tags} from src/plc/tags.py ({_listed(left)}). {_review(store)}"
+    return _review(ctx.store)
 
 
 def _cmd_apply(ctx: DispatchContext, parts: list[str]) -> str:

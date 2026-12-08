@@ -682,6 +682,19 @@ class ClickNickApp:
             ):
                 self._start_analysis_build()
 
+    def _sync_edits(self) -> set[int] | None:
+        """Write every edit in the store to CLICK's database, as the Address Editor's Sync does.
+
+        Return the keys that the Sync wrote. Review Changes calls this from its Tags row. If a
+        cell in an Address Editor is still being edited, the editor says so, and this returns
+        None and writes nothing.
+        """
+        if self._data is None or not self._data.commit_open_cell_editors():
+            return None
+        synced = self._get_store().save_all_changes()
+        self._on_editor_synced(synced)
+        return synced
+
     def _on_database_synced(self, _addr_keys: set[int]) -> None:
         """Tell CLICK to redraw the nicknames that a Sync wrote into its database (issue #36).
 
@@ -1525,6 +1538,7 @@ class ClickNickApp:
                 select=select,
                 on_pasted=lambda message: self._update_status(message, "connected"),
                 restore_edits=lambda parent: self._workspace.restore_edits(parent),
+                sync_edits=self._sync_edits,
             )
         if window is not None and create:
             window.after_idle(window.show)

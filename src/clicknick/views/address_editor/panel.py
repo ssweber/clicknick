@@ -8,7 +8,7 @@ from __future__ import annotations
 import tkinter as tk
 from collections.abc import Callable
 from tkinter import messagebox, ttk
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pyclickplc.banks import DATA_TYPE_HINTS, NON_EDITABLE_TYPES, DataType
 from tksheet import num2alpha
@@ -43,6 +43,22 @@ COL_TO_FIELD = {
     COL_INIT_VALUE: "initial_value",
     COL_RETENTIVE: "retentive",
 }
+
+
+def commit_cell_editor(sheet: Any, focus: Callable[[], object]) -> bool:
+    """Turn the text typed in *sheet*'s open cell editor into an edit.
+
+    Return False if the editor is still open afterwards. tksheet commits nothing while the
+    application does not have focus, so this function calls *focus* and tries a second time.
+    """
+    mt = sheet.MT
+    if not mt.text_editor.open:
+        return True
+    mt.mouseclick_outside_editor_or_dropdown_all_canvases()
+    if mt.text_editor.open:
+        focus()
+        mt.mouseclick_outside_editor_or_dropdown_all_canvases()
+    return not mt.text_editor.open
 
 
 class AddressPanel(ttk.Frame):
@@ -887,6 +903,22 @@ class AddressPanel(ttk.Frame):
             if row.addr_key in addr_keys:
                 indices.add(i)
         return indices
+
+    def commit_open_cell_editor(self) -> bool:
+        """Turn the text typed in an open cell editor into an edit.
+
+        Return False if the editor is still open afterwards.
+        """
+        return commit_cell_editor(self.sheet, self.winfo_toplevel().focus_force)
+
+    def show_rows(self, row_filter: str) -> None:
+        """Show the rows that *row_filter* picks ("all", "content", "changed" or "errors").
+
+        The text filter still applies. Setting ``row_filter_var`` alone filters nothing, because
+        the filter runs when the user clicks a Show button.
+        """
+        self.row_filter_var.set(row_filter)
+        self._apply_filters()
 
     def toggle_filter_enabled(self, enabled: bool) -> None:
         """Toggle filter enabled state.

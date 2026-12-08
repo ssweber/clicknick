@@ -98,7 +98,7 @@ def test_rung_apply_does_not_replace_regeneration_recovery_snapshot(tmp_path: Pa
 
     monkeypatch.setattr(rung_commands, "_run_export", _export)
     monkeypatch.setattr(
-        rung_commands, "_open_proposal", lambda _ctx, _parts: ("opened", 1, ([], None))
+        rung_commands, "_open_proposal", lambda _ctx, _parts, **_kw: ("opened", 1, ([], None))
     )
 
     staged: list[int] = []

@@ -101,8 +101,8 @@ stages them in the store instead.
 - ClickNick reads the folder once (`load_bundle`) and compares and copies from memory. A CLICK save generates
   the workspace again and deletes `csv_output/`, and the window must still know whether what it pasted landed.
 - Given the workspace source (`source_dir`), each rung's tooltip in the panes shows that source, read from the
-  exporter's `rung_sources.json`. There is no nicknames step. `rung apply` and `tag apply` stage the
-  workspace's tags.
+  exporter's `rung_sources.json`. There is no nicknames step. The workspace has a Tags row instead (see
+  "The Tags row").
 - For any other folder, ClickNick converts its CSVs with pyrung to get the tooltips' source. When pyrung
   refuses the conversion, the panes say why (`BundleSources.error`).
 - ClickNick reads that folder's `nicknames.csv` with the reader that pyrung uses (pyclickplc's `read_csv`,
@@ -573,6 +573,27 @@ stages them in the store instead.
   Editor on Changed with **Sync and Close**. The row compares the file with the store's visible rows to find
   what is left to stage, and with the base rows to find what is not synced. The row is done once CLICK's
   database has the fields. You can skip it.
+
+## The Tags row
+
+- Given the workspace source, the first row is **Tags** (`_TAGS_NAME`). It counts the store's rows that are
+  not synced (`_tags_unsynced`, from `get_dirty_keys`). It is done when that count is 0, or None without a
+  store. A Sync in the Address Editor, an edit or a discard reaches it through the window's watch
+  (`_follow_saved_program`).
+- `rung apply` stages `src/plc/tags.py` before the window opens (`stage_tags_for_rung_apply`), so the window
+  starts on the row. It also opens the window when only tags wait to be synced.
+- In place of the panes, the row shows the Address Editor's `AddressPanel` on Changed (`_show_tags_sheet`).
+  The window builds it once per store and redraws it from the store's notifications, as the Address Editor
+  does. `AddressPanel.show_rows` filters it again each time it shows.
+- **Sync** calls the app's `sync_edits`, the same `save_all_changes` as the Address Editor's Sync. First it
+  commits a cell still being edited, in the embedded sheet and in every Address Editor. It refuses while a
+  row has errors. **Next** (`_skip_tags`) goes on to the next row with work without a Sync. If no other row
+  has work, it goes to the last card, which says that the tags are not synced. The row is never marked done,
+  so it comes back until the edits are synced.
+- A Sync does not close the window. CLICK must save the synced tags first, so `_tags_synced` stays True
+  until the next CLICK save. The window closes on a CLICK save only when the tags are synced too
+  (`_settled`). The rebuild notice and the counts of programs leave the Tags row out (`_rungs_settled`).
+- If the data is replaced or closed, `_refresh_tags` drops the sheet, so that it never edits the old store.
 
 ## When the window closes
 

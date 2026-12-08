@@ -108,6 +108,13 @@ def _bare_window(folder_names: list[str] = NAMES):
     window._refresh_btn = Mock()
     window._restore_edits = None
     window._options_menu = Mock()
+    window._sync_edits = None
+    window._tags_unsynced = None
+    window._tags_synced = False
+    window._tags_panel = None
+    window._tags_store = None
+    window._tags_frame = Mock()
+    window._tags_frame.winfo_manager.return_value = ""
     window._programs = {
         name: ProposedProgram(name, Path(name), RUNGS, len(RUNGS)) for name in folder_names
     }
@@ -2154,7 +2161,7 @@ def test_window_closes_once_click_has_the_programs_and_the_nicknames(
     window._on_pasted.assert_called_once()
 
 
-def test_workspace_proposal_leaves_nicknames_to_the_address_editor(tmp_path: Path) -> None:
+def test_workspace_proposal_has_a_tags_row_in_place_of_nicknames(tmp_path: Path) -> None:
     source_dir = tmp_path / "src" / "plc"
     source_dir.mkdir(parents=True)
     (source_dir / "main.py").write_text("workspace source\n", encoding="utf-8")
@@ -2162,7 +2169,7 @@ def test_workspace_proposal_leaves_nicknames_to_the_address_editor(tmp_path: Pat
 
     window._start()
 
-    assert [name for name, *_ in window._items] == ["main.csv"]
+    assert [name for name, *_ in window._items] == ["Tags", "main.csv"]
     assert window._proposed_sources().text("main.csv") == "workspace source\n"
 
 
@@ -2204,7 +2211,7 @@ def test_folder_emptied_by_a_click_save_keeps_what_was_read(tmp_path: Path, copi
     window._start()  # Restart
     window._on_action()
 
-    assert [name for name, *_ in window._items] == ["main.csv"]
+    assert [name for name, *_ in window._items] == ["Tags", "main.csv"]
     assert len(copies[0][0]) == 2
     # The window says what it is still pasting, and how to get the source back
     notice = window._notice_bar.show.call_args.args[0]
@@ -5303,3 +5310,201 @@ def test_the_options_are_grey_while_a_copied_step_waits_for_next(monkeypatch, co
     window._options_menu.entryconfigure.reset_mock()
     window._sync_options()
     assert set(_option_states(window).values()) == {"normal"}
+
+
+class _TagStore:
+    """A store with *dirty* rows that are not synced yet."""
+
+    def __init__(self, dirty: set[int], *, errors: bool = False) -> None:
+        self.dirty = set(dirty)
+        self.errors = errors
+
+    def get_dirty_keys(self) -> set[int]:
+        return set(self.dirty)
+
+    def has_errors(self) -> bool:
+        return self.errors
+
+
+def _tags_window(tmp_path: Path, store: _TagStore | None):
+    source_dir = tmp_path / "src" / "plc"
+    source_dir.mkdir(parents=True, exist_ok=True)
+    window = _folder_window(tmp_path, source_dir)
+    window._get_project_store = lambda: store
+    window._make_tags_sheet = Mock()
+    synced: list[set[int]] = []
+
+    def sync() -> set[int]:
+        assert store is not None
+        synced.append(store.get_dirty_keys())
+        keys, store.dirty = store.dirty, set()
+        return keys
+
+    window._sync_edits = sync
+    return window, synced
+
+
+def test_the_workspace_starts_on_tags_that_are_not_synced(tmp_path: Path) -> None:
+    window, _synced = _tags_window(tmp_path, _TagStore({1, 2}))
+
+    window._start()
+
+    assert window._items[window._current_idx][0] == "Tags"
+    card = window._step_card()
+    assert card.title == "Sync the tags (2 rows)"
+    assert window._detail("Tags", 0) == "2 rows to Sync"
+    assert window._step_kind("Tags", None) == "tags"
+
+
+def test_sync_on_the_tags_row_writes_the_edits_and_goes_on_to_the_rungs(tmp_path: Path) -> None:
+    window, synced = _tags_window(tmp_path, _TagStore({1, 2}))
+    window._start()
+
+    window._on_action()
+
+    assert synced == [{1, 2}]
+    assert window._items[window._current_idx][0] == "main.csv"
+    assert window._message == "Synced 2 rows to CLICK's database."
+    assert window._detail("Tags", 0) == "Synced"
+
+
+def test_sync_refuses_rows_with_errors(tmp_path: Path) -> None:
+    window, synced = _tags_window(tmp_path, _TagStore({1}, errors=True))
+    window._start()
+
+    window._on_action()
+
+    assert synced == []
+    assert window._items[window._current_idx][0] == "Tags"
+    assert window._message.startswith("Some rows have errors")
+
+
+def test_next_on_the_tags_row_goes_on_without_syncing(tmp_path: Path) -> None:
+    window, synced = _tags_window(tmp_path, _TagStore({1}))
+    window._start()
+    next_line = window._step_card().lines[-1]
+    assert (next_line.button, next_line.command) == ("Next →", "skip_tags")
+
+    window._skip_tags()  # What "skip_tags" calls
+
+    assert synced == []
+    assert window._items[window._current_idx][0] == "main.csv"
+    assert "Tags" not in window._done
+
+
+def test_the_tags_row_follows_a_sync_in_the_address_editor(tmp_path: Path) -> None:
+    store = _TagStore({1})
+    window, _synced = _tags_window(tmp_path, store)
+    window._start()
+    window._close_if_settled = Mock(return_value=False)
+
+    store.dirty.clear()
+    window._follow_saved_program()
+
+    assert window._items[window._current_idx][0] == "main.csv"
+
+
+def test_without_a_store_the_tags_row_has_nothing_to_do(tmp_path: Path) -> None:
+    window, _synced = _tags_window(tmp_path, None)
+
+    window._start()
+
+    assert window._items[window._current_idx][0] == "main.csv"
+    assert window._detail("Tags", 0) == "needs CLICK's database"
+
+
+def test_next_on_the_tags_row_ends_the_review_when_no_rung_is_left(tmp_path: Path) -> None:
+    window, synced = _tags_window(tmp_path, _TagStore({1}))
+    window._start()
+    window._done.add("main.csv")
+    window._update_card()
+    assert window._step_card().lines[-1].text == "to leave the tags unsynced for now"
+
+    window._skip_tags()
+
+    assert synced == []
+    assert window._current_idx is None
+    card = window._step_card()
+    assert "On the Tags row, 1 row is not synced yet." in " ".join(card.notes)
+    assert "Every changed program" not in card.title
+
+
+def test_next_on_synced_tags_does_not_sync_again(tmp_path: Path) -> None:
+    store = _TagStore({1})
+    window, synced = _tags_window(tmp_path, store)
+    window._start()
+    store.dirty.clear()
+    window._refresh_tags()
+    window._select_row(0)
+    line = window._step_card().lines[-1]
+    assert (line.button, line.command) == ("Next →", "skip_tags")
+
+    window._on_action()  # Enter, on a Tags row that has nothing to Sync
+
+    assert synced == []
+    assert window._items[window._current_idx][0] == "main.csv"
+
+
+def test_a_sync_keeps_the_window_open_until_click_saves(tmp_path: Path) -> None:
+    window, _synced = _tags_window(tmp_path, _TagStore({1}))
+    window._start()
+    window._done.add("main.csv")
+
+    window._on_action()  # Sync
+
+    assert window._current_idx is None
+    assert not window._settled()
+    assert "Save in CLICK now (Ctrl+S)." in " ".join(window._step_card().notes)
+    window._save_count = 1
+    window._note_saves(SimpleNamespace(session=object(), save_count=2))
+    assert not window._tags_synced
+
+
+def test_sync_keeps_a_cell_that_is_still_being_edited(tmp_path: Path) -> None:
+    window, synced = _tags_window(tmp_path, _TagStore({1}))
+    window._start()
+    window._tags_panel = Mock()
+    window._tags_panel.commit_open_cell_editor.return_value = False
+
+    window._on_action()
+
+    assert synced == []
+    assert window._message.startswith("A cell is still being edited.")
+
+
+def test_sync_stops_when_the_address_editor_has_a_cell_being_edited(tmp_path: Path) -> None:
+    window, _synced = _tags_window(tmp_path, _TagStore({1}))
+    window._start()
+    window._sync_edits = lambda: None
+
+    window._on_action()
+
+    assert window._items[window._current_idx][0] == "Tags"
+    assert not window._tags_synced
+
+
+def test_the_tags_sheet_is_dropped_when_the_data_is_replaced(tmp_path: Path) -> None:
+    old, new = _TagStore({1}), _TagStore({2})
+    window, _synced = _tags_window(tmp_path, old)
+    window._start()
+    panel = Mock()
+    window._tags_panel, window._tags_store = panel, old
+    old.remove_observer = Mock()
+    window._get_project_store = lambda: new
+
+    window._refresh_tags()
+
+    old.remove_observer.assert_called_once_with(window._on_tags_store_changed)
+    panel.destroy.assert_called_once_with()
+    window._make_tags_sheet.assert_called_with(new)
+
+
+def test_the_tags_sheet_redraws_the_rows_that_the_store_changed(tmp_path: Path) -> None:
+    window, _synced = _tags_window(tmp_path, _TagStore({1}))
+    window._tags_panel = Mock()
+
+    window._on_tags_store_changed(None, {7})
+    window._on_tags_store_changed(None, None)
+
+    window._tags_panel.refresh_targeted.assert_called_once_with({7})
+    window._tags_panel.refresh_from_external.assert_called_once_with()
