@@ -69,7 +69,7 @@
 ### Updated libraries
 
 - laddercodec 0.6.1 to 0.10.0: the workspace now holds an Email with several recipients, which ClickNick 0.28.0 could not copy. [Changelog](https://github.com/ssweber/laddercodec/blob/v0.10.0/CHANGELOG.md)
-- pyrung 0.21.0 to 0.22.0: the Simulator now runs a Copy or Fill of a hex constant into TXT, and a Copy Binary of a constant into TXT, the same as a CLICK PLC. A system address and its name in the workspace, such as SD21 and `rtc.month`, are now one value. It also brings the fixes above. [Changelog](https://github.com/ssweber/pyrung/blob/v0.22.0/CHANGELOG.md)
+- pyrung 0.21.0 to 0.23.0: the Simulator now runs a Copy or Fill of a hex constant into TXT, and a Copy Binary of a constant into TXT, the same as a CLICK PLC. A system address and its name in the workspace, such as SD21 and `rtc.month`, are now one value. The workspace now writes an immediate contact as `X001.immediate`, as CLICK does, and Review Changes refuses more rungs that CLICK can't paste before you copy them. It also brings the fixes above. [Changelog](https://github.com/ssweber/pyrung/blob/v0.23.0/CHANGELOG.md)
 - pywin32 311 to 312, pyodbc 5.3.0 to 5.5.0 and executing 2.2.1 to 2.3.0: the old pywin32 and pyodbc have no build for Python 3.15, and executing 2.3.0 adds support for it.
 - tomlkit 0.15.1 to 0.15.3.
 
