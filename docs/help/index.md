@@ -15,9 +15,7 @@ Click **Check Program**. It reports findings with the rung source, a severity, a
 
 ### Check preferences
 
-**Choose Checks** sets which checks run. Until you pick a workspace folder, **Save and Run** saves your defaults in `%LOCALAPPDATA%\ClickNick\check-defaults.toml`. Every program without a workspace folder uses them. Until you change them, they are pyrung's core checks.
-
-When you create or open a workspace that has no check settings, ClickNick copies your defaults into `[tool.pyrung.check]` in the workspace's `pyproject.toml`. With a workspace open, **Save and Run** writes to that file and leaves your defaults alone. The window shows where it saves. Settings that a workspace already has stay when ClickNick generates the workspace again.
+**Choose Checks** sets which checks run. With a workspace, ClickNick saves them in `[tool.pyrung.check]` in the workspace's `pyproject.toml`, and keeps them when it builds the workspace again. Without one, they are your defaults for every project. The window shows where it saves.
 
 ```toml
 [tool.pyrung.check]
@@ -25,7 +23,7 @@ extend-select = ["CMP"]
 ignore = ["CMP_STATIC_ON_LEFT"]
 ```
 
-Leave out `select` to start from pyrung's core checks. `extend-select` adds checks, and `ignore` removes them. A `select` replaces the core checks. A prefix such as `CMP` also matches the checks that later pyrung versions add. `clicknick-cli check` uses the same settings.
+`extend-select` adds checks to pyrung's core checks, `ignore` removes them, and `select` replaces them. `clicknick-cli check` uses the same settings.
 
 ## Simulator
 
@@ -65,7 +63,7 @@ On the real machine, an output often comes back as an input. A valve coil drives
 
 To make one, drag from an output's label to an input, or from an input to an output. You can also right-click the input and choose **Link to the tag that drives it...**. The input then shows a chip with its driver in place of a switch, and the chip counts down while the delay runs. The **Wiring** menu lists the links. You can turn them off or discard them there.
 
-If a tag's comment declares a link, the Simulator shows it as a program link with a blue chip. A bench link has a purple chip. Right-click an input that has a program link to change the link on the bench, or to cut it and simulate a failed sensor. **Save link to project** on a bench link writes the link into the input's comment. Sync in the Address Editor. When the Simulator loads the program from that Sync, the program declares the link, and the Simulator drops the bench copy.
+A link that a tag's comment declares has a blue chip, and a bench link has a purple one. Right-click an input to change a declared link on the bench, or to cut it and simulate a failed sensor. **Save link to project** writes a bench link into the input's comment. Sync to keep it.
 
 ### PLC data file
 
@@ -83,12 +81,10 @@ On every CLICK save, ClickNick refreshes `src/plc/` (your ladder as Python), `cs
 
 ### Backups and Reload from CLICK
 
-If you edited `src/plc/` and a CLICK save is about to replace it, ClickNick copies it to `backup/src/plc/` first. It does the same when you pick an existing workspace whose `src/plc/` holds edits. The backup that was already there moves to `backup/older/<time>/src/plc/`. ClickNick keeps the last 5 backups.
+If you edited `src/plc/` and a CLICK save is about to replace it, ClickNick copies it to `backup/src/plc/` first. It keeps the last 5 backups.
 
-- **Restore Edits from Backup...**, in the Workspace's **Options** menu and in Review Changes' **Options** menu, puts back the newest backup. Then Review Changes opens on the restored edits. `clicknick-cli restore` does the same.
-- `clicknick-cli restore list` lists the older backups, and `clicknick-cli restore <time>` puts one back.
-- Before a restore, ClickNick backs up any edits in `src/plc/` that no backup holds.
-- **Reload from CLICK** throws the workspace's edits away and restores the saved CLICK version. It takes the same backup first, and it closes Review Changes.
+- **Restore Edits from Backup...**, in the Workspace's **Options** menu, puts back the newest backup. `clicknick-cli restore list` and `clicknick-cli restore <time>` reach the older ones.
+- **Reload from CLICK** throws the workspace's edits away and restores the saved CLICK version. It takes the same backup first.
 
 ## Review Changes
 
@@ -194,18 +190,13 @@ If ClickNick cannot export the program, it writes nothing, and the message says 
 
 ## Where ClickNick writes { #where-clicknick-writes }
 
-ClickNick does not directly edit the `.ckp` file. It works through the files and workflows CLICK exposes while a project is open. ClickNick is beta software. Review Address Editor, Data View, and ladder changes before you save in CLICK.
+ClickNick does not directly edit the `.ckp` file. It works through the files that CLICK uses while a project is open. Nothing becomes part of the project until you save in CLICK. ClickNick is beta software, so review your changes before you do.
 
-- Nickname and comment tools read and write CLICK's temporary `SC_.mdb` working database. Those changes become part of the project only when you save in CLICK.
-- After a Sync, ClickNick makes CLICK redraw the nicknames in its ladder. CLICK's Open dialog shows for a moment while it does. CLICK then counts the project as changed, so when you close CLICK, it asks you to save the project with the new nicknames.
-    - If you turn off **Tools > Redraw Ladder on Sync**, CLICK does not redraw after a Sync. Choose **Tools > Redraw Nicknames in CLICK** when you want the new names in CLICK's ladder. ClickNick remembers the setting.
-- The Data View Editor reads and writes `.cdv` files. When it saves a file into the DataView folder of the connected CLICK window, ClickNick runs the same redraw, so CLICK asks you to save the project when you close it.
-    - Without the redraw, CLICK closes without asking, and the change is lost. If you turned off **Tools > Redraw Ladder on Sync**, save the project in CLICK before you close it.
-    - CLICK keeps only the Data Views that its project already has. It ignores a new `.cdv` file in that folder. Import a new Data View in CLICK by hand.
-    - If CLICK has that Data View open, ClickNick warns you after the save. Close the Data View in CLICK before you save the project in CLICK. Otherwise CLICK writes its own copy over your changes.
-- Ladder text edits stay in the workspace until you review them in Review Changes and paste the ones you choose through CLICK's own ladder editor.
+- Nickname and comment tools read and write CLICK's temporary `SC_.mdb` working database. After a Sync, ClickNick makes CLICK redraw the nicknames in its ladder, and CLICK's Open dialog shows for a moment. To turn that off, untick **Tools > Redraw Ladder on Sync**, and choose **Tools > Redraw Nicknames in CLICK** when you want the new names.
+- Data View tools read and write `.cdv` files. After you save a Data View, close it in CLICK if it is open there, then save the project in CLICK. A new Data View is imported into CLICK by hand.
+- Ladder text edits stay in the workspace until you paste them through Review Changes.
 - The Tag Browser is built from nickname data and stores nothing.
-- The Simulator saves switch positions, analog values, forces and bench links in `%LOCALAPPDATA%\ClickNick\simulator\<PLC name>.toml`, or in `simulator.toml` inside the workspace once you set one up.
+- The Simulator saves its switches, analog values, forces and bench links in `%LOCALAPPDATA%\ClickNick\simulator\<PLC name>.toml`, or in `simulator.toml` in the workspace.
 
 ## Database connection
 
