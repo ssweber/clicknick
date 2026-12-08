@@ -8,6 +8,8 @@
 
 ## Unreleased
 
+## v0.29.0 (2026-12-08)
+
 Review Changes now draws your rungs as CLICK draws them, side by side, and marks only what changed: the contact, the wire, or the one value in a Timer that went from 500 to 750. Then it walks you through each paste, and checks the rungs that you select when you press <kbd>Ctrl</kbd>+<kbd>C</kbd>. ClickNick also runs on Python 3.15. Read Breaking changes if your workspace has a `:named_array` block.
 
 ![Review Changes drawing a rung as CLICK does, with only the timer's setpoint (500 to 750 ms) and its comment marked](https://raw.githubusercontent.com/ssweber/clicknick/7c82e51/docs/assets/review-changes.png)
