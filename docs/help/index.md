@@ -13,8 +13,6 @@ The product tour explains why the tools are useful. This page is the starting po
 
 Click **Check Program**. It reports findings with the rung source, a severity, and a fix hint where there is one. It reads the saved ladder files, not unsaved edits, so save in CLICK first.
 
-If ClickNick cannot read a rung, see [A rung that ClickNick cannot read](#unreadable-rung).
-
 ### Check preferences
 
 **Choose Checks** sets which checks run. Until you pick a workspace folder, **Save and Run** saves your defaults in `%LOCALAPPDATA%\ClickNick\check-defaults.toml`. Every program without a workspace folder uses them. Until you change them, they are pyrung's core checks.
@@ -126,7 +124,6 @@ To paste your edits into CLICK:
     - **Select several rungs:** click the first rung's number and press <kbd>Shift</kbd>+<kbd>Down</kbd> until the last rung is shaded too. Select all the rungs that the step names.
     - **Check the selection with <kbd>Ctrl</kbd>+<kbd>C</kbd>:** after you select the rungs in CLICK, press <kbd>Ctrl</kbd>+<kbd>C</kbd>. ClickNick compares CLICK's copy with the red rungs under **In CLICK now**. For new rungs, select the new empty rung and copy it. If the copy matches, the mark turns into a green ✓, ClickNick puts the new rungs on the clipboard, and **Next** becomes the default button. Then press <kbd>Ctrl</kbd>+<kbd>V</kbd>, or <kbd>Delete</kbd> in a step that deletes rungs. If the copy does not match, the mark is a red ✗, and the bold line says what you copied, such as one rung too many. Select the rungs again and press <kbd>Ctrl</kbd>+<kbd>C</kbd> again.
     - **Check by eye:** **Copy** puts the new rungs on the clipboard with no check. Then check that the rungs you selected match the red rungs. If the window is not tall enough to show them all, a yellow line counts the ones out of view. If the rungs do not match, do not paste or delete. The change may already be in CLICK. An amber ✓ means that CLICK has the same rungs in another place too, so ClickNick cannot tell which ones you selected. A grey **?** means that ClickNick cannot tell at all. In both cases, check the rung numbers, and then click **Copy**.
-    - **End and Return:** if the rungs you select hold an End or a Return that the paste does not bring back, the card warns you. Check that you want to remove that End or Return.
     - **Delete rungs:** select them and press <kbd>Delete</kbd>. If you only click into a rung's logic, <kbd>Delete</kbd> removes the instruction under the cursor, and the rung stays.
     - **Paste into an empty program:** click rung 1's number before you paste. If you click lower down the empty ladder, CLICK can keep empty rungs above the pasted ones.
 
@@ -153,6 +150,7 @@ The **Options** button at the top holds these settings, and **Show nicknames in 
 - ClickNick cannot read some rung comments. Most often, such a comment holds a character outside ASCII in a font whose script is not Western or Chinese GB2312. ClickNick leaves that comment out of the workspace, so Review Changes shows the rung as unchanged. Before a paste or a delete erases such a comment in CLICK, Review Changes asks you, and names the rung. When a step deletes such a rung, or the whole program, the button reads **Delete…**, such as **Delete rung 3…**. Click it and answer the question before you delete anything in CLICK.
 - If you run Review Changes again before CLICK saves, it goes on from what you pasted. If you have edited the pasted rungs since, it copies that program whole.
 - If CLICK saves before you finish, the window stays open and you can keep pasting.
+- If the rungs that you select hold an End or a Return that the paste does not bring back, the card warns you. Check that you want to remove that End or Return.
 - A red card is a program whose copy in CLICK holds an old encoding from an older ClickNick. CLICK runs that encoding differently from how it reads it, so paste the program again. A red card can also mean that ClickNick cannot read one of the program's rungs. See [A rung that ClickNick cannot read](#unreadable-rung).
 - To throw your edits away or get them back, see [Backups and Reload from CLICK](#backups-and-reload-from-click).
 
@@ -179,6 +177,7 @@ Sometimes ClickNick cannot read a rung from CLICK. The workspace's `src/plc/` th
 
 - **Check Program** checks only the rungs before it in that program. The report names that rung at the top. `clicknick-cli check` names it in a `NOTE:` line.
 - **The Simulator** runs that program only up to that rung. The PLC runs the rungs after it. While the program runs, a notice at the top of the Simulator names the rung. If only the rungs after it use an X or Y point, the panel can leave that point out. If the rung is inside a For loop, the Simulator does not run the program, and it tells you why.
+- **The Address Editor's filters** that read the program, such as `input:` and `upstream:`, look only at the rungs before it in that program. A notice above the table names the rung. A rung inside a For loop does not limit them.
 - **Review Changes** shows the program's card in red. While `src/plc/` holds an `undecoded(...)` call, Review Changes refuses every program, and its message names the rung. If the rung is inside a For loop, Review Changes refuses only that program.
 
 To fix it, click that rung's number in CLICK to select the rung. Then paste the rung again from your own copy of the program, and save. If you only click into the rung's logic, CLICK pastes above the rung and keeps it.
