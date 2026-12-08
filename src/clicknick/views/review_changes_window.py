@@ -91,7 +91,7 @@ from .review_step_card import (
     key,
     rung,
 )
-from .rung_panes import PanesContent, RungPanesView
+from .rung_panes import KEEP_AS_IS, USE_CHANGE, PanesContent, RungPanesView
 
 # A paste of this many rungs or more can leave CLICK's editor frozen for a long time.
 _SLOW_PASTE_RUNGS = 100
@@ -142,8 +142,6 @@ _MUTED = "#586069"
 _PANES_MIN = 140
 # The most rungs that one fill of the panes' empty room adds at the bars (_fill_panes)
 _FILL_MOST = 40
-# The full card shows for this many steps of each kind, until the user chooses
-_CARD_TIMES = 3
 # The heading line's mark for each result of the Ctrl+C check
 _CHECK_MARKS: dict[Outcome, CheckMark] = {
     Outcome.MATCH: "match",
@@ -191,11 +189,10 @@ _COPY_WHOLE = "Whole program"
 _STEP_THROUGH = "Step Through"
 # The option that leaves comment spacing out of the comparison
 _IGNORE_SPACING = "Ignore comment spacing"
-# What the option does, as grey lines under it in the Options menu
-_IGNORE_SPACING_HINT = (
-    "    Spaces and tabs at the start or end of a comment line,",
-    "    and blank lines at the start or end of a comment, do not count",
-)
+# The Options entry that shows nicknames in a copied Math formula
+_SHOW_NICKNAMES = "Show nicknames in math"
+# The Options entry that puts the workspace's edits back from their backup
+_RESTORE_EDITS = "Restore Edits from Backup..."
 # The title of the question before a paste or a delete loses a comment that ClickNick
 # could not read
 _COMMENT_TITLE = "Unreadable rung comment"
@@ -203,9 +200,9 @@ _COMMENT_TITLE = "Unreadable rung comment"
 _PASTED_TITLE = "Copied rungs"
 # Starts the line that says why a rung apply did not move to another row (_say_why_kept)
 _KEPT_STEP = "ClickNick stays on this step because CLICK may already hold it."
-# How the user skips or takes what the panes show, with the Keep buttons on their headings
-_KEEP_LEFT = "choose Keep above the left pane"
-_KEEP_RIGHT = "choose Keep above the right pane"
+# How the user skips or takes what the panes show, with the choices on their headings
+_KEEP_LEFT = f"choose {KEEP_AS_IS} above the left pane"
+_KEEP_RIGHT = f"choose {USE_CHANGE} above the right pane"
 # How to keep CLICK's rungs, in that question about a step
 _KEEP_DIFFERENCE = f"To leave CLICK's rungs as they are, click Cancel and {_KEEP_LEFT}."
 
@@ -233,7 +230,8 @@ _FIRST_TIME_TIPS = (
     "matches, puts the new rungs on the clipboard. "
     "Paste into CLICK with Ctrl+V. Then wait until the rungs appear before you do anything "
     "else. A big paste can take a while, and CLICK may look frozen until it finishes.\n\n"
-    "To leave a difference out, choose Keep above the left pane, or click the rung's number "
+    f"To leave a difference out, choose {KEEP_AS_IS} above the left pane, or click the rung's "
+    "number "
     "in a pane. CLICK keeps what it has there. Alt+Down and Alt+Up (or F7 and Shift+F7) "
     "go through every difference, program by program.\n\n"
     "Subroutines come before main. Create each one in CLICK (New Subroutine does this "
@@ -2149,13 +2147,35 @@ class ReviewChangesWindow(tk.Toplevel):
         """Copy a difference, as markdown with its pyrung code.
 
         *block* is a difference of the panes' program. None copies the difference that the
-        panes are on. The text shows the rungs that the difference changes, also when the
-        user skipped it.
+        panes are on. While the panes show a program that is copied whole, None copies every
+        difference of it that CLICK does not have yet, under one heading, because the paste
+        brings in all of them. The text shows the rungs that a difference changes, also when
+        the user skipped it.
         """
+        content = self._panes.content
+        if block is None and isinstance(content.about, str):
+            name = content.about
+            change = self._only_in_click.get(name) or self._changes.get(name)
+            blocks = [
+                b
+                for b in range(len(change.differences) if change else 0)
+                if self._copy_state(name, b) == "differs"
+            ]
+            if blocks:
+                texts = [
+                    self._difference_text(name, b, heading=i == 0) for i, b in enumerate(blocks)
+                ]
+                self._put_on_clipboard("\n".join(text for text in texts if text))
+                return
         target = self._copy_target(block)
         if target is None:
             return
-        name, block = target
+        text = self._difference_text(*target)
+        if text:
+            self._put_on_clipboard(text)
+
+    def _difference_text(self, name: str, block: int, *, heading: bool = True) -> str:
+        """Return difference *block* of program *name* as markdown (``difference_markdown``)."""
         change = self._only_in_click.get(name) or self._changes[name]
         key = change.differences[block]
         panes = difference_panes(
@@ -2170,11 +2190,13 @@ class ReviewChangesWindow(tk.Toplevel):
             after_nicknames=self._after_nicknames(),
             ignore_spacing=self._ignore_spacing_var.get() and not change.unreadable,
         )
-        text = difference_markdown(
-            name, panes, block, left_out=self._copy_state(name, block) == "skipped"
+        return difference_markdown(
+            name,
+            panes,
+            block,
+            left_out=self._copy_state(name, block) == "skipped",
+            heading=heading,
         )
-        if text:
-            self._put_on_clipboard(text)
 
     def _put_on_clipboard(self, text: str) -> None:
         """Put *text* on the clipboard."""
@@ -2185,7 +2207,7 @@ class ReviewChangesWindow(tk.Toplevel):
         """Say which difference is being looked at, and whether it is taken."""
         self._update_difference_texts()
         # Only a grey label with text takes a share of the toolbar's spare width
-        info = self._card_view.info
+        info = self._card_view.info_row
         for column, label in enumerate((self._detail_lbl, self._review_lbl)):
             info.columnconfigure(column, weight=1 if label.whole else 0)
 
@@ -2417,7 +2439,7 @@ class ReviewChangesWindow(tk.Toplevel):
         )
 
     def _step_kind(self, name: str, step: PasteStep | None) -> str:
-        """Return the kind of the current step. The full card shows for the first of a kind."""
+        """Return the kind of the current step, such as "replace" or "delete"."""
         if self._is_nickname_step(self._current_idx):
             return "nicknames"
         if name in self._only_in_click:
@@ -2451,8 +2473,8 @@ class ReviewChangesWindow(tk.Toplevel):
 
         The "N notes" button opens it at this step only. A note that asks for a decision
         opens it, unless the user closed it at this step. Then the user's own choice holds,
-        if they made one. Until they do, it shows for the first steps of each kind. The
-        result of a check never opens or closes it.
+        if they made one. Until they do, it shows at every step. The result of a check never
+        opens or closes it.
         """
         if self._card_opened_at == self._place():
             return True
@@ -2460,9 +2482,7 @@ class ReviewChangesWindow(tk.Toplevel):
             return True
         if self._card_choice is not None:
             return self._card_choice
-        if not card.kind:
-            return False
-        return self._kind_counts.get(card.kind, 0) < _CARD_TIMES
+        return bool(card.kind)
 
     def _on_toggle_card(self) -> None:
         """Open or close the full card, and remember the choice for the next steps."""
@@ -2491,17 +2511,6 @@ class ReviewChangesWindow(tk.Toplevel):
         self._card_view.set_open(True)
         self._card_kept = None
         self._fit_later()
-
-    def _count_step_kind(self) -> None:
-        """Count one more step of the current step's kind, as the user goes on with Next."""
-        idx = self._current_idx
-        if idx is None:
-            return
-        name = self._items[idx][0]
-        kind = self._step_kind(name, self._current_step())
-        self._kind_counts[kind] = self._kind_counts.get(kind, 0) + 1
-        if self._kind_counts[kind] <= _CARD_TIMES:
-            _save_preferences(card_steps=self._kind_counts)
 
     def _look_card(self, name: str) -> StepCard:
         """Return the card for a row or difference that is not the current step."""
@@ -3172,7 +3181,8 @@ class ReviewChangesWindow(tk.Toplevel):
         return (
             f"{skipped} skipped {what} in the workspace source. When CLICK saves, the "
             "workspace goes back to CLICK's version. Skipped edits then stay only in "
-            "backup/src/plc. For older backups, run clicknick-cli restore list."
+            f"backup/src/plc, and Options > {_RESTORE_EDITS.rstrip('.')} puts them back. "
+            "For older backups, run clicknick-cli restore list."
         )
 
     def _update_notice(self) -> None:
@@ -3198,9 +3208,9 @@ class ReviewChangesWindow(tk.Toplevel):
                     "does not hold every change from this window. This window still holds the "
                     "proposal exported at "
                     f"{self._read_at} and can keep pasting it.\n"
-                    "The edited source is kept in backup/src/plc. For older backups, run "
-                    "clicknick-cli restore list. To work on it again, run clicknick-cli "
-                    "restore, then Review Changes."
+                    "The edited source is kept in backup/src/plc. To work on it again, choose "
+                    f"Options > {_RESTORE_EDITS.rstrip('.')}. For older backups, run "
+                    "clicknick-cli restore list."
                 )
         elif skipped := self._skipped_edits_line():
             lines.append(skipped)
@@ -3978,7 +3988,6 @@ class ReviewChangesWindow(tk.Toplevel):
             # The button says "Copy" or "Stage nicknames"
             self._perform_action(idx)
             return
-        self._count_step_kind()
         if step is not None:
             self._finish_step(name, step)
             next_step = self._current_step()
@@ -4192,8 +4201,11 @@ class ReviewChangesWindow(tk.Toplevel):
         ttk.Button(header, text="⟳ Restart", command=self._on_restart, width=10).grid(
             row=0, column=7, padx=(6, 0)
         )
-        self._options = tk.Menu(self._options_btn, tearoff=False)
-        self._options_btn.configure(menu=self._options)
+        # Each time the menu opens, _sync_options sets which entries can be chosen
+        self._options_menu = tk.Menu(
+            self._options_btn, tearoff=False, postcommand=self._sync_options
+        )
+        self._options_btn.configure(menu=self._options_menu)
 
         # Shown under the header only while there is something to say (_update_notice)
         self._notice_bar = NoticeBar(main, self._on_notice)
@@ -4203,25 +4215,25 @@ class ReviewChangesWindow(tk.Toplevel):
         # program", a step copies a whole program. It opens as the user last left it.
         self._copy_whole_var = tk.BooleanVar(value=_read_copy_whole())
         for label, whole in ((_COPY_CHANGED, False), (_COPY_WHOLE, True)):
-            self._options.add_radiobutton(
+            self._options_menu.add_radiobutton(
                 label=f"Copy: {label}",
                 variable=self._copy_whole_var,
                 value=whole,
                 command=self._on_copy_mode,
             )
-        self._options.add_separator()
+        self._options_menu.add_separator()
         self._show_nicks_var = tk.BooleanVar(value=True)
-        self._options.add_checkbutton(label="Show nicknames in math", variable=self._show_nicks_var)
+        self._options_menu.add_checkbutton(label=_SHOW_NICKNAMES, variable=self._show_nicks_var)
         # The option is on each time that the window opens
         self._ignore_spacing_var = tk.BooleanVar(value=IGNORE_COMMENT_SPACING)
-        self._options.add_checkbutton(
+        self._options_menu.add_checkbutton(
             label=_IGNORE_SPACING,
             variable=self._ignore_spacing_var,
             command=self._on_ignore_spacing,
         )
-        # A menu has no tooltips, so grey lines under the option say what it does
-        for line in _IGNORE_SPACING_HINT:
-            self._options.add_command(label=line, state="disabled")
+        # Puts the workspace's edits back from their backup
+        self._options_menu.add_separator()
+        self._options_menu.add_command(label=_RESTORE_EDITS, command=self._on_restore_edits)
 
         # The list of files is on the left, and the card and the panes are on the right. The
         # user can drag the divider between them.
@@ -4279,9 +4291,12 @@ class ReviewChangesWindow(tk.Toplevel):
         self._card_view.spare.append(self._copy_btn)
         bind_tooltip(self._prev_btn, "Previous difference (Alt+Up, Shift+F7)")
         bind_tooltip(self._next_btn, "Next difference (Alt+Down, F7)")
-        bind_tooltip(self._copy_btn, "Copy this difference as text")
+        bind_tooltip(
+            self._copy_btn,
+            "Copy this difference as text. For a program copied whole, copy all its differences.",
+        )
         # Grey labels in the toolbar's middle. They give up their width first.
-        info = self._card_view.info
+        info = self._card_view.info_row
         info.columnconfigure(0, weight=1)
         info.columnconfigure(1, weight=1)
         self._detail_lbl = ShortLabel(info, text="", foreground=_MUTED, width=1)
@@ -4430,7 +4445,34 @@ class ReviewChangesWindow(tk.Toplevel):
         self._card_kept = (size, needed, squeezed)
         return needed
 
+    def _on_restore_edits(self) -> None:
+        """Put the workspace's edits back from their newest backup."""
+        if self._restore_edits is not None:
+            self._restore_edits(self)
+
+    def _sync_options(self) -> None:
+        """Grey out the Options entries that would change nothing now.
+
+        While a copied step waits for "Next", every entry would change the step that the user
+        is pasting, so all of them are grey until "Next". The card says what to do. Restore
+        Edits needs the workspace.
+        """
+        under_way = self._maybe_pasted() or self._adding_subroutine
+        state = "disabled" if under_way else "normal"
+        for label in (
+            f"Copy: {_COPY_CHANGED}",
+            f"Copy: {_COPY_WHOLE}",
+            _SHOW_NICKNAMES,
+            _IGNORE_SPACING,
+        ):
+            self._options_menu.entryconfigure(label, state=state)
+        restorable = self._source_dir is not None and self._restore_edits is not None
+        self._options_menu.entryconfigure(
+            _RESTORE_EDITS, state="normal" if restorable and not under_way else "disabled"
+        )
+
     def _show_source(self) -> None:
+        self._sync_options()
         self.title(self._source.title)
         self._title_lbl.configure(text=self._source.title)
         if self._refresh_source is None:
@@ -4457,6 +4499,7 @@ class ReviewChangesWindow(tk.Toplevel):
         refresh_source: Callable[[], None] | None = None,
         select: tuple[str, list[int] | None] | None = None,
         on_pasted: Callable[[str], None] | None = None,
+        restore_edits: Callable[[tk.Misc], None] | None = None,
     ):
         """Open the window on *folder*.
 
@@ -4470,6 +4513,8 @@ class ReviewChangesWindow(tk.Toplevel):
         differences that hold those rungs are taken and the others are skipped.
         *on_pasted* is called with a status message when a CLICK save holds everything
         taken and the window closes itself.
+        *restore_edits* puts the newest backup of the workspace's ``src/plc`` back and opens
+        Review Changes on it. Options offers it while the window shows the workspace.
 
         For a plain folder, nicknames.csv is staged in the store that *get_project_store*
         returns. That store holds the data of CLICK's database. *get_project_store* returns
@@ -4483,6 +4528,7 @@ class ReviewChangesWindow(tk.Toplevel):
         # Where the proposal comes from, which sets what starts out taken
         self._source = source
         self._refresh_source = refresh_source
+        self._restore_edits = restore_edits
         self._get_mdb_path = get_mdb_path
         self._get_click_hwnd = get_click_hwnd
         # Returns CLICK's last save of the program as CSVs, in the generated workspace's
@@ -4532,13 +4578,6 @@ class ReviewChangesWindow(tk.Toplevel):
         # Whether the user chose to show the full card (Steps ▾), or None if they never chose
         choice = preferences.get("full_card")
         self._card_choice: bool | None = choice if isinstance(choice, bool) else None
-        # How many steps of each kind the user went on from with Next
-        counts = preferences.get("card_steps")
-        self._kind_counts: dict[str, int] = {
-            str(kind): count
-            for kind, count in (counts.items() if isinstance(counts, dict) else ())
-            if isinstance(count, int)
-        }
         # Whether the full card shows for the current card (_card_open)
         self._card_wanted = False
         # The _place where the user closed the full card, so a note there does not open it

@@ -981,13 +981,26 @@ class ClickNickApp:
 
         workspace = ttk.LabelFrame(actions, padding=10)
         workspace_header = ttk.Frame(workspace)
-        ttk.Label(workspace_header, textvariable=self.workspace_group_title_var).pack(side=tk.LEFT)
+        # The title carries the state, such as "Workspace - 6 changed rungs". A frame cuts
+        # off its legend at its own width, so where the state does not fit, the title is
+        # only "Workspace" and the Options button stays whole.
+        workspace_title = ttk.Label(workspace_header)
+        workspace_title.pack(side=tk.LEFT)
         workspace_options_button = ttk.Menubutton(workspace_header, text="Options")
         workspace_options_menu = tk.Menu(workspace_options_button, tearoff=0)
         self._workspace.populate_options_menu(workspace_options_menu)
         workspace_options_button.configure(menu=workspace_options_menu)
         workspace_options_button.pack(side=tk.LEFT, padx=(8, 0))
         workspace.configure(labelwidget=workspace_header)
+
+        def fit_legend(*_args: object) -> None:
+            self._fit_legend(
+                workspace_title, workspace_options_button, self.workspace_group_title_var.get()
+            )
+
+        workspace.bind("<Configure>", fit_legend, add="+")
+        self.workspace_group_title_var.trace_add("write", fit_legend)
+        fit_legend()
 
         # Give all three legends the same theme-derived height.  The invisible
         # spacers make Edit/Test use the Workspace menubutton's height while
@@ -1015,6 +1028,18 @@ class ClickNickApp:
         test.grid(row=0, column=1, sticky="nsew", padx=5)
         workspace.grid(row=0, column=2, sticky="nsew", padx=(5, 0))
         actions.pack(fill=tk.BOTH, expand=True)
+
+    @staticmethod
+    def _fit_legend(title: ttk.Label, button: tk.Widget, whole: str) -> None:
+        """Show *whole* in the Workspace group's legend if it fits beside *button*.
+
+        Otherwise show only "Workspace". The legend starts a little in from the group's left
+        edge, and keeps as much room at the right.
+        """
+        header = title.master
+        room = header.master.winfo_width() - 2 * max(header.winfo_x(), 0)
+        needed = font.nametofont("TkDefaultFont").measure(whole) + 8 + button.winfo_reqwidth()
+        title.configure(text=whole if room <= 1 or needed <= room else "Workspace")
 
     def _close_project_info_window(self) -> None:
         window = self._project_info_window
@@ -1499,6 +1524,7 @@ class ClickNickApp:
                 refresh_source=refresh_source,
                 select=select,
                 on_pasted=lambda message: self._update_status(message, "connected"),
+                restore_edits=lambda parent: self._workspace.restore_edits(parent),
             )
         if window is not None and create:
             window.after_idle(window.show)

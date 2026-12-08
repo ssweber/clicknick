@@ -4,7 +4,7 @@
 
 A `.ckp` can't show you what changed. Text can:
 
-![Review Changes showing a timer preset changed from 2 to 2.5 seconds in the workspace, compared with CLICK's last save](../assets/review-changes.png)
+![Review Changes drawing a rung as CLICK does, with only the timer's setpoint (500 to 750 ms) and its comment marked, and the steps to paste it into CLICK](../assets/review-changes.png)
 
 Every time you save in CLICK, ClickNick writes your ladder (as Python) into the workspace folder. Any comparison tool then shows the changed timer preset, contact, comment, or rung: WinMerge, GitHub Desktop, VS Code, Git, or two folders side by side. Git is optional. What matters is that every save leaves a copy you can compare with the last one.
 

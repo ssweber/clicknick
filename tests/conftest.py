@@ -127,7 +127,7 @@ class _NoClipboard:
 
 @pytest.fixture(autouse=True)
 def _no_real_clipboard(monkeypatch):
-    """Keep every test off the real clipboard of ``clicknick.ladder.clipboard``."""
+    """Keep every test off the real clipboard, through ``clicknick.ladder.clipboard`` or Tk."""
     import win32clipboard
 
     from clicknick.ladder import clipboard
@@ -139,3 +139,22 @@ def _no_real_clipboard(monkeypatch):
     # Each test starts with no copy of ClickNick's own on record
     monkeypatch.setattr(clipboard, "_own_copy", None)
     monkeypatch.setattr(win32clipboard, "OpenClipboard", _refuse)
+
+    # Tk's clipboard is the real one too. Each test gets a clipboard of its own instead, which
+    # starts empty, so a test that copies or pastes text never wipes what the user copied.
+    held: list[str] = []
+
+    def _clear(_widget, **_options) -> None:
+        held.clear()
+
+    def _append(_widget, string, **_options) -> None:
+        held.append(str(string))
+
+    def _get(_widget, **_options) -> str:
+        if not held:
+            raise tk.TclError('CLIPBOARD selection doesn\'t exist or form "STRING" not defined')
+        return "".join(held)
+
+    monkeypatch.setattr(tk.Misc, "clipboard_clear", _clear)
+    monkeypatch.setattr(tk.Misc, "clipboard_append", _append)
+    monkeypatch.setattr(tk.Misc, "clipboard_get", _get)

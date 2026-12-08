@@ -138,7 +138,10 @@ For tags, edit `src/plc/tags.py` and run `clicknick-cli tag apply`. It stages
 only the rows that changed, as unsaved edits, and opens the Address Editor on its
 Changed filter. For a single change, a `tag set-*` command does the same without
 the file, such as `clicknick-cli "tag set-choices ExampleState IDLE:0 FILLING:1"`.
-The engineer then clicks Sync in the Address Editor.
+The engineer then clicks Sync in the Address Editor. `rung apply` stages the
+edits in `tags.py` too, so the rungs and the tags that they use go to CLICK
+together. `rung diff` ends with a `NOTE:` line while `tags.py` holds edits that
+are not staged.
 
 For rungs, edit `src/plc/` and then:
 
@@ -154,10 +157,8 @@ For rungs, edit `src/plc/` and then:
    `rung apply main --select r3` one rung. Run it again to refresh or reopen the
    window.
 4. The engineer follows each step in Review Changes: usually Copy, paste in
-   CLICK, then Next. If it offers **Stage nicknames**, they click that first, then
-   **Sync and Close** in the Address Editor. A difference that replaces several
-   rungs is one step. The engineer selects all of them and pastes over them, with
-   no delete.
+   CLICK, then Next. A difference that replaces several rungs is one step. The
+   engineer selects all of them and pastes over them, with no delete.
 5. The engineer saves in CLICK, and ClickNick builds this folder again.
 6. Run `clicknick-cli rung verify`, as the next section says.
 

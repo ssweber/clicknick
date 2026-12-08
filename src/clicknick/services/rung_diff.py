@@ -1585,7 +1585,9 @@ def more_bar(more: MoreRungs) -> ShownRung:
     return ShownRung(None, None, "same", text, more=more)
 
 
-def difference_markdown(name: str, panes: RungPanes, block: int, *, left_out: bool = False) -> str:
+def difference_markdown(
+    name: str, panes: RungPanes, block: int, *, left_out: bool = False, heading: bool = True
+) -> str:
     """Return the difference *block* of *panes* as markdown, for the user to paste elsewhere.
 
     *name* is the program's CSV, such as ``main.csv`` or ``subroutines/Fill Tank.csv``. The
@@ -1593,7 +1595,8 @@ def difference_markdown(name: str, panes: RungPanes, block: int, *, left_out: bo
     diff block of pyrung code. Each line of a rung that goes away starts with "-", each line
     of a new rung with "+". The unchanged rungs that the panes show next to the difference
     are context, and their lines start with a space. If *left_out* is set, the user skipped
-    the difference, and the line that says what changes says so first.
+    the difference, and the line that says what changes says so first. Without *heading*,
+    the text starts at that line, so that several differences can follow one heading.
     """
     rows = panes.rows
     inside = [
@@ -1623,7 +1626,8 @@ def difference_markdown(name: str, panes: RungPanes, block: int, *, left_out: bo
     what = _what_changes(goes, new)
     if left_out:
         what = f"You left this difference out: {what[0].lower()}{what[1:]}"
-    return "\n".join([f"## {Path(name).stem}", "", what, "", "```diff", *lines, "```", ""])
+    top = [f"## {Path(name).stem}", ""] if heading else []
+    return "\n".join([*top, what, "", "```diff", *lines, "```", ""])
 
 
 def _lines(rungs: Sequence[ShownRung]) -> list[str]:

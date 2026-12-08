@@ -786,3 +786,54 @@ def test_the_spacing_note_is_about_the_program_that_the_command_names(
         assert "only in spacing" not in reply
         assert ctx.show_proposal.call_args.args[-1] is False
         assert "only in spacing" in dispatch(ctx, "rung apply main --select 1")
+
+
+# A project_to_csv.py that exports one coil for each name in plc/coils.py
+_COILS_SCRIPT = """\
+from pathlib import Path
+
+from laddercodec import Coil, Rung, write_csv
+from plc.coils import COILS
+
+out = Path(__file__).parent / "csv_output"
+out.mkdir(exist_ok=True)
+rungs = [Rung(conditions=[["-"] * 31], instructions=[Coil(c)], comment=None) for c in COILS]
+write_csv(out / "main.csv", rungs, index=True)
+"""
+
+
+def _coils_package(root: Path, coils: list[str]) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "__init__.py").write_text("", encoding="utf-8")
+    (root / "coils.py").write_text(f"COILS = {coils!r}\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("backup", "differs"),
+    [
+        (["Y001", "Y002"], False),
+        (["Y001", "Y002", "Y009"], True),
+        (None, False),
+    ],
+)
+def test_backup_differs_from_click_exports_the_backup(tmp_path: Path, backup, differs) -> None:
+    project_dir, click_dir = tmp_path / "workspace", tmp_path / "click"
+    _write_bundle(click_dir, CLICK)
+    project_dir.mkdir()
+    (project_dir / "project_to_csv.py").write_text(_COILS_SCRIPT, encoding="utf-8")
+    # src/plc differs from CLICK, so the answer comes from the backup alone
+    _coils_package(project_dir / "src" / "plc", ["Y005"])
+    if backup is not None:
+        _coils_package(project_dir / "backup" / "src" / "plc", backup)
+
+    assert rung_commands.backup_differs_from_click(project_dir, click_dir) is differs
+
+
+def test_backup_differs_from_click_says_no_when_the_export_fails(tmp_path: Path) -> None:
+    project_dir, click_dir = tmp_path / "workspace", tmp_path / "click"
+    _write_bundle(click_dir, CLICK)
+    project_dir.mkdir()
+    (project_dir / "project_to_csv.py").write_text("raise SystemExit('broken')\n", encoding="utf-8")
+    _coils_package(project_dir / "backup" / "src" / "plc", ["Y009"])
+
+    assert rung_commands.backup_differs_from_click(project_dir, click_dir) is False

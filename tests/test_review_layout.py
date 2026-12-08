@@ -2220,6 +2220,27 @@ def test_the_copy_button_copies_the_difference_as_markdown(review, monkeypatch) 
     assert any(line.startswith(" ") and "C4" in line for line in lines)
 
 
+def test_the_copy_button_copies_every_difference_of_a_whole_program(review, monkeypatch) -> None:
+    click = _coils(1, 40)
+    folder = [*click[:10], *_coils(90, 91), *click[12:30], *_coils(92, 93), *click[32:]]
+    window = review("900x720", click, folder)
+    window._copy_whole_var.set(True)
+    window._show_diff()
+    _settle(window)
+    copied = _copies(window, monkeypatch)
+
+    window._copy_btn.invoke()
+
+    (text,) = copied
+    lines = text.splitlines()
+    # One heading, then each difference with its own line and diff block
+    assert lines.count("## main") == 1
+    assert len([line for line in lines if line.startswith("Replace")]) == 2
+    assert lines.count("```diff") == 2
+    assert any(line.startswith("+") and "C90" in line for line in lines)
+    assert any(line.startswith("+") and "C93" in line for line in lines)
+
+
 def test_a_right_click_on_a_changed_rung_copies_its_difference(review, monkeypatch) -> None:
     click = _coils(1, 5)
     window = review("1280x800", click, [*click[:2], _coil("C40"), *click[3:]])
@@ -2558,23 +2579,24 @@ def test_a_csv_that_the_window_does_not_read_changes_nothing(review) -> None:
     assert not window._proposed_sources().error
 
 
-def test_the_options_menu_says_what_ignore_comment_spacing_does(review) -> None:
+def test_the_options_menu_offers_restore_only_for_the_workspace(review) -> None:
     window = review("900x720", _coils(1, 3), _coils(1, 2))
-    menu = window._options
-    labels = [
-        menu.entrycget(index, "label")
+    menu = window._options_menu
+    labels = {
+        menu.entrycget(index, "label"): str(menu.entrycget(index, "state"))
         for index in range(menu.index("end") + 1)
         if menu.type(index) != "separator"
-    ]
+    }
 
-    where = labels.index("Ignore comment spacing")
-    hint = labels[where + 1 : where + 3]
-    assert "start or end of a comment line" in hint[0]
-    assert "do not count" in hint[1]
-    # The grey lines are not options, so a click on them does nothing
-    for index in range(menu.index("end") + 1):
-        if menu.type(index) == "command" and menu.entrycget(index, "label") in hint:
-            assert str(menu.entrycget(index, "state")) == "disabled"
+    assert set(labels) == {
+        "Copy: Changed rungs",
+        "Copy: Whole program",
+        "Show nicknames in math",
+        "Ignore comment spacing",
+        "Restore Edits from Backup...",
+    }
+    # A plain folder has no backup of the workspace's edits
+    assert labels["Restore Edits from Backup..."] == "disabled"
 
 
 def test_the_arrow_keys_and_a_click_choose_a_file(review) -> None:

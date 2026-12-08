@@ -115,7 +115,7 @@ In a workspace, you can:
 - Edit generated ladder source and use **Review Changes** to review the proposed CLICK rungs, take or skip each difference, and paste the ones you take into CLICK step by step.
 - Use **Reload from CLICK** to discard workspace changes and return to the saved CLICK program.
 
-![Review Changes showing a timer preset changed from 2 to 2.5 seconds in the workspace, compared with CLICK's last save](https://pyrung.com/clicknick/assets/review-changes.png)
+![Review Changes drawing a rung as CLICK does, with only the timer's setpoint (500 to 750 ms) and its comment marked, and the steps to paste it into CLICK](https://pyrung.com/clicknick/assets/review-changes.png)
 
 ClickNick preserves a recovery snapshot before regeneration replaces generated source. Files outside ClickNick's generated areas - such as your tests, notes, and editor configuration - remain yours.
 

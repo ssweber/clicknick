@@ -514,6 +514,79 @@ def _compute_tag_changes(base_rows, cur_rows, store) -> list[tuple[int, str, str
     return changes
 
 
+def _not_staged(store: AddressStore, changes: list[tuple[int, str, str | bool]]) -> list[str]:
+    """Return the addresses of *changes* that the Address Editor does not hold yet."""
+    left: dict[int, str] = {}
+    for addr_key, field_name, value in changes:
+        visible = store.get_visible_row(addr_key)
+        if visible is None:
+            continue
+        if field_name == "initial_value":
+            differs = initial_values_differ(visible, replace(visible, initial_value=value))
+        else:
+            differs = getattr(visible, field_name) != value
+        if differs:
+            left.setdefault(addr_key, visible.display_address)
+    return list(left.values())
+
+
+def unstaged_tags_note(ctx: DispatchContext, project_dir) -> str:
+    """Return a note that names the edits in src/plc/tags.py that tag apply has not staged.
+
+    Return an empty string when there are none, or when ClickNick cannot tell.
+    """
+    if ctx.store is None:
+        return ""
+    try:
+        base_rows, cur_rows = _load_export_rows(project_dir)
+        left = _not_staged(ctx.store, _compute_tag_changes(base_rows, cur_rows, ctx.store))
+    except Exception:  # noqa: BLE001 - tag apply reports the same failure with its reason
+        return ""
+    if not left:
+        return ""
+    tags = "tag" if len(left) == 1 else "tags"
+    return (
+        f"NOTE: src/plc/tags.py changes {len(left)} {tags} that are not staged ({_listed(left)}). "
+        "rung apply and tag apply stage them."
+    )
+
+
+def _listed(addresses: list[str]) -> str:
+    """Return up to six of *addresses*, joined by commas."""
+    return ", ".join(addresses[:6]) + (", …" if len(addresses) > 6 else "")
+
+
+def stage_tags_for_rung_apply(ctx: DispatchContext, project_dir) -> str:
+    """Stage the edits in src/plc/tags.py that the Address Editor does not hold yet.
+
+    ``rung apply`` calls this, so that the rungs and the tags that they use reach CLICK
+    together. Return the line of the reply that says what was staged, or an empty string when
+    nothing was left to stage. If ClickNick cannot read tags.py, stage nothing and return a
+    note that says so.
+    """
+    if ctx.store is None:
+        return ""
+    store = ctx.store
+    try:
+        base_rows, cur_rows = _load_export_rows(project_dir)
+        changes = _compute_tag_changes(base_rows, cur_rows, store)
+    except Exception:  # noqa: BLE001 - tag apply reports the same failure with its reason
+        return (
+            "NOTE: ClickNick could not read src/plc/tags.py, so it staged no tags. "
+            "Run clicknick-cli tag apply to see why."
+        )
+    left = _not_staged(store, changes)
+    if not left:
+        return ""
+    with store.edit_session("AI: tag apply") as session:
+        for addr_key, field_name, value in changes:
+            session.set_field(addr_key, field_name, value)
+    if ctx.show_address_editor is not None:
+        ctx.show_address_editor("changed")
+    tags = "tag" if len(left) == 1 else "tags"
+    return f"Staged {len(left)} {tags} from src/plc/tags.py ({_listed(left)}). {_review(store)}"
+
+
 def _cmd_apply(ctx: DispatchContext, parts: list[str]) -> str:
     """Push the agent's src/plc/tags.py edits into the store, then open the editor.
 

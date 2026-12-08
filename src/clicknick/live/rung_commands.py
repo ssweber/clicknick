@@ -492,15 +492,23 @@ def _export_script(project_dir: Path) -> Path:
     return script
 
 
-def _run_script(project_dir: Path, script: Path) -> None:
-    """Run *script* in ``_export_worker`` with the workspace's code, or raise with its error."""
+def _run_script(project_dir: Path, script: Path, source_root: Path | None = None) -> None:
+    """Run *script* in ``_export_worker`` with the workspace's code, or raise with its error.
+
+    *source_root* is the folder that holds the ``plc`` package to export, such as
+    ``backup/src``. The default is the workspace's ``src``.
+    """
+    import os
     import subprocess
 
+    env = project_environment(project_dir)
+    if source_root is not None:
+        env["PYTHONPATH"] = os.pathsep.join((str(source_root), env["PYTHONPATH"]))
     try:
         result = subprocess.run(
             [headless_python(), "-m", "clicknick.live.rung_commands", "--export", str(script)],
             cwd=str(project_dir),
-            env=project_environment(project_dir),
+            env=env,
             creationflags=NO_WINDOW,
             capture_output=True,
             text=True,
@@ -529,6 +537,33 @@ def _export_to(project_dir: Path, folder: Path) -> Path:
         # Name the script that the user has. The copy is gone by the time they read this.
         raise ValueError(str(exc).replace(str(copy), str(script))) from None
     return folder / "csv_output"
+
+
+def backup_differs_from_click(project_dir: Path, click_dir: Path) -> bool:
+    """Return whether the newest backup of ``src/plc`` holds rungs that CLICK's last save lacks.
+
+    A build backs up the edits before every save that replaces them, so most backups hold
+    rungs that CLICK already has. This exports the backup to a temporary folder and compares
+    it with *click_dir*, as Review Changes would. Return False without a backup, and when
+    the export or the comparison fails.
+    """
+    from ..services.project_workspace import plc_backup_dir
+
+    backup = plc_backup_dir(project_dir)
+    if not backup.is_dir():
+        return False
+    try:
+        with tempfile.TemporaryDirectory(prefix="clicknick_backup_") as folder:
+            script = _export_script(project_dir)
+            copy = Path(folder) / script.name
+            copy.write_bytes(script.read_bytes())
+            _run_script(project_dir, copy, source_root=backup.parent)
+            _programs, comparison = _read_proposal(Path(folder) / "csv_output", click_dir)
+    except (OSError, ValueError):
+        return False
+    return bool(comparison.missing_in_click) or any(
+        change.differs for change in comparison.changes.values()
+    )
 
 
 def _run_export(project_dir: Path) -> Path:
@@ -710,6 +745,10 @@ def _cmd_diff(ctx: DispatchContext, parts: list[str]) -> str:
         blocks.append(f"only in CLICK: {only}")
     elif not any(differs for _text, differs in found):
         blocks.insert(0, "(no changes)")
+    from .tag_commands import unstaged_tags_note
+
+    if note := unstaged_tags_note(ctx, project_dir):
+        blocks.append(note)
     return "\n".join(blocks)
 
 
@@ -820,7 +859,12 @@ def _cmd_apply(ctx: DispatchContext, parts: list[str]) -> str:
     ctx.staged_rungs = staged_rungs
     if ctx.record_staged_rungs is not None:
         ctx.record_staged_rungs(staged_rungs)
-    return f"OK: wrote ladder CSVs to {pending_dir}\n{proposal_status}"
+    from .tag_commands import stage_tags_for_rung_apply
+
+    reply = f"OK: wrote ladder CSVs to {pending_dir}\n{proposal_status}"
+    if staged := stage_tags_for_rung_apply(ctx, project_dir):
+        reply += f"\n{staged}"
+    return reply
 
 
 _SUBCOMMANDS = {
