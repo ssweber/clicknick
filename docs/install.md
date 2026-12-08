@@ -23,9 +23,7 @@ uv tool install clicknick --python 3.14
 clicknick
 ```
 
-Keep `--python 3.14` in the command. Without it, uv may use a newer Python that ClickNick does not support yet, and install an old ClickNick, such as 0.22.1. uv shows no error, and `uv tool upgrade clicknick` does not fix it.
-
-If `uv tool upgrade clicknick` leaves you on an old version, run `uv tool install clicknick --python 3.14 --reinstall`.
+Keep `--python 3.14` in the command. Without it, uv may pick a Python that ClickNick does not support yet and install an old ClickNick, with no error. If that already happened, run `uv tool install clicknick --python 3.14 --reinstall`.
 
 To try the current release without installing it, run:
 
@@ -60,7 +58,7 @@ ClickNick connects automatically. On Windows x64, a separate database driver nor
 
 ## Pip alternative
 
-ClickNick 0.28.0 needs Python 3.13 or 3.14. Later releases also run on 3.15. On a Python that your release does not support, pip can install an old ClickNick with no error.
+ClickNick needs Python 3.13, 3.14 or 3.15. On a newer Python, pip can install an old ClickNick with no error.
 
 ```powershell
 pip install clicknick

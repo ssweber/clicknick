@@ -177,7 +177,7 @@ Sometimes ClickNick cannot read a rung from CLICK. The workspace's `src/plc/` th
 
 - **Check Program** checks only the rungs before it in that program. The report names that rung at the top. `clicknick-cli check` names it in a `NOTE:` line.
 - **The Simulator** runs that program only up to that rung. The PLC runs the rungs after it. While the program runs, a notice at the top of the Simulator names the rung. If only the rungs after it use an X or Y point, the panel can leave that point out. If the rung is inside a For loop, the Simulator does not run the program, and it tells you why.
-- **The Address Editor's filters** that read the program, such as `input:` and `upstream:`, look only at the rungs before it in that program. A notice above the table names the rung. A rung inside a For loop does not limit them.
+- **The Address Editor's filters** that read the program, such as `input:` and `upstream:`, look only at the rungs before it in that program. A notice above the table names the rung.
 - **Review Changes** shows the program's card in red. While `src/plc/` holds an `undecoded(...)` call, Review Changes refuses every program, and its message names the rung. If the rung is inside a For loop, Review Changes refuses only that program.
 
 To fix it, click that rung's number in CLICK to select the rung. Then paste the rung again from your own copy of the program, and save. If you only click into the rung's logic, CLICK pastes above the rung and keeps it.
