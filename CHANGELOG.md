@@ -8,7 +8,9 @@
 
 ## Unreleased
 
-Review Changes now draws your rungs as CLICK draws them, side by side, and marks only what changed: the contact, the wire, or the one value in a Timer that went from 500 to 750. Then it walks you through each paste. It checks the rungs that you select when you press <kbd>Ctrl</kbd>+<kbd>C</kbd>, syncs your tags first, and keeps the step's buttons at the bottom right, as ClickNick's other windows do. ClickNick also runs on Python 3.15. Read Breaking changes if your workspace has a `:named_array` block.
+Review Changes now draws your rungs as CLICK draws them, side by side, and marks only what changed: the contact, the wire, or the one value in a Timer that went from 500 to 750. Then it walks you through each paste, and checks the rungs that you select when you press <kbd>Ctrl</kbd>+<kbd>C</kbd>. ClickNick also runs on Python 3.15. Read Breaking changes if your workspace has a `:named_array` block.
+
+![Review Changes drawing a rung as CLICK does, with only the timer's setpoint (500 to 750 ms) and its comment marked](https://raw.githubusercontent.com/ssweber/clicknick/7c82e51/docs/assets/review-changes.png)
 
 ### Breaking changes
 
@@ -18,7 +20,7 @@ Review Changes now draws your rungs as CLICK draws them, side by side, and marks
 
 - **Review Changes draws the rungs.** **In CLICK now** on the left and **After the paste** on the right draw each rung as CLICK does, with the nicknames of each side and the rung numbers that CLICK shows at that step. In a changed rung, only the contacts, wires, comment and instruction values that differ are marked, red on the left and green on the right. Rest the pointer on a rung to see its pyrung code. A bar such as **▲ 5 more** shows the unchanged rungs around a change. [Help: Review Changes](https://pyrung.com/clicknick/help/#review-changes)
 - **The Ctrl+C check.** Select the rungs in CLICK and press <kbd>Ctrl</kbd>+<kbd>C</kbd>. If CLICK's copy matches the red rungs, ClickNick puts the new rungs on the clipboard and the step shows a green ✓. If it does not match, the step says what you copied, and the clipboard keeps your copy. **Copy** still works without the check.
-- **The Tags row.** Review Changes for the workspace starts with a **Tags** row. It shows the Address Editor's table of the edits that CLICK's database does not have yet, such as the nicknames that your new rungs use. Click **Sync** before you paste, so that the pasted rungs show their nicknames. `clicknick-cli rung apply`, and so the Workspace's **Review Changes** button, now stages the edits in `src/plc/tags.py` first.
+- **The Tags row.** Review Changes for the workspace starts with a **Tags** row. It shows the Address Editor's table of the edits that CLICK's database does not have yet, such as the nicknames that your new rungs use. Click **Sync** before you paste, so that the pasted rungs show their nicknames.
 - **Copy Diff** copies a difference as markdown, to paste into a chat or an issue. Right-click a changed rung for **Copy this difference**.
 - **Restore Edits from Backup...**, in the Workspace's **Options** menu, puts back your workspace edits after a save in CLICK or **Reload from CLICK** replaced them. Before, only `clicknick-cli restore` did this.
 - **Options > Ignore comment spacing** is on each time Review Changes opens. Rungs whose comments differ only in spaces, tabs or blank lines at the start or end no longer show as changes. Leading zeros of a hex constant in a Compare contact or a Copy into DH no longer count either.
@@ -27,8 +29,7 @@ Review Changes now draws your rungs as CLICK draws them, side by side, and marks
 
 ### Changed
 
-- **The Review Changes window.** The files are cards in a list on the left. A bold line at the top says what to do. The full card and the toolbar sit under the panes, and the button that does the step is blue, at the bottom right. **Steps ▴** or <kbd>F1</kbd> opens the card. **Options** holds the Copy choice and the other settings. The window opens at 85% of your screen and fits a laptop at 150% scaling.
-- **Keep as is** on the left pane and **Use change** on the right pane replace the **Take this difference** checkbox.
+- **The Review Changes window.** The files are cards in a list on the left. A bold line at the top says what to do, and the button that does it is blue, at the bottom right. **Steps ▴** or <kbd>F1</kbd> opens the full card. **Keep as is** and **Use change** on the pane headings replace the **Take this difference** checkbox.
 - A difference that replaces several CLICK rungs is one step: select all the rungs that the step names and paste over them. 0.28.0 told you to paste over the first rung and then delete the others. If you copied a step and leave it without **Next**, ClickNick asks whether you pasted it, because a second paste can replace good rungs. Review Changes also warns you if a paste leaves CLICK with fewer End or Return instructions.
 - The workspace has two guides from ClickNick: `README.clicknick.md` for you, and `AGENTS.clicknick.md` for an AI assistant. Your own `AGENTS.md`, `README.md` and `CLAUDE.md` each get one line that links to them. If you delete the line, the build does not add it back.
 - The **Workspace** box shows each warning that pyrung gives about CLICK's program, such as a Fill with a termination code that the Simulator skips. `clicknick-cli check` prints the same list.
@@ -37,17 +38,16 @@ Review Changes now draws your rungs as CLICK draws them, side by side, and marks
 - Updated libraries:
   - pyrung 0.21.0 to 0.23.0. [Changelog](https://github.com/ssweber/pyrung/blob/v0.23.0/CHANGELOG.md)
   - laddercodec 0.6.1 to 0.10.0. [Changelog](https://github.com/ssweber/laddercodec/blob/v0.10.0/CHANGELOG.md)
-  - pywin32 312, pyodbc 5.5.0 and executing 2.3.0, for Python 3.15, and tomlkit 0.15.3.
+  - pywin32, pyodbc and executing, for Python 3.15.
 
 ### Fixed
 
-- ClickNick runs on Python 3.15. The install instructions now name `--python 3.14`, because on a Python that ClickNick does not support yet, uv can install an old ClickNick with no error. If you are stuck on an old version, run `uv tool install clicknick --python 3.14 --reinstall`.
+- On a Python that ClickNick does not support yet, uv could install an old ClickNick with no error. The install instructions now name `--python 3.14`. If you are stuck on an old version, run `uv tool install clicknick --python 3.14 --reinstall`.
 - `clicknick-cli` no longer loses a running ClickNick that answers slowly. In 0.28.0 it could keep saying "Found no running ClickNick". After you upgrade, restart ClickNick, because `clicknick-cli` and ClickNick must both be the new version.
 - The Simulator follows a force on a system point, such as SC51, that you set in the Console. Console commands that ClickNick writes use the workspace's name for a system point, such as `rtc.month` for SD21. The filters `input:`, `output:`, `pivot:`, `upstream:` and `downstream:` now find the system points that the program uses. 0.28.0 left them out.
 - The workspace and the Simulator keep each address's Retentive setting, and the initial value of an address that is not retentive. 0.28.0 could change either.
 - The workspace keeps the comments of `:udt` and `:named_array` addresses with no nickname, and a `:named_array` no longer stops the build with a `NameError`.
 - If you save in CLICK as ClickNick starts its first build, ClickNick builds again from that save. If a program file disappears while ClickNick reads it, ClickNick leaves the workspace as it was. 0.28.0 could build from the program before the save, or without that subroutine.
-- A long state in the title of the main window's **Workspace** group no longer pushes the **Options** button out of view.
 
 ## v0.28.0 (2026-11-29)
 
