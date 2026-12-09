@@ -277,7 +277,7 @@ class MockProject:
         exec(compile(code, "<analysis>", "exec"), namespace)  # noqa: S102
         generated: Any = namespace["logic"]
 
-        tag_to_key, key_to_tag = _build_tag_addr_key_map(self.nicknames, self.rows())
+        tag_to_key, key_to_tag = _build_tag_addr_key_map(self.nicknames)
         self._publish(
             AnalysisResult(
                 dataview=generated.dataview(),

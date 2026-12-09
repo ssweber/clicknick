@@ -16,24 +16,51 @@ from pyclickplc.addresses import get_addr_key
 
 
 def settle(root: tk.Misc, seconds: float = 0.05) -> None:
-    """Let Tk run its events, idle tasks and ``after`` callbacks for *seconds*."""
-    end = time.monotonic() + seconds
-    while True:
-        root.update()
-        if time.monotonic() >= end:
-            return
-        time.sleep(0.01)
+    """Let Tk run its events, idle tasks and ``after`` callbacks for *seconds*.
+
+    This runs Tk's main loop, as the app does. A worker thread can then hand its result to the
+    Tk thread with ``after``, which fails while the main thread is outside the main loop.
+    A ``quit`` that something else queued ends the loop early.
+    """
+    after_id = root.after(max(1, int(seconds * 1000)), root.quit)
+    try:
+        root.mainloop()
+    finally:
+        root.after_cancel(after_id)
 
 
 def wait_until(
     root: tk.Misc, condition: Callable[[], Any], what: str, timeout: float = 10.0
 ) -> None:
-    """Let Tk run until *condition* returns a true value. Fail after *timeout* seconds."""
+    """Let Tk run until *condition* returns a true value. Fail after *timeout* seconds.
+
+    If *condition* raises, the loop stops and the exception is raised here. A backstop
+    ``quit`` that does not depend on the polling ends the loop in any case.
+    """
     end = time.monotonic() + timeout
-    while not condition():
-        if time.monotonic() >= end:
-            raise AssertionError(f"Waited {timeout:g} s for {what}.")
-        settle(root, 0.02)
+    raised: list[BaseException] = []
+
+    def poll() -> None:
+        try:
+            if condition() or time.monotonic() >= end:
+                root.quit()
+                return
+        except Exception as error:
+            raised.append(error)
+            root.quit()
+            return
+        root.after(10, poll)
+
+    backstop = root.after(int(timeout * 1000) + 500, root.quit)
+    root.after(0, poll)
+    try:
+        root.mainloop()
+    finally:
+        root.after_cancel(backstop)
+    if raised:
+        raise raised[0]
+    if not condition():
+        raise AssertionError(f"Waited {timeout:g} s for {what}.")
 
 
 def choose_menu(window: tk.Misc, *labels: str) -> None:
@@ -131,3 +158,63 @@ def double_click_tree_item(tree: Any, item: str) -> None:
         tree.event_generate("<ButtonPress-1>", x=x, y=y)
         tree.event_generate("<ButtonRelease-1>", x=x, y=y)
     assert tree.selection() == (item,), "The double-click did not select the item."
+
+
+def open_cell_with_text(sheet_panel: Any, row: int, column: int, text: str) -> Any:
+    """Open the cell at *row* and *column* of a Data View panel and type *text*, with no Enter.
+
+    Return the panel's table. tksheet keeps the text only while ClickNick has the focus, so
+    the table reports that the focus is in the sheet. A click on a button or a tab leaves the
+    focus in ClickNick too.
+    """
+    sheet = sheet_panel.sheet
+    sheet.see(row, column)
+    sheet.select_cell(row, column)
+    sheet.open_cell()
+    table = sheet.MT
+    assert table.text_editor.open, f"The cell at row {row}, column {column} did not open."
+    sheet.set_text_editor_value(text)
+    table.focus_get = lambda: sheet
+    return table
+
+
+def press_in_cell(table: Any, keysym: str) -> None:
+    """Press *keysym* (``"Return"``, ``"Escape"``) in the open cell editor of *table*."""
+    table.close_text_editor(SimpleNamespace(keysym=keysym))
+
+
+def click_cell(sheet_panel: Any, row: int, column: int) -> None:
+    """Press the left mouse button on the cell at *row* and *column* of a Data View panel."""
+    sheet = sheet_panel.sheet
+    sheet.see(row, column)
+    sheet.update()
+    table = sheet.MT
+    x1, y1, x2, y2 = table.get_cell_coords(row, column)
+    table.event_generate(
+        "<ButtonPress-1>",
+        x=int(x1 - table.canvasx(0) + 4),
+        y=int(y1 - table.canvasy(0) + 4),
+    )
+    table.event_generate("<ButtonRelease-1>")
+
+
+def paste_text(root: tk.Misc, sheet_panel: Any, text: str) -> None:
+    """Paste *text* into a Data View panel at its selection, as Ctrl+V does.
+
+    The text goes through the system clipboard. The clipboard holds what it held before when
+    this returns.
+    """
+    try:
+        before: str | None = root.clipboard_get()
+    except tk.TclError:
+        before = None
+    root.clipboard_clear()
+    root.clipboard_append(text)
+    try:
+        settle(root)
+        sheet_panel.sheet.MT.ctrl_v()
+        settle(root, 0.3)
+    finally:
+        root.clipboard_clear()
+        if before is not None:
+            root.clipboard_append(before)

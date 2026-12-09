@@ -180,10 +180,12 @@ def _watched() -> list[tuple[type, str, str]]:
     """
     from clicknick.views.address_editor.panel import AddressPanel
     from clicknick.views.address_editor.window import AddressEditorWindow
+    from clicknick.views.dataview_editor.panel import DataviewPanel
 
     return [
         (AddressEditorWindow, "status_var", "Address Editor status line"),
         (AddressPanel, "program_notice", "Address Editor notice above the table"),
+        (DataviewPanel, "status_label", "Data View status line"),
     ]
 
 
