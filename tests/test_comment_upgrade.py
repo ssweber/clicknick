@@ -185,27 +185,6 @@ def test_the_repairs_entry_lists_comments_to_fix_by_hand(monkeypatch):
     assert app._update_status.call_args.args[0] == "No comment upgrade staged"
 
 
-@pytest.fixture(scope="module")
-def tk_root():
-    """Yield one Tk root for the whole module. A root for each test fails intermittently."""
-    tk = pytest.importorskip("tkinter")
-    # Creating a root after another module destroyed its own sometimes fails to find
-    # init.tcl. A second try works, and only a real lack of a display should skip.
-    for attempt in range(3):
-        try:
-            root = tk.Tk()
-            break
-        except tk.TclError as exc:  # pragma: no cover - depends on the machine
-            if attempt == 2:
-                pytest.skip(f"no Tk display available: {exc}")
-    root.withdraw()
-    yield root
-    try:
-        root.destroy()
-    except tk.TclError:
-        pass
-
-
 def test_opening_the_repairs_menu_refreshes_the_upgrade_entry(tk_root):
     from clicknick.app import ClickNickApp
     from clicknick.config import AppSettings

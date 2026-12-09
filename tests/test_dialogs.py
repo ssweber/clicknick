@@ -1,7 +1,5 @@
 import gc
 
-import pytest
-
 from clicknick.views import dialogs
 
 
@@ -29,18 +27,6 @@ def _descendants(widget):
         yield from _descendants(child)
 
 
-def _with_root(tk, check) -> None:
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:  # pragma: no cover - depends on the machine
-        pytest.skip(f"no Tk display available: {exc}")
-    root.withdraw()
-    try:
-        check(root)
-    finally:
-        root.destroy()
-
-
 def _copy_then_reset_after_close(root) -> None:
     from tkinter import ttk
 
@@ -60,14 +46,13 @@ def _copy_then_reset_after_close(root) -> None:
     reset()  # This call used to raise TclError on the destroyed button.
 
 
-def test_copied_label_reset_after_the_about_dialog_closed(monkeypatch) -> None:
-    tk = pytest.importorskip("tkinter")
+def test_copied_label_reset_after_the_about_dialog_closed(tk_root, monkeypatch) -> None:
     monkeypatch.setattr(dialogs, "get_available_access_drivers", lambda: [])
     monkeypatch.setattr(dialogs.WIN32, "set_clipboard", lambda _text: None)
     try:
-        _with_root(tk, _copy_then_reset_after_close)
+        _copy_then_reset_after_close(tk_root)
     finally:
-        # Free the root and the dialog's Tk objects on this thread. If they are freed later on
+        # Free the dialog's Tk objects on this thread. If they are freed later on
         # another test's worker thread, Tcl aborts the process.
         gc.collect()
 
@@ -93,9 +78,8 @@ def _csv_fallback_texts(root) -> None:
     assert "Cancel" in texts
 
 
-def test_the_csv_fallback_dialog_says_that_cancel_goes_on_without_nicknames() -> None:
-    tk = pytest.importorskip("tkinter")
+def test_the_csv_fallback_dialog_says_that_cancel_goes_on_without_nicknames(tk_root) -> None:
     try:
-        _with_root(tk, _csv_fallback_texts)
+        _csv_fallback_texts(tk_root)
     finally:
         gc.collect()
