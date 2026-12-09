@@ -737,7 +737,7 @@ IMPORT_PROGRESS = Expect("import_progress", "TfrmProgress", f"Import - {IMPORT_M
 IMPORT_DONE = Expect("import_done", "#32770", "Import Database", MAIN)
 IMPORT_ERRORS = Expect("import_errors", "TfrmErrorList", "Import Error List", MAIN)
 # File > Export > Nickname. TagDB.dll handles both Import and Export. Two live runs on
-# 2026-11-18 dumped the export's windows (the e1 and e2 runs of the runner-export job):
+# 2026-11-18 dumped the export's windows:
 # - The Save As: confirmed by a live run on 2026-11-18. It is a #32770 titled "Save As" and
 #   owned by the main window. The runner filled its File name edit (Edit 1148 in ComboBox
 #   1148), as in the project's Save As.
@@ -2950,11 +2950,12 @@ class Run:
     def answer_cpu_type_box(self, box: Window, presses: int) -> None:
         """Press OK in *box*, wait for the Connect dialog, then wait ``CPU_TYPE_WAIT`` seconds.
 
-        *presses* counts the presses of Connect so far. Raise Aborted if *box* is not the box that says CLICK could not read the CPU type
-        (``cpu_type_ok``). The runner presses nothing in it then. Also raise Aborted, and leave
-        the box open, if *presses* is ``CPU_TYPE_TRIES``. Any other window that shows before
-        Connect can be pressed again stops the run, as it does in every wait. That includes a
-        second box with the same title.
+        *presses* counts the presses of Connect so far. Raise Aborted if *box* is not the box
+        that says CLICK could not read the CPU type (``cpu_type_ok``). The runner presses
+        nothing in it then. Also raise Aborted, and leave the box open, if *presses* is
+        ``CPU_TYPE_TRIES``. Any other window that shows before Connect can be pressed again
+        stops the run, as it does in every wait. That includes a second box with the same
+        title.
         """
         ok = cpu_type_ok(self.controls(box))
         if ok is None:

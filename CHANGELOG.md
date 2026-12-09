@@ -8,6 +8,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Export Stripped Project.** If an empty rung stands in place of a Next, the message no longer says that the loop runs on when the copy has no For above it. If you minimise ClickNick while a long message opens, the message still shows, and other windows take no input until you close it.
+- `clicknick-cli ";"`, and any command line that holds only blank commands, now fails with "no command given". 0.29.0 sent nothing and exited with code 0.
+- **Save to a CSV file.** If the path is a folder, ClickNick says so. 0.29.0 said that the file is open in another program.
+
 ## v0.29.0 (2026-12-08)
 
 Review Changes now draws your rungs as CLICK draws them, side by side, and marks only what changed: the contact, the wire, or the one value in a Timer that went from 500 to 750. Then it walks you through each paste, and checks the rungs that you select when you press <kbd>Ctrl</kbd>+<kbd>C</kbd>. ClickNick also runs on Python 3.15. Read Breaking changes if your workspace has a `:named_array` block.

@@ -27,24 +27,6 @@ tk = pytest.importorskip("tkinter")
 FIXTURES = Path(__file__).parent
 
 
-@pytest.fixture(scope="module")
-def tk_root():
-    """Yield one root for the whole module. A root for each test fails intermittently."""
-    for attempt in range(3):
-        try:
-            root = tk.Tk()
-            break
-        except tk.TclError as exc:  # pragma: no cover - depends on the machine
-            if attempt == 2:
-                pytest.skip(f"no Tk display available: {exc}")
-    root.withdraw()
-    yield root
-    try:
-        root.destroy()
-    except tk.TclError:
-        pass
-
-
 class _MockDataSource:
     supports_used_field = True
     stored_row = staticmethod(mdb_operations.stored_row)
@@ -1421,6 +1403,21 @@ def test_clearing_a_new_value_is_never_refused(editor, dialogs, tk_root):
 
     assert [row.new_value for row in panel.rows[:2]] == [None, None]
     assert dialogs.errors == []
+
+
+def test_a_rejected_paste_does_not_warn_while_a_layout_runs_the_idle_callbacks(
+    editor, dialogs, tk_root
+):
+    panel = _panel_with(editor, dialogs, tk_root, ["DS1"])
+    panel.set_modbus_columns_visible(True)
+    tk_root.update()
+
+    _paste(panel, tk_root, 0, COL_NEW_VALUE, "abc", idle=False)
+    tk_root.update_idletasks()
+    assert dialogs.errors == []
+
+    tk_root.update()
+    assert len(dialogs.errors) == 1
 
 
 def test_a_destroyed_panel_has_no_idle_warning_left(editor, dialogs, tk_root):

@@ -584,11 +584,11 @@ class DataviewPanel(ttk.Frame):
         If you typed the text in the cell editor, the panel asks for it again once tksheet has
         closed the editor. If a paste or fill supplied the value, the cell keeps its old
         value. The cell is listed in one warning that appears when the next paste starts or
-        the window is idle. Clearing a cell is never refused.
+        the event loop next runs. Clearing a cell is never refused.
         """
         if not self.sheet.MT.text_editor.open:
             if not self._rejected_pastes:
-                self._rejected_pastes_after_id = self.after_idle(self._warn_rejected_pastes)
+                self._rejected_pastes_after_id = self.after(0, self._warn_rejected_pastes)
             self._rejected_pastes.append(
                 f"{self.rows[row_idx].address}: {error or 'Invalid value'}"
             )
