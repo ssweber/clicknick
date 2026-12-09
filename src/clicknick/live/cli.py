@@ -149,7 +149,10 @@ def main() -> None:
         print(_format_help())
         return
 
-    commands = [quote_words(words) for words in _commands(args.command, parser)]
+    words_of_commands = _commands(args.command, parser)
+    if not words_of_commands:
+        parser.error("no command given")
+    commands = [quote_words(words) for words in words_of_commands]
     all_ok = True
     for command in commands:
         try:

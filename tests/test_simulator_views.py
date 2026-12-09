@@ -19,21 +19,6 @@ from clicknick.services.physical_response import response  # noqa: E402
 from clicknick.simulation_session import SimStatus  # noqa: E402
 
 
-@pytest.fixture(scope="module")
-def tk_root():
-    """Yield one Tk root for the whole module. A root per test fails intermittently."""
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:  # pragma: no cover - no display
-        pytest.skip(f"no Tk display available: {exc}")
-    root.withdraw()
-    yield root
-    try:
-        root.destroy()
-    except tk.TclError:
-        pass
-
-
 @pytest.fixture()
 def ready(tmp_path):
     project = tmp_path / "project"

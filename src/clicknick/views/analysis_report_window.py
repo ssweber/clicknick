@@ -561,4 +561,4 @@ class AnalysisReportWindow:
 
         self._text = self._build_text(main)
         self._show_data(data)
-        self._help_after_id = self.window.after_idle(self._show_first_time_help)
+        self._help_after_id = self.window.after(0, self._show_first_time_help)

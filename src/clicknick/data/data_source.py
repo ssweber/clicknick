@@ -164,6 +164,11 @@ def _write_file(path: Path, data: str) -> None:
             with open(path, "xb") as csvfile:
                 csvfile.write(encoded)
     except PermissionError as exc:
+        # Windows raises PermissionError, not IsADirectoryError, when a folder is opened
+        if path.is_dir():
+            raise IsADirectoryError(
+                f"Could not save {path.name}, because it is a folder. Choose a CSV file."
+            ) from exc
         if _is_read_only(path):
             raise PermissionError(
                 f"Could not save {path.name}, because the file is read-only. Clear its "

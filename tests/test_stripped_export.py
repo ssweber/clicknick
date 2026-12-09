@@ -1063,6 +1063,34 @@ def test_a_long_result_fits_a_window_that_tk_limits(tk_root, monkeypatch) -> Non
         font.configure(size=before)
 
 
+def test_waiting_for_a_window_that_is_destroyed_first_returns(tk_root) -> None:
+    shown = LongMessageWindow(tk_root, "Export", "Summary", "details", (0, 0, 1920, 1040))
+    shown.window.destroy()
+
+    shown.wait()
+
+
+def test_a_minimised_parent_does_not_keep_the_window_from_taking_the_grab(tk_root) -> None:
+    parent = tk.Toplevel(tk_root)
+    try:
+        parent.update()
+        shown = LongMessageWindow(parent, "Export", "Summary", "details", (0, 0, 1920, 1040))
+        parent.iconify()
+        parent.update()
+        seen: dict[str, str] = {}
+
+        def close() -> None:
+            seen["grab"] = str(shown.window.grab_current())
+            shown.window.destroy()
+
+        shown.window.after(200, close)
+        shown.wait()
+
+        assert seen["grab"] == str(shown.window)
+    finally:
+        parent.destroy()
+
+
 def test_a_message_box_shows_only_a_short_text() -> None:
     assert fits_message_box("\n".join(["line"] * 18))
     assert not fits_message_box("\n".join(["line"] * 19))
@@ -1094,8 +1122,9 @@ def test_an_empty_rung_is_explained_without_a_marker(source: _Source, tmp_path: 
 
     assert "marker" not in details
     assert (
-        "An empty rung stands in place of it. If it stands in place of a Next, the loop runs on "
-        "to a later Next or to the end of the program."
+        "An empty rung stands in place of it. If it stands in place of a Next and the copy holds "
+        "the For above it, that loop runs on to a later Next or to the end of the program. If the "
+        "For is left out, the copy has no loop there."
     ) in details
 
 

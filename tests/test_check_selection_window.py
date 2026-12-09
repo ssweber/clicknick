@@ -9,17 +9,6 @@ from clicknick.views.check_selection_window import CheckSelectionWindow
 tk = pytest.importorskip("tkinter")
 
 
-@pytest.fixture
-def tk_root():
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:
-        pytest.skip(f"no Tk display available: {exc}")
-    root.withdraw()
-    yield root
-    root.destroy()
-
-
 def _widgets(parent):
     for child in parent.winfo_children():
         yield child

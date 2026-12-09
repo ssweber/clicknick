@@ -21,24 +21,6 @@ from clicknick.widgets.import_csv_dialog import (  # noqa: E402
 )
 
 
-@pytest.fixture(scope="module")
-def tk_root():
-    """Share one Tk root across the whole module, because a root per test fails intermittently."""
-    for attempt in range(3):
-        try:
-            root = tk.Tk()
-            break
-        except tk.TclError as exc:  # pragma: no cover - depends on the machine
-            if attempt == 2:
-                pytest.skip(f"no Tk display available: {exc}")
-    root.withdraw()
-    yield root
-    try:
-        root.destroy()
-    except tk.TclError:
-        pass
-
-
 def _dialog_on(tk_root, path: Path) -> ImportCsvDialog:
     dialog = ImportCsvDialog(tk_root)
     dialog.csv_path = path

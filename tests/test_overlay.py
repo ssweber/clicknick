@@ -10,17 +10,13 @@ from clicknick.widgets.nickname_combobox import ComboboxTCLManager, NicknameComb
 tk = pytest.importorskip("tkinter")
 
 
-@pytest.fixture
-def tk_root(monkeypatch):
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:
-        pytest.skip(f"no Tk display available: {exc}")
-    root.withdraw()
-    # Each test gets a new interpreter, so the combobox Tcl overrides must be reinstalled.
-    monkeypatch.setattr(ComboboxTCLManager, "_tcl_setup_done", False)
-    yield root
-    root.destroy()
+@pytest.fixture(scope="module", autouse=True)
+def _install_combobox_tcl(tk_root):
+    # The overrides belong to this module's interpreter, so install them again once. A second
+    # install into the same interpreter fails, because the first one renamed a Tk command.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ComboboxTCLManager, "_tcl_setup_done", False)
+        yield
 
 
 @pytest.fixture

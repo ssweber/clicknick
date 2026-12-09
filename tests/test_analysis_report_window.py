@@ -54,7 +54,7 @@ def test_first_time_help_is_remembered_and_help_button_reopens_it(report_window,
         lambda title, text, **kwargs: messages.append((title, text)),
     )
     window = report_window()
-    window.window.update_idletasks()
+    window.window.update()
     assert len(messages) == 1
     assert messages[0][0] == "First-Time Tips"
     assert "core set" in messages[0][1]
@@ -63,11 +63,28 @@ def test_first_time_help_is_remembered_and_help_button_reopens_it(report_window,
     assert "Save in CLICK" in messages[0][1]
     window.window.destroy()
     reopened = report_window()
-    reopened.window.update_idletasks()
+    reopened.window.update()
     assert len(messages) == 1
     reopened._help_btn.invoke()
     assert len(messages) == 2
     assert messages[1] == ("Check Program Help", messages[0][1])
+
+
+def test_first_time_help_does_not_open_while_a_layout_runs_the_idle_callbacks(
+    report_window, monkeypatch
+):
+    messages = []
+    monkeypatch.setattr(
+        "clicknick.views.analysis_report_window.messagebox.showinfo",
+        lambda title, text, **kwargs: messages.append(title),
+    )
+    window = report_window()
+
+    window.window.update_idletasks()
+    assert messages == []
+
+    window.window.update()
+    assert messages == ["First-Time Tips"]
 
 
 def test_help_settings_failure_does_not_prevent_report_display(report_window, tmp_path):

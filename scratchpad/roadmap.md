@@ -103,11 +103,6 @@ steps, and Sync racing a CLICK save.
 
 These are step 4 of the order. They go in small branches that group the items by file.
 
-- Export Stripped Project: if a For is left out and its Next becomes an empty rung, the message says that the
-  loop runs on. The copy has no such loop (`_missing_details` in `services/stripped_export.py`, and the help).
-- Export Stripped Project: if the user minimises ClickNick as the long message opens, other windows take input
-  until ClickNick is restored. If that window is then destroyed, `wait()` in `widgets/long_message.py` raises
-  `TclError`.
 - The ScrWatcher's retry for files that vanish and come back unchanged: it can queue one build too many, and it
   covers neither SC_.mdb missing at a lookup nor a locked Scr file. The analysis then stays failed until a save or
   retry (`_on_files_returned`, `_analysis_paths` in `connection_session.py`).
@@ -128,23 +123,17 @@ These are step 4 of the order. They go in small branches that group the items by
   run again.
 - The Address Editor sets its filter notice only in `_apply_filters`. When a build finishes, it recomputes
   neither the notice nor the rows, so a notice can name a rung that the new build no longer has.
-- `tests/test_live_server.py` (`_session_in`, the "folder gone" case) sets the private `AnalysisService._status`
-  and `_project_dir`. Use a stand-in such as `_UnbuiltAnalysis` in `tests/test_live_rung_apply.py`.
 - The Simulator has no way to clear the PLC data file once you pick one.
 - A bad PLC data file picked while the Simulator is off shows no message until Start.
 - A failed program write shows no banner while a build runs.
 - Review Changes, part 2 of layout B2: a list at the left with each program and its steps, and a box to take or skip
   each one. It replaces the program list, the ◀ ▶ buttons and Take this difference. The layout and the images
   are in `../clicknick-wt/buildbot/jobs/review-redesign/` (`RESULTS.md`, `layout-b2.html`).
-- `after_idle` opens a box in `views/dataview_editor/panel.py` (`_warn_rejected_pastes`) and in
-  `views/analysis_report_window.py` (`_show_first_time_help`). A Review Changes layout calls `update_idletasks`,
-  which runs the idle callbacks. So such a box can open in the middle of the layout. Open each box from a timer
-  (`after`) instead.
+- `reopen_rejected_edit` in `views/dataview_editor/panel.py` still opens its "Invalid New Value" box from
+  `after_idle`. A layout that calls `update_idletasks` runs idle callbacks, so the box can open in the middle of
+  the layout. Open it from a timer (`after`), as `_warn_rejected_pastes` does.
 - Open question: should closing Review Changes ask, when a copied step has not had **Next**? It does not ask. The
   next window does not know about the copy, so it can offer the same paste again.
-- Stale text: the docstring at `tests/test_analysis_service.py:126` says that pyrung refuses the row (pyclickplc's
-  `read_csv` does). The `EXPORT_SAVE` comment in `devtools/click_runner.py` names a live run and its job. A
-  docstring line near `devtools/click_runner.py:2398` is 137 columns.
 - These parts of `app.py` are candidates for a later split: the Tools and Repairs menu actions, launching
   Review Changes and Compare with, `_export_pyrung_project`, and the unused `_check_odbc_drivers_and_warn`.
 - `jobs/hw-round/hw_write.py` and `jobs/fill-binary/fill_write.py` import `rung_fingerprint`, which ClickNick
@@ -163,18 +152,8 @@ These are step 4 of the order. They go in small branches that group the items by
 - In the Data View Editor, a nickname that is also an address resolves two ways. With the nickname `DS5` on
   DS100, the Nickname box inserts DS100, but typing `DS5` in the address cell gives DS5, because
   `_display_address` (`views/dataview_editor/panel.py:82`) tries the address first.
-- `clicknick-cli ";"`, or any command line with only blank commands, sends nothing and exits 0. `_commands`
-  (`live/cli.py:73`) drops the empty commands after `main` checks that a command was given.
 - Save to a CSV file writes only pyclickplc's six columns (`format_csv`, `data/data_source.py:338`). Any other
   column in the user's file is lost. Say so in the help, or keep the columns.
-- A folder at the CSV path gets the message that the file "is open in another program" (`_write_file`,
-  `data/data_source.py:147`), because opening a folder raises `PermissionError` and `_is_read_only` is false.
-  Read from the code. No one has reproduced it.
-- `tests/conftest.py`'s `tk_root` fails when Tk cannot start, but eight test modules catch `TclError` and skip:
-  `test_annotation_dialog.py`, `test_check_selection_window.py`, `test_comment_upgrade.py`,
-  `test_dataview_editor.py`, `test_dialogs.py`, `test_import_csv_dialog.py`, `test_overlay.py` and
-  `test_simulator_views.py`. Make them use `tk_root`.
-- `utils/debug_trace.py` is imported only by itself. Delete it.
 - When the CLICK window is not focused, a project change with a cell mid-edit shows "Cell Being Edited" and
   then "Project Changed", one after the other. One message would be clearer.
 - The connection watch waits only while `DataSession.close` asks whether to save (`confirming_close`,

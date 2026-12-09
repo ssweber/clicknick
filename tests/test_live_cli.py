@@ -148,6 +148,20 @@ def test_an_unclosed_quote_sends_nothing(monkeypatch, store, capsys):
     assert "No closing quotation" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("argv", [[";"], [" ; ;"], [";", ";"], ["-s", "MyProject", ";"]])
+def test_a_command_line_of_blank_commands_is_refused(monkeypatch, capsys, argv):
+    sent: list[str] = []
+    monkeypatch.setattr(cli, "send_command", lambda label, text: (sent.append(text), (True, ""))[1])
+    monkeypatch.setattr(sys, "argv", ["clicknick-cli", *argv])
+
+    with pytest.raises(SystemExit) as exited:
+        cli.main()
+
+    assert exited.value.code == 2
+    assert sent == []
+    assert "no command given" in capsys.readouterr().err
+
+
 # Each example in the module docstring, as the user types it, with the command it sends.
 _EXAMPLES = {
     "ping": "ping",

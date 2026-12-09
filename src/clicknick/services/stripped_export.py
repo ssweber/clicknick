@@ -128,7 +128,9 @@ class StrippedExport:
         if "empty" in places:
             lines.append(
                 f"An empty rung stands in place of {_which(places, 'empty')}. If it stands in "
-                "place of a Next, the loop runs on to a later Next or to the end of the program."
+                "place of a Next and the copy holds the For above it, that loop runs on to a "
+                "later Next or to the end of the program. If the For is left out, the copy has "
+                "no loop there."
             )
         return "\n".join(lines)
 
