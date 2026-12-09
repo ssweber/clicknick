@@ -519,15 +519,11 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
   connection.
 - Type in a Dataview cell, switch to CLICK and back: closing the tab and the window each ask; Ctrl+S writes the
   typed address to the .cdv; closing ClickNick asks about the Dataview.
-- (4b) Simulator or PLC connected: type 100 in DS1's New Value, click Write All without Enter -> 100 is written.
 
 ### Small fixes (4b unless noted)
-- Dataview: type abc in DS1 New Value + Enter -> warning, cell reopens with abc; Write with the cell open sends
-  nothing; clicking another cell while it is open does not loop the warning; Esc restores the old value.
 - CLICK window closed, CSV loaded from its temp folder -> Dataview Open/Save As start in the last-used folder or
   Documents. (CLICK)
 - Simulator: run 10m, close, reopen, Pop out works.
-- Dataview: rejected New Value (abc) open, click another tab -> warning shows, no stuck editor.
 - CLICK window closed (temp folder deleted), Save on a tab opened from its DataView folder -> asks where to
   save. (CLICK)
 
@@ -537,5 +533,3 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
 ### Leftovers
 - Save the PLC data file while a RUN Time Edit is in flight -> the simulation restarts from the data file right
   after "OK - the simulation runs the new program." (Hard to hit by hand; a mock can time it.)
-- (4b) Dataview: paste a column with some invalid New Values (and Fill one invalid value over a selection) ->
-  valid cells applied, one "Invalid New Value" warning listing the rejected cells.
