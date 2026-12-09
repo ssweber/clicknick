@@ -122,4 +122,13 @@ def test_csv_save_reports_the_rows_edited(app, mock_project, notices) -> None:
 - A check that starts a simulation must not clash with another simulation on this computer, because both
   would listen on Modbus port 502. Set a free port with `SimulationSession.set_modbus_port()` before
   `turn_on()`.
+- A check of the Simulator uses `make_rig` from `tests/user_checks/sim_rig.py`. Import it into the test
+  module as a fixture. It opens the real Simulator window for a mock project. The simulation runs pyrung and
+  listens on a Modbus port of its own. `Rig.save()` is a save in CLICK. `Rig.wait()` and `Rig.settle()` let Tk
+  run its main loop. The simulation posts its work from other threads with `root.after`. Tk refuses that
+  while only `root.update()` runs, and the simulation then stays in STARTING.
+- `MockProject.save()` writes the workspace with the analysis build's own code, so the workspace has the
+  same files as the app's, `csv/nicknames.csv` included.
+- `MockProject.save()` takes `address_edits` to change the nickname or comment of an address after the
+  TagMap wrote them.
 - When a check passes, delete its item from the roadmap's "Open user checks".

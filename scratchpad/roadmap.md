@@ -123,6 +123,26 @@ These are step 4 of the order. They go in small branches that group the items by
   run again.
 - The Address Editor sets its filter notice only in `_apply_filters`. When a build finishes, it recomputes
   neither the notice nor the rows, so a notice can name a rung that the new build no longer has.
+- Waits on pyrung. A user moves a linked nickname to another address in CLICK and leaves its
+  `[link=..., on_delay=...]` comment on the old address, which then has no nickname. After a RUN Time Edit, the
+  Simulator drops the link, and its delay with it. ClickNick shows no notice. pyrung's nickname reader reads
+  `link=` only for a row that has a nickname, so the generated tags.py gives the slot a comment and no link.
+  pyrung's session ruled on 2026-12-09 that the fix is pyrung's: its reader will read `link=` from the comment of
+  a slot with no nickname. Until then ClickNick keeps the "unlinked" drop hidden (`_DECLARED_NO_LOSS` in
+  `services/program_carry.py`). Once ClickNick pins the pyrung release with the fix, check that
+  `linked_feedbacks` (`services/link_annotation.py`) agrees with pyrung, and remove the xfail mark from
+  `test_moving_only_a_linked_nickname_leaves_the_link_on_the_comments_address`.
+- ClickNick's to fix (`plan_carry` in `services/program_carry.py`). A user swaps the nicknames of two
+  addresses that have link comments, leaves the comments, saves in CLICK and clicks RUN Time Edit while both
+  enables are on. Both delays end at the write, and both feedbacks turn on at once. The two names still declare
+  links in the new program, so `plan_carry` plans no move for either coil (`feedback in linked`), and pyrung
+  carries each coil by name. pyrung carries a coil only if its enable and trigger are the same as before
+  (`Harness._coil_wiring` and `_seed_bool_state` in pyrung's `core/harness.py`). Here each name now reads the
+  other enable, so pyrung settles both coils as if their enables had been on for a long time. The fix: let a
+  coil follow its name only when the name's new link reads the same enable. Otherwise plan the move onto the
+  address's new name, as `plan_carry` does for a name that the new program does not link. `linked_feedbacks`
+  then has to return each name's enable as well. The check
+  `test_swapping_only_the_nicknames_leaves_each_link_on_its_comments_address` is marked xfail until the fix.
 - The Simulator has no way to clear the PLC data file once you pick one.
 - A bad PLC data file picked while the Simulator is off shows no message until Start.
 - A failed program write shows no banner while a build runs.
@@ -494,18 +514,12 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
 - "CLICK saved a new program" after Stage nicknames + Sync + paste + CLICK save: one Write click is enough now
   (fixed in 418a132); check the wording of any second notice.
 
-### Simulator unassigned I/O (4b)
-- Program using X101-X108 and Y101-Y108 with no module -> one dashed 'Expansion 1 - unassigned' card in order;
-  X201 only -> input placeholder between real cards; switches drive, LEDs show; switch positions kept when a
-  module is later configured.
-
 ### Simulator planned reload (4b)
-- Write in STOP -> stays in STOP; the next RUN clears non-retentive values.
 - With pyrung 0.15.2 installed: a write is refused with the "pyrung 0.16.0 or later" notice and offers Restart.
   (Needs a second environment.)
-- A link saved in a comment: rename its nickname, save, write -> its timing carries on. Swap two linked
-  nicknames together with their comments -> each keeps its own state. Move only the nickname (comment stays) ->
-  the link stays on the comment's address. Check the notice wording each time.
+- A link saved in a comment: move only the nickname (comment stays) -> the link stays on the comment's address.
+  The check `test_moving_only_a_linked_nickname_leaves_the_link_on_the_comments_address` is marked xfail until
+  pyrung's fix (Small follow-ups). Delete this item when the check passes.
 
 ### Temp folder and Dataview
 - Two CLICK windows open -> Verify checks only the connected window's .cdv files (listing already passed).
@@ -523,13 +537,8 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
 ### Small fixes (4b unless noted)
 - CLICK window closed, CSV loaded from its temp folder -> Dataview Open/Save As start in the last-used folder or
   Documents. (CLICK)
-- Simulator: run 10m, close, reopen, Pop out works.
 - CLICK window closed (temp folder deleted), Save on a tab opened from its DataView folder -> asks where to
   save. (CLICK)
 
 ### Export Stripped Project
 - With many left-out rungs on a screen at 150% scaling, the long message shows its OK button.
-
-### Leftovers
-- Save the PLC data file while a RUN Time Edit is in flight -> the simulation restarts from the data file right
-  after "OK - the simulation runs the new program." (Hard to hit by hand; a mock can time it.)
