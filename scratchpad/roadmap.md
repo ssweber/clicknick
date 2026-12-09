@@ -101,6 +101,9 @@ Do each when a branch next touches its file.
 - Review Changes, part 2 of layout B2: a list at the left with each program and its steps, and a box to take or skip
   each one. It replaces the program list, the ◀ ▶ buttons and Take this difference. The layout and the images
   are in `../clicknick-wt/buildbot/jobs/review-redesign/` (`RESULTS.md`, `layout-b2.html`).
+- `reopen_rejected_edit` in `views/dataview_editor/panel.py` still opens its "Invalid New Value" box from
+  `after_idle`. A layout that calls `update_idletasks` runs idle callbacks, so the box can open in the middle of
+  the layout. Open it from a timer (`after`), as `_warn_rejected_pastes` does.
 - Open question: should closing Review Changes ask, when a copied step has not had **Next**? It does not ask. The
   next window does not know about the copy, so it can offer the same paste again.
 - These parts of `app.py` are candidates for a later split: the Tools and Repairs menu actions, launching
