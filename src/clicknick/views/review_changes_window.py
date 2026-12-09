@@ -2540,7 +2540,25 @@ class ReviewChangesWindow(tk.Toplevel):
             mark, foreground = _ICON_ONLY_IN_CLICK, _FG_ONLY_IN_CLICK
         elif self._has_legacy(name):
             background, foreground = _BG_LEGACY, _FG_LEGACY
-        return FileCard(mark, name, self._detail(name, rungs), description, background, foreground)
+        return FileCard(
+            mark,
+            name,
+            self._detail(name, rungs),
+            description,
+            background,
+            foreground,
+            up_to_date=self._up_to_date(name),
+        )
+
+    def _up_to_date(self, name: str) -> bool:
+        """Return whether the file's card goes in the list's Up to date group.
+
+        The file's card says "Up to date", or the Tags row says "Synced". A Tags row that says
+        "needs CLICK's database" stays out of the group.
+        """
+        if name == _TAGS_NAME:
+            return self._tags_unsynced == 0
+        return self._matches_click(name)
 
     def _update_highlights(self) -> None:
         self._files.show([self._file_card(idx) for idx in range(len(self._items))])

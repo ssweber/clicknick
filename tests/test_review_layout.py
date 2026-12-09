@@ -2637,6 +2637,174 @@ def test_the_arrow_keys_and_a_click_choose_a_file(review) -> None:
     assert edges == [2 if index == main else 1 for index in range(len(names))]
 
 
+def test_the_files_that_are_up_to_date_wait_under_the_others_in_a_closed_group(review) -> None:
+    click = _coils(1, 5)
+    same = {"Pump": _coils(1, 2), "Tank": _coils(1, 2)}
+    window = review(
+        "900x600",
+        click,
+        [click[0], *_coils(40, 41), click[-1]],
+        click_only=same,
+        fit_list=True,
+        Fill=_coils(1, 2),
+        **same,
+    )
+    files = window._files
+    names = [name for name, *_ in window._items]
+    up_to_date = ["subroutines/Pump.csv", "subroutines/Tank.csv"]
+    needing = [name for name in names if name not in up_to_date]
+    assert needing and all(name in names for name in up_to_date)
+
+    def shown() -> list[str]:
+        """Return the names of the cards in view, from the top."""
+        views = [files._views[index] for index in files.order()]
+        mapped = [view for view in views if view.frame.winfo_ismapped()]
+        return [view.card.name for view in sorted(mapped, key=lambda v: v.frame.winfo_y())]
+
+    # The files that need work come first, in the order of the rows
+    assert [names[index] for index in files.order()] == needing + up_to_date
+    # The group is closed. Its heading counts the files, and the line under it names them.
+    assert not files.opened
+    assert files._group.title.cget("text") == "▸ Up to date (2)"
+    # A line break may stand only where a space stands between two names
+    listed = files._group.names.cget("text").replace("\n", " ")
+    assert listed == "subroutines/Pump.csv, subroutines/Tank.csv"
+    assert shown() == needing
+    last = files._views[names.index(needing[-1])].frame
+    assert files._group.frame.winfo_y() > last.winfo_y()
+
+    # End reaches the last file that is up to date, and opens the group
+    assert _run_key(files.canvas, "<End>") == "break"
+    _settle(window)
+    assert files.opened
+    assert files.selected == names.index(up_to_date[-1]) == window._current_idx
+    assert shown() == needing + up_to_date
+    assert not files._group.names.winfo_ismapped()
+    assert files._group.title.cget("text") == "▾ Up to date (2)"
+    # Up goes back through the files in the order that they show. The user opened the group
+    # with End, so it stays open when the selection leaves it.
+    _run_key(files.canvas, "<Up>")
+    _settle(window)
+    assert files.selected == names.index(up_to_date[0])
+    _run_key(files.canvas, "<Up>")
+    _settle(window)
+    assert files.selected == names.index(needing[-1])
+    assert files.opened
+
+    # A click on the heading closes the group, and another opens it
+    files._group.title.event_generate("<Button-1>")
+    _settle(window)
+    assert not files.opened and shown() == needing
+    files._group.title.event_generate("<Button-1>")
+    _settle(window)
+    assert files.opened and shown() == needing + up_to_date
+
+    # A click on the heading leaves the group open while the selected card is in it
+    _run_key(files.canvas, "<Down>")
+    _settle(window)
+    assert files.selected == names.index(up_to_date[0])
+    files._group.title.event_generate("<Button-1>")
+    _settle(window)
+    assert files.opened and files._views[files.selected].frame.winfo_ismapped()
+    # A second click takes the first back, and a third closes it again
+    files._group.title.event_generate("<Button-1>")
+    _settle(window)
+    assert files._user_opened
+    files._group.title.event_generate("<Button-1>")
+    _settle(window)
+    assert not files._user_opened and files.opened
+    # The user closed it, so it closes once the selection leaves it
+    _run_key(files.canvas, "<Up>")
+    _settle(window)
+    assert not files.opened and shown() == needing
+    files._group.title.event_generate("<Button-1>")
+    _settle(window)
+    assert files.opened
+
+    # A file that is no longer up to date goes back to its place among the others
+    files.show([replace(card, up_to_date=card.name == up_to_date[1]) for card in files.cards])
+    _settle(window)
+    assert files._group.title.cget("text") == "▾ Up to date (1)"
+    in_order = [name for name in names if name != up_to_date[1]]
+    assert shown() == [*in_order, up_to_date[1]]
+
+    # A selected file that comes to match CLICK opens the closed group, so its card stays in view
+    files._group.title.event_generate("<Button-1>")
+    _settle(window)
+    assert not files.opened
+    selected = files.selected
+    assert selected is not None and not files.cards[selected].up_to_date
+    files.show(
+        [
+            replace(card, up_to_date=card.up_to_date or index == selected)
+            for index, card in enumerate(files.cards)
+        ]
+    )
+    _settle(window)
+    assert files.opened and files.selected == selected
+    assert files._views[selected].frame.winfo_ismapped()
+    # The group opened only for the selection, so it closes when the selection leaves it
+    files.select(names.index(needing[0]))
+    _settle(window)
+    assert not files.opened
+
+
+def test_a_save_that_makes_the_current_file_match_leaves_the_group_closed(
+    review, tmp_path: Path
+) -> None:
+    click = _coils(1, 5)
+    window = review(
+        "900x600",
+        click,
+        [click[0], *_coils(40, 41), click[-1]],
+        fit_list=True,
+        Fill=_coils(1, 2),
+    )
+    files = window._files
+    names = [name for name, *_ in window._items]
+    current = names[window._current_idx]
+    assert current == "subroutines/Fill.csv" and not files.opened
+    # CLICK saves Fill as the folder has it. Main still differs, so the window stays open.
+    saved = tmp_path / "saved"
+    (saved / "subroutines").mkdir(parents=True)
+    write_csv(saved / "main.csv", list(click))
+    write_csv(saved / "subroutines" / "Fill.csv", _coils(1, 2))
+    old = window._get_saved_program()
+    program = SavedProgram(old.session, generation=2, save_count=1, csv_dir=saved, note="")
+    window._get_saved_program = lambda: program
+
+    window._on_saved_program_changed(program)
+    _settle(window)
+
+    assert [card.name for card in files.cards if card.up_to_date] == [current]
+    assert names[window._current_idx] == "main.csv" == names[files.selected]
+    assert not files.opened
+    assert not files._views[names.index(current)].frame.winfo_ismapped()
+
+
+@pytest.mark.parametrize("width", [60, 120, 200, 400])
+def test_the_group_breaks_its_names_only_between_names(review, width: int) -> None:
+    click = _coils(1, 3)
+    same = {name: _coils(1, 2) for name in _PROGRAMS}
+    window = review("900x600", click, [click[0], *_coils(40, 41)], click_only=same, **same)
+    group = window._files._group
+    names = [name for name, *_ in window._items if name.startswith("subroutines/")]
+    assert len(names) == len(_PROGRAMS)
+
+    group.wrap(width)
+    font = tkfont.nametofont("TkDefaultFont")
+    lines = group.names.cget("text").split("\n")
+    room = group._room
+
+    for line in lines:
+        assert font.measure(line) <= room, line
+        # Each line holds whole names only, unless one name is too wide for a line
+        for part in line.split(", "):
+            assert part.rstrip(",") in names or part.endswith("…"), part
+    if all(font.measure(f"{name},") <= room for name in names):
+        assert " ".join(lines) == ", ".join(names)
+
+
 def test_a_card_shows_the_mark_the_rung_count_and_what_changed(review) -> None:
     click = _coils(1, 5)
     window = review(
