@@ -61,12 +61,12 @@ docs = [
 [package.metadata]
 requires-dist = [
     { name = "executing", specifier = "==2.3.0" },
-    { name = "laddercodec", specifier = "==0.10.0" },
+    { name = "laddercodec", specifier = "==0.11.0" },
     { name = "pyclickplc", specifier = "==0.13.1" },
     { name = "pymodbus", specifier = "==3.12.1" },
     { name = "pyodbc", specifier = "==5.5.0" },
     { name = "pyrsistent", specifier = "==0.20.0" },
-    { name = "pyrung", specifier = "==0.23.0" },
+    { name = "pyrung", specifier = "==0.24.0" },
     { name = "pywin32", specifier = "==312" },
     { name = "tksheet", specifier = "==7.6.0" },
     { name = "tomlkit", specifier = "==0.15.3" },
@@ -130,11 +130,11 @@ wheels = [
 
 [[package]]
 name = "laddercodec"
-version = "0.10.0"
+version = "0.11.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/85/63/2c60a8ab9422ee20b9c51024c97029b1ca9283317789c0a900dd10dcd324/laddercodec-0.10.0.tar.gz", hash = "sha256:cd8771fab5b0c305249aebf4eb848c820960b2d76fe1c32f5f4f4548fbfd4e9e", size = 3365583, upload-time = "2026-12-06T14:09:20.689Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e4/ea/8ff6cbca8f9bdadbe898bd39e9c0bd21b537784670c7529051d58aa894b6/laddercodec-0.11.0.tar.gz", hash = "sha256:c548e5836fcc3644277484c48756672f0229b8b0f91e81e0e08b3afc28aa84d6", size = 3434697, upload-time = "2026-12-09T21:55:36.406Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9a/a2/67516c3fe287734457ed33333ca981ed71df956f4eb45d0129d9ec451117/laddercodec-0.10.0-py3-none-any.whl", hash = "sha256:9527209251882e2f0b75303867ef89b799c9c80d373bc636770b5acf62ef1ecc", size = 424128, upload-time = "2026-12-06T14:09:18.708Z" },
+    { url = "https://files.pythonhosted.org/packages/bc/65/9e5ed32393e1900b021dac8853b07dc5ec471c23ffefeae1ef18aa8181ad/laddercodec-0.11.0-py3-none-any.whl", hash = "sha256:8670f0210851f5d6943e7d7ec71b379c669a5bf8121dfe5290c957b47c31d001", size = 446809, upload-time = "2026-12-09T21:55:34.248Z" },
 ]
 
 [[package]]
@@ -369,7 +369,7 @@ wheels = [
 
 [[package]]
 name = "pyrung"
-version = "0.23.0"
+version = "0.24.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "executing" },
@@ -379,9 +379,9 @@ dependencies = [
     { name = "pyrsistent" },
     { name = "tomlkit" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/20/7c/1cc8d25ec6e7b88e0718c4b0f07623e64c1eb3bc32b5cd22da6814c83c43/pyrung-0.23.0.tar.gz", hash = "sha256:310d2cc10117ad2a9d9067ce18643fa2b8d73051c94f108300710e57748a174f", size = 5791503, upload-time = "2026-12-08T15:55:00.292Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8f/05/4bb7b9373db71003230b0ffde551221e2bf9fd744afcd59a7bdb094e80a2/pyrung-0.24.0.tar.gz", hash = "sha256:4d60ddd219fe3e4f62013445ab32d413674793d2308826dac0a56104a7f80279", size = 5803463, upload-time = "2026-12-09T22:54:06.432Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/29/a6/d81b8367d984a93b77fb22c706aaae9795236e10302106cc00dcfece9799/pyrung-0.23.0-py3-none-any.whl", hash = "sha256:a4b1637acb2e87a89a7b202db9c6df65f97e581f70b9ceaaab40fe0f742f6368", size = 2140198, upload-time = "2026-12-08T15:54:58.609Z" },
+    { url = "https://files.pythonhosted.org/packages/1d/f6/166828c1b8207aa917b174b3b778da8de218aac51e586877a2164afc0b4d/pyrung-0.24.0-py3-none-any.whl", hash = "sha256:14ac9c40b44f3cfe62b7c36b8db0feb77ddd9c59402be9bf5922dcdeeeb668ec", size = 2144266, upload-time = "2026-12-09T22:54:04.569Z" },
 ]
 
 [[package]]
