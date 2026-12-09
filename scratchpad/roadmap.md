@@ -19,15 +19,28 @@ How to use it:
 
 ## Order
 
-1. Recording, ClickNick side (item 10; waits on pyrung).
-2. The release after 0.26.0: pyrung's link APIs (waits on pyrung).
-3. Small follow-ups (nothing), whenever a branch touches their file.
-4. User checks a mock can automate (4b), then the open user checks (Sam).
+Sam set this order on 2026-12-07. The plan numbers its steps 1 to 5, and this list keeps those numbers. Steps 1
+and 2 are done. #242 pinned laddercodec 0.10.0, #243 pinned pyrung 0.23.0, and Sam released ClickNick 0.29.0.
 
-## The release after 0.26.0
+3. Change the code that ClickNick generates to match pyrung dropping `Structure.clone()` (waits on pyrung). A
+   structure becomes a class that you call to make tags, such as `Timer()` or `PumpType(count=3)`. pyrung keeps
+   no old form, so ClickNick's generated code changes in the release that pins that pyrung. The pyrung session
+   asks Sam its design questions first.
+4. The small follow-ups (nothing), and the user checks that a mock can automate (4b, nothing). 4b ends in one
+   page of notices for Sam to read.
+5. Links and recording, ClickNick side (item 10, and "Links" below). This step waits on pyrung's console
+   commands for every change and its recording core.
 
-Sam ruled on 2026-11-20 that the pyrung APIs for links wait for this release: "we can figure out better apis
-for this in next release". Each item says what it needs, as above.
+## Links (waits on pyrung, and on Sam's approval of the design)
+
+Sam ruled on 2026-11-20 that the pyrung APIs for links wait for a later release: "we can figure out better apis
+for this in next release". On 2026-12-07 he put pyrung's links in one step with its console commands for every
+change. ClickNick builds its side of links after that pyrung release.
+
+The pyrung session and this session wrote their research on 2026-12-09 in the plan's `links-design.md`. It ends
+with two questions for Sam. Should pyrung apply the reached addresses of a patch and report the others? Should a
+force on an address that no rung reaches wait, where today it acts at once? Sam approves the design before
+anyone builds links.
 
 - pyrung APIs for links (waits on pyrung). pyrung would hold a link on an address that no rung names, and say
   which addresses it can link or resolve. ClickNick then drops its own waiting state: `_held`,
@@ -80,12 +93,15 @@ can be automated like this, as opt-in scripts or tests:
 A script cannot judge the wording. Collect each notice into one page for Sam to read in one sitting.
 The checks are tests in `tests/user_checks` (`make user-checks`). `tests/AGENTS.md` says how to add one, and
 where the page of notices goes. The Tag Browser double-click and the CSV Save count are automated there.
+Step 1 of 4b built that harness (#214). Step 2 adds the rest in three branches: the Simulator section, the
+unassigned I/O and planned-reload checks with the Simulator leftovers, and the Data View small fixes. Step 3
+runs every check and hands Sam the page of notices.
 These checks cannot be automated without CLICK: the overlay, project change and Save As, Review Changes paste
 steps, and Sync racing a CLICK save.
 
 ## Small follow-ups (nothing)
 
-Do each when a branch next touches its file.
+These are step 4 of the order. They go in small branches that group the items by file.
 
 - Export Stripped Project: if a For is left out and its Next becomes an empty rung, the message says that the
   loop runs on. The copy has no such loop (`_missing_details` in `services/stripped_export.py`, and the help).
@@ -98,6 +114,18 @@ Do each when a branch next touches its file.
 - Export Stripped Project does not notice a change to SC_.mdb during the export.
 - `silenced()` in `ladder/codec_warnings.py` changes the warning filters of the whole process. If another thread
   overlaps it, warnings can stay hidden on stderr for the rest of the session.
+- Review Changes, at the smallest width with the card closed: when a grey label is hidden, nothing shows that it
+  is. Its text is only in the card's notes, and the "N notes" button is hidden too. Count hidden labels in
+  `_note_count` (`views/review_step_card.py`), or keep "N notes" in view while a label is hidden.
+- Value marks: renumbering a timer (T1/TD1 to T2/TD2) marks the whole box. laddercodec refuses each one-field swap,
+  because the two fields must match. Test linked fields together (`_changed_values` in `services/rung_diff.py`).
+  Counters (CT/CTD) likely do the same.
+- Value marks: two changed values on lines next to each other overlap by 2 px and look like one block. Clip each
+  mark to its own line (`drawing.py`, the value band).
+- Value marks: a constant's type badge comes from another field (`Field.partner`). It can change with no mark, as in
+  Copy(1, DS1) to Copy(1, DF1). This covers Copy Src, Fill Src and Search's value (`ladder/boxes.py`).
+- `test_tab_reaches_each_bar_in_turn` fails now and then because Tk can't read its own `focus.tcl`. It passes when
+  run again.
 - The Address Editor sets its filter notice only in `_apply_filters`. When a build finishes, it recomputes
   neither the notice nor the rows, so a notice can name a rung that the new build no longer has.
 - `tests/test_live_server.py` (`_session_in`, the "folder gone" case) sets the private `AnalysisService._status`
