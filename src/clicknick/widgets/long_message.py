@@ -77,9 +77,20 @@ class LongMessageWindow:
 
     def wait(self) -> None:
         """Return when the user closes the window. Other windows take no input until then."""
-        self.window.wait_visibility()
-        self.window.grab_set()
-        self.window.wait_window()
+        window = self.window
+        try:
+            # Windows hides a transient window while its parent is minimised, so the window
+            # would never become visible and could not take the grab.
+            if window.wm_transient() and window.master.winfo_toplevel().state() == "iconic":
+                window.transient("")
+                window.deiconify()
+            window.wait_visibility()
+            window.grab_set()
+            window.wait_window()
+        except tk.TclError:
+            # Tk raises this when the window is destroyed before it is visible
+            if window.winfo_exists():
+                raise
 
 
 def show_message(
