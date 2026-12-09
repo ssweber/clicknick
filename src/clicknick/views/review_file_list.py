@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from tkinter import font as tkfont
 from tkinter import ttk
 
-from .fit_text import wrap
+from .fit_text import shorten, wrap
 
 _BACKGROUND = "#ffffff"
 _LIST_BACKGROUND = "#f3f4f6"
@@ -36,6 +36,12 @@ class FileCard:
     comment: str = ""
     background: str | None = None
     foreground: str | None = None
+    # True if the file needs nothing from the user. The list shows it in the Up to date group.
+    up_to_date: bool = False
+
+
+_GROUP_TITLE = "Up to date"
+_CLOSED, _OPENED = "▸", "▾"
 
 
 class _CardView:
@@ -116,13 +122,99 @@ class _CardView:
             label.configure(text=wrap(text, font, self._room))
 
 
+class _GroupView:
+    """The heading of the Up to date group, and the names of its files while it is closed."""
+
+    def __init__(self, parent: tk.Frame, bold: tkfont.Font, on_click: Callable[[], None]):
+        self._base = tkfont.nametofont("TkDefaultFont", root=parent)
+        self._room = 0
+        self._names: list[str] = []
+        self.frame = tk.Frame(parent, background=_LIST_BACKGROUND)
+        self.title = tk.Label(
+            self.frame,
+            font=bold,
+            anchor="w",
+            background=_LIST_BACKGROUND,
+            foreground=_TEXT,
+            padx=_INSIDE // 2,
+            pady=0,
+        )
+        self.title.pack(fill=tk.X)
+        self.names = tk.Label(
+            self.frame,
+            anchor="w",
+            justify=tk.LEFT,
+            background=_LIST_BACKGROUND,
+            foreground=_MUTED,
+            padx=_INSIDE // 2,
+            pady=0,
+        )
+        for widget in self.widgets:
+            widget.configure(cursor="hand2")
+            widget.bind("<Button-1>", lambda _event: on_click())
+
+    @property
+    def widgets(self) -> tuple[tk.Frame | tk.Label, ...]:
+        return (self.frame, self.title, self.names)
+
+    def show(self, names: Sequence[str], *, opened: bool) -> None:
+        mark = _OPENED if opened else _CLOSED
+        self.title.configure(text=f"{mark} {_GROUP_TITLE} ({len(names)})")
+        self._names = list(names)
+        if opened:
+            self.names.pack_forget()
+        else:
+            self.names.pack(fill=tk.X)
+        self._break_lines()
+
+    def wrap(self, width: int) -> None:
+        """Break the names into lines for a list *width* pixels wide."""
+        room = max(width - _INSIDE, 20)
+        if room != self._room:
+            self._room = room
+            self._break_lines()
+
+    def _break_lines(self) -> None:
+        """Show the names, separated by ", ", on as many lines as they need.
+
+        A line breaks only after ", ", so no name is split. A name too wide for a line by
+        itself ends in "…".
+        """
+        if not self._room:
+            return
+        lines: list[str] = []
+        line = ""
+        for index, name in enumerate(self._names):
+            word = name if index == len(self._names) - 1 else f"{name},"
+            joined = f"{line} {word}" if line else word
+            if line and self._base.measure(joined) > self._room:
+                lines.append(line)
+                joined = word
+            line = joined
+            if self._base.measure(line) > self._room:
+                lines.append(shorten(line, self._base, self._room))
+                line = ""
+        if line:
+            lines.append(line)
+        self.names.configure(text="\n".join(lines))
+
+
 class FileList(tk.Frame):
     """Shows each file as a small card, one under the other, and scrolls when they do not fit.
 
     A card shows the file's status mark and name, a grey line, and the CSV's comment if the
-    file has one. A click on a card selects it. With the list focused, the Up and Down
-    arrows, Page Up, Page Down, Home and End select another card. Each of these calls
+    file has one. The cards of files that are up to date go under the other cards, in a
+    group that is closed at the start. The closed group lists their names. A click on the
+    group's heading opens or closes it. While the selected card is in the group, the group
+    shows its cards. If the user did not open the group, it closes again once the selection
+    leaves it.
+
+    A click on a card selects it. With the list focused, the Up and Down arrows, Page Up,
+    Page Down, Home and End select another card, in the order that the list shows them.
+    The keys also reach the cards of a closed group. A click or a key that moves onto a
+    card of the group counts as the user opening it. Each of these calls
     *on_select* with the card's index. ``select`` changes the selection without a call.
+    The index of a card is its place in the list that ``show`` received.
     """
 
     def __init__(self, parent: tk.Misc, on_select: Callable[[int], None]):
@@ -154,6 +246,14 @@ class FileList(tk.Frame):
         for widget in (self.canvas, self._inner):
             widget.bind("<MouseWheel>", self._wheel)
             widget.bind("<Button-1>", lambda _event: self.canvas.focus_set())
+        self._group = _GroupView(self._inner, self._bold, self._click_group)
+        for widget in self._group.widgets:
+            widget.bind("<MouseWheel>", self._wheel, add="+")
+        # Whether the user opened the Up to date group, by its heading or by moving onto one
+        # of its cards. The group also shows its cards while the selected card is in it.
+        self._user_opened = False
+        # The cards in the order that they are packed, and whether the group was open then
+        self._packed: tuple[tuple[int, ...], tuple[int, ...], bool] | None = None
         for key, move in (
             ("Up", lambda: self._move(-1)),
             ("Down", lambda: self._move(1)),
@@ -178,8 +278,24 @@ class FileList(tk.Frame):
         """The index of the selected card, or None."""
         return self._selected
 
+    @property
+    def opened(self) -> bool:
+        """Whether the Up to date group shows its cards."""
+        return self._user_opened or self._in_group(self._selected)
+
+    def order(self) -> list[int]:
+        """Return the index of each card, in the order that the list shows them.
+
+        The cards of the Up to date group come last, also while the group is closed.
+        """
+        return self._needing() + self._up_to_date()
+
     def show(self, cards: Sequence[FileCard]) -> None:
-        """Show *cards*, from the top. The selection stays on the same index if it still exists."""
+        """Show *cards*. The selection stays on the same index if it still exists.
+
+        The cards that are not up to date show first, in the order of *cards*. The cards
+        that are up to date follow in the group, in the same order.
+        """
         cards = list(cards)
         if self._selected is not None and self._selected >= len(cards):
             self._selected = None
@@ -189,7 +305,6 @@ class FileList(tk.Frame):
             for widget in view.widgets:
                 widget.bind("<Button-1>", lambda _event, index=index: self._click(index))
                 widget.bind("<MouseWheel>", self._wheel)
-            view.frame.pack(fill=tk.X, pady=(0, _GAP))
             self._views.append(view)
         while len(self._views) > len(cards):
             self._views.pop().frame.destroy()
@@ -197,7 +312,58 @@ class FileList(tk.Frame):
             if view.card != card or self._was_selected(view) != (index == self._selected):
                 view.show(card, selected=index == self._selected)
         self._cards = cards
+        self._show_group()
         self._fit_width()
+
+    def _needing(self) -> list[int]:
+        return [index for index, card in enumerate(self._cards) if not card.up_to_date]
+
+    def _up_to_date(self) -> list[int]:
+        return [index for index, card in enumerate(self._cards) if card.up_to_date]
+
+    def _in_group(self, index: int | None) -> bool:
+        """Return whether the card at *index* is in the Up to date group."""
+        return index is not None and 0 <= index < len(self._cards) and self._cards[index].up_to_date
+
+    def _show_group(self) -> bool:
+        """Pack the cards in the order that the list shows them, with the group's heading.
+
+        Return whether the packing changed.
+        """
+        group = self._up_to_date()
+        opened = self.opened
+        self._group.show([self._cards[index].name for index in group], opened=opened)
+        layout = (tuple(self._needing()), tuple(group), opened)
+        if layout == self._packed:
+            return False
+        self._packed = layout
+        for view in self._views:
+            view.frame.pack_forget()
+        self._group.frame.pack_forget()
+        for index in layout[0]:
+            self._views[index].frame.pack(fill=tk.X, pady=(0, _GAP))
+        if group:
+            self._group.frame.pack(fill=tk.X, pady=(_GAP, _GAP))
+        if group and opened:
+            for index in group:
+                self._views[index].frame.pack(fill=tk.X, pady=(0, _GAP))
+        return True
+
+    def _refresh_group(self) -> None:
+        """Open or close the group to match the user's choice and the selection."""
+        if self._show_group():
+            self._fit_width()
+
+    def _click_group(self) -> None:
+        """Open or close the group, as the user chooses.
+
+        While the selected card is in the group, the group stays open: closing it would hide
+        the card, and moving the selection would change the window's step. The click still
+        changes the user's choice, which takes effect once the selection leaves the group.
+        """
+        self.canvas.focus_set()
+        self._user_opened = not self._user_opened
+        self._refresh_group()
 
     @staticmethod
     def _was_selected(view: _CardView) -> bool:
@@ -211,6 +377,7 @@ class FileList(tk.Frame):
         for changed in (old, index):
             if changed is not None and changed < len(self._views):
                 self._views[changed].show(self._cards[changed], selected=changed == index)
+        self._refresh_group()
 
     def see(self, index: int) -> None:
         """Scroll the list so that the card at *index* is in view."""
@@ -233,6 +400,8 @@ class FileList(tk.Frame):
         mark = self._bold.measure("▶") + 8
         texts = [self._bold.measure(card.name) for card in self._cards]
         texts += [self._base.measure(card.detail) for card in self._cards]
+        if self._up_to_date():
+            texts.append(self._bold.measure(self._group.title.cget("text")))
         widest = max(texts, default=0)
         width = widest + mark + 2 * _INSIDE + 4 + 2 * _GAP + 2
         return min(width, most)
@@ -247,6 +416,7 @@ class FileList(tk.Frame):
         self.canvas.itemconfigure(self._window, width=width)
         for view in self._views:
             view.wrap(width)
+        self._group.wrap(width)
         self._update_region()
 
     def _update_region(self) -> None:
@@ -278,27 +448,38 @@ class FileList(tk.Frame):
         self._choose(index)
 
     def _choose(self, index: int) -> None:
+        if self._in_group(index):
+            # The user moved onto a card of the group, so it stays open when they move on
+            self._user_opened = True
         self.select(index)
         self.see(index)
         self._on_select(index)
 
     def _page(self) -> int:
         """Return how many cards one page of the list holds, at least 1."""
-        if not self._views:
+        shown = [view for view in self._views if view.frame.winfo_manager()]
+        if not shown:
             return 1
-        height = max(view.frame.winfo_height() + _GAP for view in self._views)
+        height = max(view.frame.winfo_height() + _GAP for view in shown)
         return max(self.canvas.winfo_height() // max(height, 1), 1)
 
     def _move(self, step: int) -> None:
-        if not self._cards:
+        """Select the card *step* places from the selected one, in the order that the list shows."""
+        order = self.order()
+        if not order:
             return
-        start = self._selected if self._selected is not None else (-1 if step > 0 else 0)
+        if self._selected is None:
+            start = -1 if step > 0 else 0
+        else:
+            start = order.index(self._selected)
         self._move_to(start + step)
 
-    def _move_to(self, index: int) -> None:
-        if not self._cards:
+    def _move_to(self, place: int) -> None:
+        """Select the card at *place* in the order that the list shows the cards."""
+        order = self.order()
+        if not order:
             return
-        index = max(min(index, len(self._cards) - 1), 0)
+        index = order[max(min(place, len(order) - 1), 0)]
         if index != self._selected:
             self._choose(index)
 

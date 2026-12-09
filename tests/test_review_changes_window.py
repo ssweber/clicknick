@@ -1255,6 +1255,42 @@ def test_note_column_says_how_each_program_differs(monkeypatch) -> None:
         "Not in this folder: delete it in CLICK, or keep it"
     )
     assert window._click_label("not compared.csv") == ""
+    # Only the file that is up to date goes in the list's Up to date group
+    assert {name for name, card in cards.items() if card.up_to_date} == {"subroutines/a.csv"}
+
+
+def test_a_file_moves_into_the_up_to_date_group_when_click_saves_it(monkeypatch) -> None:
+    session = object()
+    before, after = Path("before/csv"), Path("after/csv")
+    window = _window(
+        monkeypatch,
+        SavedProgram(session, generation=1, csv_dir=before, note=""),
+        {
+            before: _changes(
+                {"subroutines/a.csv": True, "subroutines/b.csv": True, "main.csv": True}
+            ),
+            after: _changes(
+                {"subroutines/a.csv": False, "subroutines/b.csv": True, "main.csv": True}
+            ),
+        },
+    )
+    assert not any(card.up_to_date for card in _cards(window).values())
+
+    _change(window, SavedProgram(session, generation=2, save_count=1, csv_dir=after, note=""))
+
+    cards = _cards(window)
+    assert [name for name, card in cards.items() if card.up_to_date] == ["subroutines/a.csv"]
+    # The list still gets every file, in the order of the rows
+    assert list(cards) == NAMES
+    assert window._items[window._current_idx][0] == "subroutines/b.csv"
+
+
+@pytest.mark.parametrize(("unsynced", "up_to_date"), [(None, False), (0, True), (2, False)])
+def test_the_tags_card_is_up_to_date_only_when_synced(unsynced, up_to_date) -> None:
+    window = _bare_window(NAMES)
+    window._tags_unsynced = unsynced
+
+    assert window._up_to_date(review_changes_window._TAGS_NAME) is up_to_date
 
 
 def test_a_card_shows_the_programs_own_description(monkeypatch) -> None:

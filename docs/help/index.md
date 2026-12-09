@@ -120,7 +120,7 @@ To paste your edits into CLICK:
 
 4. Paste in CLICK with <kbd>Ctrl</kbd>+<kbd>V</kbd> and wait for the rungs to appear.
 5. Click **Next** and work down the program in order, so each step's rung numbers match what CLICK shows.
-6. Save in CLICK. Cards turn **Up to date** as CLICK saves what you pasted, and the window closes once CLICK has saved all of it.
+6. Save in CLICK. As CLICK saves what you pasted, each card moves into the **Up to date** group at the bottom of the list. The window closes once CLICK has saved all of it.
 
 ### Take or skip a difference
 

@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **Review Changes lists the files that need you first.** The files that CLICK already has wait at the bottom, under one **Up to date (N)** line that names them. Click the line to show their cards. When CLICK saves a file that you pasted, its card moves into that group.
+
 ### Fixed
 
 - **Export Stripped Project.** If an empty rung stands in place of a Next, the message no longer says that the loop runs on when the copy has no For above it. If you minimise ClickNick while a long message opens, the message still shows, and other windows take no input until you close it.

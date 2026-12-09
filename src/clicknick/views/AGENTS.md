@@ -320,6 +320,22 @@ stages them in the store instead.
   it on a third line. A program only in CLICK shows `_DESC_ONLY_IN_CLICK` there, and the nicknames show
   `_DESC_NICKNAMES`. The cards scroll when they do not fit. A click, the arrow keys, Page Up, Page Down, Home
   and End choose a card. `FileList.select` changes the selection without calling the window back.
+- The cards of files that need nothing from the user go under the others, in an **Up to date** group
+  (`FileCard.up_to_date`, from `_up_to_date`). A file is in the group when its card says "Up to date", or when
+  the Tags row says "Synced". Every other card keeps its place in the order of the rows, above the group. The
+  group is closed when the window opens. A closed group shows its heading, "▸ Up to date (N)", and under it the
+  names of its files. A click on the heading opens or closes it. The keys go through the cards in the order
+  that the list shows them (`FileList.order`), the closed group's cards too.
+- The group stays open only if the user opened it with a click on the heading, or with a click or a key that
+  moved onto one of its cards (`_user_opened`). While the selected card is in the group, the group also shows
+  its cards (`FileList.opened`), so the selected card is never hidden. If the user did not open the group, it
+  closes again once the selection leaves it. A click on the heading while the selected card is in the group
+  changes only the user's choice, which takes effect once the selection leaves. So when a save makes the current file match CLICK, `show` opens
+  the group for a moment, and the window's move to the next row closes it again.
+- A card's index in `FileList` is its row's index in `_items`, wherever the list shows the card. So the window
+  uses the same index for a row and its card. Each `show` puts every card in the group or out of it again, so
+  a file moves when CLICK saves it, when a Sync writes the tags or the nicknames, or when a save shows that it
+  differs again.
 - `_fit_list` sets the list's width. The list is as wide as its longest name and grey line need
   (`FileList.wanted_width`), up to `_LIST_MOST`, or as wide as the user dragged it (`_list_width`). While the
   right side is narrower than `_RIGHT_ROOMY`, the list gives up width first. The card and the panes always keep
