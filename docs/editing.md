@@ -17,7 +17,7 @@ The Address Editor:
 
 ![Address Editor demo](https://github.com/user-attachments/assets/ee7b1914-2f18-483a-ace1-84c2aa8eea98)
 
-After a Sync, ClickNick makes CLICK redraw the renamed nicknames in its ladder. If CLICK had a dialog open, ClickNick tells you. Close the dialog, then choose **Tools > Redraw Nicknames in CLICK**. To turn the redraw off, and for what that changes, see [Where ClickNick writes](help/index.md#where-clicknick-writes).
+After a Sync, ClickNick makes CLICK redraw the renamed nicknames in its ladder. To turn the redraw off, and for what that changes, see [Where ClickNick writes](help/index.md#where-clicknick-writes).
 
 ## Organize
 
@@ -48,11 +48,9 @@ The Address Editor's filter box also understands what the program does with a ta
 - `upstream:MotorOut` shows everything that feeds a tag, however many rungs away. For a tag that a subroutine writes, `upstream:` stops at the rungs that call the subroutine.
 - `downstream:StartPB` shows everything that a tag feeds.
 
-If ClickNick cannot read a rung outside a For loop, these filters look only at the rungs before it in that program. A notice above the table names the rung.
-
 `tree:Tank_Pump1` shows that nickname and the ones under it, such as `Tank_Pump1_Run`. Double-clicking the nickname in the Tag Browser sets the same filter. Prefixes combine with text, so `upstream:MotorOut ^Alm` narrows to the alarms that can hold a motor off.
 
-Data Views are built by name. Load the `.cdv` files from the open project into tabs, add addresses by nickname, and drag to reorder. Double-click a tag in the Tag Browser to add it to the Data View, or double-click a group to add the whole structure or block at once. When you save a Data View of the open project, save the project in CLICK too. If CLICK has that Data View open, ClickNick warns you after the save. Close the Data View in CLICK before you save the project in CLICK. Otherwise CLICK writes its own copy over your changes. A Data View created in ClickNick is imported into CLICK by hand.
+Data Views are built by name. Load the `.cdv` files from the open project into tabs, add addresses by nickname, and drag to reorder. Double-click a tag in the Tag Browser to add it to the Data View, or double-click a group to add the whole structure or block at once. After you save a Data View, close it in CLICK if it is open there, then save the project in CLICK. A new Data View is imported into CLICK by hand.
 
 ## Where these write
 
