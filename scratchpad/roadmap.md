@@ -19,15 +19,23 @@ How to use it:
 
 ## Order
 
-1. Recording, ClickNick side (item 10; waits on pyrung).
-2. The release after 0.26.0: pyrung's link APIs (waits on pyrung).
-3. Small follow-ups (nothing), whenever a branch touches their file.
-4. User checks a mock can automate (4b), then the open user checks (Sam).
+Sam set this order on 2026-12-07. Its first two steps are done. #242 pinned laddercodec 0.10.0, #243 pinned
+pyrung 0.23.0, and Sam released ClickNick 0.29.0.
 
-## The release after 0.26.0
+1. Follow pyrung's `Structure.clone()` break in the code that ClickNick generates (waits on pyrung). pyrung
+   drops `Structure.clone()`. A structure becomes a class that you call to make tags, such as `Timer()` or
+   `PumpType(count=3)`. pyrung keeps no old form, so ClickNick's generated code changes in the release that
+   pins that pyrung.
+2. The small follow-ups (nothing), and step 2 of 4b (nothing). Step 2 of 4b ends in one page of notices for Sam
+   to read.
+3. Links and recording, ClickNick side (waits on pyrung). The links research with bobby can run now. Sam
+   approves the design before anyone builds links.
 
-Sam ruled on 2026-11-20 that the pyrung APIs for links wait for this release: "we can figure out better apis
-for this in next release". Each item says what it needs, as above.
+## Links (waits on pyrung, and on Sam's approval of the design)
+
+Sam ruled on 2026-11-20 that the pyrung APIs for links wait for a later release: "we can figure out better apis
+for this in next release". On 2026-12-07 he put links after pyrung's console commands, so that the two go
+together.
 
 - pyrung APIs for links (waits on pyrung). pyrung would hold a link on an address that no rung names, and say
   which addresses it can link or resolve. ClickNick then drops its own waiting state: `_held`,
@@ -80,12 +88,15 @@ can be automated like this, as opt-in scripts or tests:
 A script cannot judge the wording. Collect each notice into one page for Sam to read in one sitting.
 The checks are tests in `tests/user_checks` (`make user-checks`). `tests/AGENTS.md` says how to add one, and
 where the page of notices goes. The Tag Browser double-click and the CSV Save count are automated there.
+Step 1 of 4b built that harness (#214). Step 2 adds the rest in three branches: the Simulator section, the
+unassigned I/O and planned-reload checks with the Simulator leftovers, and the Data View small fixes. Step 3
+runs every check and hands Sam the page of notices.
 These checks cannot be automated without CLICK: the overlay, project change and Save As, Review Changes paste
 steps, and Sync racing a CLICK save.
 
 ## Small follow-ups (nothing)
 
-Do each when a branch next touches its file.
+These are step 2 of the order. They go in small branches that group the items by file.
 
 - Export Stripped Project: if a For is left out and its Next becomes an empty rung, the message says that the
   loop runs on. The copy has no such loop (`_missing_details` in `services/stripped_export.py`, and the help).
