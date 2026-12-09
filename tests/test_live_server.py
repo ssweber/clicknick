@@ -208,6 +208,18 @@ _NOT_LOADED = (
 _DATABASE_OFF = "Database access is off, because CLICKNICK_DB_BACKEND is set to none (CSV mode)"
 
 
+class _GoneAnalysis:
+    """An analysis whose build finished and whose workspace folder is not on disk."""
+
+    status = AnalysisStatus.READY
+    error = None
+    is_available = False
+    project_tag_to_addr_key: dict = {}
+
+    def __init__(self, project_dir: Path) -> None:
+        self.project_dir = project_dir
+
+
 def _session_in(state: str, monkeypatch, tmp_path: Path) -> ConnectionSession | None:
     """Return the session of a window in *state*, or None for "no window".
 
@@ -230,9 +242,7 @@ def _session_in(state: str, monkeypatch, tmp_path: Path) -> ConnectionSession | 
         session.analysis = AnalysisService()
         session.analysis.invalidate()
     elif state == "folder gone":
-        session.analysis = AnalysisService()
-        session.analysis._status = AnalysisStatus.READY
-        session.analysis._project_dir = tmp_path / "gone"
+        session.analysis = _GoneAnalysis(tmp_path / "gone")  # type: ignore[assignment]
     elif state.startswith("failed"):
         session.analysis = AnalysisService()
         session.analysis.mark_failed("no Scr*.tmp files" if state == "failed with reason" else "")
