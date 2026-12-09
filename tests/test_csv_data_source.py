@@ -431,6 +431,16 @@ class TestCsvModeStore:
         assert path.read_bytes() == before
         assert [p.name for p in tmp_path.iterdir()] == ["names.csv"]
 
+    def test_a_folder_at_the_path_says_so(self, tmp_path):
+        folder = tmp_path / "names.csv"
+        folder.mkdir()
+
+        with pytest.raises(OSError, match=r"^Could not save names\.csv, because it is a folder\."):
+            CsvDataSource(str(folder)).write_rows([AddressRow("C", 1, nickname="Motor")])
+
+        assert folder.is_dir()
+        assert list(folder.iterdir()) == []
+
     def test_a_read_only_file_says_so(self, tmp_path):
         path = _write(tmp_path / "names.csv", f'{HEADER}\nX001,BIT,"Start",0,No,""\n')
         before = path.read_bytes()
