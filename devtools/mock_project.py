@@ -14,10 +14,12 @@ record_simulator_gif.py and the checks in tests/user_checks use it.
 from __future__ import annotations
 
 import shutil
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from pyclickplc import read_csv
+from pyclickplc import AddressRecord, read_csv, write_csv
+from pyclickplc.addresses import normalize_address
 from pyrung import (
     And,
     Bool,
@@ -42,7 +44,6 @@ from pyrung.click import (
     ClickBlocks,
     TagMap,
     ladder_to_pyrung,
-    ladder_to_pyrung_project,
     pyrung_to_ladder,
 )
 
@@ -51,6 +52,8 @@ from clicknick.services.analysis_service import (
     AnalysisService,
     AnalysisStatus,
     _build_tag_addr_key_map,
+    _read_channel_inputs,
+    _regenerate_persisted_project,
 )
 
 if TYPE_CHECKING:
@@ -206,14 +209,11 @@ class MockProject:
         program: Any = conveyor,
         mapping: TagMap = conveyor_mapping,
         project_ini: str = PROJECT_INI,
-        *,
-        machine_name: str = "ClickConveyor",
     ) -> None:
         self.root = root
         self.program = program
         self.mapping = mapping
         self.project_ini_text = project_ini
-        self.machine_name = machine_name
         #: An analysis service whose result each save replaces, as a build does.
         self.analysis = AnalysisService()
         self.save()
@@ -247,12 +247,22 @@ class MockProject:
         program: Any = None,
         mapping: TagMap | None = None,
         project_ini: str | None = None,
+        *,
+        address_edits: dict[str, tuple[str, str | None]] | None = None,
     ) -> None:
         """Save the project as CLICK does, with the parts that you pass replaced.
 
         This writes the ladder CSVs, the nickname CSV and Project.ini again. It generates the
-        pyrung workspace again and replaces the analysis result. The analysis generation goes
-        up by one, as it does when a build starts.
+        pyrung workspace again with the analysis build's own code, and replaces the analysis
+        result. The analysis generation goes up by one, as it does when a build starts.
+
+        *address_edits* maps a display address such as ``"X002"`` to the nickname and comment
+        that the address holds in this save. Each edit stands for a nickname or comment that
+        the user typed in CLICK before the save. A comment of None leaves the comment that the
+        TagMap wrote. The edits apply to this save only, after the TagMap wrote the nicknames.
+        The ladder CSVs still name the addresses that the program uses. An address that the
+        TagMap does not map gets a new row. An empty nickname leaves the comment on an address
+        without a nickname.
         """
         if program is not None:
             self.program = program
@@ -264,16 +274,31 @@ class MockProject:
         shutil.rmtree(self.csv_dir, ignore_errors=True)
         pyrung_to_ladder(self.program, self.mapping, validate=False).write(self.csv_dir)
         self.mapping.to_nickname_file(self.nicknames)
+        if address_edits:
+            records = dict(read_csv(self.nicknames))
+            for address, (nickname, comment) in address_edits.items():
+                shown = normalize_address(address)
+                assert shown is not None, f"{address!r} is not a CLICK address"
+                new = AddressRecord.from_address(shown, nickname=nickname, comment=comment or "")
+                old = records.get(new.addr_key)
+                if old is None:
+                    records[new.addr_key] = new
+                else:
+                    kept = old.comment if comment is None else comment
+                    records[new.addr_key] = replace(old, nickname=nickname, comment=kept)
+            write_csv(self.nicknames, records)
         self.project_ini.write_text(self.project_ini_text, encoding="utf-8")
 
-        ladder_to_pyrung_project(
-            self.csv_dir,
-            nickname_csv=self.nicknames,
-            output_dir=self.project_dir,
-            machine_name=self.machine_name,
+        # The build's own code writes the workspace, csv/ included. The session reads the links
+        # in the workspace's csv/nicknames.csv when it plans what a reload carries over.
+        analog_inputs = _read_channel_inputs(self.root, None)
+        _regenerate_persisted_project(
+            self.csv_dir, self.nicknames, self.project_dir, analog_inputs=analog_inputs
         )
         namespace: dict[str, object] = {}
-        code = ladder_to_pyrung(self.csv_dir, nickname_csv=self.nicknames)
+        code = ladder_to_pyrung(
+            self.csv_dir, nickname_csv=self.nicknames, analog_inputs=analog_inputs
+        )
         exec(compile(code, "<analysis>", "exec"), namespace)  # noqa: S102
         generated: Any = namespace["logic"]
 
