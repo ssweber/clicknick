@@ -90,6 +90,9 @@ files. It deletes `csv_output/`. It keeps your other files, such as `backup/`,
 `tests/`, `pyproject.toml`, `uv.lock` and `.venv/`. The build backs up your
 edits in `src/plc/` first. See "Backups" at the end of this file.
 
+In `pyproject.toml`, the build sets the pyrung entry to the pyrung that
+ClickNick runs, so do not change it. The next `uv sync` installs that pyrung.
+
 If the engineer has never saved the CLICK project, ask them to save it before
 you edit `src/plc/`.
 

@@ -21,6 +21,7 @@ from .project_workspace import (
     record_generated_plc_source,
     workspace_writing,
 )
+from .pyrung_pin import pin_workspace_pyrung
 from .workspace_guide import GUIDE_FILES, write_guides
 
 SIDECAR_NAME = ".clicknick.toml"
@@ -380,6 +381,9 @@ def _overlay_onto_mirror(source: Path, mirror: Path) -> MirrorSyncResult:
     # The mirror took the active workspace's last generation, so record it as one too.
     if not keep_mirror_source and not source_is_modified:
         record_generated_plc_source(mirror)
+    # The sync keeps the mirror's own pyproject.toml, which may still hold an open pin. If the
+    # pin fails here, the next build into the mirror tries again and reports the failure.
+    pin_workspace_pyrung(mirror, None)
     return MirrorSyncResult(copied, mirror, kept_source=keep_mirror_source)
 
 
@@ -394,6 +398,9 @@ def sync_workspace_to_mirror(source: Path, mirror: Path) -> MirrorSyncResult:
     ``src/plc`` is recorded as that generation. If the active workspace's ``src/plc``
     holds edits too, nothing changes and ValueError says so, because one of the two would
     be left behind.
+
+    The sync then sets the pyrung entry in the mirror's pyproject.toml, as a build does
+    (``pin_workspace_pyrung``).
     """
     source = _normalized(source)
     mirror = _normalized(mirror)

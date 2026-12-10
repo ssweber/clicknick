@@ -46,6 +46,7 @@ from clicknick.services.project_workspace import (
     older_plc_backups,
     plc_source_is_modified,
 )
+from clicknick.services.pyrung_pin import installed_pyrung_version, is_release, pin_pyrung
 from clicknick.services.workspace_guide import (
     AGENTS_GUIDE,
     CLICKNICK_CLI_PERMISSION,
@@ -1677,6 +1678,10 @@ def test_a_build_reads_clicks_files_once_and_publishes_every_file(tmp_path, monk
         host_guides=list(GUIDE_FILES),
     )
     allow_clicknick_cli(expected / ".claude" / "settings.json")
+    # pyrung writes pyrung>=<its version> into pyproject.toml. The build changes that to
+    # pyrung==<its version>, unless the installed pyrung is a development version.
+    if is_release(installed_pyrung_version()):
+        assert pin_pyrung(expected / "pyproject.toml", installed_pyrung_version())
     (expected / "csv" / "analog_inputs.json").write_text("[]\n", encoding="utf-8")
     save = MagicMock(side_effect=program.program_save)
     monkeypatch.setattr("clicknick.ladder.program.program_save", save)
