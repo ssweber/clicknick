@@ -10,7 +10,7 @@
 
 ### Breaking changes
 
-- **The workspace declares timers, counters and structures as classes.** `src/plc` now has `DetTimer = Timer("DetTimer")` where 0.29.0 wrote `DetTimer = Timer.clone("DetTimer")`, and `class SortType(NamedArray, base_type=Int, stride=4)` where 0.29.0 wrote `@named_array`. pyrung 0.24 no longer has `clone()`, `@udt` or `@named_array`. If your own code in `src/plc` uses them, change it to the class form. [pyrung's changelog](https://github.com/ssweber/pyrung/blob/v0.24.1/CHANGELOG.md) shows each change.
+- **The workspace declares timers, counters and structures as classes.** `src/plc` now has `DetTimer = Timer("DetTimer")` where 0.29.0 wrote `DetTimer = Timer.clone("DetTimer")`, and `class SortType(NamedArray, base_type=Int, stride=4)` where 0.29.0 wrote `@named_array`. pyrung 0.24 no longer has `clone()`, `@udt` or `@named_array`. If `src/plc` still uses them, because you wrote them or because you edited a workspace that 0.29.0 wrote, change them to the class form. [pyrung's changelog](https://github.com/ssweber/pyrung/blob/v0.24.1/CHANGELOG.md) shows each change.
 
 ### Changed
 
