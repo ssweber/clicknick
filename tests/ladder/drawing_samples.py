@@ -92,7 +92,7 @@ BOX_RUNGS = {
     ),
     "ForLoop": ("for(3)", "For"),
     "OutVariant": ("timed(C5,on_acc=TD1,on_preset=DS1,unit=Ts)", "Out"),
-    "RawInstruction": ("raw(Thing,ABCD)", "Thing"),
+    "RawInstruction": ("raw(Thing,ABCD000000000000000000)", "Thing"),
 }
 
 # The rows of the pinned boxes, below their main row: the main token's pins.

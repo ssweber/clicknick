@@ -622,7 +622,7 @@ def _refused() -> list[Rung]:
     "rung",
     [
         _rung(RawInstruction("Call", Call(SUB_A).build_blob())),
-        _rung(RawInstruction("Math", b"\x01\x02")),
+        _rung(RawInstruction("Math", bytes(range(1, 12)))),
         _rung(Home()),
         _rung(PositionMove()),
         _rung(VelocityMove()),
@@ -664,8 +664,9 @@ def test_a_rung_that_cannot_be_stripped_is_left_out(
     assert SUB_A not in captured.out + captured.err
 
 
-def _raw(af) -> RawInstruction:
-    return RawInstruction(type(af).__name__, af.build_blob())
+def _raw(af, class_name: str) -> RawInstruction:
+    """Return *af* as a RawInstruction. *class_name* is the class name in the blob of *af*."""
+    return RawInstruction(class_name, af.build_blob())
 
 
 def _if_odd(af) -> Rung:
@@ -684,13 +685,17 @@ END = [_rung(Coil("C9"))]
     [
         ([LOOP[0], LOOP[1], _rung(Home()), LOOP[3], *END], [3], [3]),
         ([LOOP[0], _if_odd(ForLoop("3")), LOOP[2], LOOP[3], *END], [2], []),
-        ([LOOP[0], _rung(_raw(ForLoop("3"))), LOOP[2], LOOP[3], *END], [2], []),
-        ([*LOOP[:3], _rung(_raw(Next())), *END], [4], [4]),
+        ([LOOP[0], _rung(_raw(ForLoop("3"), "For")), LOOP[2], LOOP[3], *END], [2], []),
+        ([*LOOP[:3], _rung(_raw(Next(), "Next")), *END], [4], [4]),
         # The loop goes on past the lost next(), so the later rung is in it too
-        ([*LOOP[:3], _rung(_raw(Next())), _rung(Home()), *END], [4, 5], [4, 5]),
-        ([*LOOP[:3], _rung(_raw(Next())), _rung(Coil("C5"), _unknown()), *END], [4, 5], [4, 5]),
+        ([*LOOP[:3], _rung(_raw(Next(), "Next")), _rung(Home()), *END], [4, 5], [4, 5]),
         (
-            [LOOP[0], _if_odd(ForLoop("3")), _rung(Home()), _rung(_raw(Next())), *END],
+            [*LOOP[:3], _rung(_raw(Next(), "Next")), _rung(Coil("C5"), _unknown()), *END],
+            [4, 5],
+            [4, 5],
+        ),
+        (
+            [LOOP[0], _if_odd(ForLoop("3")), _rung(Home()), _rung(_raw(Next(), "Next")), *END],
             [2, 3, 4],
             [],
         ),
@@ -1115,7 +1120,7 @@ def test_a_subroutine_named_main_program_has_its_own_line(source: _Source, tmp_p
 
 
 def test_an_empty_rung_is_explained_without_a_marker(source: _Source, tmp_path: Path) -> None:
-    source.use_main(*LOOP[:3], _rung(_raw(Next())))
+    source.use_main(*LOOP[:3], _rung(_raw(Next(), "Next")))
     source.programs[2] = Program(SUB_A, 2, [_rung(Coil("C1"))])
 
     details = source.export(tmp_path / "copy").details()

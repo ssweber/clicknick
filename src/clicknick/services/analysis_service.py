@@ -667,6 +667,26 @@ def _regenerate_persisted_project(
     return persist_dir
 
 
+def run_code_file(path: Path) -> dict[str, object]:
+    """Run the Python file at *path* and return its globals.
+
+    pyrung names each timer, counter and structure after the variable that the code assigns it
+    to. It reads that assignment from the file. So code that ``ladder_to_pyrung`` generates runs
+    only from a file. An ``exec()`` of the string raises ``PyrungNameError``.
+    """
+    namespace: dict[str, object] = {}
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), namespace)  # noqa: S102
+    return namespace
+
+
+def run_generated_code(code: str) -> dict[str, object]:
+    """Write *code* to a file in a temporary folder, run it there and return its globals."""
+    with tempfile.TemporaryDirectory(prefix="clicknick_code_") as tmp:
+        path = Path(tmp) / "main.py"
+        path.write_text(code, encoding="utf-8")
+        return run_code_file(path)
+
+
 def _build_graph(
     scr_folder: Path,
     db_path: Path | None,
@@ -727,9 +747,7 @@ def _build_graph(
     if import_warnings and on_warning is not None:
         on_warning(_pyrung_warning_text(import_warnings))
 
-    namespace: dict[str, object] = {}
-    exec(compile(code, "<analysis>", "exec"), namespace)  # noqa: S102
-    program = namespace["logic"]
+    program = run_generated_code(code)["logic"]
 
     from pyrung import Program
 

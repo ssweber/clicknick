@@ -16,7 +16,7 @@ from __future__ import annotations
 import shutil
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from pyclickplc import AddressRecord, read_csv, write_csv
 from pyclickplc.addresses import normalize_address
@@ -25,6 +25,7 @@ from pyrung import (
     Bool,
     Counter,
     Int,
+    NamedArray,
     Or,
     Timer,
     branch,
@@ -32,7 +33,6 @@ from pyrung import (
     copy,
     count_up,
     latch,
-    named_array,
     on_delay,
     out,
     program,
@@ -54,6 +54,7 @@ from clicknick.services.analysis_service import (
     _build_tag_addr_key_map,
     _read_channel_inputs,
     _regenerate_persisted_project,
+    run_generated_code,
 )
 
 if TYPE_CHECKING:
@@ -87,23 +88,22 @@ IsLarge = Bool()
 CountReset = Bool()
 
 
-@named_array(Int, stride=4, readonly=True)
-class SortState:
+class SortStateType(NamedArray, base_type=Int, stride=4):
     IDLE = 0
     DETECTING = 1
     SORTING = 2
     RESETTING = 3
 
 
-SortState = cast(Any, SortState)
+SortState = SortStateType(readonly=True)
 
 State = Int(choices=SortState)
 SizeReading = Int()
 SizeThreshold = Int()
-DetTimer = Timer.clone("DetTimer")
-HoldTimer = Timer.clone("HoldTimer")
-BinACounter = Counter.clone("BinACounter")
-BinBCounter = Counter.clone("BinBCounter")
+DetTimer = Timer()
+HoldTimer = Timer()
+BinACounter = Counter()
+BinBCounter = Counter()
 
 #: The conveyor's tag mappings. A check that adds nicknames builds a TagMap from these and its own.
 CONVEYOR_TAGS = [
@@ -295,12 +295,10 @@ class MockProject:
         _regenerate_persisted_project(
             self.csv_dir, self.nicknames, self.project_dir, analog_inputs=analog_inputs
         )
-        namespace: dict[str, object] = {}
         code = ladder_to_pyrung(
             self.csv_dir, nickname_csv=self.nicknames, analog_inputs=analog_inputs
         )
-        exec(compile(code, "<analysis>", "exec"), namespace)  # noqa: S102
-        generated: Any = namespace["logic"]
+        generated: Any = run_generated_code(code)["logic"]
 
         tag_to_key, key_to_tag = _build_tag_addr_key_map(self.nicknames)
         self._publish(
