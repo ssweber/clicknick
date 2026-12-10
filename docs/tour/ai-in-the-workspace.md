@@ -46,6 +46,8 @@ The agent gets the same program, the same tests, and the same command-line check
 
 Everything it runs is the same offline model. It has no connection to the PLC, and its ladder changes come back the way yours do: Review Changes, your review, then a paste in CLICK.
 
+For the whole loop, from a stop at the machine to a fix in CLICK, see [Fix an operator bug with AI](../how-to/fix-an-operator-bug-with-ai.md).
+
 [Install ClickNick](../install.md){ .md-button .md-button--primary } [Help](../help/index.md){ .md-button } [GitHub](https://github.com/ssweber/clicknick){ .md-button }
 
 > **ClickNick never edits your `.ckp`.** Nothing becomes part of the project until you save in CLICK Programming Software. [Where ClickNick writes.](../help/index.md#where-clicknick-writes)
