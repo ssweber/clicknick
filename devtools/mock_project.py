@@ -54,7 +54,6 @@ from clicknick.services.analysis_service import (
     _build_tag_addr_key_map,
     _read_channel_inputs,
     _regenerate_persisted_project,
-    run_generated_code,
 )
 
 if TYPE_CHECKING:
@@ -295,10 +294,12 @@ class MockProject:
         _regenerate_persisted_project(
             self.csv_dir, self.nicknames, self.project_dir, analog_inputs=analog_inputs
         )
+        namespace: dict[str, object] = {}
         code = ladder_to_pyrung(
             self.csv_dir, nickname_csv=self.nicknames, analog_inputs=analog_inputs
         )
-        generated: Any = run_generated_code(code)["logic"]
+        exec(compile(code, "<analysis>", "exec"), namespace)  # noqa: S102
+        generated: Any = namespace["logic"]
 
         tag_to_key, key_to_tag = _build_tag_addr_key_map(self.nicknames)
         self._publish(

@@ -381,9 +381,10 @@ def _export_nicknames(tags_file: Path, out_csv, *, fix: str) -> None:
     *fix* says where to change a character that CLICK cannot hold. pyclickplc refuses the
     character, and this function raises ``ValueError`` with *fix* added to its message.
     """
-    from ..services.analysis_service import run_code_file
-
-    ns = run_code_file(tags_file)
+    # Run it from its file. pyrung reads a name from the assignment line when a call such as
+    # Timer() names nothing, and only a file holds that line.
+    ns: dict[str, object] = {}
+    exec(compile(tags_file.read_text(encoding="utf-8"), str(tags_file), "exec"), ns)  # noqa: S102
     mapping = ns.get("mapping")
     if mapping is None:
         raise ValueError("tags.py did not define `mapping`")

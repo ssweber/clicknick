@@ -569,7 +569,7 @@ def test_the_workspace_keeps_each_address_retentive_setting_and_initial_value(tm
 
 
 def test_the_build_runs_a_program_that_holds_a_timer(monkeypatch, tmp_path):
-    """pyrung names a timer from its assignment line, which it reads from the code's file."""
+    """The generated code names the timer in its call, so it runs from a string."""
 
     def save(_scr_folder, csv_dir, **_kwargs):
         columns = [*(chr(ord("A") + n) for n in range(26)), "AA", "AB", "AC", "AD", "AE", "AF"]
