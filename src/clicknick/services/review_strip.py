@@ -70,8 +70,8 @@ _FEWEST_ROWS = 4
 # The widest gap between the two lines of the AF column's double line
 _DOUBLE_GAP = 8
 # How far the rung-number column's line may lie from where the height of the letter row puts
-# it, as a share. The AF column may lie this much nearer the right edge, and any distance
-# farther.
+# it, as a share. The AF column's double line may lie up to this share nearer the right edge
+# than in an empty grid, and any distance farther from it.
 _TOLERANCE = 0.25
 # GridMeasure forgets the grids that it has read once it has read this many
 _REMEMBERED = 64
@@ -356,10 +356,13 @@ def grid_edges(
 
     guess = parts_at(letters / LETTER_ROW)
     lines = _lines(band)
-    rails = [line for line in lines if seen(line[0], line[1] + 1)]
-    rail = min(rails, key=lambda line: abs(line[1] + 1 - guess.number), default=None)
+    rail = min(lines, key=lambda line: abs(line[1] + 1 - guess.number), default=None)
     number = None
-    if rail is not None and abs(rail[1] + 1 - guess.number) <= guess.number * _TOLERANCE:
+    if (
+        rail is not None
+        and abs(rail[1] + 1 - guess.number) <= guess.number * _TOLERANCE
+        and seen(rail[0], rail[1] + 1)
+    ):
         middle = letters // 2
         edge = next(
             (x for x in range(rail[1] + 1, rail[0] - 1, -1) if top.dark(x, middle)), rail[1]
@@ -374,7 +377,7 @@ def grid_edges(
             break
         if seen(line[0], after[1]):
             af = distance
-            break
+        break
     return number, af
 
 
@@ -445,7 +448,8 @@ class GridMeasure:
         count. If another window lies over the rail or the AF column's double line, the
         measure that GridMeasure kept counts for that part, grown by the zoom. If it has kept
         none, the size at 100% zoom counts, grown by the zoom. If the pixels show no letter row,
-        the sizes at 100% zoom count, grown by *scale*.
+        the parts that it returned last count. Before any read, those are the sizes at 100%
+        zoom, grown by *scale*.
         """
         width = edges[2] - edges[0]
         seen = self._grids.get(grid)
@@ -465,9 +469,11 @@ class GridMeasure:
         elif found == seen.pending:
             seen.kept, seen.pending = found, None
         else:
+            # Read again at the next call, but only once. Reads that keep disagreeing wait
+            # for every *every*th call, as other reads do.
+            if seen.pending is None:
+                seen.calls = self._every - 1
             seen.pending = found
-            # Read again at the next call
-            seen.calls = self._every - 1
             if seen.kept is not None:
                 found = seen.kept
         seen.parts = found
@@ -495,12 +501,14 @@ class GridMeasure:
         pixels = Pixels(width, high, data)
         letters = letter_row(pixels)
         if letters is None:
-            return parts_at(scale)
+            return None
+        start = _BAND_START * letters + 2
+        end = min(high, start + _BAND_ROWS * letters)
         number, af = grid_edges(
             pixels,
             letters,
-            # A margin of two pixels on each side of the columns of a line
-            lambda first, last: shows(left + first - 2, top, left + last + 3, top + high),
+            # The rows of the band, with a margin of two pixels on each side of a line's columns
+            lambda first, last: shows(left + first - 2, top + start, left + last + 3, top + end),
         )
         if kept is None:
             base = parts_at(letters / LETTER_ROW)

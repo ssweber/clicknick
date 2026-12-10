@@ -555,9 +555,9 @@ stages them in the store instead.
   the screen and sends CLICK no message.
 - `GridMeasure` reads the top of the grid in one capture. The first dark pixel down the corner cell is the
   line under the letter row. The height of the letter row tells the zoom. In a band of rows below it, a
-  column of pixels that is dark in most rows is a line that runs down the grid. The line nearest to where
-  the zoom puts the left rail ends the rung-number column. A selected rung was observed to draw a line
-  just right of the rail, so the edge of the corner cell in the letter row counts where it shows. The AF
+  column of pixels that is dark in most rows is a line that runs down the grid. The rung-number column
+  ends at the line nearest to where the zoom puts the left rail. A selected rung was observed to draw a
+  line just right of the rail. So the edge of the corner cell in the letter row counts where it shows. The AF
   column starts at the rightmost double line that leaves it at least about as wide as an empty AF column.
   CLICK 4.00 was observed to widen the AF column to fit the text of the coils. The cursor box, a
   selection and the rungs draw lines too, but elsewhere.
@@ -568,14 +568,14 @@ stages them in the store instead.
   of the capture. So `GridMeasure` reads the pixels at one tick in five, and at once when the grid's width
   changes. A read can catch CLICK halfway through drawing the grid. So a measure counts only once two
   reads in a row agree on it. Until then, `GridMeasure` returns the measure that it kept, and it reads
-  again at the next tick.
+  again at the next tick. If the reads keep disagreeing, it goes back to one tick in five.
 - `GridMeasure` reads only what CLICK's own pixels show, and `cover` says where they show. If another
   window lies over the corner cell, it reads nothing and returns what it returned last. If another
   window lies over the rail or the AF column's double line, the measure that it kept counts for that
   part, grown by the zoom. A Review Changes window over the right edge of the grid leaves the rest to
   read.
-- If the pixels show no letter row, `NUMBER_COLUMN`, `LETTER_ROW` and `AF_COLUMN` count, grown by the
-  display's DPI over 96. These sizes were measured at 100% zoom on CLICK 2.60, 3.71 and 4.00. If the
+- If the pixels show no letter row, the parts that `GridMeasure` returned last count. Before any read,
+  those are `NUMBER_COLUMN`, `LETTER_ROW` and `AF_COLUMN`, grown by the display's DPI over 96. These sizes were measured at 100% zoom on CLICK 2.60, 3.71 and 4.00. If the
   pixels show the letter row but not a line, and `GridMeasure` has kept no measure, the same sizes count
   for that part, grown by the zoom that the letter row shows. CLICK runs without DPI awareness, so
   Windows stretches it on a scaled display. No one has checked the strip on a display scaled above 100%,
