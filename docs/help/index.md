@@ -23,7 +23,7 @@ extend-select = ["CMP"]
 ignore = ["CMP_STATIC_ON_LEFT"]
 ```
 
-`extend-select` adds checks to pyrung's core checks, `ignore` removes them, and `select` replaces them. `clicknick-cli check` uses the same settings.
+`extend-select` adds checks to pyrung's core checks, `ignore` removes them, and `select` replaces them. `clicknick-cli check` uses the same settings. `clicknick-cli check --list` lists every check with its title and marks the ones that run.
 
 ## Simulator
 

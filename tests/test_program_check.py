@@ -240,3 +240,89 @@ def test_the_cli_check_notes_each_rung_where_the_checks_stop(tmp_path, monkeypat
         "select the rung. Then paste the rung again and save."
     )
     assert lines[1].startswith("Check Program: ")
+
+
+def test_dispatch_check_list_marks_the_checks_that_the_workspace_selects(tmp_path) -> None:
+    from pyrung.validation import CheckConfig, ordered_rules, save_check_config
+
+    rules = ordered_rules()
+    picked, other = rules[0], rules[1]
+    save_check_config(tmp_path / "pyproject.toml", CheckConfig(select=(picked.code,)))
+    ctx = DispatchContext(store=_Store(), analysis=_Analysis(tmp_path))
+
+    lines = dispatch(ctx, "check --list").splitlines()
+
+    assert f"[x] {picked.code} ({picked.severity}" in lines[0]
+    assert lines[0].endswith(f": {picked.title}")
+    assert lines[1].startswith(f"[ ] {other.code} ({other.severity}")
+    assert lines[len(rules)] == (
+        f"1 of {len(rules)} checks run. The engineer chooses them in "
+        "Tools > Check Program > Choose Checks."
+    )
+
+
+def test_dispatch_check_list_without_a_selection_marks_the_default_checks(tmp_path) -> None:
+    from pyrung.validation import ordered_rules
+
+    ctx = DispatchContext(store=_Store(), analysis=_Analysis(tmp_path))
+
+    lines = dispatch(ctx, "check --list").splitlines()
+
+    rules = ordered_rules()
+    for line, rule in zip(lines[: len(rules)], rules, strict=True):
+        assert line.startswith("[x]" if rule.default_on else "[ ]")
+        assert (", on by default)" in line) == rule.default_on
+
+
+def test_dispatch_check_refuses_an_unknown_option(tmp_path) -> None:
+    ctx = DispatchContext(store=_Store(), analysis=_Analysis(tmp_path))
+
+    with pytest.raises(ValueError, match=r"usage: check \[--list\]"):
+        dispatch(ctx, "check --all")
+
+
+def test_dispatch_check_list_in_a_temporary_workspace_marks_the_app_defaults(tmp_path) -> None:
+    from pyrung.validation import CheckConfig, ordered_rules
+
+    from clicknick.services.program_check_selection import ProgramCheckSelection
+
+    rules = ordered_rules()
+    selection = ProgramCheckSelection(appdata=tmp_path / "settings")
+    project = tmp_path / "generated"
+    selection.sync(project)
+    # The defaults change after the first sync. check --list shows the new ones, as check does.
+    selection.save(CheckConfig(select=(rules[2].code,)))
+    analysis = _Analysis(project)
+    analysis.check_selection = selection
+    ctx = DispatchContext(store=_Store(), analysis=analysis)
+
+    lines = dispatch(ctx, "check --list").splitlines()
+
+    assert [line[:3] for line in lines[: len(rules)]] == [
+        "[x]" if rule is rules[2] else "[ ]" for rule in rules
+    ]
+
+
+def test_dispatch_check_list_names_and_leaves_out_a_rule_that_pyrung_does_not_know(
+    tmp_path,
+) -> None:
+    from pyrung.validation import ordered_rules
+
+    from clicknick.services.program_check_selection import ProgramCheckSelection
+
+    rules = ordered_rules()
+    project = tmp_path / "workspace"
+    project.mkdir()
+    (project / "pyproject.toml").write_text(
+        f'[tool.pyrung.check]\nselect = ["{rules[0].code}", "OLD_RULE"]\n', encoding="utf-8"
+    )
+    analysis = _Analysis(project)
+    analysis.check_selection = ProgramCheckSelection(project, appdata=tmp_path / "settings")
+    ctx = DispatchContext(store=_Store(), analysis=analysis)
+
+    lines = dispatch(ctx, "check --list").splitlines()
+
+    assert lines[0].startswith("NOTE: pyrung has no check named OLD_RULE")
+    assert [line[:3] for line in lines[1 : len(rules) + 1]] == [
+        "[x]" if rule is rules[0] else "[ ]" for rule in rules
+    ]

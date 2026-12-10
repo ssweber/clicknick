@@ -37,6 +37,7 @@ Usage::
 
     # Program analysis
     clicknick-cli check                             # lint the editable pyrung proposal
+    clicknick-cli check --list                      # list every check and mark the ones that run
 
     # Workspace recovery
     clicknick-cli backup                            # snapshot src/plc (the last 5 are kept)

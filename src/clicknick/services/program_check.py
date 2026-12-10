@@ -132,6 +132,28 @@ def _worker() -> None:
     print(project_check_text(logic, config))
 
 
+def check_list_text(config: CheckConfig) -> str:
+    """Return a line for each check that pyrung has, in the order and with the titles that Choose Checks shows.
+
+    ``[x]`` marks a check that *config* selects, so that ``check`` runs it.
+    """
+    from pyrung.validation import ordered_rules
+
+    selected = config.resolve()
+    rules = ordered_rules()
+    lines = [
+        f"{'[x]' if rule.code in selected else '[ ]'} {rule.code} ({rule.severity}"
+        f"{', on by default' if rule.default_on else ''}): {rule.title}"
+        for rule in rules
+    ]
+    runs = sum(rule.code in selected for rule in rules)
+    lines.append(
+        f"{runs} of {len(rules)} {_checks(len(rules))} run. The engineer chooses them in "
+        "Tools > Check Program > Choose Checks."
+    )
+    return "\n".join(lines)
+
+
 def project_check_text(logic: Program, config: CheckConfig) -> str:
     """Check *logic* with the checks that *config* selects, and return the report as text.
 
