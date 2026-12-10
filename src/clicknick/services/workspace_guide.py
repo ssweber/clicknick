@@ -112,9 +112,10 @@ after that.
 
 To see the machine's real state, ask the engineer for a PLC data file. In CLICK
 they choose **PLC > Read Data from PLC > All > Save**. In ClickNick's Simulator
-they choose **PLC Data...** and pick the file. The simulation starts over from
-the file, and again each time the file changes. Do not load the file in
-`run.py`. The next build replaces `run.py`.
+they choose **PLC Data... > Browse...** and pick the file. A file already saved
+in `tests/data/` is listed in the **PLC Data...** menu, and they can choose it
+there. The simulation starts over from the file, and again each time the file
+changes. Do not load the file in `run.py`. The next build replaces `run.py`.
 
 When the engineer saves a PLC data file in ClickNick, ClickNick copies it to
 `tests/data/`, named for its date, kind and name, such as

@@ -67,9 +67,11 @@ A link that a tag's comment declares has a blue chip, and a bench link has a pur
 
 ### PLC data file
 
-The simulation starts from power-on defaults. To start from the controller's live values instead, save a data file in CLICK with **PLC > Read Data from PLC... > All > Save**, then pick it with **PLC Data...** in the Simulator. The Simulator also sets the switches and analog values from that file. The file is not the nickname CSV. Whenever the file changes while the simulation runs, the simulation starts over from what the workspace holds now.
+The simulation starts from power-on defaults. To start from the controller's live values instead, save a data file in CLICK with **PLC > Read Data from PLC... > All > Save**, then choose **PLC Data... > Browse...** in the Simulator and pick the file. The Simulator also sets the switches and analog values from that file. The file is not the nickname CSV. Whenever the file changes while the simulation runs, the simulation starts over from what the workspace holds now.
 
 If you picked a workspace folder and the file is outside it, ClickNick asks what the file holds before it loads it. Choose **Bug**, **Startup** or **Recipe**, give it a name and write a note. **Save** copies the file into the workspace's `tests/data/` folder with the note beside it, and the Simulator loads the copy. For a bug, **Save and copy prompt for AI** also copies a prompt for your AI assistant to the clipboard. The prompt names the note and asks the assistant to reproduce the bug in a failing test before it changes the program. To load the file without saving it, click **Load without saving** or press <kbd>Esc</kbd>.
+
+The **PLC Data...** menu lists the files saved in `tests/data/` under **Bug**, **Startup** and **Recipe**, newest first. Choose one to start from it again. A CSV file in `tests/data/` without a note shows under **Other**. To copy the prompt for a saved bug again, choose **Copy prompt for AI** and the bug. Without a workspace folder, the menu has only **Browse...**.
 
 If you picked a workspace folder, the Simulator starts from the data file that you loaded last, even after you restart ClickNick.
 

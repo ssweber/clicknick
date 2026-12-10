@@ -18,9 +18,11 @@ from clicknick.services.saved_states import (
     file_read_time,
     free_files,
     is_inside,
+    list_saved_states,
     note_text,
     parse_read_time,
     prompt_for,
+    read_front_matter,
     save_machine_state,
     slug,
 )
@@ -243,3 +245,186 @@ def test_is_inside_tells_a_workspace_file_from_one_outside(tmp_path):
     assert is_inside(workspace, workspace / "a.csv")
     assert not is_inside(workspace, tmp_path / "ws2" / "a.csv")
     assert not is_inside(workspace, tmp_path / "a.csv")
+
+
+def _saved(workspace: Path, stem: str, note: str | None, *, mtime: datetime = READ) -> Path:
+    """Write ``<stem>.csv`` in the saved states, and ``<stem>.md`` with *note* unless it is None."""
+    folder = workspace / SAVED_STATES_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    csv = folder / f"{stem}.csv"
+    csv.write_text("Address,Data\n", encoding="utf-8")
+    os.utime(csv, (mtime.timestamp(), mtime.timestamp()))
+    if note is not None:
+        (folder / f"{stem}.md").write_text(note, encoding="utf-8")
+    return csv
+
+
+def _front(kind: str, name: str, read: str) -> str:
+    return f"---\nkind: {kind}\nname: {name}\nread: {read}\n---\n\nA note.\n"
+
+
+def _listing(workspace: Path | None) -> list[tuple[str, list[tuple[str, str]]]]:
+    return [
+        (group.label, [(state.name, f"{state.read:%Y-%m-%d %H:%M}") for state in group.states])
+        for group in list_saved_states(workspace)
+    ]
+
+
+def test_the_list_groups_states_by_kind_newest_first_then_by_name(tmp_path):
+    ws = tmp_path / "ws"
+    _saved(ws, "2026-10-15-recipe-24oz-case", _front("recipe", "'24oz case'", "2026-10-15 08:00"))
+    _saved(ws, "2026-11-02-startup-cold", _front("startup", "Cold start", "2026-11-02 06:00"))
+    _saved(ws, "2026-12-01-bug-old", _front("bug", "Reject gate", "2026-12-01 09:00"))
+    _saved(ws, "2026-12-09-bug-b", _front("bug", "Infeed stuck", "2026-12-09 14:32"))
+    _saved(ws, "2026-12-09-bug-a", _front("bug", "conveyor stops", "2026-12-09 14:32"))
+
+    assert _listing(ws) == [
+        (
+            "Bug",
+            [
+                ("conveyor stops", "2026-12-09 14:32"),
+                ("Infeed stuck", "2026-12-09 14:32"),
+                ("Reject gate", "2026-12-01 09:00"),
+            ],
+        ),
+        ("Startup", [("Cold start", "2026-11-02 06:00")]),
+        ("Recipe", [("24oz case", "2026-10-15 08:00")]),
+    ]
+
+
+def test_a_csv_without_a_note_is_listed_under_other_by_file_name(tmp_path):
+    ws = tmp_path / "ws"
+    _saved(ws, "by-hand", None, mtime=datetime(2026, 11, 1, 7, 0))
+    _saved(ws, "later", None, mtime=datetime(2026, 12, 1, 7, 0))
+    _saved(ws, "2026-12-09-startup-cold", _front("startup", "Cold start", "2026-12-09 06:00"))
+    folder = ws / SAVED_STATES_DIR
+    (folder / "notes.txt").write_text("x", encoding="utf-8")
+    (folder / "lonely.md").write_text(_front("bug", "No csv", "2026-12-09"), encoding="utf-8")
+    (folder / "folder.csv").mkdir()
+
+    assert _listing(ws) == [
+        ("Startup", [("Cold start", "2026-12-09 06:00")]),
+        ("Other", [("later.csv", "2026-12-01 07:00"), ("by-hand.csv", "2026-11-01 07:00")]),
+    ]
+    other = list_saved_states(ws)[1].states[0]
+    assert other.kind is None
+    assert other.csv == folder / "later.csv"
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "Just a note, no front matter.\n",
+        "---\nkind: bug\nname: Never closed\n",
+        "---\nkind: explanation\nname: Why it fired\n---\n",
+        "---\nkind: bug\n---\n",
+        "---\nkind: bug\nname: '  '\n---\n",
+        "",
+    ],
+    ids=["no-front-matter", "unclosed", "unknown-kind", "no-name", "blank-name", "empty"],
+)
+def test_a_broken_note_lists_the_csv_under_other(tmp_path, note):
+    ws = tmp_path / "ws"
+    _saved(ws, "2026-12-09-bug-x", note)
+    assert _listing(ws) == [("Other", [("2026-12-09-bug-x.csv", "2026-12-09 14:32")])]
+
+
+def test_a_note_that_is_not_utf8_lists_the_csv_under_other(tmp_path):
+    ws = tmp_path / "ws"
+    csv = _saved(ws, "2026-12-09-bug-x", None)
+    csv.with_suffix(".md").write_bytes(b"---\nkind: bug\nname: \xff\xfe bad\n---\n")
+    assert _listing(ws) == [("Other", [("2026-12-09-bug-x.csv", "2026-12-09 14:32")])]
+
+
+def test_a_note_without_a_read_time_uses_the_files_date(tmp_path):
+    ws = tmp_path / "ws"
+    _saved(ws, "a", "---\nkind: startup\nname: Cold start\n---\n")
+    _saved(ws, "b", "---\nkind: startup\nname: Warm start\nread: soon\n---\n")
+    assert _listing(ws) == [
+        ("Startup", [("Cold start", "2026-12-09 14:32"), ("Warm start", "2026-12-09 14:32")])
+    ]
+
+
+def _local(text: str) -> str:
+    """Return the time in *text*, which names a zone, as local time without a zone."""
+    return f"{datetime.fromisoformat(text).astimezone():%Y-%m-%d %H:%M}"
+
+
+def test_a_read_time_with_a_zone_sorts_beside_the_others_in_local_time(tmp_path):
+    ws = tmp_path / "ws"
+    _saved(ws, "a", _front("bug", "Naive", "2026-12-09 14:32"))
+    _saved(ws, "b", _front("bug", "Utc", "2026-12-10T14:32Z"))
+    _saved(ws, "c", _front("bug", "Offset", "2026-12-08 14:32+02:00"))
+    _saved(ws, "d", _front("bug", "Too early", "0001-01-01T00:00+02:00"))
+
+    assert _listing(ws) == [
+        (
+            "Bug",
+            [
+                ("Utc", _local("2026-12-10T14:32Z")),
+                ("Naive", "2026-12-09 14:32"),
+                ("Too early", "2026-12-09 14:32"),
+                ("Offset", _local("2026-12-08 14:32+02:00")),
+            ],
+        )
+    ]
+
+
+def test_a_csv_whose_modified_time_cannot_be_read_is_left_out(tmp_path, monkeypatch):
+    import clicknick.services.saved_states as module
+
+    ws = tmp_path / "ws"
+    for stem in ("ok", "value", "overflow", "os"):
+        _saved(ws, stem, None)
+    real = module.file_read_time
+    errors = {"value": ValueError, "overflow": OverflowError, "os": OSError}
+
+    def read_time(path: Path) -> datetime:
+        if path.stem in errors:
+            raise errors[path.stem]("bad time")
+        return real(path)
+
+    monkeypatch.setattr(module, "file_read_time", read_time)
+    assert _listing(ws) == [("Other", [("ok.csv", "2026-12-09 14:32")])]
+
+
+def test_front_matter_is_read_only_from_the_top_of_a_note(tmp_path):
+    ws = tmp_path / "ws"
+    padding = "".join(f"line{i}: x\n" for i in range(60))
+    _saved(ws, "long", f"---\nkind: bug\nname: Long\n{padding}---\n")
+    _saved(ws, "wide", "---\nkind: bug\nname: Wide\n" + "w" * 100_000 + "\n---\n")
+    _saved(ws, "short", _front("bug", "Short", "2026-12-09 14:32"))
+
+    assert _listing(ws) == [
+        ("Bug", [("Short", "2026-12-09 14:32")]),
+        ("Other", [("long.csv", "2026-12-09 14:32"), ("wide.csv", "2026-12-09 14:32")]),
+    ]
+
+
+def test_no_workspace_or_no_folder_lists_nothing(tmp_path):
+    assert list_saved_states(None) == []
+    assert list_saved_states(tmp_path / "ws") == []
+
+
+def test_the_list_reads_back_the_names_that_a_save_wrote(tmp_path):
+    ws = tmp_path / "ws"
+    for name in ("It's #2 # again", "Jam: reset", "2026", "Cold start, line 2"):
+        save_machine_state(ws, _source(tmp_path), MachineState(STARTUP, name, READ, ""), plc="P")
+    files = save_machine_state(ws, _source(tmp_path), _bug(), plc="P")
+
+    assert _listing(ws) == [
+        ("Bug", [("Infeed stuck after jam reset", "2026-12-09 14:32")]),
+        (
+            "Startup",
+            [
+                ("2026", "2026-12-09 14:32"),
+                ("Cold start, line 2", "2026-12-09 14:32"),
+                ("It's #2 # again", "2026-12-09 14:32"),
+                ("Jam: reset", "2026-12-09 14:32"),
+            ],
+        ),
+    ]
+    (bug,) = list_saved_states(ws)[0].states
+    assert bug.kind is BUG
+    assert bug.files == files
+    assert read_front_matter(files.note)["copied_from"] == str(_source(tmp_path))

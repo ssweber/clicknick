@@ -312,9 +312,9 @@ undo the action when the simulation has since stopped or restarted (the token ch
 
 ## Saved states and the remembered PLC data file
 
-- With a durable workspace, **PLC Data...** opens `SaveStateDialog` for a file from outside the workspace. A
-  file in the workspace, or any file without a durable workspace, loads at once. A temporary workspace has no
-  Save, because CLICK deletes its folder.
+- With a durable workspace, **PLC Data... > Browse...** opens `SaveStateDialog` for a file from outside the
+  workspace. A file in the workspace, or any file without a durable workspace, loads at once. A temporary
+  workspace has no Save, because CLICK deletes its folder.
 - `services/saved_states.py` holds the file names, the copy, the `.md` note and the prompt. A save never
   overwrites a file. If the name is taken, it adds `-2`, `-3` and so on. Esc or closing the dialog loads the
   picked file where it is.
@@ -330,5 +330,15 @@ undo the action when the simulation has since stopped or restarted (the token ch
 - If the file is gone, the session starts without it and removes it from the settings. Its own banner
   (`plc_data_missing`) says so until the user dismisses it or loads another file. No other notice replaces
   it, because it has its own banner. It shows once, because the session removes the file from the settings.
+- **PLC Data...** is a menu. Each time it opens, it lists the saved states again from `list_saved_states()`,
+  grouped by the kind in each `.md`, newest first. A `.csv` is listed under "Other" by its file name when its
+  `.md` is missing or cannot be read, or when the `.md` lacks a known kind or a name. A `read` time with a
+  time zone is converted to local time. A `.csv` whose entry cannot be built is left out, and the rest of the
+  menu stays. If the listing raises anyway, the menu still offers Browse.... Choosing an entry calls
+  `_open_plc_data()`, as a file picked with Browse... does. The file is in the workspace, so no dialog opens.
+  The Copy prompt for AI submenu lists each state whose kind has a prompt. Without a durable workspace, the
+  menu has only Browse....
 - The copy runs on the Tk thread. A slow USB stick freezes the window until the copy ends. Checking that the
-  remembered file exists can block too, when it is on a mapped drive that is gone.
+  remembered file exists can block too, when it is on a mapped drive that is gone. The menu also reads
+  `tests/data/` on the Tk thread each time it opens. It reads only the first 40 lines of each `.md`, so a
+  large note does not stall it.
