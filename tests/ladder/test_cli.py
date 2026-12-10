@@ -42,7 +42,6 @@ from clicknick.ladder.program import (
     _describe_row_wires,
     _describe_single_rung,
     _extract_operand_candidates,
-    _slugify,
     check_click_version,
     decode_to_csv,
     describe_csv,
@@ -52,6 +51,7 @@ from clicknick.ladder.program import (
     prepare_csv_load,
     prepare_rungs_load,
     program_save,
+    program_stem,
 )
 
 # ---------------------------------------------------------------------------
@@ -704,20 +704,20 @@ def test_copied_back_rung_is_compared_with_the_saved_bin(
 
 
 class TestProgramFilenameSanitizing:
-    def test_slugify_preserves_case(self):
-        assert _slugify("ModeManualTimers") == "ModeManualTimers"
+    def test_program_stem_preserves_case(self):
+        assert program_stem("ModeManualTimers") == "ModeManualTimers"
 
-    def test_slugify_preserves_spaces_and_hyphens(self):
-        assert _slugify("Mode Manual-Timers") == "Mode Manual-Timers"
+    def test_program_stem_preserves_spaces_and_hyphens(self):
+        assert program_stem("Mode Manual-Timers") == "Mode Manual-Timers"
 
-    def test_slugify_removes_windows_unsafe_chars(self):
-        assert _slugify('Bad<>:"/\\|?*Name') == "BadName"
+    def test_program_stem_removes_windows_unsafe_chars(self):
+        assert program_stem('Bad<>:"/\\|?*Name') == "BadName"
 
-    def test_slugify_collapses_repeated_spaces_and_trims_trailing_space_dot(self):
-        assert _slugify("Mode   Manual.  ") == "Mode Manual"
+    def test_program_stem_collapses_repeated_spaces_and_trims_trailing_space_dot(self):
+        assert program_stem("Mode   Manual.  ") == "Mode Manual"
 
-    def test_slugify_falls_back_when_name_becomes_empty(self):
-        assert _slugify(' <>:"/\\|?*. ') == "Untitled"
+    def test_program_stem_falls_back_when_name_becomes_empty(self):
+        assert program_stem(' <>:"/\\|?*. ') == "Untitled"
 
     def test_dedupe_filename_stem_appends_windows_style_suffix(self):
         used: set[str] = set()

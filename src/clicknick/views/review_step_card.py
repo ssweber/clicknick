@@ -10,6 +10,7 @@ from tkinter import font as tkfont
 from tkinter import ttk
 from typing import Literal
 
+from ..services.review_strip import ClickStep
 from ..widgets.tooltip import bind_tooltip
 from .fit_text import ShortLabel
 from .review_notice import bind_scroll_keys
@@ -100,6 +101,11 @@ def unmarked(text: str) -> str:
     return _MARKED.sub(lambda match: match.group(0)[1:-1], text)
 
 
+def check_mark(check: str) -> tuple[str, str]:
+    """Return the mark of the state *check* of the Ctrl+C check, and the mark's colour."""
+    return _MARKS.get(check, ("", _TEXT))
+
+
 def first_sentence(text: str) -> str:
     """Return the first sentence of *text*, or its first line if that is shorter."""
     line = text.strip().split("\n", 1)[0]
@@ -179,6 +185,9 @@ class StepCard:
     kind: str = ""
     # Whether a note asks the user to decide something, so the full card shows
     decision: bool = False
+    # The step that the user carries out in CLICK, while the card asks for the Ctrl+C check.
+    # The strip on CLICK's ladder grid shows it.
+    click: ClickStep | None = None
 
     @property
     def text(self) -> str:
@@ -443,7 +452,7 @@ class StepCardView(tk.Frame):
         focus = str(self.tk.call("focus"))
         focused = next((key for key, button in self._buttons.items() if str(button) == focus), None)
         self._card = card
-        text, colour = _MARKS.get(card.check, ("", _TEXT))
+        text, colour = check_mark(card.check)
         self._mark.configure(text=text, foreground=colour)
         self._headline = card.headline
         self._title.configure(text=self._headline, foreground=_TEXT)

@@ -672,8 +672,12 @@ def decode_to_csv(data: bytes, path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _slugify(name: str) -> str:
-    """Convert a program name to a filesystem-safe stem while preserving case."""
+def program_stem(name: str) -> str:
+    """Return the stem of the CSV that ``program_save`` writes for CLICK's program *name*.
+
+    The stem keeps the name's case and drops what Windows refuses in a file name. If two
+    programs get the same stem, ``program_save`` adds `` (2)`` to the second one.
+    """
     stem = _WINDOWS_UNSAFE_FILENAME_RE.sub("", name.strip())
     stem = re.sub(r" {2,}", " ", stem)
     stem = stem.rstrip(" .")
@@ -1243,7 +1247,7 @@ def program_save(
         sub_dir.mkdir(exist_ok=True)
         used_stems: set[str] = set()
         for prog, notes in sub_progs:
-            stem = _dedupe_filename_stem(_slugify(prog.name), used_stems)
+            stem = _dedupe_filename_stem(program_stem(prog.name), used_stems)
             csv_path = sub_dir / f"{stem}.csv"
             file = f"subroutines/{stem}.csv"
             legacy_encodings.extend(_program_findings(file, prog, notes))

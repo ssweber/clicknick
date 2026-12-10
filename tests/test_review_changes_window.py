@@ -21,6 +21,7 @@ from clicknick.data.data_source import CsvDataSource
 from clicknick.ladder.drawing import CellMarks
 from clicknick.ladder.program import STAND_IN_COMMENT, CopiedRungs, LegacyEncoding, empty_rung
 from clicknick.models.address_row import AddressRow
+from clicknick.services.review_strip import ClickStep
 from clicknick.services.rung_diff import (
     WORKSPACE_SOURCE,
     BundleComparison,
@@ -189,6 +190,7 @@ def _bare_window(folder_names: list[str] = NAMES):
     window._get_mdb_path = lambda: None
     window._get_click_hwnd = lambda: 0
     window._copy_watch = Mock()
+    window._click_strip = Mock()
     window._matched_at = None
     window._replaced_at = None
     window._questions = 0
@@ -614,6 +616,7 @@ def test_first_time_tips_show_once(monkeypatch, tmp_path: Path) -> None:
     window.winfo_exists = lambda: True
     window._questions = 0
     window._copy_dropped = False
+    window._click_strip = Mock()
 
     window._show_first_time_tips()
     window._show_first_time_tips()
@@ -5549,3 +5552,115 @@ def test_the_tags_sheet_redraws_the_rows_that_the_store_changed(tmp_path: Path) 
 
     window._tags_panel.refresh_targeted.assert_called_once_with({7})
     window._tags_panel.refresh_from_external.assert_called_once_with()
+
+
+# ---------------------------------------------------------------------------
+# The strip on CLICK's ladder grid
+# ---------------------------------------------------------------------------
+
+
+def test_the_strip_gets_the_card_that_the_heading_line_shows(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
+
+    card = window._card()
+    assert card.click == ClickStep("Main Program", 1, 1, 2, 4)
+    assert window._click_strip.show.call_args.args == (card,)
+    assert window._card_view.show.call_args.args == (card,)
+
+    _click_copies(monkeypatch, window, *_CLICK)
+
+    card = window._card()
+    assert (card.check, card.click) == ("differs", ClickStep("Main Program", 1, 1, 2, 4))
+    assert window._click_strip.show.call_args.args == (card,)
+
+
+def test_the_strip_names_a_subroutine_by_its_name_in_click(monkeypatch, copies) -> None:
+    csv_dir = Path("workspace/csv")
+    changes = {
+        **_changes(dict.fromkeys(NAMES, False)),
+        "subroutines/a.csv": compare_rungs(_CLICK, RUNGS),
+    }
+    window = _window(
+        monkeypatch,
+        SavedProgram(object(), generation=1, csv_dir=csv_dir, note=""),
+        {csv_dir: changes},
+    )
+
+    assert window._card().click == ClickStep("a", 1, 1, 2, 4)
+
+
+def test_the_strip_names_a_subroutine_as_click_does_where_review_changes_knows_it(
+    monkeypatch, copies
+) -> None:
+    """``program_save`` named the CSV of CLICK's subroutine "a?" ``a.csv``."""
+    name = "subroutines/a.csv"
+    csv_dir = Path("workspace/csv")
+    held = LegacyEncoding(name, "a?", 3, "Math", "H70000", "CLICK runs it as 4464.")
+    changes = {
+        **_changes(dict.fromkeys(NAMES, False)),
+        name: dataclasses.replace(compare_rungs(_CLICK, RUNGS), legacy=(held,)),
+    }
+    window = _window(
+        monkeypatch,
+        SavedProgram(object(), generation=1, csv_dir=csv_dir, note=""),
+        {csv_dir: changes},
+    )
+
+    click = window._card().click
+    assert click is not None
+    assert click.program == "a?"
+
+
+def test_the_strip_hides_while_a_question_is_open(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, compare_rungs(_CLICK, RUNGS))
+    calls: list[str] = []
+    window._click_strip.pause.side_effect = lambda: calls.append("pause")
+    window._click_strip.resume.side_effect = lambda: calls.append("resume")
+
+    def question(*_args, **_kwargs) -> bool:
+        calls.append("question")
+        return False
+
+    monkeypatch.setattr(f"{MODULE}.messagebox.askyesno", question)
+    window._copied = True  # So Restart asks
+    window._on_restart()
+
+    assert calls == ["pause", "question", "resume"]
+
+
+def test_a_delete_step_on_the_strip_ends_with_the_delete(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, _rungs_removed(2))
+
+    assert window._card().click == ClickStep("Main Program", 1, 1, 2, 2, after="delete")
+
+
+def test_a_step_that_adds_rungs_selects_the_new_empty_rung_on_the_strip(
+    monkeypatch, copies
+) -> None:
+    window = _on_main(monkeypatch, _rungs_differ(1, 3, 4))
+
+    assert window._card().click == ClickStep("Main Program", 1, 2, 1, 1, empty=True)
+
+
+def test_a_copy_that_asks_first_sends_the_user_to_clicknick_on_the_strip(
+    monkeypatch, copies
+) -> None:
+    click = [RUNGS[0], *_coils("Y009"), *RUNGS[2:]]
+    window = _on_main(monkeypatch, _unread(compare_rungs(click, RUNGS), before=(2,)))
+
+    assert window._card().click == ClickStep("Main Program", 1, 1, 2, 2, after="copy")
+
+
+def test_the_strip_shows_nothing_while_the_panes_show_another_step(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, _rungs_differ(1, 3, 4))
+
+    window._go_to_difference(1)
+
+    assert window._card().click is None
+    assert window._click_strip.show.call_args.args[0].click is None
+
+
+def test_a_whole_program_has_no_strip(monkeypatch, copies) -> None:
+    window = _on_main(monkeypatch, _seven_steps())
+
+    assert window._card().click is None
