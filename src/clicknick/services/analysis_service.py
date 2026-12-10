@@ -28,6 +28,7 @@ from pyclickplc.addresses import (
 from pyrung.click import OldCommentFormError, SystemNicknameRepair, SystemNicknameRepairRequired
 
 from ..utils.click_temp import scr_files
+from .pyrung_pin import pin_workspace_pyrung
 from .workspace_guide import (
     GUIDE_FILES,
     WorkspaceKind,
@@ -491,7 +492,11 @@ def _publish_user_seed(staged: Path, destination: Path, copied: bytes | None) ->
 
 
 def _publish_generated_project(
-    staged_dir: Path, persist_dir: Path, user_seeds: Mapping[str, bytes] | None = None
+    staged_dir: Path,
+    persist_dir: Path,
+    user_seeds: Mapping[str, bytes] | None = None,
+    *,
+    on_warning: Callable[[str], None] | None = None,
 ) -> None:
     """Copy a fully generated project from *staged_dir* into the workspace *persist_dir*.
 
@@ -500,6 +505,10 @@ def _publish_generated_project(
     workspace's lock from that backup until the new source is recorded as generated.
 
     *user_seeds* is what ``_stage_user_seeds`` returned (``_publish_user_seed``).
+
+    After the generation record, set the pyrung entry in the workspace's pyproject.toml to
+    the pyrung that ClickNick runs (``pin_workspace_pyrung``). If the new source is not
+    published, the pin stays as it was. If the pin fails, call *on_warning* with the reason.
     """
     user_seeds = user_seeds or {}
     from .project_workspace import (
@@ -542,6 +551,7 @@ def _publish_generated_project(
             pairs.insert(0, (staged_dir / "csv", persist_dir / "csv"))
         _replace_trees(pairs)
         record_generated_plc_source(persist_dir)
+        pin_workspace_pyrung(persist_dir, on_warning)
 
 
 class ScrFilesMissingError(FileNotFoundError):
@@ -623,6 +633,7 @@ def _regenerate_persisted_project(
     analog_inputs: frozenset[str],
     workspace_kind: WorkspaceKind = "temporary",
     import_warnings: list[str] | None = None,
+    on_warning: Callable[[str], None] | None = None,
 ) -> Path:
     """Generate the pyrung project in a temporary folder beside *persist_dir*, then copy it in.
 
@@ -636,6 +647,9 @@ def _regenerate_persisted_project(
 
     *workspace_kind* picks the text about where the folder lives in ClickNick's guide files
     (``write_guides``).
+
+    If ClickNick cannot set the pyrung entry in the workspace's pyproject.toml, the function
+    calls *on_warning* with the reason and goes on (``pin_workspace_pyrung``).
     """
     from pyrung.click import ladder_to_pyrung_project
 
@@ -663,7 +677,7 @@ def _regenerate_persisted_project(
             )
         # pyrung no longer allows clicknick-cli. A workspace that has this file keeps its own.
         allow_clicknick_cli(staged_dir / ".claude" / "settings.json")
-        _publish_generated_project(staged_dir, persist_dir, user_seeds)
+        _publish_generated_project(staged_dir, persist_dir, user_seeds, on_warning=on_warning)
     return persist_dir
 
 
@@ -687,7 +701,8 @@ def _build_graph(
     every address by its display address.
 
     *on_warning* receives a message when the build goes on without something it could not read.
-    It also receives one message that lists the warnings of pyrung's importer, each once.
+    It also receives one message that lists the warnings of pyrung's importer, each once, and
+    a message when ClickNick cannot set the pyrung entry in the workspace's pyproject.toml.
     """
     from pyrung.click import ladder_to_pyrung
 
@@ -720,6 +735,7 @@ def _build_graph(
                 analog_inputs=analog_inputs,
                 workspace_kind=workspace_kind,
                 import_warnings=import_warnings,
+                on_warning=on_warning,
             )
             if on_project_generated is not None:
                 on_project_generated(project_dir, tag_maps)

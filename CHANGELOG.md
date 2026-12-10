@@ -26,6 +26,7 @@
 
 ### Fixed
 
+- **`uv sync` in the workspace installs the pyrung that the workspace's code was written for.** Each build now sets the pyrung entry in the workspace's `pyproject.toml` to the exact version that ClickNick runs, such as `pyrung==0.24.1`. The rest of the file stays as it is. 0.29.0 left the entry as pyrung wrote it, such as `pyrung>=0.23.0`. `uv sync` could then install a newer pyrung that the generated code does not run on.
 - **Export Stripped Project.** If an empty rung stands in place of a Next, the message no longer says that the loop runs on when the copy has no For above it. If you minimise ClickNick while a long message opens, the message still shows, and other windows take no input until you close it.
 - `clicknick-cli ";"`, and any command line that holds only blank commands, now fails with "no command given". 0.29.0 sent nothing and exited with code 0.
 - **Save to a CSV file.** If the path is a folder, ClickNick says so. 0.29.0 said that the file is open in another program.

@@ -84,6 +84,21 @@ and the nicknames from its database, and generates the workspace again.
   `README.pyrung.md` leaves out its link on getting changes into CLICK. ClickNick's guides say both.
 - The guides do not say how to start a session without **Simulate**, or how to export the program without
   `rung apply`.
+- pyrung writes the workspace's `pyproject.toml` once, with `pyrung>=<version>`, and a build never replaces it.
+  So each build sets every pyrung entry in the file's `[project] dependencies` to `pyrung==<version>`, where the
+  version is that of the pyrung that ClickNick imports (`services/pyrung_pin.py`). The entry keeps its extras and
+  its marker. The rest of the file stays byte for byte, a UTF-8 byte order mark included.
+  - The build pins after it records the generation, inside the workspace lock. If the new source is not
+    published, the pin stays as it was.
+  - The build leaves the file alone if `[tool.uv.sources]` names pyrung, if no dependency names pyrung, or if the
+    entry names pyrung by a URL.
+  - It also leaves the file alone, with no warning, if the pyrung that ClickNick imports is not a release (a dev,
+    pre or post version, or one with a local `+...` part), as with the sibling checkouts of `make install-dev`.
+  - If the pin fails for any reason, the build goes on and the reason becomes a build warning.
+  - A sync to a mirror pins the mirror's file too. If that pin fails, the sync says nothing, and the next build
+    into the mirror tries again.
+  - The pin reads only the workspace's own `pyproject.toml`. If the workspace is a member of a uv workspace whose
+    root `pyproject.toml` names pyrung in `[tool.uv.sources]`, the build does not see that and pins anyway.
 - pyrung's `.claude/settings.json` allows only `uv run pyrung live`. The build adds `Bash(clicknick-cli *)` to it
   (`allow_clicknick_cli`) before it publishes the folder. A workspace that already has the file keeps its own.
 - The user owns `AGENTS.md`, `README.md` and `CLAUDE.md`. pyrung updates only the line in each that holds
