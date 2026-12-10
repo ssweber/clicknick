@@ -158,7 +158,9 @@ For rungs, edit `src/plc/` and then:
 1. Run `clicknick-cli check`. It checks the program with the rules of
    **Tools > Check Program**. It first prints any warning from the last build,
    with `NOTE:` at the start of each line. It does not replace `rung apply`,
-   which also refuses what CLICK cannot take.
+   which also refuses what CLICK cannot take. `clicknick-cli check --list`
+   lists every check with its title and marks the ones that run. The engineer
+   chooses them in **Tools > Check Program > Choose Checks**.
 2. Run `clicknick-cli rung diff`. It shows the rungs that your edits change, and
    why each one differs. It opens no window and stages nothing.
 3. Run `clicknick-cli rung apply`. It runs this folder's `project_to_csv.py` to

@@ -190,6 +190,7 @@ _EXAMPLES = {
     "rung apply main --select r3": "rung apply main --select r3",
     "rung verify": "rung verify",
     "check": "check",
+    "check --list": "check --list",
     "backup": "backup",
     "restore": "restore",
     "restore list": "restore list",

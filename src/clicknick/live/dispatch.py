@@ -13,6 +13,7 @@ Grammar (one command per connection)::
     backup                             -> snapshot src/plc for recovery (keeps the last 5)
     restore [<time>|list]              -> replace src/plc from the newest or an older snapshot; list them
     check                              -> lint the editable pyrung proposal
+    check --list                       -> every check, its title and whether check runs it
     tag  <subcommand> ...              -> annotation metadata operations
     rung <subcommand> ...              -> program listing / diff / apply / verify
     prompt-save                        -> pop a save reminder dialog in the GUI
@@ -391,6 +392,7 @@ workspace:
 
 analysis:
   check                               -> lint src/plc with the rules that Tools > Check Program uses
+  check --list                        -> list every check with its title, and mark the ones that run
 
 tags:
   tag show <tag>
@@ -599,10 +601,10 @@ def dispatch(ctx: DispatchContext, command: str) -> str:
         return f"OK: {action} {file_count} {files} {preposition} {path}{note}" + _status_footer(ctx)
 
     if verb == "check":
-        if len(parts) != 1:
-            raise ValueError("usage: check")
+        if parts[1:] not in ([], ["--list"]):
+            raise ValueError("usage: check [--list]")
 
-        from ..services.program_check import run_project_check
+        from ..services.program_check import check_list_text, run_project_check
         from .rung_commands import _get_project_dir
 
         project_dir = _get_project_dir(ctx)
@@ -616,6 +618,12 @@ def dispatch(ctx: DispatchContext, command: str) -> str:
         if selection is not None:
             selection.sync(project_dir)
             notes += "".join(f"NOTE: {item.describe()}\n" for item in selection.take_dropped())
+        if parts[1:] == ["--list"]:
+            from pyrung.validation import CheckConfig, load_check_config
+
+            # Read the selection that sync left in the workspace. The check worker reads the same file.
+            config = load_check_config(project_dir / "pyproject.toml") or CheckConfig()
+            return notes + check_list_text(config) + _status_footer(ctx)
         return notes + run_project_check(project_dir) + _status_footer(ctx)
 
     if verb == "tag":
