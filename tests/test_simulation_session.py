@@ -456,6 +456,9 @@ class Harness:
         self.retries: list[str] = []
         self.events: list = []
         self.live_commands: list[str] = []
+        # What the connection session would answer for the paired workspace and the PLC name
+        self.workspace: Path | None = None
+        self.plc_name: str | None = None
         project_ini = tmp_path / "Project.ini"
         project_ini.write_text("[SystemConfig]\n", encoding="utf-8")
         self.layout = build_panel_layout([CPU])
@@ -513,6 +516,8 @@ class Harness:
             send_command=send_command,
             app_data_root=tmp_path / "app",
             get_save_count=lambda: self.saves,
+            get_workspace_dir=lambda: self.workspace,
+            get_plc_name=lambda: self.plc_name,
         )
         self.sim.add_listener(self.events.append)
 
@@ -1398,6 +1403,141 @@ def test_run_hint_is_remembered(ready, tmp_path):
     ready.sim.set_switch_position("run")
     ready.scheduler.fire(SAVE_DELAY_MS)
     assert load_state(tmp_path / "app" / "Line1.toml").run_hint_seen
+
+
+def _workspace_with_data(tmp_path: Path) -> tuple[Path, Path]:
+    workspace = tmp_path / "ws"
+    data = workspace / "tests" / "data" / "2026-12-09-bug-infeed.csv"
+    data.parent.mkdir(parents=True)
+    data.write_text("x", encoding="utf-8")
+    return workspace, data
+
+
+def test_the_last_plc_data_file_is_remembered_and_loaded_in_its_workspace(ready, tmp_path):
+    workspace, data = _workspace_with_data(tmp_path)
+    ready.sim.set_state_location("Line1", workspace)
+    ready.snapshot = {"X001": True}
+    ready.sim.set_plc_data_path(data)
+    ready.sim.toggle_switch("X001")  # The user turns the switch off after the load.
+    ready.scheduler.fire(SAVE_DELAY_MS)
+
+    saved = load_state(workspace / "simulator.toml")
+    assert saved.plc_data == "tests/data/2026-12-09-bug-infeed.csv"
+    assert saved.plc_data_mtime == data.stat().st_mtime
+
+    fresh = Harness(tmp_path, ready.analysis)
+    fresh.snapshot = {"X001": True}
+    fresh.sim.set_state_location("Line1", workspace)
+    assert fresh.sim.plc_data_path == workspace / "tests" / "data" / "2026-12-09-bug-infeed.csv"
+    fresh.open()
+
+    assert fresh.dap.calls[0][2]["snapshot_path"] == fresh.sim.plc_data_path
+    assert not fresh.sim.switch_on("X001"), "the switches stay as the user left them"
+    assert fresh.sim.notice is None
+
+
+def test_a_plc_data_file_outside_the_workspace_is_remembered_by_its_full_path(ready, tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    data = tmp_path / "stick" / "data.csv"
+    data.parent.mkdir()
+    data.write_text("x", encoding="utf-8")
+    ready.sim.set_state_location("Line1", workspace)
+    ready.sim.set_plc_data_path(data)
+    ready.scheduler.fire(SAVE_DELAY_MS)
+
+    assert load_state(workspace / "simulator.toml").plc_data == str(data.resolve())
+    fresh = Harness(tmp_path, ready.analysis)
+    fresh.sim.set_state_location("Line1", workspace)
+    assert fresh.sim.plc_data_path == data.resolve()
+
+
+def test_a_remembered_plc_data_file_that_is_gone_is_reported_once(ready, tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    save_state(
+        workspace / "simulator.toml",
+        SimulatorState(switches={"X001": True}, plc_data="tests/data/gone.csv"),
+    )
+
+    ready.sim.set_state_location("Line1", workspace)
+    ready.open()
+
+    assert ready.sim.plc_data_path is None
+    assert ready.dap.calls[0][2]["snapshot_path"] is None
+    assert ready.sim.switch_on("X001")
+    assert ready.sim.plc_data_missing == (
+        "ClickNick could not find the PLC data file that the Simulator loaded last: "
+        "tests/data/gone.csv. The simulation starts from power-on values and the switches "
+        "that you set."
+    )
+    ready.scheduler.fire(SAVE_DELAY_MS)
+    assert load_state(workspace / "simulator.toml").plc_data is None
+
+    fresh = Harness(tmp_path, ready.analysis)
+    fresh.sim.set_state_location("Line1", workspace)
+    assert fresh.sim.plc_data_missing is None
+    ready.sim.dismiss_plc_data_missing()
+    assert ready.sim.plc_data_missing is None
+
+
+def test_the_missing_file_notice_stays_beside_the_workspace_settings_notice(ready, tmp_path):
+    save_state(tmp_path / "app" / "Line1.toml", SimulatorState(switches={"X001": True}))
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    save_state(workspace / "simulator.toml", SimulatorState(plc_data="tests/data/gone.csv"))
+    ready.sim.set_state_location("Line1", None)
+
+    ready.sim.set_state_location("Line1", workspace)
+
+    assert "already had simulator settings" in (ready.sim.notice or "")
+    assert "tests/data/gone.csv" in (ready.sim.plc_data_missing or "")
+
+
+def test_settings_outside_a_workspace_remember_no_plc_data_file(ready, tmp_path):
+    workspace, data = _workspace_with_data(tmp_path)
+    ready.sim.set_state_location("Line1", None)
+    ready.sim.set_plc_data_path(data)
+    ready.scheduler.fire(SAVE_DELAY_MS)
+    assert load_state(tmp_path / "app" / "Line1.toml").plc_data is None
+
+    # Pairing the workspace records the file that the simulation already starts from.
+    ready.sim.set_state_location("Line1", workspace)
+    ready.scheduler.fire(SAVE_DELAY_MS)
+    assert load_state(workspace / "simulator.toml").plc_data == (
+        "tests/data/2026-12-09-bug-infeed.csv"
+    )
+
+
+def test_a_remembered_file_that_changed_while_clicknick_was_closed_sets_the_switches(
+    ready, tmp_path
+):
+    import os
+
+    workspace, data = _workspace_with_data(tmp_path)
+    ready.sim.set_state_location("Line1", workspace)
+    ready.sim.set_plc_data_path(data)
+    ready.scheduler.fire(SAVE_DELAY_MS)
+    later = data.stat().st_mtime + 5
+    os.utime(data, (later, later))  # CLICK saved the file again while ClickNick was closed
+
+    fresh = Harness(tmp_path, ready.analysis)
+    fresh.snapshot = {"X001": True}
+    fresh.sim.set_state_location("Line1", workspace)
+    fresh.open()
+
+    assert fresh.sim.switch_on("X001")
+    fresh.scheduler.fire(SAVE_DELAY_MS)
+    assert load_state(workspace / "simulator.toml").plc_data_mtime == later
+
+
+def test_the_workspace_and_plc_name_come_from_the_connection(ready, tmp_path):
+    assert ready.sim.workspace_dir is None
+    assert ready.sim.plc_name is None
+    ready.workspace = tmp_path / "ws"
+    ready.plc_name = "CasePacker"
+    assert ready.sim.workspace_dir == tmp_path / "ws"
+    assert ready.sim.plc_name == "CasePacker"
 
 
 def test_layout_lists_unassigned_io_the_program_uses(ready):

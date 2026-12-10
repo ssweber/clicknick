@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -109,6 +110,86 @@ def test_plc_data_button_names_the_loaded_file(simulator, ready, tmp_path):
     text = win._plc_data_btn.cget("text")
     assert text.startswith("PLC Data: line1_live_values")
     assert text.endswith("\N{HORIZONTAL ELLIPSIS}"), "long names are shortened"
+
+
+def _pick_plc_data(win, monkeypatch, path: Path) -> list[dict]:
+    """Choose PLC Data... and pick *path*. Return the arguments of each dialog that opened."""
+    import clicknick.views.simulator_window as module
+
+    opened: list[dict] = []
+    monkeypatch.setattr(module.filedialog, "askopenfilename", lambda **_kw: str(path))
+    monkeypatch.setattr(module, "SaveStateDialog", lambda _parent, **kw: opened.append(kw))
+    win._browse_plc_data()
+    return opened
+
+
+def test_plc_data_from_outside_the_workspace_asks_to_save_it(
+    simulator, ready, tmp_path, monkeypatch
+):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    ready.workspace, ready.plc_name = workspace, "CasePacker"
+    win = simulator(ready)
+    picked = tmp_path / "stick" / "data.csv"
+
+    (opened,) = _pick_plc_data(win, monkeypatch, picked)
+
+    assert opened["source"] == picked
+    assert opened["workspace"] == workspace
+    assert opened["plc"] == "CasePacker"
+    assert opened["on_load"] == ready.sim.set_plc_data_path
+    assert ready.sim.plc_data_path is None, "nothing loads until the dialog closes"
+
+
+def test_plc_data_from_the_workspace_loads_without_the_dialog(
+    simulator, ready, tmp_path, monkeypatch
+):
+    workspace = tmp_path / "ws"
+    picked = workspace / "tests" / "data" / "2026-12-09-bug-infeed.csv"
+    picked.parent.mkdir(parents=True)
+    picked.write_text("x", encoding="utf-8")
+    ready.workspace = workspace
+    win = simulator(ready)
+
+    assert _pick_plc_data(win, monkeypatch, picked) == []
+    assert ready.sim.plc_data_path == picked
+
+
+def test_plc_data_without_a_durable_workspace_loads_without_the_dialog(
+    simulator, ready, tmp_path, monkeypatch
+):
+    win = simulator(ready)
+    picked = tmp_path / "stick" / "data.csv"
+
+    assert _pick_plc_data(win, monkeypatch, picked) == []
+    assert ready.sim.plc_data_path == picked
+
+
+def test_copying_the_prompt_says_that_it_is_on_the_clipboard(simulator, ready, monkeypatch):
+    win = simulator(ready)
+    copied: list[str] = []
+    monkeypatch.setattr(win, "clipboard_clear", lambda: copied.clear())
+    monkeypatch.setattr(win, "clipboard_append", copied.append)
+
+    win._copy_prompt("Read the note.")
+
+    assert copied == ["Read the note."]
+    assert _banners_with(win, "The prompt for your AI assistant is on the clipboard.") == 1
+
+
+def test_a_missing_plc_data_file_shows_a_banner_until_dismissed(simulator, ready, tmp_path):
+    from clicknick.services.sim_state import SimulatorState, save_state
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    save_state(workspace / "simulator.toml", SimulatorState(plc_data="tests/data/gone.csv"))
+    ready.sim.set_state_location("Line1", workspace)
+    win = simulator(ready)
+
+    assert _banners_with(win, "tests/data/gone.csv") == 1
+    ready.sim.dismiss_plc_data_missing()
+    win._refresh_banners()
+    assert _banners_with(win, "tests/data/gone.csv") == 0
 
 
 def test_dragging_the_console_header_resizes_the_pane(simulator, ready):

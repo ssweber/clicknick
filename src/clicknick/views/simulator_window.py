@@ -43,11 +43,13 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from pyclickplc.addresses import get_addr_key, parse_address
 
 from ..services.link_annotation import comment_has_link, comment_with_link, when_text
+from ..services.saved_states import is_inside
 from ..services.sim_state import BenchLink
 from ..simulation_session import SPEEDS, SWITCH_LABELS, SimStatus, format_speed
 from ..widgets.tooltip import bind_tooltip
 from . import sim_palette as P
 from .console_panel import ConsolePanel, ConsoleWindow, Transcript
+from .plc_data_dialog import SaveStateDialog
 from .sim_link_dialog import LinkDialog
 
 if TYPE_CHECKING:
@@ -632,6 +634,8 @@ class SimulatorWindow(tk.Toplevel):
             messages.append((change.text, [self._program_action(a) for a in change.actions]))
         if sim.notice:
             messages.append((sim.notice, [("Dismiss", sim.dismiss_notice)]))
+        if sim.plc_data_missing:
+            messages.append((sim.plc_data_missing, [("Dismiss", sim.dismiss_plc_data_missing)]))
         if self._note:
             messages.append((self._note, [("Dismiss", self._dismiss_note)]))
         if self._last_error:
@@ -1682,7 +1686,10 @@ class SimulatorWindow(tk.Toplevel):
     def _browse_plc_data(self) -> None:
         """Ask for a PLC data CSV and start the simulation from it.
 
-        The session watches the file for changes.
+        The session watches the file for changes. If the project has a durable workspace and
+        the file is outside it, ask first whether to save the file into the workspace
+        (``SaveStateDialog``). A file in the workspace, or any file without a durable
+        workspace, loads at once.
         """
         current = self._simulation.plc_data_path
         path = filedialog.askopenfilename(
@@ -1692,7 +1699,32 @@ class SimulatorWindow(tk.Toplevel):
             initialdir=str(current.parent) if current is not None else None,
         )
         if path:
-            self._simulation.set_plc_data_path(Path(path))
+            self._open_plc_data(Path(path))
+
+    def _open_plc_data(self, source: Path) -> None:
+        """Load *source*, or ask to save it into the workspace first. Return at once."""
+        sim = self._simulation
+        workspace = sim.workspace_dir
+        if workspace is None or is_inside(workspace, source):
+            sim.set_plc_data_path(source)
+            return
+        SaveStateDialog(
+            self,
+            source=source,
+            workspace=workspace,
+            plc=sim.plc_name,
+            on_load=sim.set_plc_data_path,
+            on_copy=self._copy_prompt,
+        )
+
+    def _copy_prompt(self, text: str) -> None:
+        """Put the prompt for an AI assistant on the clipboard, and say so."""
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        self._note = (
+            "The prompt for your AI assistant is on the clipboard. Paste it into the assistant."
+        )
+        self._refresh_banners()
 
     def _step_n(self) -> None:
         try:
@@ -1888,7 +1920,9 @@ class SimulatorWindow(tk.Toplevel):
             "The nickname CSV does not work here.\n"
             "Switches and analog values are set from the file. The simulation\n"
             "starts over whenever the file changes, from the workspace as it\n"
-            "is now (CLICK's last save and any edits).",
+            "is now (CLICK's last save and any edits).\n"
+            "If you picked a workspace folder, ClickNick offers to save the\n"
+            "file in its tests/data folder with a note.",
         )
         self._forces_btn = ttk.Menubutton(bar, text="Forces")
         self._forces_menu = tk.Menu(

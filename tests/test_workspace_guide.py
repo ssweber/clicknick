@@ -141,6 +141,19 @@ def test_each_guide_says_what_overrides_pyrungs_steps(kind):
 
 
 @pytest.mark.parametrize("kind", ["temporary", "persistent"])
+def test_each_guide_says_where_the_saved_states_are_and_to_read_the_note_first(kind):
+    simulation = _words(agents_guide(kind).split("## Simulation")[1].split("## Propose")[0])
+
+    assert (
+        "When the engineer saves a PLC data file in ClickNick, ClickNick copies it to "
+        "`tests/data/`, named for its date, kind and name, such as "
+        "`2026-12-09-bug-infeed-stuck-after-jam-reset.csv`. "
+        "The kind is `bug`, `startup` or `recipe`. A `.md` with the same name beside it says "
+        "what the state is and what the engineer wants. Read it before you use the state."
+    ) in simulation
+
+
+@pytest.mark.parametrize("kind", ["temporary", "persistent"])
 def test_each_guide_has_the_engineer_told_what_waits_before_a_save(kind):
     guide = _words(agents_guide(kind))
 

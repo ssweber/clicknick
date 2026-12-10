@@ -116,6 +116,12 @@ they choose **PLC Data...** and pick the file. The simulation starts over from
 the file, and again each time the file changes. Do not load the file in
 `run.py`. The next build replaces `run.py`.
 
+When the engineer saves a PLC data file in ClickNick, ClickNick copies it to
+`tests/data/`, named for its date, kind and name, such as
+`2026-12-09-bug-infeed-stuck-after-jam-reset.csv`. The kind is `bug`,
+`startup` or `recipe`. A `.md` with the same name beside it says what the state
+is and what the engineer wants. Read it before you use the state.
+
 A tag's comment can say how an input answers one of the machine's outputs. The
 Simulator reads it there. For example:
 

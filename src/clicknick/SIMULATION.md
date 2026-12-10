@@ -3,9 +3,9 @@
 Nothing loads this file automatically. The table in the root `AGENTS.md` says when to read it.
 
 These notes cover `simulation_session.py` and the code that it drives: the simulation services
-(`services/dap_service.py`, `services/sim_state.py`, `services/program_carry.py`,
-`services/link_annotation.py`, `services/program_stops.py`), the Simulator (`views/simulator_window.py`, `views/console_panel.py`) and the
-Dataview Editor's link to the simulation.
+(`services/dap_service.py`, `services/sim_state.py`, `services/saved_states.py`, `services/program_carry.py`,
+`services/link_annotation.py`, `services/program_stops.py`), the Simulator (`views/simulator_window.py`, `views/console_panel.py`,
+`views/plc_data_dialog.py`) and the Dataview Editor's link to the simulation.
 
 ## Rules
 
@@ -309,3 +309,26 @@ is reported. An unanswered link listing is asked for again on the next frame.
 A failed DAP request undoes the user's action only when the simulation that was asked refused it. It does not
 undo the action when the simulation has since stopped or restarted (the token check) or never answered
 (`DapUnavailableError`).
+
+## Saved states and the remembered PLC data file
+
+- With a durable workspace, **PLC Data...** opens `SaveStateDialog` for a file from outside the workspace. A
+  file in the workspace, or any file without a durable workspace, loads at once. A temporary workspace has no
+  Save, because CLICK deletes its folder.
+- `services/saved_states.py` holds the file names, the copy, the `.md` note and the prompt. A save never
+  overwrites a file. If the name is taken, it adds `-2`, `-3` and so on. Esc or closing the dialog loads the
+  picked file where it is.
+- The dialog reads the durable workspace and the PLC name through getters that `ConnectionSession` passes in
+  (`workspace_dir`, `plc_name`). The session keeps no copy of either.
+- In a durable workspace, `simulator.toml` names the PLC data file that the session loaded last (`plc_data`),
+  and the file's modified time when the session last read it (`plc_data_mtime`). It names a file in the
+  workspace relative to it, and any other file by its absolute path. The settings in `%LOCALAPPDATA%` do not
+  record a PLC data file.
+- When the session reads the settings, it starts from that file. If the file's time is the one in the
+  settings, the next start leaves the switches as the user left them. If CLICK wrote the file again while
+  ClickNick was closed, the next start sets the switches from it, as a change seen by the watch does.
+- If the file is gone, the session starts without it and removes it from the settings. Its own banner
+  (`plc_data_missing`) says so until the user dismisses it or loads another file. No other notice replaces
+  it, because it has its own banner. It shows once, because the session removes the file from the settings.
+- The copy runs on the Tk thread. A slow USB stick freezes the window until the copy ends. Checking that the
+  remembered file exists can block too, when it is on a mapped drive that is gone.

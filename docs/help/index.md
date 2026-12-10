@@ -69,6 +69,10 @@ A link that a tag's comment declares has a blue chip, and a bench link has a pur
 
 The simulation starts from power-on defaults. To start from the controller's live values instead, save a data file in CLICK with **PLC > Read Data from PLC... > All > Save**, then pick it with **PLC Data...** in the Simulator. The Simulator also sets the switches and analog values from that file. The file is not the nickname CSV. Whenever the file changes while the simulation runs, the simulation starts over from what the workspace holds now.
 
+If you picked a workspace folder and the file is outside it, ClickNick asks what the file holds before it loads it. Choose **Bug**, **Startup** or **Recipe**, give it a name and write a note. **Save** copies the file into the workspace's `tests/data/` folder with the note beside it, and the Simulator loads the copy. For a bug, **Save and copy prompt for AI** also copies a prompt for your AI assistant to the clipboard. The prompt names the note and asks the assistant to reproduce the bug in a failing test before it changes the program. To load the file without saving it, click **Load without saving** or press <kbd>Esc</kbd>.
+
+If you picked a workspace folder, the Simulator starts from the data file that you loaded last, even after you restart ClickNick.
+
 If the Simulator says it could not load some Text addresses, a comma in a Text value is the cause. Replace the comma in CLICK and save the file again.
 
 ## Workspaces
@@ -196,7 +200,8 @@ ClickNick does not directly edit the `.ckp` file. It works through the files tha
 - Data View tools read and write `.cdv` files. After you save a Data View, close it in CLICK if it is open there, then save the project in CLICK. A new Data View is imported into CLICK by hand.
 - Ladder text edits stay in the workspace until you paste them through Review Changes.
 - The Tag Browser is built from nickname data and stores nothing.
-- The Simulator saves its switches, analog values, forces and bench links in `%LOCALAPPDATA%\ClickNick\simulator\<PLC name>.toml`, or in `simulator.toml` in the workspace.
+- The Simulator saves its switches, analog values, forces and bench links in `%LOCALAPPDATA%\ClickNick\simulator\<PLC name>.toml`, or in `simulator.toml` in the workspace. In the workspace, `simulator.toml` also names the PLC data file that you loaded last.
+- When you save a PLC data file in the Simulator, ClickNick copies it to `tests/data/<date>-<kind>-<name>.csv` in the workspace, and writes your note beside it in a `.md` file with the same name.
 
 ## Database connection
 

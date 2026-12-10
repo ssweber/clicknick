@@ -1,8 +1,9 @@
 """Store what the simulator remembers between sessions.
 
 It remembers switch positions, Momentary/Maintained choices, analog values, forces, bench
-links, and whether the RUN hint has been seen. Before a durable workspace is paired, the
-file is ``%LOCALAPPDATA%\\ClickNick\\simulator\\<PLC name>.toml``. Once a workspace is
+links, whether the RUN hint has been seen, and in a durable workspace the PLC data file
+that was loaded last. Before a durable workspace is paired, the file is
+``%LOCALAPPDATA%\\ClickNick\\simulator\\<PLC name>.toml``. Once a workspace is
 paired, the file moves to ``<workspace>/simulator.toml`` so it travels with the
 engineering work.
 """
@@ -69,6 +70,10 @@ class SimulatorState:
     run_hint_seen: bool = False
     modbus_port: int = DEFAULT_MODBUS_PORT
     modules: tuple[str, ...] = ()
+    #: The PLC data file that was loaded last, as :func:`plc_data_entry` writes it.
+    plc_data: str | None = None
+    #: The modified time of that file when the simulator last read it, in seconds.
+    plc_data_mtime: float | None = None
 
 
 @dataclass(frozen=True)
@@ -97,6 +102,24 @@ def app_data_state_path(plc_name: str, *, root: Path | None = None) -> Path:
 
 def workspace_state_path(workspace_dir: Path) -> Path:
     return workspace_dir / STATE_FILENAME
+
+
+def plc_data_entry(path: Path, workspace_dir: Path) -> str:
+    """Return how the state file names the PLC data file at *path*.
+
+    A file in *workspace_dir* or below it is named relative to the workspace, with forward
+    slashes, so the name still holds after the folder moves. Any other file is named by its
+    absolute path.
+    """
+    try:
+        return path.resolve().relative_to(workspace_dir.resolve()).as_posix()
+    except ValueError:
+        return str(path.resolve())
+
+
+def plc_data_path(entry: str, workspace_dir: Path) -> Path:
+    """Return the PLC data file that *entry* names, as :func:`plc_data_entry` wrote it."""
+    return workspace_dir / Path(entry)
 
 
 def _address(value: object) -> str | None:
@@ -229,6 +252,8 @@ def _parse(data: Mapping[str, object]) -> SimulatorState:
     if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
         port = DEFAULT_MODBUS_PORT
     modules = data.get("modules", ())
+    plc_data = data.get("plc_data")
+    plc_data_mtime = data.get("plc_data_mtime")
     return SimulatorState(
         switches=switches,
         momentary=momentary,
@@ -243,6 +268,10 @@ def _parse(data: Mapping[str, object]) -> SimulatorState:
         modules=tuple(m for m in modules if isinstance(m, str))
         if isinstance(modules, list)
         else (),
+        plc_data=_text(plc_data),
+        plc_data_mtime=float(plc_data_mtime)
+        if isinstance(plc_data_mtime, int | float) and not isinstance(plc_data_mtime, bool)
+        else None,
     )
 
 
@@ -275,6 +304,10 @@ def dump_state(state: SimulatorState) -> str:
     doc["run_hint_seen"] = state.run_hint_seen
     doc["modbus_port"] = state.modbus_port
     doc["modules"] = list(state.modules)
+    if state.plc_data is not None:
+        doc["plc_data"] = state.plc_data
+    if state.plc_data_mtime is not None:
+        doc["plc_data_mtime"] = state.plc_data_mtime
     for name, values in (
         ("switches", state.switches),
         ("input_modes", {address: "momentary" for address in state.momentary}),
