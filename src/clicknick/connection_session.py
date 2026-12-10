@@ -495,6 +495,8 @@ class ConnectionSession:
                 session_name=f"clicknick-{self.click.filename}-{self.click.hwnd}",
                 on_retry_analysis=on_retry_analysis,
                 get_save_count=lambda: self._save_count,
+                get_workspace_dir=lambda: self.workspace_dir,
+                get_plc_name=self.plc_name,
             )
             self.simulation.set_state_location(self._simulation_key(), self.workspace_dir)
         return self.simulation

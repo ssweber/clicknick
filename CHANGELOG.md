@@ -12,6 +12,10 @@
 
 - **The workspace declares timers, counters and structures as classes.** `src/plc` now has `DetTimer = Timer("DetTimer")` where 0.29.0 wrote `DetTimer = Timer.clone("DetTimer")`, and `class SortType(NamedArray, base_type=Int, stride=4)` where 0.29.0 wrote `@named_array`. pyrung 0.24 no longer has `clone()`, `@udt` or `@named_array`. If `src/plc` still uses them, because you wrote them or because you edited a workspace that 0.29.0 wrote, change them to the class form. [pyrung's changelog](https://github.com/ssweber/pyrung/blob/v0.24.1/CHANGELOG.md) shows each change.
 
+### Added
+
+- **Save a PLC data file with a note.** When you use the Simulator's **PLC Data...** to pick a file from outside your workspace folder, ClickNick asks whether it shows a bug, a startup state or a recipe, and asks for a name and a note. **Save** copies the file into the workspace's `tests/data/` folder with the note beside it. The Simulator then loads the copy, so you can take the USB stick out. For a bug, **Save and copy prompt for AI** also copies to the clipboard a prompt that asks your AI assistant to reproduce the bug in a failing test before it changes the program. If you picked a workspace folder, the Simulator starts from the data file that you loaded last, even after you restart ClickNick. Without a workspace folder, **PLC Data...** loads the file as before. [Help: PLC data file](https://pyrung.com/clicknick/help/#plc-data-file)
+
 ### Changed
 
 - **Review Changes lists the files that need you first.** The files that CLICK already has wait at the bottom, under one **Up to date (N)** line that names them. Click the line to show their cards. When CLICK saves a file that you pasted, its card moves into that group.

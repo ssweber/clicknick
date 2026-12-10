@@ -62,10 +62,14 @@ from .services.sim_state import (
     SimulatorState,
     StateFile,
     adopt_snapshot,
+    app_data_dir,
     load_state,
+    plc_data_entry,
+    plc_data_path,
     restore_state,
     save_state,
     settle_state_file,
+    workspace_state_path,
 )
 
 if TYPE_CHECKING:
@@ -595,6 +599,8 @@ class SimulationSession:
         send_command: Callable[[str, str], tuple[bool, str]] = _default_send_command,
         app_data_root: Path | None = None,
         get_save_count: Callable[[], int] | None = None,
+        get_workspace_dir: Callable[[], Path | None] = lambda: None,
+        get_plc_name: Callable[[], str | None] = lambda: None,
     ) -> None:
         self._send_command = send_command
         # How many times CLICK saved, to tell a save from a rebuild (Reload from CLICK, a Sync).
@@ -602,6 +608,8 @@ class SimulationSession:
         self._scheduler = scheduler
         self._get_analysis = get_analysis
         self._get_project_ini = get_project_ini
+        self._get_workspace_dir = get_workspace_dir
+        self._get_plc_name = get_plc_name
         self._session_name = session_name
         self._on_retry_analysis = on_retry_analysis
         self._dap_factory = dap_factory
@@ -684,6 +692,8 @@ class SimulationSession:
         # The notice that names the Text addresses pyrung skips in the PLC data file. It shows
         # once the next launch succeeds, because it says how that simulation started.
         self._plc_data_warning: str | None = None
+        # The notice that the PLC data file named in the settings is gone, until dismissed
+        self._plc_data_missing: str | None = None
 
         # Modbus
         self._modbus_info: dict[str, Any] = {}
@@ -1239,6 +1249,7 @@ class SimulationSession:
         if mtime is None or (self._plc_data_mtime is not None and mtime <= self._plc_data_mtime):
             return False
         self._plc_data_mtime = mtime
+        self._remember_plc_data()
         return True
 
     def _adopt_snapshot(self, path: Path) -> None:
@@ -2861,9 +2872,72 @@ class SimulationSession:
         """
         self._plc_data_path = path
         self._plc_data_mtime = _mtime(path)
+        self._plc_data_missing = None
+        self._remember_plc_data()
         self._message(f"Loading PLC data: {path}")
         self._adopt_snapshot(path)
         self._restart_when_free()
+
+    def _settings_workspace(self) -> Path | None:
+        """Return the durable workspace whose ``simulator.toml`` holds the settings, or None.
+
+        Settings in ``%LOCALAPPDATA%`` return None.
+        """
+        path = self._state_path
+        if path is None or path.parent == (self._app_data_root or app_data_dir()):
+            return None
+        return path.parent if path == workspace_state_path(path.parent) else None
+
+    def _remember_plc_data(self) -> None:
+        """Record in the settings the PLC data file and its modified time when the session read it.
+
+        Only settings in a durable workspace record a file. The settings in
+        ``%LOCALAPPDATA%`` do not.
+        """
+        workspace = self._settings_workspace()
+        path = self._plc_data_path
+        entry, mtime = None, None
+        if workspace is not None and path is not None:
+            entry, mtime = plc_data_entry(path, workspace), self._plc_data_mtime
+        if (entry, mtime) != (self._state.plc_data, self._state.plc_data_mtime):
+            self._state = replace(self._state, plc_data=entry, plc_data_mtime=mtime)
+            self._schedule_save()
+
+    def _restore_plc_data(self, loaded: SimulatorState) -> None:
+        """Start from the PLC data file that the settings in a durable workspace name.
+
+        Also take from the settings the file's modified time when the session last read it.
+        If the file has not changed since, the next start leaves the switches as the user left them.
+        If it has changed, the next start sets them from it, as a change seen by the watch
+        does. If the file is gone, show :attr:`plc_data_missing` and start without it.
+        :meth:`_remember_plc_data` then removes the file from the settings, so the notice
+        shows once.
+        """
+        workspace = self._settings_workspace()
+        entry = loaded.plc_data
+        if entry is None or workspace is None:
+            return
+        path = plc_data_path(entry, workspace)
+        if path.is_file():
+            self._plc_data_path = path
+            self._plc_data_mtime = loaded.plc_data_mtime
+            return
+        self._plc_data_path = None
+        self._plc_data_mtime = None
+        self._plc_data_missing = (
+            "ClickNick could not find the PLC data file that the Simulator loaded last: "
+            f"{entry}. The simulation starts from power-on values and the switches that you set."
+        )
+        self._message(self._plc_data_missing, "progress")
+
+    @property
+    def plc_data_missing(self) -> str | None:
+        """The notice that the remembered PLC data file is gone, until the user dismisses it."""
+        return self._plc_data_missing
+
+    def dismiss_plc_data_missing(self) -> None:
+        self._plc_data_missing = None
+        self._emit("desired")
 
     def _on_modbus_connect_failed(self, service: Any, text: str) -> None:
         if service is not self._modbus:
@@ -3518,14 +3592,26 @@ class SimulationSession:
                 )
             loaded = replace(loaded, unread_links=(), unread_forces=())
             self._state = loaded
+            self._restore_plc_data(loaded)
             self._restore_pending = True
             self._restored_forces = len(loaded.forces)
             self._restored_links = len(loaded.links)
             self._restore_when_known()
             self._emit("desired")
+        self._remember_plc_data()
         if state_file.notice:
             self._set_notice(state_file.notice)
 
     @property
     def state_path(self) -> Path | None:
         return self._state_path
+
+    @property
+    def workspace_dir(self) -> Path | None:
+        """The durable workspace of the connected project, or None for a temporary one."""
+        return self._get_workspace_dir()
+
+    @property
+    def plc_name(self) -> str | None:
+        """The PLC name in the project's Project.ini, or None if it names none."""
+        return self._get_plc_name()

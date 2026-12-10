@@ -21,7 +21,7 @@ A workspace is a folder that links up with your open project. ClickNick fills it
       <dl class="workspace__rows">
         <dt>tests/</dt><dd>machine behavior, pinned</dd>
         <dt>notes/</dt><dd>startup notes, the why</dd>
-        <dt>fixtures/</dt><dd>known-good tag states</dd>
+        <dt>tests/data/</dt><dd>saved machine states</dd>
       </dl>
       <p>A smoke test and README are seeded once, then left alone.</p>
     </div>

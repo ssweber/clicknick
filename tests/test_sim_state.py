@@ -10,6 +10,8 @@ from clicknick.services.sim_state import (
     app_data_state_path,
     dump_state,
     load_state,
+    plc_data_entry,
+    plc_data_path,
     restore_state,
     save_state,
     settle_state_file,
@@ -34,6 +36,8 @@ def _state() -> SimulatorState:
         run_hint_seen=True,
         modbus_port=5020,
         modules=("cpu:C2-03CPU", "expansion1:C2-16DR"),
+        plc_data="tests/data/2026-12-09-bug-infeed-stuck.csv",
+        plc_data_mtime=1765290720.5,
     )
 
 
@@ -41,6 +45,24 @@ def test_round_trip(tmp_path):
     path = tmp_path / "sim" / "state.toml"
     save_state(path, _state())
     assert load_state(path) == _state()
+
+
+def test_a_state_with_no_plc_data_file_writes_no_plc_data_line():
+    assert "plc_data" not in dump_state(SimulatorState())
+    assert 'plc_data = "tests/data/a.csv"' in dump_state(
+        SimulatorState(plc_data="tests/data/a.csv")
+    )
+
+
+def test_a_plc_data_file_in_the_workspace_is_named_relative_to_it(tmp_path):
+    workspace = tmp_path / "ws"
+    inside = workspace / "tests" / "data" / "a.csv"
+    outside = tmp_path / "stick" / "data.csv"
+
+    assert plc_data_entry(inside, workspace) == "tests/data/a.csv"
+    assert plc_data_entry(outside, workspace) == str(outside.resolve())
+    assert plc_data_path("tests/data/a.csv", workspace) == inside
+    assert plc_data_path(str(outside.resolve()), workspace) == outside.resolve()
 
 
 def test_missing_file_is_an_empty_state(tmp_path):
