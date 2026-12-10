@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -175,6 +177,154 @@ def test_copying_the_prompt_says_that_it_is_on_the_clipboard(simulator, ready, m
 
     assert copied == ["Read the note."]
     assert _banners_with(win, "The prompt for your AI assistant is on the clipboard.") == 1
+
+
+def _menu_entries(menu) -> list[tuple[str, str, str]]:
+    """Return the type, label and accelerator of each entry in *menu*."""
+    last = menu.index("end")
+    entries = []
+    for index in range(0 if last is None else last + 1):
+        kind = menu.type(index)
+        if kind == "separator":
+            entries.append(("separator", "", ""))
+        else:
+            label, accelerator = (
+                menu.entrycget(index, "label"),
+                menu.entrycget(index, "accelerator"),
+            )
+            entries.append((kind, label, accelerator))
+    return entries
+
+
+def _save_states(workspace: Path) -> dict[str, Path]:
+    """Save a bug, a startup state and a file without a note in *workspace*'s tests/data."""
+    folder = workspace / "tests" / "data"
+    folder.mkdir(parents=True)
+    notes = {
+        "2026-12-09-bug-infeed-stuck": "kind: bug\nname: Infeed stuck\nread: 2026-12-09 14:32",
+        "2026-11-02-startup-cold-start": "kind: startup\nname: Cold start\nread: 2026-11-02 06:00",
+    }
+    files = {}
+    for stem, front in notes.items():
+        (folder / f"{stem}.md").write_text(f"---\n{front}\n---\n\nA note.\n", encoding="utf-8")
+        files[stem] = folder / f"{stem}.csv"
+    files["by-hand"] = folder / "by-hand.csv"
+    stamp = datetime(2026, 10, 1, 7, 0).timestamp()
+    for path in files.values():
+        path.write_text("Address,Data\n", encoding="utf-8")
+        os.utime(path, (stamp, stamp))
+    return files
+
+
+def test_plc_data_lists_the_saved_states_by_kind_then_browse(simulator, ready, tmp_path):
+    ready.workspace = tmp_path / "ws"
+    _save_states(ready.workspace)
+    win = simulator(ready)
+
+    win._populate_plc_data_menu()
+
+    menu = win._plc_data_menu
+    assert win._plc_data_btn.cget("menu") == str(menu)
+    assert _menu_entries(menu) == [
+        ("command", "Bug", ""),
+        ("command", "Infeed stuck", "2026-12-09"),
+        ("separator", "", ""),
+        ("command", "Startup", ""),
+        ("command", "Cold start", "2026-11-02"),
+        ("separator", "", ""),
+        ("command", "Other", ""),
+        ("command", "by-hand.csv", "2026-10-01"),
+        ("separator", "", ""),
+        ("cascade", "Copy prompt for AI", ""),
+        ("separator", "", ""),
+        ("command", "Browse...", ""),
+    ]
+    assert [menu.entrycget(i, "state") for i in (0, 3, 6)] == ["disabled"] * 3
+    assert _menu_entries(win._plc_prompt_menu) == [("command", "Infeed stuck", "2026-12-09")]
+
+
+def test_choosing_a_saved_state_loads_it_without_the_dialog(
+    simulator, ready, tmp_path, monkeypatch
+):
+    import clicknick.views.simulator_window as module
+
+    ready.workspace = tmp_path / "ws"
+    files = _save_states(ready.workspace)
+    win = simulator(ready)
+    opened: list[dict] = []
+    monkeypatch.setattr(module, "SaveStateDialog", lambda _parent, **kw: opened.append(kw))
+
+    win._populate_plc_data_menu()
+    win._plc_data_menu.invoke(4)  # Cold start
+
+    assert opened == []
+    assert ready.sim.plc_data_path == files["2026-11-02-startup-cold-start"]
+
+
+def test_copy_prompt_for_ai_copies_the_bug_prompt_again(simulator, ready, tmp_path, monkeypatch):
+    ready.workspace = tmp_path / "ws"
+    _save_states(ready.workspace)
+    win = simulator(ready)
+    copied: list[str] = []
+    monkeypatch.setattr(win, "clipboard_clear", lambda: copied.clear())
+    monkeypatch.setattr(win, "clipboard_append", copied.append)
+
+    win._populate_plc_data_menu()
+    win._plc_prompt_menu.invoke(0)
+
+    (prompt,) = copied
+    assert prompt.startswith(
+        "An operator reported a bug. Their report is in\n"
+        "tests/data/2026-12-09-bug-infeed-stuck.md, and the machine's\n"
+    )
+    assert _banners_with(win, "The prompt for your AI assistant is on the clipboard.") == 1
+    assert ready.sim.plc_data_path is None, "copying the prompt loads nothing"
+
+
+def test_plc_data_lists_the_states_again_each_time_it_opens(simulator, ready, tmp_path):
+    ready.workspace = tmp_path / "ws"
+    files = _save_states(ready.workspace)
+    win = simulator(ready)
+    menu = win._plc_data_menu
+    win.tk.eval(menu.cget("postcommand"))
+    assert ("command", "Cold start", "2026-11-02") in _menu_entries(menu)
+
+    files["2026-11-02-startup-cold-start"].unlink()
+    win.tk.eval(menu.cget("postcommand"))
+
+    entries = _menu_entries(menu)
+    assert ("command", "Cold start", "2026-11-02") not in entries
+    assert entries.count(("command", "Browse...", "")) == 1
+
+
+def test_browse_stays_in_the_menu_when_the_listing_raises(simulator, ready, tmp_path, monkeypatch):
+    import clicknick.views.simulator_window as module
+
+    ready.workspace = tmp_path / "ws"
+    _save_states(ready.workspace)
+    win = simulator(ready)
+    win._populate_plc_data_menu()
+
+    def broken(_workspace):
+        raise TypeError("can't compare offset-naive and offset-aware datetimes")
+
+    monkeypatch.setattr(module, "list_saved_states", broken)
+    with pytest.raises(TypeError):
+        win._populate_plc_data_menu()
+
+    assert _menu_entries(win._plc_data_menu) == [("command", "Browse...", "")]
+
+
+def test_without_a_durable_workspace_plc_data_offers_only_browse(simulator, ready, monkeypatch):
+    win = simulator(ready)
+    picked: list[bool] = []
+    monkeypatch.setattr(win, "_browse_plc_data", lambda: picked.append(True))
+
+    win._populate_plc_data_menu()
+
+    assert _menu_entries(win._plc_data_menu) == [("command", "Browse...", "")]
+    win._plc_data_menu.invoke(0)
+    assert picked == [True]
 
 
 def test_a_missing_plc_data_file_shows_a_banner_until_dismissed(simulator, ready, tmp_path):

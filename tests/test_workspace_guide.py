@@ -70,6 +70,7 @@ def test_each_guide_teaches_the_commands_that_pyrung_no_longer_names(kind):
         "clicknick-cli unused C",
         "**Simulate**",
         "**PLC Data...**",
+        "**PLC Data... > Browse...**",
         "backup/older/<time>/src/plc/",
     ]:
         assert command in guide, command

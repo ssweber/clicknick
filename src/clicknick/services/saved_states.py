@@ -8,7 +8,8 @@ that it was copied from. The engineer's note follows it.
 
 The Simulator's **PLC Data...** asks for the kind, the name and the note
 (``views/plc_data_dialog.py``). This module holds the file names, the copy, the note's text
-and the prompt for an AI assistant, so that the dialog holds none of them.
+and the prompt for an AI assistant, so that the dialog holds none of them. It also reads the
+notes back for the list of saved states in the **PLC Data...** menu.
 """
 
 from __future__ import annotations
@@ -275,3 +276,148 @@ def is_inside(workspace: Path, path: Path) -> bool:
     except ValueError:
         return False
     return True
+
+
+#: The label of the group that lists a ``.csv`` whose ``.md`` is missing, unreadable, or
+#: lacks a known kind or a name.
+OTHER_LABEL = "Other"
+
+#: The most lines that :func:`read_front_matter` reads, and the most characters in each.
+#: The menu reads every note on the Tk thread, so a large ``.md`` must not stall it.
+FRONT_MATTER_MAX_LINES = 40
+FRONT_MATTER_MAX_LINE = 1000
+
+
+@dataclass(frozen=True)
+class SavedState:
+    """A PLC data file in the workspace's saved states, as the **PLC Data...** list shows it."""
+
+    csv: Path
+    #: The kind that the ``.md`` names, or None for a file in the "Other" group.
+    kind: StateKind | None
+    #: The name in the ``.md``, or the file name for a file in the "Other" group.
+    name: str
+    #: The ``read`` time in the ``.md``, or the file's modified time if the ``.md`` gives none.
+    read: datetime
+
+    @property
+    def files(self) -> SavedFiles:
+        """The ``.csv`` and the ``.md`` beside it."""
+        return SavedFiles(self.csv, self.csv.with_suffix(".md"))
+
+
+@dataclass(frozen=True)
+class StateGroup:
+    """The saved states of one kind, newest first."""
+
+    label: str
+    states: tuple[SavedState, ...]
+
+
+def _scalar(text: str) -> str:
+    """Return the string that the YAML scalar *text* holds.
+
+    Read the forms that :func:`_yaml_text` writes: plain, and single-quoted with ``''`` for a
+    quote. Strip the quotes of a double-quoted scalar, which a person may write by hand.
+    """
+    text = text.strip()
+    if len(text) >= 2 and text[0] == text[-1] == "'":
+        return text[1:-1].replace("''", "'")
+    if len(text) >= 2 and text[0] == text[-1] == '"':
+        return text[1:-1]
+    return text
+
+
+def read_front_matter(path: Path) -> dict[str, str]:
+    """Return the keys and values of the front matter at the top of the ``.md`` at *path*.
+
+    Read no more than :data:`FRONT_MATTER_MAX_LINES` lines of up to
+    :data:`FRONT_MATTER_MAX_LINE` characters each. Return an empty dict if the file does not
+    start with a ``---`` line, or has no closing ``---`` line within that limit. Skip each
+    line that has no ``key: value``. Raise OSError or UnicodeDecodeError if the file cannot
+    be read.
+    """
+    with path.open(encoding="utf-8-sig") as reader:
+        if reader.readline(FRONT_MATTER_MAX_LINE).strip() != "---":
+            return {}
+        values: dict[str, str] = {}
+        for _ in range(FRONT_MATTER_MAX_LINES - 1):
+            line = reader.readline(FRONT_MATTER_MAX_LINE)
+            if not line:
+                return {}
+            if line.strip() == "---":
+                return values
+            key, sep, value = line.partition(":")
+            if sep and key.strip():
+                values[key.strip()] = _scalar(value)
+    return {}
+
+
+def _note_read_time(text: str) -> datetime | None:
+    """Return the ``read`` time in *text* as a local time without a time zone, or None.
+
+    A time written by hand may name a zone, such as ``2026-12-09T14:32Z``. Convert it to the
+    local time, so that it sorts beside the times that ClickNick writes.
+    """
+    try:
+        read = datetime.fromisoformat(text)
+        if read.tzinfo is not None:
+            read = read.astimezone().replace(tzinfo=None)
+    except (ValueError, OverflowError, OSError):
+        return None
+    return read
+
+
+def _saved_state(csv: Path) -> SavedState:
+    """Return the entry for *csv*, from the ``.md`` beside it if that names a known kind.
+
+    Raise OSError, ValueError or OverflowError if the ``.csv`` has no modified time that
+    :func:`file_read_time` can read.
+    """
+    note = csv.with_suffix(".md")
+    try:
+        values = read_front_matter(note) if note.is_file() else {}
+    except (OSError, UnicodeDecodeError):
+        values = {}
+    try:
+        kind: StateKind | None = kind_of(values.get("kind", ""))
+    except KeyError:
+        kind = None
+    name = values.get("name", "").strip()
+    if kind is None or not name:
+        return SavedState(csv, None, csv.name, file_read_time(csv))
+    read = _note_read_time(values.get("read", ""))
+    return SavedState(csv, kind, name, read if read is not None else file_read_time(csv))
+
+
+def list_saved_states(workspace: Path | None) -> list[StateGroup]:
+    """Return the saved states in *workspace*'s ``tests/data/``, grouped by kind.
+
+    The groups follow :data:`KINDS`, then "Other", and an empty group is left out. Each group
+    lists its states newest first by read time, then by name. A ``.csv`` is listed under
+    "Other" by its file name when its ``.md`` is missing or cannot be read, or when the
+    ``.md`` lacks a known kind or a name. A ``.csv`` that has no modified time that
+    :func:`file_read_time` can read is left out. Return an empty list when *workspace* is
+    None or the folder does not exist.
+    """
+    if workspace is None:
+        return []
+    try:
+        entries = list((workspace / SAVED_STATES_DIR).iterdir())
+    except OSError:
+        return []
+    states: list[SavedState] = []
+    for path in entries:
+        if path.suffix.lower() != ".csv" or not path.is_file():
+            continue
+        with contextlib.suppress(OSError, ValueError, OverflowError):
+            states.append(_saved_state(path))
+    states.sort(key=lambda state: state.name.casefold())
+    states.sort(key=lambda state: state.read, reverse=True)
+    groups = [(kind.label, kind) for kind in KINDS] + [(OTHER_LABEL, None)]
+    listed = []
+    for label, kind in groups:
+        members = tuple(state for state in states if state.kind is kind)
+        if members:
+            listed.append(StateGroup(label, members))
+    return listed

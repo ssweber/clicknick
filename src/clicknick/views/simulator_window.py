@@ -43,7 +43,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from pyclickplc.addresses import get_addr_key, parse_address
 
 from ..services.link_annotation import comment_has_link, comment_with_link, when_text
-from ..services.saved_states import is_inside
+from ..services.saved_states import SavedState, is_inside, list_saved_states, prompt_for
 from ..services.sim_state import BenchLink
 from ..simulation_session import SPEEDS, SWITCH_LABELS, SimStatus, format_speed
 from ..widgets.tooltip import bind_tooltip
@@ -1726,6 +1726,53 @@ class SimulatorWindow(tk.Toplevel):
         )
         self._refresh_banners()
 
+    def _populate_plc_data_menu(self) -> None:
+        """List the workspace's saved states by kind, then Browse...
+
+        Choosing a state loads it as if the user picked its file with Browse.... Each state
+        whose kind has a prompt for an AI assistant also has an entry under Copy prompt for AI.
+        If the listing raises, the menu still offers Browse..., and Tk reports the error.
+        """
+        menu = self._plc_data_menu
+        prompts = self._plc_prompt_menu
+        menu.delete(0, tk.END)
+        prompts.delete(0, tk.END)
+        try:
+            self._add_saved_states(menu, prompts)
+        finally:
+            menu.add_command(label="Browse...", command=self._browse_plc_data)
+
+    def _add_saved_states(self, menu: tk.Menu, prompts: tk.Menu) -> None:
+        """Add the workspace's saved states to *menu*, and the Bug prompts to *prompts*."""
+        workspace = self._simulation.workspace_dir
+        for group in list_saved_states(workspace):
+            menu.add_command(label=group.label, state=tk.DISABLED)
+            for state in group.states:
+                date = f"{state.read:%Y-%m-%d}"
+                menu.add_command(
+                    label=state.name,
+                    accelerator=date,
+                    command=partial(self._open_plc_data, state.csv),
+                )
+                if workspace is not None and state.kind is not None and state.kind.prompt:
+                    prompts.add_command(
+                        label=state.name,
+                        accelerator=date,
+                        command=partial(self._copy_saved_prompt, workspace, state),
+                    )
+            menu.add_separator()
+        if prompts.index(tk.END) is not None:
+            menu.add_cascade(label="Copy prompt for AI", menu=prompts)
+            menu.add_separator()
+
+    def _copy_saved_prompt(self, workspace: Path, state: SavedState) -> None:
+        """Copy the prompt of the saved *state* to the clipboard, as the save dialog does."""
+        if state.kind is None:
+            return
+        prompt = prompt_for(state.kind, workspace, state.files)
+        if prompt is not None:
+            self._copy_prompt(prompt)
+
     def _step_n(self) -> None:
         try:
             count = int(self._step_count_var.get())
@@ -1911,7 +1958,12 @@ class SimulatorWindow(tk.Toplevel):
         bind_tooltip(dataview_btn, "Open the Data View Editor")
         # The button names the loaded PLC data file. The panel and the console both start from
         # that file's values.
-        self._plc_data_btn = ttk.Button(bar, text="PLC Data...", command=self._browse_plc_data)
+        self._plc_data_btn = ttk.Menubutton(bar, text="PLC Data...")
+        self._plc_data_menu = tk.Menu(
+            self._plc_data_btn, tearoff=0, postcommand=self._populate_plc_data_menu
+        )
+        self._plc_prompt_menu = tk.Menu(self._plc_data_menu, tearoff=0)
+        self._plc_data_btn.configure(menu=self._plc_data_menu)
         self._plc_data_btn.pack(side=tk.RIGHT, padx=(0, 4))
         bind_tooltip(
             self._plc_data_btn,
@@ -1922,7 +1974,8 @@ class SimulatorWindow(tk.Toplevel):
             "starts over whenever the file changes, from the workspace as it\n"
             "is now (CLICK's last save and any edits).\n"
             "If you picked a workspace folder, ClickNick offers to save the\n"
-            "file in its tests/data folder with a note.",
+            "file in its tests/data folder with a note. The menu lists the\n"
+            "files saved there. Browse... opens the file picker.",
         )
         self._forces_btn = ttk.Menubutton(bar, text="Forces")
         self._forces_menu = tk.Menu(
