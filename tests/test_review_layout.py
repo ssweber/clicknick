@@ -270,6 +270,18 @@ def test_a_low_window_shows_three_rungs_to_replace_in_full(review, size) -> None
     assert _strip(window) == ""
 
 
+def test_closing_the_window_removes_its_strip_on_clicks_ladder_grid(review, tk_root) -> None:
+    click = _coils(1, 5)
+    window = review("900x480", click, [click[0], *_coils(40, 41), click[-1]])
+    strip = window._click_strip
+    assert strip in strip._claims
+
+    window.destroy()
+
+    assert strip not in strip._claims
+    assert not strip._timer
+
+
 def test_a_taller_window_brings_the_bars_back(review, tk_root, no_fill) -> None:
     """A window too low for the rungs to check and the bars leaves the bars out."""
     click = _coils(1, 60)

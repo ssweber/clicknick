@@ -98,6 +98,7 @@ Edits to the ladder text go back into CLICK through **Review Changes**. It draws
 
 - **The list** on the left shows each file as a card, with a grey line such as **15 rungs · 4 changed**. Click a card, or use the arrow keys, to choose a file. Drag the divider beside the list to make it wider or narrower.
 - **The bold line** at the top says what to do in CLICK at the current step. It starts with the mark of the <kbd>Ctrl</kbd>+<kbd>C</kbd> check.
+- **A strip on CLICK's ladder**, in the row of column letters, shows the step and the result of the check while the step asks for <kbd>Ctrl</kbd>+<kbd>C</kbd>.
 - **The panes** sit under the bold line, side by side. **In CLICK now** on the left shows CLICK's rungs, with CLICK's nicknames. **After the paste** on the right shows the rungs that replace them, with the nicknames that you have after the paste. Each rung has the number that CLICK shows at that step.
 - **The toolbar** at the bottom holds **◀ Difference 1 of 3 ▶**, **Copy Diff** and the step's buttons. The blue button, at the bottom right, does the step.
 - **The full card** opens above the toolbar when you click **Steps ▴** or press <kbd>F1</kbd>. It says what to do as numbered lines.

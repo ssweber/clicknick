@@ -103,7 +103,7 @@ Review Changes draws CLICK's rungs on the left (**In CLICK now**) and the agent'
 
 1. **Tags first.** If the **Tags** card isn't **Synced**, check the new or changed tags and click **Sync**, so the pasted rungs show their nicknames.
 2. **Read the rung.** If you don't follow a change, right-click it and choose **Copy this difference**, then paste it into the agent's chat and ask about it.
-3. **Select the rungs in CLICK** that the bold line names. Click the rung number at the left of the ladder, not the logic.
+3. **Select the rungs in CLICK** that the bold line names. A strip at the top of CLICK's ladder names them too. Click the rung number at the left of the ladder, not the logic.
 4. **Press <kbd>Ctrl</kbd>+<kbd>C</kbd>.** ClickNick compares what you copied with the red rungs. When they match, a green ✓ shows and ClickNick puts the new rungs on the clipboard. When they don't, the bold line says what you copied, and nothing is on the clipboard to paste.
 5. **Press <kbd>Ctrl</kbd>+<kbd>V</kbd>** in CLICK and wait for the rungs to appear.
 6. Click **Next** and work down the program in order.

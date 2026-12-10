@@ -1,7 +1,9 @@
 # Review Changes
 
 These notes cover Review Changes (`views/review_changes_window.py`) and the services that it uses
-(`services/rung_diff.py`, `services/click_snapshot.py`, `services/nickname_staging.py`). Views are passive
+(`services/rung_diff.py`, `services/click_snapshot.py`, `services/nickname_staging.py`). They also cover the
+strip on CLICK's ladder grid (`views/click_strip.py`, `services/review_strip.py`,
+`detection/ladder_grid.py`). Views are passive
 (rule 4 in the root `AGENTS.md`). The notes for the other windows in this folder are elsewhere. The table at
 the end of the root `AGENTS.md` names the file for each one.
 
@@ -515,6 +517,88 @@ stages them in the store instead.
 - Tests never use the real clipboard. For every test, `tests/conftest.py` replaces `_user32` in
   `ladder/clipboard.py` and `win32clipboard.OpenClipboard`. A call that reaches them fails the test through
   `pytest.fail`, which `except Exception` cannot catch. A test fakes `read_from_clipboard` and `decode_copied`.
+
+## The strip on CLICK's ladder grid
+
+- While the card asks for the Ctrl+C check (`_check_step`), a strip of one line shows the step on the
+  connected CLICK window's ladder grid. It sits in the row of column letters, right of the rung-number
+  column. `ClickStrip` in `views/click_strip.py` draws it. The window's attribute is `_click_strip`, so that
+  it is not confused with the panes' yellow strip.
+- `_toolbar_card` sets `StepCard.click` only while `_check_step` returns a step. `_update_card` gives the
+  strip the card that the heading line draws, so the two always say the same thing. `strip_texts` in
+  `services/review_strip.py` returns the texts that the strip can show, from the longest to the shortest.
+  The strip shows the first one that ends before the AF column. If none does, it hides.
+- Until the check finds something, the strip names the step, the program, the rungs to select and Ctrl+C.
+  After a match, it names the next key: Ctrl+V, Delete, or Copy in ClickNick when Copy first asks about a
+  comment that ClickNick could not read (`ClickStep.after`). After any other result, and after a message,
+  it shows the card's `status`.
+- `detection/ladder_grid.py` finds the grids and sends CLICK no message. Each open program has a window
+  in CLICK's MDIClient, and the window's title is CLICK's name for the program. The user can tile or
+  cascade them, so several grids can show at once. In CLICK 2.60, 3.71 and 4.00, the MDIClient's first
+  child was observed to be the active program window. CLICK 2.60 was observed to give the grid the class
+  `AfxFrameOrView42u`, and CLICK 3.71 and 4.00 `AfxFrameOrView100u`. So the lookup matches the start of the
+  class name. A program window minimised inside CLICK has no grid.
+- The strip goes on the grid of the program window whose title is the step's program (`step_window`),
+  active or not. `ClickStep.program` is CLICK's name where Review Changes knows it, from a legacy record.
+  Otherwise it is the stem of the program's CSV. `program_save` drops from the stem what Windows refuses
+  in a file name (`program_stem`), so `shows_program` also compares the stem of each title.
+- If no program window shows the step's program, the strip goes on the active grid and asks the user to
+  open the program first. It does the same when another of CLICK's windows lies over the program's grid.
+  A maximised program window does this to the windows behind it. `cover` then returns "click". Opening
+  the program from CLICK's Navigation tree should bring its window to the front in both cases. No one has
+  checked that. The main window's title also names the active program, but the strip reads only the
+  program windows' titles.
+- The user can zoom CLICK's ladder with Ctrl and the mouse wheel, from 50% to 150%. CLICK 3.71 and 4.00
+  were observed to grow or shrink the rung-number column, the letter row and the AF column with the zoom.
+  CLICK 2.60 did not zoom with Ctrl and the wheel. So `GridMeasure` in `services/review_strip.py` finds
+  these parts in the grid's pixels. `capture_screen` in `detection/ladder_grid.py` reads the pixels from
+  the screen and sends CLICK no message.
+- `GridMeasure` reads the top of the grid in one capture. The first dark pixel down the corner cell is the
+  line under the letter row. The height of the letter row tells the zoom. In a band of rows below it, a
+  column of pixels that is dark in most rows is a line that runs down the grid. The rung-number column
+  ends at the line nearest to where the zoom puts the left rail. A selected rung was observed to draw a
+  line just right of the rail. So the edge of the corner cell in the letter row counts where it shows. The AF
+  column starts at the rightmost double line that leaves it at least about as wide as an empty AF column.
+  CLICK 4.00 was observed to widen the AF column to fit the text of the coils. The cursor box, a
+  selection and the rungs draw lines too, but elsewhere.
+- `tests/fixtures/ladder_grid/` holds captures of CLICK 4.00's grid at 50%, 100% and 150% zoom: empty,
+  with a branch whose line runs down the band, and with the rung selected. `tests/test_review_strip.py`
+  checks that `GridMeasure` finds the parts in each.
+- A capture waits for the screen to be drawn. That took about 17 ms on a 60 Hz display, whatever the size
+  of the capture. So `GridMeasure` reads the pixels at one tick in five, and at once when the grid's width
+  changes. A read can catch CLICK halfway through drawing the grid. So a measure counts only once two
+  reads in a row agree on it. Until then, `GridMeasure` returns the measure that it kept, and it reads
+  again at the next tick. If the reads keep disagreeing, it goes back to one tick in five.
+- `GridMeasure` reads only what CLICK's own pixels show, and `cover` says where they show. If another
+  window lies over the corner cell, it reads nothing and returns what it returned last. If another
+  window lies over the rail or the AF column's double line, the measure that it kept counts for that
+  part, grown by the zoom. A Review Changes window over the right edge of the grid leaves the rest to
+  read.
+- If the pixels show no letter row, the parts that `GridMeasure` returned last count. Before any read,
+  those are `NUMBER_COLUMN`, `LETTER_ROW` and `AF_COLUMN`, grown by the display's DPI over 96. These sizes were measured at 100% zoom on CLICK 2.60, 3.71 and 4.00. If the
+  pixels show the letter row but not a line, and `GridMeasure` has kept no measure, the same sizes count
+  for that part, grown by the zoom that the letter row shows. CLICK runs without DPI awareness, so
+  Windows stretches it on a scaled display. No one has checked the strip on a display scaled above 100%,
+  or on a second monitor.
+- At 50% zoom, the letter row is 9 pixels high, too low for the smallest font. The strip is then taller
+  than the letter row and lies over the top of the first rung that shows.
+- Every 100 ms while the card has a step for CLICK, the strip follows the grid. It hides when no CLICK is
+  connected, when CLICK is minimised, when the active program window shows no single grid, and when a
+  window of another program covers part of its place (`cover` returns "other"). The strip is a topmost
+  window. Without that check, it would show over the other window.
+- On CLICK 4.00, Tk was observed to ignore the `WS_EX_TOPMOST` style and a `SetWindowPos` to
+  `HWND_TOPMOST` until `-topmost` was set. The strip lay under a CLICK window that was topmost. So
+  `_build` sets `-topmost`. With it set, a probe with a second topmost Tk window showed that each show
+  puts the strip above a topmost window that showed after it. So the strip makes no other call to stay
+  on top.
+- The strip never activates, and the mouse passes through it to CLICK (`WS_EX_NOACTIVATE`,
+  `WS_EX_LAYERED` and `WS_EX_TRANSPARENT`). `WindowFromPoint` skips it for the same reason, so `cover`
+  never finds the strip itself.
+- While a message box is open (`_ask`), the strip hides, because the Ctrl+C check does nothing then. It
+  shows again at its next tick. The caller can change the step before then.
+- Only one strip shows at a time, though each Review Changes window has its own. A window that gets the
+  focus claims the strip (`ClickStrip.claim`). The strip of the window claimed last that has a step for
+  CLICK shows. Two strips in one place would draw over each other, and `cover` cannot see either of them.
 
 ## Comments that ClickNick could not read
 

@@ -45,6 +45,7 @@ from ..ladder.program import (
 from ..models.address_row import AddressRow
 from ..services.copy_check import Outcome, check_copy
 from ..services.nickname_staging import NicknamePlan, plan_nicknames, stage_nicknames
+from ..services.review_strip import After, ClickStep, click_program
 from ..services.rung_diff import (
     IGNORE_COMMENT_SPACING,
     WORKSPACE_SOURCE,
@@ -78,6 +79,7 @@ from ..services.rung_diff import (
 from ..utils.win32_utils import WIN32
 from ..widgets.long_message import work_area
 from ..widgets.tooltip import bind_tooltip
+from .click_strip import ClickStrip
 from .fit_text import ShortLabel
 from .review_copy_check import CopyWatch, check_text, short_check_text
 from .review_file_list import FileCard, FileList
@@ -2583,14 +2585,18 @@ class ReviewChangesWindow(tk.Toplevel):
     def _ask(self, show: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         """Open the message box *show* and return its answer.
 
-        While the box is open, the Ctrl+C check does nothing (_check_step). If the user copied
-        CLICK's rungs then, the card says so once the caller is done with the answer.
+        While the box is open, the Ctrl+C check does nothing (_check_step), and the strip on
+        CLICK's ladder grid hides. If the user copied CLICK's rungs then, the card says so once
+        the caller is done with the answer.
         """
         self._questions += 1
+        self._click_strip.pause()
         try:
             return show(*args, **kwargs)
         finally:
             self._questions -= 1
+            if not self._questions:
+                self._click_strip.resume()
             if not self._questions and self._copy_dropped:
                 self._copy_dropped = False
                 self.after_idle(self._say_copy_dropped)
@@ -2620,6 +2626,7 @@ class ReviewChangesWindow(tk.Toplevel):
         """
         card = self._card()
         self._card_view.show(card)
+        self._click_strip.show(card)
         self._card_wanted = self._card_open(card)
         if self._check_step() is None:
             self._copy_watch.stop()
@@ -2650,22 +2657,26 @@ class ReviewChangesWindow(tk.Toplevel):
         """
         check: CheckMark = ""
         status = first_sentence(card.message) if card.message else ""
-        if not looking and self._check_step() is not None:
+        # The strip on CLICK's ladder grid shows the step only while the card asks for the check
+        checks = not looking and self._check_step() is not None
+        if checks:
             check = "wait"
             checked = self._checked
             if checked is not None and checked[0] == self._place():
                 _place, mark, short, message = checked
                 if card.message.startswith(message):
                     check, status = mark, short
+        click = card.click if checks else None
         idx = self._current_idx
         if looking or idx is None:
-            return replace(card, check=check, status=status)
+            return replace(card, check=check, status=status, click=click)
         name = self._items[idx][0]
         step = self._current_step()
         return replace(
             card,
             check=check,
             status=status,
+            click=click,
             kind=self._step_kind(name, step),
             decision=self._asks_to_decide(name, step),
         )
@@ -3117,6 +3128,32 @@ class ReviewChangesWindow(tk.Toplevel):
             self._message,
             tuple(note for note in notes if note),
             lines,
+            click=self._click_step(name, step, number, total),
+        )
+
+    def _click_step(self, name: str, step: PasteStep, number: int, total: int) -> ClickStep | None:
+        """Return the step as the strip on CLICK's ladder grid shows it, or None.
+
+        Only a step that the Ctrl+C check checks has a strip. If Copy first asks about a
+        comment that ClickNick could not read, a match leaves the user to click Copy.
+        """
+        if not _offers_check(step):
+            return None
+        numbers = step.over or step.delete
+        first, last = (numbers[0], numbers[-1]) if numbers else (_new_empty_rung(step),) * 2
+        after: After
+        if step.delete:
+            after = "delete"
+        elif any(self._unread_comments(name, step)):
+            after = "copy"
+        else:
+            after = "paste"
+        # CLICK's name for the program is known if CLICK holds one of its rungs in a legacy
+        # encoding. Otherwise the strip names it by its CSV.
+        change = self._changes.get(name)
+        known = next((item.program for item in change.legacy if item.program), "") if change else ""
+        return ClickStep(
+            click_program(name, known), number, total, first, last, empty=not numbers, after=after
         )
 
     def _whole_card(self, idx: int, name: str, rung_count: int) -> StepCard:
@@ -4617,6 +4654,7 @@ class ReviewChangesWindow(tk.Toplevel):
         self._drop_tags_sheet()
         self._fit_timer.cancel()
         self._copy_watch.stop()
+        self._click_strip.close()
         if self._watch:
             self.after_cancel(self._watch)
         if self._tips:
@@ -4841,6 +4879,10 @@ class ReviewChangesWindow(tk.Toplevel):
         self._fit_timer = LayoutTimer(self, self._fit)
         # Watches for a copy in CLICK while the card asks the user to check with Ctrl+C
         self._copy_watch = CopyWatch(self, self._on_click_copy)
+        # Shows the step on CLICK's ladder grid while the card asks for the check
+        self._click_strip = ClickStrip(self, get_click_hwnd)
+        # With two Review Changes windows open, the strip of the one that the user works in shows
+        self.bind("<FocusIn>", lambda _event: self._click_strip.claim(), add="+")
         # The _place of the step whose check matched the user's copy, or None
         self._matched_at: tuple[object, ...] | None = None
         # The _place of the step whose copied rungs the user's copy in CLICK then replaced on
