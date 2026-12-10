@@ -20,12 +20,9 @@ How to use it:
 ## Order
 
 Sam set this order on 2026-12-07. The plan numbers its steps 1 to 5, and this list keeps those numbers. Steps 1
-and 2 are done. #242 pinned laddercodec 0.10.0, #243 pinned pyrung 0.23.0, and Sam released ClickNick 0.29.0.
+to 3 are done. #242 pinned laddercodec 0.10.0, #243 pinned pyrung 0.23.0, and Sam released ClickNick 0.29.0.
+#259 pinned pyrung 0.24.1, whose generated code declares structures as classes.
 
-3. Change the code that ClickNick generates to match pyrung dropping `Structure.clone()` (waits on pyrung). A
-   structure becomes a class that you call to make tags, such as `Timer()` or `PumpType(count=3)`. pyrung keeps
-   no old form, so ClickNick's generated code changes in the release that pins that pyrung. The pyrung session
-   asks Sam its design questions first.
 4. The small follow-ups (nothing), and the user checks that a mock can automate (4b, nothing). 4b ends in one
    page of notices for Sam to read.
 5. Links and recording, ClickNick side (item 10, and "Links" below). This step waits on pyrung's console
@@ -121,6 +118,16 @@ These are step 4 of the order. They go in small branches that group the items by
   Copy(1, DS1) to Copy(1, DF1). This covers Copy Src, Fill Src and Search's value (`ladder/boxes.py`).
 - `test_tab_reaches_each_bar_in_turn` fails now and then because Tk can't read its own `focus.tcl`. It passes when
   run again.
+- Review Changes' strip on CLICK's ladder: if a window covers CLICK's ladder at the strip's first read, and
+  CLICK 4.00 draws column AF (the coil column) wider for coil text, the strip runs into AF until you move the
+  window (`services/review_strip.py`).
+- Saving **Check selection** writes the workspace's `pyproject.toml` without the workspace lock, while a build can
+  rewrite the pyrung entry in the same file. One of the two writes can be lost. Take `workspace_writing` in `save`
+  (`services/program_check_selection.py`).
+- Switching the Simulator from workspace A to workspace B can write A's settings over B's `simulator.toml`
+  (`use_workspace`).
+- When `src/plc` still uses `Timer.clone()`, `@udt` or `@named_array` after the move to pyrung 0.24, say what the
+  build, `check` and the Simulator report, and make the message name the class form.
 - The Address Editor sets its filter notice only in `_apply_filters`. When a build finishes, it recomputes
   neither the notice nor the rows, so a notice can name a rung that the new build no longer has.
 - Waits on pyrung. A user moves a linked nickname to another address in CLICK and leaves its
@@ -325,10 +332,12 @@ and no question to Sam. The shelf is reviewed once the current roadmap is covere
   refusal would count only the rungs that the copy would really take.
 - A move to laddercodec's `write_bundle` changes a subroutine's file name. It strips the whitespace at both ends of
   the name and refuses two names that differ only in case, a control character, and the names that
-  `check_program_name` refuses. ClickNick's `_slugify` also collapses runs of spaces and strips dots from the end,
-  and `_dedupe_filename_stem` adds " (2)". A subroutine whose name has two spaces in a row or a trailing dot would
-  get a new file name, and Review Changes would compare it as a removed program and a new one. CLICK refuses two
-  subroutine names that differ only in case (GUI-036). Nobody has tried `Foo.` and `Foo` in CLICK.
+  `check_program_name` refuses. ClickNick's `program_stem` (`ladder/program.py`) also collapses runs of spaces and
+  strips dots from the end, and `_dedupe_filename_stem` adds " (2)". A subroutine whose name has two spaces in a row
+  or a trailing dot would get a new file name, and Review Changes would compare it as a removed program and a new one.
+  Review Changes' strip names a program by the same stem, so two subroutines whose stems clash at " (2)" with no saved
+  record can name the wrong one. CLICK refuses two subroutine names that differ only in case (GUI-036). Nobody has
+  tried `Foo.` and `Foo` in CLICK.
 - laddercodec's `read_bundle` returns main first, then the subroutines sorted by name with case ignored.
   `list_program_bundle` and `rung_diff.load_bundle` list the subroutines first and main last, so that Review
   Changes pastes the subroutines before main's Call instructions. A move would have to keep that order.
@@ -486,6 +495,10 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
   CLICK leaves the End out of a copy.
 - Ctrl+C check of a rung with a Math, with Show Nicknames on in CLICK -> the card says "Selection matches" or
   asks you to check by eye. It must not say "does not match".
+- The strip on CLICK's ladder with Windows display scaling at 125% and at 150%, and with CLICK on a second
+  monitor -> it sits in the row of column letters and ends before AF.
+- The strip with your own CLICK in normal use: tiled, cascaded and maximised program windows, a zoom with
+  Ctrl+wheel, another window over CLICK -> it follows the program that the step names and hides when covered.
 
 ### Simulator (all 4b, a "save in CLICK" being a regenerated mock project)
 - Save in CLICK while the simulation runs -> notice; nothing changes until you choose.
@@ -513,6 +526,9 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
   Stop; after Stop the Write buttons appear.
 - "CLICK saved a new program" after Stage nicknames + Sync + paste + CLICK save: one Write click is enough now
   (fixed in 418a132); check the wording of any second notice.
+- PLC Data... > Browse... a CSV from outside the workspace folder -> the dialog that asks Bug, Startup or Recipe,
+  a name and a note reads well and fits its text. Open PLC Data... again -> the saved file shows under its kind,
+  newest first. (Sam)
 
 ### Simulator planned reload (4b)
 - With pyrung 0.15.2 installed: a write is refused with the "pyrung 0.16.0 or later" notice and offers Restart.
