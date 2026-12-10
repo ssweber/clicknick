@@ -16,7 +16,7 @@ from __future__ import annotations
 import shutil
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from pyclickplc import AddressRecord, read_csv, write_csv
 from pyclickplc.addresses import normalize_address
@@ -25,6 +25,7 @@ from pyrung import (
     Bool,
     Counter,
     Int,
+    NamedArray,
     Or,
     Timer,
     branch,
@@ -32,7 +33,6 @@ from pyrung import (
     copy,
     count_up,
     latch,
-    named_array,
     on_delay,
     out,
     program,
@@ -87,23 +87,22 @@ IsLarge = Bool()
 CountReset = Bool()
 
 
-@named_array(Int, stride=4, readonly=True)
-class SortState:
+class SortStateType(NamedArray, base_type=Int, stride=4):
     IDLE = 0
     DETECTING = 1
     SORTING = 2
     RESETTING = 3
 
 
-SortState = cast(Any, SortState)
+SortState = SortStateType("SortState", readonly=True)
 
 State = Int(choices=SortState)
 SizeReading = Int()
 SizeThreshold = Int()
-DetTimer = Timer.clone("DetTimer")
-HoldTimer = Timer.clone("HoldTimer")
-BinACounter = Counter.clone("BinACounter")
-BinBCounter = Counter.clone("BinBCounter")
+DetTimer = Timer("DetTimer")
+HoldTimer = Timer("HoldTimer")
+BinACounter = Counter("BinACounter")
+BinBCounter = Counter("BinBCounter")
 
 #: The conveyor's tag mappings. A check that adds nicknames builds a TagMap from these and its own.
 CONVEYOR_TAGS = [

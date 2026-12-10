@@ -312,7 +312,7 @@ def test_the_motion_and_email_boxes_cover_three_rows(kind):
 
 
 def test_a_raw_box_covers_the_rows_that_it_stores():
-    drawing = lay_out_rung(one_rung("raw(Thing,ABCD,rows=3)", "C1"), M)
+    drawing = lay_out_rung(one_rung("raw(Thing,ABCD000000000000000000,rows=3)", "C1"), M)
     assert _box_outline(drawing).y2 > drawing.row_tops[2]
 
 

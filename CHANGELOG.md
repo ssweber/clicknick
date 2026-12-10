@@ -8,9 +8,16 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- **The workspace declares timers, counters and structures as classes.** `src/plc` now has `DetTimer = Timer("DetTimer")` where 0.29.0 wrote `DetTimer = Timer.clone("DetTimer")`, and `class SortType(NamedArray, base_type=Int, stride=4)` where 0.29.0 wrote `@named_array`. pyrung 0.24 no longer has `clone()`, `@udt` or `@named_array`. If `src/plc` still uses them, because you wrote them or because you edited a workspace that 0.29.0 wrote, change them to the class form. [pyrung's changelog](https://github.com/ssweber/pyrung/blob/v0.24.1/CHANGELOG.md) shows each change.
+
 ### Changed
 
 - **Review Changes lists the files that need you first.** The files that CLICK already has wait at the bottom, under one **Up to date (N)** line that names them. Click the line to show their cards. When CLICK saves a file that you pasted, its card moves into that group.
+- Updated libraries:
+  - pyrung 0.23.0 to 0.24.1. [Changelog](https://github.com/ssweber/pyrung/blob/v0.24.1/CHANGELOG.md)
+  - laddercodec 0.10.0 to 0.11.0. [Changelog](https://github.com/ssweber/laddercodec/blob/v0.11.0/CHANGELOG.md)
 
 ### Fixed
 

@@ -31,6 +31,7 @@ from clicknick.services.analysis_service import (
     AnalysisService,
     AnalysisStatus,
     UndecodedRung,
+    _build_graph,
     _build_tag_addr_key_map,
     _clean_generated,
     _publish_generated_project,
@@ -553,8 +554,10 @@ def test_the_workspace_keeps_each_address_retentive_setting_and_initial_value(tm
     nickname_csv = _write_nicknames_csv(tmp_path, rows)
 
     files = ladder_to_pyrung_project(tmp_path, nickname_csv=nickname_csv, index=True)
+    tags_file = tmp_path / "tags.py"
+    tags_file.write_text(files["src/plc/tags.py"], encoding="utf-8")
     exported = tmp_path / "exported.csv"
-    _export_nicknames(files["src/plc/tags.py"], exported, fix="")
+    _export_nicknames(tags_file, exported, fix="")
 
     def kept(path):
         return {
@@ -563,6 +566,24 @@ def test_the_workspace_keeps_each_address_retentive_setting_and_initial_value(tm
         }
 
     assert kept(exported) == kept(nickname_csv)
+
+
+def test_the_build_runs_a_program_that_holds_a_timer(monkeypatch, tmp_path):
+    """The generated code names the timer in its call, so it runs from a string."""
+
+    def save(_scr_folder, csv_dir, **_kwargs):
+        columns = [*(chr(ord("A") + n) for n in range(26)), "AA", "AB", "AC", "AD", "AE", "AF"]
+        rung = ["R", "C1", *["-"] * 30, '"on_delay(T1,TD1,preset=1000,unit=Tms)"']
+        (csv_dir / "main.csv").write_text(
+            f"{','.join(['marker', *columns])}\n{','.join(rung)}\n", encoding="utf-8"
+        )
+        return SimpleNamespace(programs=[])
+
+    monkeypatch.setattr("clicknick.ladder.program.program_save", save)
+
+    _dataview, program, _project_dir, _tag_maps = _build_graph(tmp_path, None)
+
+    assert isinstance(program, Program)
 
 
 class TestAnalysisServiceLifecycle:

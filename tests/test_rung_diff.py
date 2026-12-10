@@ -1815,7 +1815,7 @@ def test_rung_text_leaves_a_comment_a_hex_constant_a_raw_cell_and_a_name_as_they
     )
     assert rung_text(_instructed(Copy("0C1h", "DH1")), names) == "copy(0C1h,Word (DH1))"
     assert rung_text(_instructed(Call("X001")), names) == 'call("X001")'
-    raw = _instructed(RawInstruction("C1", bytes.fromhex("c1")))
+    raw = _instructed(RawInstruction("C1", bytes.fromhex("c1" * 11)))
     assert rung_text(raw, names) == rung_text(raw)
 
 

@@ -25,6 +25,8 @@ from ..services.system_nickname_service import stage_system_nickname_repairs
 from .dispatch import _resolve_identifier, save_command
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from ..data.address_store import AddressStore
     from .dispatch import DispatchContext
 
@@ -369,8 +371,8 @@ def _cmd_clear_physical(ctx: DispatchContext, parts: list[str]) -> str:
 _FIX_IN_ADDRESS_EDITOR = "Change it in the Address Editor and Sync."
 
 
-def _export_nicknames(tags_source: str, out_csv, *, fix: str) -> None:
-    """Exec a ``src/plc/tags.py`` source and write its full Click nickname CSV.
+def _export_nicknames(tags_file: Path, out_csv, *, fix: str) -> None:
+    """Run *tags_file*, a ``src/plc/tags.py``, and write its full Click nickname CSV.
 
     Passes the ``blocks`` ClickBlockSet so configured-but-unmapped slots (plain
     nicknames + annotations, the bulk of the table) are written, not just the
@@ -379,8 +381,10 @@ def _export_nicknames(tags_source: str, out_csv, *, fix: str) -> None:
     *fix* says where to change a character that CLICK cannot hold. pyclickplc refuses the
     character, and this function raises ``ValueError`` with *fix* added to its message.
     """
+    # Run it from its file. pyrung reads a name from the assignment line when a call such as
+    # Timer() names nothing, and only a file holds that line.
     ns: dict[str, object] = {}
-    exec(compile(tags_source, "src/plc/tags.py", "exec"), ns)  # noqa: S102
+    exec(compile(tags_file.read_text(encoding="utf-8"), str(tags_file), "exec"), ns)  # noqa: S102
     mapping = ns.get("mapping")
     if mapping is None:
         raise ValueError("tags.py did not define `mapping`")
@@ -423,13 +427,15 @@ def _load_export_rows(project_dir):
             "tag apply: could not rebuild the original tags.py from the workspace's csv folder."
             " Without it, tag apply cannot tell what you changed."
         )
-    current_src = (plc_source_dir(project_dir) / "tags.py").read_text(encoding="utf-8")
-
     with tempfile.TemporaryDirectory(prefix="clicknick_tagapply_") as td:
+        base_tags = Path(td) / "baseline_tags.py"
+        base_tags.write_text(baseline_src, encoding="utf-8")
         base_csv = Path(td) / "baseline.csv"
         cur_csv = Path(td) / "current.csv"
-        _export_nicknames(baseline_src, base_csv, fix=_FIX_IN_ADDRESS_EDITOR)
-        _export_nicknames(current_src, cur_csv, fix="Change it in src/plc/tags.py.")
+        _export_nicknames(base_tags, base_csv, fix=_FIX_IN_ADDRESS_EDITOR)
+        _export_nicknames(
+            plc_source_dir(project_dir) / "tags.py", cur_csv, fix="Change it in src/plc/tags.py."
+        )
         return (
             CsvDataSource(str(base_csv)).load_all_addresses(),
             CsvDataSource(str(cur_csv)).load_all_addresses(),

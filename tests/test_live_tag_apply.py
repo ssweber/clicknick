@@ -277,7 +277,7 @@ def test_load_export_rows_reads_src_plc_tags(tmp_path, monkeypatch):
     monkeypatch.setattr(
         tag_commands,
         "_export_nicknames",
-        lambda source, _path, **_kw: exported.append(source),
+        lambda tags_file, _path, **_kw: exported.append(tags_file.read_text(encoding="utf-8")),
     )
 
     class FakeDataSource:
@@ -523,5 +523,7 @@ _TAGS_WITH_AN_ARROW = (
 )
 def test_a_character_click_cannot_hold_says_where_to_change_it(tmp_path, fix, message) -> None:
     """Run pyrung's own ``to_nickname_file``, which pyclickplc's ``write_csv`` refuses."""
+    tags_file = tmp_path / "tags.py"
+    tags_file.write_text(_TAGS_WITH_AN_ARROW, encoding="utf-8")
     with pytest.raises(ValueError, match=rf"C1.*→.*{message}"):
-        tag_commands._export_nicknames(_TAGS_WITH_AN_ARROW, tmp_path / "out.csv", fix=fix)
+        tag_commands._export_nicknames(tags_file, tmp_path / "out.csv", fix=fix)
