@@ -95,15 +95,15 @@ class SortStateType(NamedArray, base_type=Int, stride=4):
     RESETTING = 3
 
 
-SortState = SortStateType(readonly=True)
+SortState = SortStateType("SortState", readonly=True)
 
 State = Int(choices=SortState)
 SizeReading = Int()
 SizeThreshold = Int()
-DetTimer = Timer()
-HoldTimer = Timer()
-BinACounter = Counter()
-BinBCounter = Counter()
+DetTimer = Timer("DetTimer")
+HoldTimer = Timer("HoldTimer")
+BinACounter = Counter("BinACounter")
+BinBCounter = Counter("BinBCounter")
 
 #: The conveyor's tag mappings. A check that adds nicknames builds a TagMap from these and its own.
 CONVEYOR_TAGS = [
