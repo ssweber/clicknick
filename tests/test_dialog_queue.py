@@ -15,7 +15,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from clicknick.app import ClickNickApp
-from clicknick.connection_controller import REDRAW_NOTICE, REDRAW_ON_SYNC, ConnectionController
+from clicknick.connection_controller import REDRAW_MENU, REDRAW_NOTICE, ConnectionController
 from clicknick.connection_session import ClickConnection, ConnectionSession
 from clicknick.ladder.program import LegacyEncoding
 from clicknick.utils.dialog_queue import DialogQueue
@@ -148,7 +148,7 @@ def test_the_redraw_notice_after_a_sync_waits_for_a_build_report(root) -> None:
     root.run()
 
     assert root.most_open == 1
-    assert root.shown == [("Workspace", WARNING), (REDRAW_ON_SYNC, REDRAW_NOTICE)]
+    assert root.shown == [("Workspace", WARNING), (REDRAW_MENU, REDRAW_NOTICE)]
     app.settings.mark_redraw_notice_shown.assert_called_once_with()
 
 

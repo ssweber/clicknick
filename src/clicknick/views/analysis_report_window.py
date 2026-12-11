@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 _SEVERITY_STYLE = {
     "error": ("#B22222", "✕"),  # ✕
     "warning": ("#CC6600", "⚠"),  # ⚠
-    "info": ("#1E6FB8", "ℹ"),  # ℹ
+    "info": ("#555555", "ℹ"),  # ℹ
     "advisory": ("#777777", "•"),  # •
 }
 _PASS_COLOR = "#228B22"
@@ -258,11 +258,11 @@ class AnalysisReportWindow:
                 lmargin1=28,
                 lmargin2=28,
             )
-        # The "= hint:" line — monospace italic blue, "try this instead".
+        # The "= hint:" line — monospace italic, "try this instead".
         text.tag_configure(
             "hint",
             font=("Consolas", 10, "italic"),
-            foreground="#1E6FB8",
+            foreground="#333333",
             lmargin1=28,
             lmargin2=28,
             spacing1=2,

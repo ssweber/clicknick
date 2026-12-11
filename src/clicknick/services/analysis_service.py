@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import enum
 import json
+import os
 import shutil
 import tempfile
 import threading
@@ -28,6 +29,7 @@ from pyclickplc.addresses import (
 from pyrung.click import OldCommentFormError, SystemNicknameRepair, SystemNicknameRepairRequired
 
 from ..utils.click_temp import scr_files
+from .project_workspace import WorkspaceMissingError, check_workspace_exists
 from .pyrung_pin import pin_workspace_pyrung
 from .workspace_guide import (
     GUIDE_FILES,
@@ -491,12 +493,24 @@ def _publish_user_seed(staged: Path, destination: Path, copied: bytes | None) ->
         pass
 
 
+def build_error_text(exc: BaseException) -> str:
+    """Return the text that the Workspace group and the commands show for a failed build.
+
+    A WorkspaceMissingError already says what happened and what to do, so its text shows
+    alone. Every other error shows its class name first.
+    """
+    if isinstance(exc, WorkspaceMissingError):
+        return str(exc)
+    return f"{type(exc).__name__}: {exc}"
+
+
 def _publish_generated_project(
     staged_dir: Path,
     persist_dir: Path,
     user_seeds: Mapping[str, bytes] | None = None,
     *,
     on_warning: Callable[[str], None] | None = None,
+    paired: bool = False,
 ) -> None:
     """Copy a fully generated project from *staged_dir* into the workspace *persist_dir*.
 
@@ -505,6 +519,10 @@ def _publish_generated_project(
     workspace's lock from that backup until the new source is recorded as generated.
 
     *user_seeds* is what ``_stage_user_seeds`` returned (``_publish_user_seed``).
+
+    If *paired* is True, *persist_dir* is the paired workspace. The function then never
+    makes the folder. Under the lock, it raises WorkspaceMissingError and writes nothing if
+    the folder has no ``.clicknick.toml``. Otherwise it makes the folder if it is not there.
 
     After the generation record, set the pyrung entry in the workspace's pyproject.toml to
     the pyrung that ClickNick runs (``pin_workspace_pyrung``). If the new source is not
@@ -524,8 +542,11 @@ def _publish_generated_project(
     if not staged_source.is_dir():
         raise ValueError(f"staged generated source directory not found: {staged_source}")
 
-    persist_dir.mkdir(parents=True, exist_ok=True)
+    if not paired:
+        persist_dir.mkdir(parents=True, exist_ok=True)
     with workspace_writing(persist_dir, wait=True):
+        if paired:
+            check_workspace_exists(persist_dir)
         backup_modified_plc_source(persist_dir)
 
         # Copy the support files first. Replace csv/ and src/plc last, and together, so that a
@@ -650,9 +671,16 @@ def _regenerate_persisted_project(
 
     If ClickNick cannot set the pyrung entry in the workspace's pyproject.toml, the function
     calls *on_warning* with the reason and goes on (``pin_workspace_pyrung``).
+
+    A *workspace_kind* of ``"persistent"`` means that *persist_dir* is the paired workspace.
+    If it has no ``.clicknick.toml``, the function raises WorkspaceMissingError before it
+    makes or writes anything, and again before it copies the project in.
     """
     from pyrung.click import ladder_to_pyrung_project
 
+    paired = workspace_kind == "persistent"
+    if paired:
+        check_workspace_exists(persist_dir)
     persist_dir.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
         prefix=f".{persist_dir.name}-regeneration-", dir=persist_dir.parent
@@ -677,7 +705,9 @@ def _regenerate_persisted_project(
             )
         # pyrung no longer allows clicknick-cli. A workspace that has this file keeps its own.
         allow_clicknick_cli(staged_dir / ".claude" / "settings.json")
-        _publish_generated_project(staged_dir, persist_dir, user_seeds, on_warning=on_warning)
+        _publish_generated_project(
+            staged_dir, persist_dir, user_seeds, on_warning=on_warning, paired=paired
+        )
     return persist_dir
 
 
@@ -1129,7 +1159,7 @@ class AnalysisService:
                         self._record_failure(*self._failed_request)
                     else:
                         self._status = AnalysisStatus.FAILED
-                        self._error = f"{type(exc).__name__}: {exc}"
+                        self._error = build_error_text(exc)
                         self._error_detail = traceback.format_exc()
                         if isinstance(exc, SystemNicknameRepairRequired):
                             self._system_nickname_repairs = exc.repairs
@@ -1158,6 +1188,26 @@ class AnalysisService:
                 else:
                     self._status = AnalysisStatus.READY
         return True
+
+    def relocate(self, old: Path, new: Path) -> None:
+        """Point the built workspace at *new*, the folder that the workspace *old* moved to.
+
+        The files are the same, so the result stays and no build is needed. Paths that name
+        another folder stay as they are.
+        """
+
+        def moved(path: Path | None) -> Path | None:
+            if path is not None and os.path.normcase(str(path)) == os.path.normcase(str(old)):
+                return new
+            return path
+
+        with self._lock:
+            self._project_dir = moved(self._project_dir)
+            if self._result is not None:
+                self._result.project_dir = moved(self._result.project_dir)
+            selection = self.check_selection
+            if selection is not None:
+                selection.workspace = moved(selection.workspace)
 
     def invalidate(self) -> None:
         with self._lock:

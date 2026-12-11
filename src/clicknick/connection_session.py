@@ -207,6 +207,14 @@ class ConnectionSession:
         # The offered workspace that the user said Yes to, while it waits for a build to end
         # (WorkspaceController.place_after_build)
         self.workspace_after_build: ProjectWorkspaceConfig | None = None
+        # A workspace for the PLC that Find Existing... read during this connection, whether
+        # or not the user applied it. ClickNick then offers to make no other workspace for
+        # the PLC (WorkspaceController._adds_nothing).
+        self.found_workspace: ProjectWorkspaceConfig | None = None
+        # The answer of the last check whether Review Changes would offer the backup of
+        # src/plc, or None. The tuple holds what the check read, then the answer.
+        # WorkspaceController._backup_may_be_offered makes the check.
+        self.backup_offer: tuple[tuple[object, ...], bool] | None = None
         self.analysis: AnalysisService | None = None
         self.scr_watcher: ScrWatcher | None = None
         # The folder of CLICK's database when ClickNick last looked it up
@@ -364,9 +372,75 @@ class ConnectionSession:
         one there (``pairing.offer``). Nothing is made. *home_error* is the error from reading
         which of the two the user chose. Then the pairing offers nothing.
         """
-        from .services.workspace_mirror import pair_workspace
+        self.pairing = self.workspace_pairing(home, home_error)
 
-        self.pairing = pair_workspace(self.plc_name(), self.click.filename, home, home_error)
+    def workspace_pairing(
+        self, home: Path | None, home_error: UnreadableFileError | None = None
+    ) -> WorkspacePairing:
+        """Return a new pairing for the project, as ``load_workspace_pairing`` describes.
+
+        ``plc_name`` returns None both for a project with no PLC name and for a Project.ini
+        that cannot be read. Only the first may be offered the folder for all PLCs, because
+        the offer asks the user to name the PLC. For the second, the pairing offers nothing,
+        and its error says why.
+        """
+        from pyclickplc.project import read_plc_name
+
+        from .services.workspace_mirror import WorkspacePairing, pair_workspace
+
+        plc_name = self.plc_name()
+        if not plc_name and home is not None and home_error is None:
+            try:
+                read_plc_name(self.project_ini)
+            except (OSError, ValueError) as exc:
+                return WorkspacePairing(
+                    error=f"Could not read the PLC name from Project.ini: {exc}"
+                )
+        return pair_workspace(plc_name, self.click.filename, home, home_error)
+
+    def workspace_moved(self, config: ProjectWorkspaceConfig, *, error: str | None = None) -> None:
+        """Pair *config*, which is the paired workspace after ``move_workspace`` moved its folder.
+
+        The files moved with the folder, so nothing is built. The analysis and the
+        simulator settings follow the folder.
+
+        If *error* is given, ClickNick could not record the move (``WorkspaceLostError``).
+        The project then has no paired workspace and builds into a temporary one. Workspace
+        setup shows *error*, and lists *config* among the known workspaces, so the user can
+        pick it again.
+        """
+        from .services.workspace_mirror import WorkspacePairing
+
+        old = self.pairing.config
+        assert old is not None
+        matches = [
+            config if match.sidecar_path == old.sidecar_path else match
+            for match in self.pairing.matches
+        ]
+        if config not in matches:
+            matches.append(config)
+        if error is None:
+            self.pairing = WorkspacePairing(config, matches)
+        else:
+            self.pairing = WorkspacePairing(None, matches, error=error)
+        if self.found_workspace == old:
+            self.found_workspace = config
+        if self.analysis is not None:
+            self.analysis.relocate(old.workspace_path, config.workspace_path)
+        if self.simulation is not None:
+            self.simulation.set_state_location(self._simulation_key(), self.workspace_dir)
+
+    def save_simulator_settings(self) -> None:
+        """Write the simulator settings that wait to be saved, to the workspace that holds them."""
+        if self.simulation is not None:
+            # With the same folder, set_state_location only writes what waits.
+            self.simulation.set_state_location(self._simulation_key(), self.workspace_dir)
+
+    @property
+    def build_running(self) -> bool:
+        """Whether the build worker runs, including its writes after the build stored its result."""
+        with self._build_lock:
+            return self._build_running
 
     @property
     def synced_pending(self) -> int:
@@ -385,7 +459,11 @@ class ConnectionSession:
             self.scr_watcher.record_rung_stage(count)
 
     def _run_build(self, request: _BuildRequest) -> None:
-        from .services.analysis_service import AnalysisStatus, ScrFilesMissingError
+        from .services.analysis_service import (
+            AnalysisStatus,
+            ScrFilesMissingError,
+            build_error_text,
+        )
 
         analysis = self.analysis
         assert analysis is not None
@@ -429,7 +507,7 @@ class ConnectionSession:
                     "workspace. ClickNick dropped that build."
                 )
         except Exception as exc:
-            error = f"{type(exc).__name__}: {exc}"
+            error = build_error_text(exc)
             traceback.print_exc()
             if isinstance(exc, ScrFilesMissingError) and self.scr_watcher is not None:
                 self.scr_watcher.retry_when_files_return()

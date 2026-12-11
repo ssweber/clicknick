@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import pytest
+
 from clicknick.services.physical_response import response
+from clicknick.services.project_workspace import WorkspaceMissingError
 from clicknick.services.sim_state import (
     BenchLink,
     SimulatorState,
@@ -15,6 +18,7 @@ from clicknick.services.sim_state import (
     restore_state,
     save_state,
     settle_state_file,
+    workspace_state_path,
 )
 
 
@@ -105,6 +109,7 @@ def test_pairing_a_workspace_moves_the_app_data_file(tmp_path):
     app_root = tmp_path / "app"
     workspace = tmp_path / "ws"
     workspace.mkdir()
+    (workspace / ".clicknick.toml").write_text("", encoding="utf-8")
     save_state(app_data_state_path("PLC", root=app_root), _state())
 
     located = settle_state_file("PLC", workspace, app_data_root=app_root)
@@ -113,6 +118,34 @@ def test_pairing_a_workspace_moves_the_app_data_file(tmp_path):
     assert located.notice is None
     assert load_state(located.path) == _state()
     assert not app_data_state_path("PLC", root=app_root).exists()
+
+
+def test_pairing_a_folder_that_is_not_a_workspace_moves_nothing(tmp_path):
+    app_root = tmp_path / "app"
+    gone = tmp_path / "gone"
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    save_state(app_data_state_path("PLC", root=app_root), _state())
+
+    for workspace in (gone, bare):
+        with pytest.raises(WorkspaceMissingError, match="Find Existing"):
+            settle_state_file("PLC", workspace, app_data_root=app_root)
+
+    assert not gone.exists(), "the workspace folder is never made again"
+    assert list(bare.iterdir()) == []
+    assert load_state(app_data_state_path("PLC", root=app_root)) == _state()
+
+
+def test_saving_into_a_workspace_that_is_gone_writes_nothing(tmp_path):
+    workspace = tmp_path / "ws"
+    with pytest.raises(WorkspaceMissingError):
+        save_state(workspace_state_path(workspace), _state(), workspace=workspace)
+    assert not workspace.exists()
+
+    workspace.mkdir()
+    (workspace / ".clicknick.toml").write_text("", encoding="utf-8")
+    save_state(workspace_state_path(workspace), _state(), workspace=workspace)
+    assert load_state(workspace_state_path(workspace)) == _state()
 
 
 def test_existing_workspace_file_wins_and_user_is_told(tmp_path):

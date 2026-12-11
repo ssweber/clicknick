@@ -8,7 +8,11 @@ import pytest
 
 from clicknick.app import ClickNickApp
 from clicknick.connection_session import ClickConnection, ConnectionSession
-from clicknick.services.workspace_mirror import WorkspaceDirectoryInfo, WorkspacePairing
+from clicknick.services.workspace_mirror import (
+    ProjectWorkspaceConfig,
+    WorkspaceDirectoryInfo,
+    WorkspacePairing,
+)
 from clicknick.services.workspace_service import WorkspaceState, WorkspaceStatus
 from clicknick.utils.dialog_queue import DialogQueue
 from clicknick.workspace_controller import WorkspaceController
@@ -70,7 +74,6 @@ def test_workspace_options_menu_exposes_active_folder_and_setup() -> None:
     workspace.display_dir = MagicMock(return_value=None)
     workspace.open_workspace = MagicMock()
     workspace.open_setup_window = MagicMock()
-    workspace.choose_workspace_home = MagicMock()
     menu = MagicMock()
     menu.index.return_value = 0
 
@@ -91,11 +94,6 @@ def test_workspace_options_menu_exposes_active_folder_and_setup() -> None:
         call.add_command(
             label="Restore Edits from Backup...",
             command=workspace.restore_edits,
-        ),
-        call.add_separator(),
-        call.add_command(
-            label="Where to Create Workspaces...",
-            command=workspace.choose_workspace_home,
         ),
     ]
 
@@ -188,7 +186,7 @@ def test_ui_refresh_sets_title_and_workspace_details(tmp_path: Path) -> None:
         "mirror_status_var",
         "mirror_detail_var",
         "mirror_path_var",
-        "mirror_setup_status_var",
+        "workspace_folder_var",
         "plc_name_var",
         "generated_dir_var",
         "workspace_config_path_var",
@@ -219,16 +217,21 @@ def test_ui_refresh_sets_title_and_workspace_details(tmp_path: Path) -> None:
     app._repairs_system_nicknames_index = 0
     app._session = SimpleNamespace(
         click=ClickConnection("1", 2, "Example.ckp"),
-        pairing=WorkspacePairing(object()),
+        pairing=WorkspacePairing(ProjectWorkspaceConfig("IMHERE", mirror)),
         analysis=SimpleNamespace(system_nickname_repairs=(object(),)),
         synced_pending=2,
         simulation=None,
+        has_database=True,
     )
     app._data = None
     app.root = MagicMock()
+    review_button = MagicMock()
+    workspace.add_review_button(review_button)
 
     app._refresh_ui()
 
+    # A clean workspace without a backup has nothing to review.
+    review_button.configure.assert_called_once_with(state="disabled")
     app.root.title.assert_called_once_with(
         "ClickNick - Example.ckp (2 tags synced - Save in CLICK)"
     )
@@ -238,7 +241,8 @@ def test_ui_refresh_sets_title_and_workspace_details(tmp_path: Path) -> None:
     app.project_name_var.set.assert_called_once_with("Example.ckp")
     app.mirror_status_var.set.assert_called_once_with("Durable")
     app.mirror_path_var.set.assert_called_once_with(str(mirror))
-    app.mirror_setup_status_var.set.assert_called_once_with("✓ Configured")
+    # The Workspace group names the folder that the project uses.
+    app.workspace_folder_var.set.assert_called_once_with(f"Folder: {mirror}")
     app.plc_name_var.set.assert_called_once_with("IMHERE")
     app.test_group_title_var.set.assert_called_once_with("Test - Sim off")
     app.workspace_config_path_var.set.assert_called_once_with(str(project))
@@ -483,6 +487,46 @@ def test_the_workspace_legend_keeps_options_whole(tk_root, width, state, shown):
         top.destroy()
 
 
+def test_the_status_line_runs_along_the_bottom_and_never_widens_the_window(tk_root) -> None:
+    import tkinter as tk
+    from tkinter import font, ttk
+
+    top = tk.Toplevel(tk_root)
+    top.overrideredirect(True)
+    top.attributes("-alpha", 0)
+    top.geometry("+-9000+-9000")
+    try:
+        app = ClickNickApp.__new__(ClickNickApp)
+        app._request_ui_refresh = MagicMock()
+        app.root = top
+        app._default_font = font.nametofont("TkDefaultFont")
+        app.status_var = tk.StringVar(master=top, value="Not connected")
+        app._create_status_bar()
+        ttk.Frame(top, width=300, height=100).pack(fill=tk.BOTH, expand=True)
+        top.update()
+        width = top.winfo_reqwidth()
+
+        long_message = "Could not write the PLC name to Project.ini. " * 10
+        app._update_status(long_message, "error")
+        top.update()
+
+        assert top.winfo_reqwidth() == width
+        label = app.status_label
+        assert label.cget("style") == "Error.TLabel"
+        assert label.winfo_width() == top.winfo_width()
+        assert label.winfo_rooty() + label.winfo_height() == top.winfo_rooty() + top.winfo_height()
+        # The tooltip shows the whole message, because the line cuts it off.
+        assert app._cut_off_status() == long_message
+
+        app._update_status("Connected", "connected")
+        top.update()
+
+        assert label.cget("style") == "TLabel"
+        assert app._cut_off_status() == ""
+    finally:
+        top.destroy()
+
+
 def _restore_app(tmp_path, backup_time):
     analysis = SimpleNamespace(project_dir=tmp_path)
     app = SimpleNamespace(
@@ -584,3 +628,439 @@ def test_review_changes_offers_no_backup_when_there_is_nothing_to_put_back(
 
     workspace.restore_edits.assert_not_called()
     app._live_server.dispatch_now.assert_called_once_with("rung apply")
+
+
+# -- Review Changes is disabled while there is nothing to review ---------------------
+
+
+def _review_controller(tmp_path, *, backup: bool, store=None):
+    """Return (app, workspace): a connected project whose workspace is *tmp_path*.
+
+    With *backup*, the workspace holds a backup of src/plc. *store* is the loaded data.
+    """
+    from clicknick.services.project_workspace import plc_backup_dir
+
+    if backup:
+        plc_backup_dir(tmp_path).mkdir(parents=True)
+        (plc_backup_dir(tmp_path) / "main.py").write_text("", encoding="utf-8")
+    session = SimpleNamespace(
+        analysis=SimpleNamespace(project_dir=tmp_path, generation=1),
+        saved_program=lambda: SimpleNamespace(csv_dir=tmp_path / "csv"),
+        backup_offer=None,
+    )
+    app = SimpleNamespace(
+        root=MagicMock(),
+        _project_session=lambda: session,
+        _request_ui_refresh=MagicMock(),
+        _get_store=lambda: store,
+    )
+    return app, WorkspaceController(app)
+
+
+@pytest.mark.parametrize(
+    ("status", "state"),
+    [
+        (WorkspaceStatus(WorkspaceState.UNAVAILABLE, "Unavailable"), "disabled"),
+        (WorkspaceStatus(WorkspaceState.CLEAN, "Clean"), "disabled"),
+        (WorkspaceStatus(WorkspaceState.MODIFIED, "6 changed rungs", changed_rungs=6), "normal"),
+        # src/plc holds edits that no Review Changes has counted yet.
+        (WorkspaceStatus(WorkspaceState.MODIFIED, "Modified"), "normal"),
+        # A click says why Review Changes cannot open yet.
+        (WorkspaceStatus(WorkspaceState.PREPARING, "Preparing"), "normal"),
+        (WorkspaceStatus(WorkspaceState.FAILED, "Could not build the workspace"), "normal"),
+    ],
+)
+def test_review_changes_follows_the_workspace_status(tmp_path, status, state) -> None:
+    _app, workspace = _review_controller(tmp_path, backup=False)
+    button, menu = MagicMock(), MagicMock()
+    menu.index.return_value = 0
+    workspace.add_review_button(button)
+    workspace.add_review_entry(menu)
+
+    workspace.refresh_review_state(status)
+
+    button.configure.assert_called_once_with(state=state)
+    menu.entryconfigure.assert_called_once_with(0, state=state)
+    assert menu.add_command.call_args.kwargs["label"] == "Review Changes"
+
+
+@pytest.mark.parametrize("differs", [True, False])
+def test_a_clean_workspace_keeps_review_changes_while_the_backup_would_be_offered(
+    monkeypatch, tmp_path, differs
+) -> None:
+    app, workspace = _review_controller(tmp_path, backup=True)
+    checks = MagicMock(return_value=differs)
+    monkeypatch.setattr("clicknick.live.rung_commands.backup_differs_from_click", checks)
+    threads = MagicMock()
+    monkeypatch.setattr("clicknick.workspace_controller.threading.Thread", threads)
+    clean = WorkspaceStatus(WorkspaceState.CLEAN, "Clean")
+
+    # Until the check returns, a click may still offer the backup.
+    assert workspace.review_changes_state(clean) == "normal"
+    threads.return_value.start.assert_called_once_with()
+    threads.call_args.kwargs["target"]()
+    checks.assert_called_once_with(tmp_path, tmp_path / "csv")
+    app.root.after.call_args.args[1]()
+
+    app._request_ui_refresh.assert_called_once_with()
+    assert workspace.review_changes_state(clean) == ("normal" if differs else "disabled")
+    # The answer is kept until the backup or CLICK's save changes.
+    threads.return_value.start.assert_called_once_with()
+
+
+def test_a_backup_replaced_without_a_build_makes_review_changes_check_again(
+    monkeypatch, tmp_path
+) -> None:
+    import datetime as dt
+
+    from clicknick.services.project_workspace import PLC_BACKUP_TIME_PATH
+
+    app, workspace = _review_controller(tmp_path, backup=True)
+    (tmp_path / PLC_BACKUP_TIME_PATH).write_text(
+        dt.datetime(2026, 12, 1, tzinfo=dt.UTC).isoformat(), encoding="utf-8"
+    )
+    checks = MagicMock(return_value=False)
+    monkeypatch.setattr("clicknick.live.rung_commands.backup_differs_from_click", checks)
+    threads = MagicMock()
+    monkeypatch.setattr("clicknick.workspace_controller.threading.Thread", threads)
+    clean = WorkspaceStatus(WorkspaceState.CLEAN, "Clean")
+    workspace.review_changes_state(clean)
+    threads.call_args.kwargs["target"]()
+    app.root.after.call_args.args[1]()
+    assert workspace.review_changes_state(clean) == "disabled"
+
+    # clicknick-cli backup replaces the backup. No build runs.
+    (tmp_path / PLC_BACKUP_TIME_PATH).write_text(
+        dt.datetime(2026, 12, 2, tzinfo=dt.UTC).isoformat(), encoding="utf-8"
+    )
+
+    assert workspace.review_changes_state(clean) == "normal"
+    assert threads.return_value.start.call_count == 2
+
+
+def test_the_backup_check_ends_with_its_session(monkeypatch, tmp_path) -> None:
+    app, workspace = _review_controller(tmp_path, backup=True)
+    monkeypatch.setattr(
+        "clicknick.live.rung_commands.backup_differs_from_click", MagicMock(return_value=False)
+    )
+    threads = MagicMock()
+    monkeypatch.setattr("clicknick.workspace_controller.threading.Thread", threads)
+    clean = WorkspaceStatus(WorkspaceState.CLEAN, "Clean")
+    workspace.review_changes_state(clean)
+    threads.call_args.kwargs["target"]()
+    app.root.after.call_args.args[1]()
+    assert workspace.review_changes_state(clean) == "disabled"
+
+    # Another connection to the same project has no answer yet, so it checks again.
+    session = app._project_session()
+    fresh = SimpleNamespace(
+        analysis=session.analysis, saved_program=session.saved_program, backup_offer=None
+    )
+    app._project_session = lambda: fresh
+
+    assert workspace.review_changes_state(clean) == "normal"
+    assert threads.return_value.start.call_count == 2
+
+
+def test_a_clean_workspace_without_a_backup_disables_review_changes_without_a_check(
+    monkeypatch, tmp_path
+) -> None:
+    _app, workspace = _review_controller(tmp_path, backup=False)
+    threads = MagicMock()
+    monkeypatch.setattr("clicknick.workspace_controller.threading.Thread", threads)
+
+    assert workspace.review_changes_state(WorkspaceStatus(WorkspaceState.CLEAN, "Clean")) == (
+        "disabled"
+    )
+    threads.assert_not_called()
+
+
+class _Source:
+    """A data source with no rows, for an AddressStore in memory."""
+
+    supports_used_field = True
+    file_path = "test.mdb"
+    is_read_only = False
+
+    def load_all_addresses(self):
+        return {}
+
+    def save_changes(self, rows, _changed_fields):
+        return len(rows)
+
+
+def _store():
+    from clicknick.data.address_store import AddressStore
+    from clicknick.utils import mdb_operations
+
+    _Source.stored_row = staticmethod(mdb_operations.stored_row)
+    store = AddressStore(_Source())
+    store.load_initial_data()
+    return store
+
+
+def test_unsynced_edits_keep_review_changes_on_a_clean_workspace(monkeypatch, tmp_path) -> None:
+    from pyclickplc.addresses import get_addr_key
+
+    store = _store()
+    app, workspace = _review_controller(tmp_path, backup=False, store=store)
+    threads = MagicMock()
+    monkeypatch.setattr("clicknick.workspace_controller.threading.Thread", threads)
+    clean = WorkspaceStatus(WorkspaceState.CLEAN, "Clean")
+    assert workspace.review_changes_state(clean) == "disabled"
+
+    with store.edit_session("Nickname") as session:
+        session.set_field(get_addr_key("C", 1), "nickname", "Count")
+
+    # Review Changes shows the edits under Tags.
+    assert workspace.review_changes_state(clean) == "normal"
+    # Without a workspace, Review Changes cannot open, so it stays disabled.
+    unavailable = WorkspaceStatus(WorkspaceState.UNAVAILABLE, "Unavailable")
+    assert workspace.review_changes_state(unavailable) == "disabled"
+    threads.assert_not_called()
+
+
+def test_the_main_window_refreshes_when_unsynced_edits_start_and_end() -> None:
+    from pyclickplc.addresses import get_addr_key
+
+    store = _store()
+    app = ClickNickApp.__new__(ClickNickApp)
+    app._request_ui_refresh = MagicMock()
+    app._get_store = lambda: store
+    app._store_had_edits = False
+    store.add_observer(app._on_store_changed)
+    c1, c2 = get_addr_key("C", 1), get_addr_key("C", 2)
+
+    with store.edit_session("Nickname") as session:
+        session.set_field(c1, "nickname", "Count")
+    app._request_ui_refresh.assert_called_once_with()
+
+    # A second edit changes nothing that the main window shows.
+    with store.edit_session("Nickname") as session:
+        session.set_field(c2, "nickname", "Total")
+    app._request_ui_refresh.assert_called_once_with()
+
+    store.discard_all_changes()
+    assert app._request_ui_refresh.call_count == 2
+
+
+# -- Review Changes follows src/plc on disk ---------------------------------------
+
+
+def _clean_workspace(tmp_path):
+    """Return a workspace folder whose src/plc holds what the last build generated."""
+    from clicknick.services.project_workspace import plc_source_dir, record_generated_plc_source
+
+    source = plc_source_dir(tmp_path)
+    source.mkdir(parents=True)
+    (source / "main.py").write_text("# main\n", encoding="utf-8")
+    record_generated_plc_source(tmp_path)
+    return tmp_path
+
+
+def _app_on_workspace(project_dir):
+    """Return a ClickNickApp, without Tk, connected to a project built into *project_dir*."""
+    from clicknick.services.analysis_service import AnalysisStatus
+
+    app = ClickNickApp.__new__(ClickNickApp)
+    app.root = MagicMock()
+    app._ui_refresh_id = None
+    for name in (
+        "workspace_status_var",
+        "workspace_detail_var",
+        "workspace_group_title_var",
+        "project_name_var",
+        "mirror_status_var",
+        "mirror_detail_var",
+        "mirror_path_var",
+        "workspace_folder_var",
+        "plc_name_var",
+        "generated_dir_var",
+        "workspace_config_path_var",
+        "last_regenerated_var",
+        "last_backup_var",
+        "test_group_title_var",
+        "simulation_action_var",
+    ):
+        setattr(app, name, MagicMock())
+    app._workspace_refresh_after_id = None
+    app._main_window_active = True
+    app._workspace = WorkspaceController(app)
+    app._session = SimpleNamespace(
+        click=ClickConnection("1", 2, "Example.ckp"),
+        pairing=WorkspacePairing(),
+        analysis=SimpleNamespace(
+            status=AnalysisStatus.READY,
+            project_dir=project_dir,
+            generation=1,
+            system_nickname_repairs=(),
+        ),
+        saved_program=lambda: SimpleNamespace(csv_dir=None),
+        plc_name=lambda: "Conveyor",
+        synced_pending=0,
+        staged_rungs=0,
+        simulation=None,
+        has_database=True,
+    )
+    app._data = None
+    # Assigning _session and _data requested a refresh. Start with none waiting.
+    app._ui_refresh_id = None
+    app.root.after_idle.reset_mock()
+    button = MagicMock()
+    app._workspace.add_review_button(button)
+    return app, button
+
+
+def _run_requested_refresh(app) -> None:
+    """Run the refresh that the app requested from Tk's idle queue."""
+    callback = app.root.after_idle.call_args.args[0]
+    app.root.after_idle.reset_mock()
+    callback()
+
+
+def test_an_edit_in_src_plc_enables_review_changes_when_the_user_comes_back(tmp_path) -> None:
+    project_dir = _clean_workspace(tmp_path)
+    app, button = _app_on_workspace(project_dir)
+    app._on_activate(SimpleNamespace(widget=app.root))
+    _run_requested_refresh(app)
+    button.configure.assert_called_with(state="disabled")
+
+    # The user edits src/plc in an editor, then comes back to ClickNick.
+    (project_dir / "src" / "plc" / "main.py").write_text("# edited\n", encoding="utf-8")
+    app._on_activate(SimpleNamespace(widget=app.root))
+    _run_requested_refresh(app)
+
+    button.configure.assert_called_with(state="normal")
+
+
+def test_the_workspace_menu_updates_review_changes_as_it_opens(tmp_path) -> None:
+    project_dir = _clean_workspace(tmp_path)
+    app, button = _app_on_workspace(project_dir)
+    (project_dir / "src" / "plc" / "main.py").write_text("# edited\n", encoding="utf-8")
+
+    app._workspace.refresh_review_now()
+
+    button.configure.assert_called_once_with(state="normal")
+
+
+def test_the_watch_notices_an_edit_in_src_plc_while_clicknick_stays_in_front(tmp_path) -> None:
+    import os
+
+    from clicknick.connection_controller import SOURCE_CHECK_TICKS, ConnectionController
+
+    project_dir = _clean_workspace(tmp_path)
+    app, button = _app_on_workspace(project_dir)
+    app.detector = SimpleNamespace(
+        check_window_exists=lambda _pid: True,
+        get_window_title=lambda _hwnd: "CLICK Programming Software - Example.ckp",
+    )
+    app._session.project_unloaded = False
+    app._session.hide_overlay = MagicMock()
+    connection = ConnectionController(app)
+    connection.monitoring = False
+
+    def ticks(count: int) -> None:
+        for _ in range(count):
+            connection._monitor_task()
+
+    # The first look records src/plc as it is.
+    ticks(SOURCE_CHECK_TICKS)
+    _run_requested_refresh(app)
+    ticks(SOURCE_CHECK_TICKS)
+    app.root.after_idle.assert_not_called()
+
+    main = project_dir / "src" / "plc" / "main.py"
+    main.write_text("# edited, longer\n", encoding="utf-8")
+    os.utime(main, ns=(main.stat().st_atime_ns, main.stat().st_mtime_ns + 10**9))
+    ticks(SOURCE_CHECK_TICKS - 1)
+    app.root.after_idle.assert_not_called()
+    ticks(1)
+    _run_requested_refresh(app)
+
+    button.configure.assert_called_with(state="normal")
+
+
+def _watched_app(project_dir):
+    """Return (app, connection): an app on *project_dir* and its connection watch."""
+    from clicknick.connection_controller import ConnectionController
+
+    app, _button = _app_on_workspace(project_dir)
+    app.detector = SimpleNamespace(
+        check_window_exists=lambda _pid: True,
+        get_window_title=lambda _hwnd: "CLICK Programming Software - Example.ckp",
+    )
+    app._session.project_unloaded = False
+    app._session.overlay = None
+    app._session.hide_overlay = MagicMock()
+    connection = ConnectionController(app)
+    connection.monitoring = False
+    return app, connection
+
+
+def test_the_watch_skips_src_plc_while_another_window_is_active(monkeypatch, tmp_path) -> None:
+    from clicknick.connection_controller import SOURCE_CHECK_TICKS
+
+    app, connection = _watched_app(_clean_workspace(tmp_path))
+    stamps = MagicMock(return_value=())
+    monkeypatch.setattr("clicknick.services.project_workspace.plc_source_stamp", stamps)
+
+    app._on_deactivate(SimpleNamespace(widget=app.root))
+    for _ in range(SOURCE_CHECK_TICKS * 3):
+        connection._monitor_task()
+    stamps.assert_not_called()
+
+    # Coming back requests a refresh, and the watch looks again.
+    app._on_activate(SimpleNamespace(widget=app.root))
+    for _ in range(SOURCE_CHECK_TICKS):
+        connection._monitor_task()
+    stamps.assert_called_once()
+
+
+def test_an_error_in_the_look_at_src_plc_still_shows_popups(monkeypatch, tmp_path) -> None:
+    from clicknick.connection_controller import SOURCE_CHECK_TICKS
+
+    app, connection = _watched_app(_clean_workspace(tmp_path))
+    monkeypatch.setattr(
+        "clicknick.services.project_workspace.plc_source_stamp",
+        MagicMock(side_effect=PermissionError("share is gone")),
+    )
+    connection.monitoring = True
+    app._data = SimpleNamespace(confirming_close=0)
+    popups = MagicMock()
+    monkeypatch.setattr(connection, "_handle_popup_detection", popups)
+
+    for _ in range(SOURCE_CHECK_TICKS):
+        connection._monitor_task()
+
+    assert popups.call_count == SOURCE_CHECK_TICKS
+
+
+def test_a_status_message_with_line_breaks_shows_on_one_line() -> None:
+    app = ClickNickApp.__new__(ClickNickApp)
+    app._request_ui_refresh = MagicMock()
+    app.status_var = MagicMock()
+    app.status_label = MagicMock()
+
+    app._update_status("Could not build.\nFix the rung.", "error")
+
+    app.status_var.set.assert_called_once_with("Could not build. Fix the rung.")
+
+
+def test_a_backup_check_that_fails_or_outlives_the_window_raises_nothing(
+    monkeypatch, tmp_path
+) -> None:
+    app, workspace = _review_controller(tmp_path, backup=True)
+    monkeypatch.setattr(
+        "clicknick.live.rung_commands.backup_differs_from_click",
+        MagicMock(side_effect=RuntimeError("export crashed")),
+    )
+    threads = MagicMock()
+    monkeypatch.setattr("clicknick.workspace_controller.threading.Thread", threads)
+    app.root.after.side_effect = RuntimeError("main thread is not in main loop")
+
+    assert workspace.review_changes_state(WorkspaceStatus(WorkspaceState.CLEAN, "Clean")) == (
+        "normal"
+    )
+    threads.call_args.kwargs["target"]()
+
+    app.root.after.assert_called_once()

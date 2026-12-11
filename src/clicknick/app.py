@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import tkinter as tk
 from ctypes import windll
 from pathlib import Path
@@ -7,7 +8,12 @@ from tkinter import PhotoImage, filedialog, font, messagebox, ttk
 from typing import TYPE_CHECKING, Any, overload
 
 from .config import AppSettings
-from .connection_controller import REDRAW_COMMAND, REDRAW_ON_SYNC, ConnectionController
+from .connection_controller import (
+    REDRAW_MENU,
+    REDRAW_NOW,
+    REDRAW_ON_SYNC,
+    ConnectionController,
+)
 from .connection_session import (
     ClickConnection,
     SavedProgram,
@@ -188,10 +194,10 @@ class ClickNickApp:
                         window.refresh_title()
                 except tk.TclError:
                     pass
-        tools_menu = getattr(self, "tools_menu", None)
-        if tools_menu is not None:
-            tools_menu.entryconfigure(
-                self._tools_redraw_index,
+        redraw_menu = getattr(self, "redraw_menu", None)
+        if redraw_menu is not None:
+            redraw_menu.entryconfigure(
+                self._redraw_now_index,
                 state=tk.NORMAL if self._click is not None else tk.DISABLED,
             )
         if not hasattr(self, "workspace_status_var"):
@@ -200,6 +206,7 @@ class ClickNickApp:
         from .services.workspace_service import WorkspaceState
 
         workspace = self._workspace.status()
+        self._workspace.refresh_review_state(workspace)
         self.workspace_status_var.set(workspace.label)
         self.workspace_detail_var.set(workspace.detail or "")
         self.workspace_group_title_var.set(f"Workspace - {workspace.label}")
@@ -230,13 +237,9 @@ class ClickNickApp:
         self.mirror_status_var.set("Durable" if pairing.config else "Temporary")
         self.mirror_detail_var.set(pairing.error or "")
         self.mirror_path_var.set(str(active_dir) if active_dir else "Not available")
-        if pairing.config:
-            setup_status = "✓ Configured"
-        elif len(pairing.matches) > 1:
-            setup_status = "Choose workspace"
-        else:
-            setup_status = "Not configured"
-        self.mirror_setup_status_var.set(setup_status)
+        self.workspace_folder_var.set(
+            f"Folder: {pairing.config.workspace_path}" if pairing.config else ""
+        )
 
         info = self._workspace.directory_info()
         self.plc_name_var.set(self._workspace.plc_name() or "Not available")
@@ -252,6 +255,7 @@ class ClickNickApp:
         self.last_regenerated_var.set(self._format_workspace_time(info.last_regenerated_at))
         self.last_backup_var.set(self._format_workspace_time(info.last_backup_at))
         self._workspace.refresh_menu_states()
+        self._workspace.refresh_setup_window()
 
     def _run_requested_ui_refresh(self) -> None:
         self._ui_refresh_id = None
@@ -284,10 +288,8 @@ class ClickNickApp:
         self.mirror_status_var = tk.StringVar(value="Not configured")
         self.mirror_detail_var = tk.StringVar(value="")
         self.mirror_path_var = tk.StringVar(value="Not configured")
-        self.mirror_setup_status_var = tk.StringVar(value="Not configured")
-        self.mirror_project_selection_var = tk.StringVar(value="")
-        self.mirror_location_selection_var = tk.StringVar(value="")
-        self.workspace_setup_action_var = tk.StringVar(value="Create Workspace")
+        # The folder of the workspace that the project uses, in the Workspace group
+        self.workspace_folder_var = tk.StringVar(value="")
         self.generated_dir_var = tk.StringVar(value="Not available")
         self.workspace_config_path_var = tk.StringVar(value="Not configured")
         self.plc_name_var = tk.StringVar(value="Not available")
@@ -306,21 +308,10 @@ class ClickNickApp:
         style.configure("TButton", padding=6)
         style.configure("TLabel", padding=2)
 
-        # Status label styles
-        bold_font = (self._default_family, self._default_size, "bold")  # Only add 'bold'
-
-        # Configure all label styles with icons and consistent font
-        style.configure(
-            "Status.TLabel",
-            foreground="#64B5F6",  # Blue 300 (lighter than Connected)
-            font=bold_font,
-        )
-
-        style.configure(
-            "Connected.TLabel",
-            foreground="#1976D2",  # Blue 700 (standard "connected" in Material)
-            font=bold_font,
-        )
+        # Headings are bold and the text under them is in the normal font. No text is blue.
+        bold_font = (self._default_family, self._default_size, "bold")
+        style.configure("Heading.TLabel", font=bold_font)
+        style.configure("TLabelframe.Label", font=bold_font)
 
         style.configure(
             "Error.TLabel",
@@ -366,15 +357,38 @@ class ClickNickApp:
 
         selection_frame.pack(fill=tk.X)  # Remove pady
 
-        self.status_label = ttk.Label(
-            instances_frame, textvariable=self.status_var, style="Status.TLabel"
-        )
-
-        # Layout widgets
-        self.status_label.pack(side=tk.LEFT, fill=tk.X, expand=True)
-
         # Pack the main frame
         instances_frame.pack(fill=tk.X, pady=(0, 12))  # Reduce from 15 to 12
+
+    def _create_status_bar(self) -> None:
+        """Create the status line along the bottom of the main window, under everything else."""
+        bar = ttk.Frame(self.root)
+        ttk.Separator(bar, orient=tk.HORIZONTAL).pack(fill=tk.X)
+        # A width of one character keeps a long message from widening the window. The label
+        # fills the window's width and cuts off the end of a message that does not fit.
+        self.status_label = ttk.Label(
+            bar,
+            textvariable=self.status_var,
+            style="TLabel",
+            width=1,
+            anchor=tk.W,
+            padding=(15, 3),
+        )
+        self.status_label.pack(fill=tk.X)
+        bind_tooltip(self.status_label, self._cut_off_status)
+        # Packed before the main frame, so that a smaller window shrinks the groups and not
+        # the status line.
+        bar.pack(side=tk.BOTTOM, fill=tk.X)
+
+    def _cut_off_status(self) -> str:
+        """Return the status message if the status line cuts it off, or an empty string."""
+        label = self.status_label
+        message = self.status_var.get()
+        style = str(label.cget("style")) or "TLabel"
+        shown_font = font.Font(font=ttk.Style().lookup(style, "font") or self._default_font)
+        if shown_font.measure(message) + 30 <= label.winfo_width():
+            return ""
+        return message
 
     def _on_sort_option_changed(self):
         """Handle changes to the sort option."""
@@ -406,7 +420,7 @@ class ClickNickApp:
         """Create the compact, frequently used autocomplete controls."""
         options_frame = ttk.LabelFrame(parent, padding=10)
         options_header = ttk.Frame(options_frame)
-        ttk.Label(options_header, text="Autocomplete").pack(side=tk.LEFT)
+        ttk.Label(options_header, text="Autocomplete", style="Heading.TLabel").pack(side=tk.LEFT)
         options_button = ttk.Menubutton(options_header, text="Options")
         options_menu = tk.Menu(options_button, tearoff=0)
         self._populate_autocomplete_options_menu(options_menu)
@@ -468,13 +482,12 @@ class ClickNickApp:
 
     def _update_status(self, message, style="normal"):
         """Update status message with appropriate style."""
-        self.status_var.set(message)
+        # The status line has one line. A message with line breaks would make it taller.
+        self.status_var.set(" ".join(str(message).splitlines()))
         if style == "error":
             self.status_label.configure(style="Error.TLabel")
-        elif style == "connected":
-            self.status_label.configure(style="Connected.TLabel")
         else:
-            self.status_label.configure(style="Status.TLabel")
+            self.status_label.configure(style="TLabel")
 
     def _get_store(self):
         """Return the current AddressStore regardless of data source."""
@@ -700,11 +713,41 @@ class ClickNickApp:
 
         Every Sync goes through ``AddressStore.save_all_changes``, which calls this. That
         covers the Address Editor's Sync and Sync and Close, and Yes to a save prompt.
-        If the user turned Tools > Redraw Ladder on Sync off, ``ConnectionController.after_sync``
-        redraws nothing.
+        If the user turned Tools > Redraw Ladder in CLICK > Auto on Sync off,
+        ``ConnectionController.after_sync`` redraws nothing.
         """
         if self._click is not None:
             self._connection.after_sync()
+
+    def _on_store_changed(self, store: AddressStore, _addr_keys: set[int] | None) -> None:
+        """Request a refresh when the first edit that is not synced appears in the store.
+
+        Also request one when a Sync or a discard removes the last one.
+
+        Review Changes stays enabled while the data holds unsynced edits
+        (``WorkspaceController.review_changes_state``). Other edits request no refresh.
+        """
+        if store is not self._get_store():
+            return
+        has_edits = store.has_unsaved_changes()
+        if has_edits != self._store_had_edits:
+            self._store_had_edits = has_edits
+            self._request_ui_refresh()
+
+    def _on_activate(self, event: tk.Event) -> None:
+        """Request a refresh when the main window becomes the active window."""
+        if event.widget is self.root:
+            self._main_window_active = True
+            self._request_ui_refresh()
+
+    def _on_deactivate(self, event: tk.Event) -> None:
+        """Record that the main window is no longer the active window.
+
+        The connection watch then stops looking at src/plc on disk until the main window is
+        active again (``ConnectionController._monitor_task``).
+        """
+        if event.widget is self.root:
+            self._main_window_active = False
 
     def _on_dataview_saved(self, paths: list[Path]) -> None:
         """Make CLICK count its project as changed after a Data View save into its folder.
@@ -915,11 +958,10 @@ class ClickNickApp:
             )
 
     def _details_value(self, parent, label: str, variable: tk.StringVar) -> None:
-        ttk.Label(parent, text=label).pack(anchor=tk.W, pady=(4, 0))
+        ttk.Label(parent, text=label, style="Heading.TLabel").pack(anchor=tk.W, pady=(4, 0))
         ttk.Label(
             parent,
             textvariable=variable,
-            style="Status.TLabel",
             wraplength=440,
             justify=tk.LEFT,
         ).pack(anchor=tk.W, fill=tk.X)
@@ -932,7 +974,7 @@ class ClickNickApp:
 
         edit = ttk.LabelFrame(actions, padding=10)
         edit_header = ttk.Frame(edit)
-        ttk.Label(edit_header, text="Edit").pack(side=tk.LEFT)
+        ttk.Label(edit_header, text="Edit", style="Heading.TLabel").pack(side=tk.LEFT)
         edit_header_spacer = ttk.Frame(edit_header, width=1, height=1)
         edit_header_spacer.pack(side=tk.LEFT)
         edit.configure(labelwidget=edit_header)
@@ -956,7 +998,9 @@ class ClickNickApp:
         # The simulation runs headless until you stop it here or the project closes.
         # Closing the Simulator leaves it running.
         test_header = ttk.Frame(test)
-        ttk.Label(test_header, textvariable=self.test_group_title_var).pack(side=tk.LEFT)
+        ttk.Label(test_header, textvariable=self.test_group_title_var, style="Heading.TLabel").pack(
+            side=tk.LEFT
+        )
         test_header_spacer = ttk.Frame(test_header, width=1, height=1)
         test_header_spacer.pack(side=tk.LEFT)
         # Flat, like Workspace's Options, so the legends stay the same height.
@@ -997,7 +1041,7 @@ class ClickNickApp:
         # The title carries the state, such as "Workspace - 6 changed rungs". A frame cuts
         # off its legend at its own width, so where the state does not fit, the title is
         # only "Workspace" and the Options button stays whole.
-        workspace_title = ttk.Label(workspace_header)
+        workspace_title = ttk.Label(workspace_header, style="Heading.TLabel")
         workspace_title.pack(side=tk.LEFT)
         workspace_options_button = ttk.Menubutton(workspace_header, text="Options")
         workspace_options_menu = tk.Menu(workspace_options_button, tearoff=0)
@@ -1022,13 +1066,16 @@ class ClickNickApp:
         header_height = workspace_options_button.winfo_reqheight()
         edit_header_spacer.configure(height=header_height)
         test_header_spacer.configure(height=header_height)
-        ttk.Button(
+        review_button = ttk.Button(
             workspace,
             text="Review Changes",
             image=self._action_icons.get("review_changes"),
             compound=tk.LEFT,
             command=self._workspace.review_changes,
-        ).pack(fill=tk.X, pady=(0, 8))
+            state=tk.DISABLED,
+        )
+        review_button.pack(fill=tk.X, pady=(0, 8))
+        self._workspace.add_review_button(review_button)
         ttk.Button(
             workspace,
             text="Reload from CLICK",
@@ -1036,6 +1083,23 @@ class ClickNickApp:
             compound=tk.LEFT,
             command=self._workspace.reload_from_click,
         ).pack(fill=tk.X)
+        # The folder of the workspace that the project uses. The label shows only while
+        # the project has one.
+        folder_note = ttk.Label(
+            workspace,
+            textvariable=self.workspace_folder_var,
+            wraplength=220,
+            justify=tk.LEFT,
+        )
+
+        def show_folder_note(*_args: object) -> None:
+            if self.workspace_folder_var.get():
+                folder_note.pack(fill=tk.X, pady=(8, 0))
+            else:
+                folder_note.pack_forget()
+
+        self.workspace_folder_var.trace_add("write", show_folder_note)
+        show_folder_note()
         # Why the project has no workspace of its own, such as a folder that holds other
         # files. The label shows only while there is a reason.
         pairing_note = ttk.Label(
@@ -1053,11 +1117,12 @@ class ClickNickApp:
                 pairing_note.pack_forget()
 
         self.mirror_detail_var.trace_add("write", show_pairing_note)
-        workspace.bind(
-            "<Configure>",
-            lambda event: pairing_note.configure(wraplength=max(event.width - 24, 100)),
-            add="+",
-        )
+
+        def wrap_notes(event: tk.Event) -> None:
+            for note in (folder_note, pairing_note):
+                note.configure(wraplength=max(event.width - 24, 100))
+
+        workspace.bind("<Configure>", wrap_notes, add="+")
         show_pairing_note()
 
         edit.grid(row=0, column=0, sticky="nsew", padx=(0, 5))
@@ -1074,7 +1139,11 @@ class ClickNickApp:
         """
         header = title.master
         room = header.master.winfo_width() - 2 * max(header.winfo_x(), 0)
-        needed = font.nametofont("TkDefaultFont").measure(whole) + 8 + button.winfo_reqwidth()
+        needed = (
+            font.Font(font=ttk.Style().lookup("Heading.TLabel", "font")).measure(whole)
+            + 8
+            + button.winfo_reqwidth()
+        )
         title.configure(text=whole if room <= 1 or needed <= room else "Workspace")
 
     def _close_project_info_window(self) -> None:
@@ -1506,6 +1575,13 @@ class ClickNickApp:
             if window.winfo_exists() and window.shows_workspace_proposal:
                 window.destroy()
 
+    def _workspace_review_open(self) -> bool:
+        """Return True while a Review Changes window offers the workspace's edits."""
+        return any(
+            window.winfo_exists() and window.shows_workspace_proposal
+            for window in self._review_changes_windows.values()
+        )
+
     def _show_review_changes(
         self,
         folder: Path,
@@ -1667,14 +1743,17 @@ class ClickNickApp:
         tools_menu.add_command(label="Check Program", command=self._analyze_program)
         tools_menu.add_command(label="Simulate...", command=self._open_simulator)
         tools_menu.add_separator()
-        tools_menu.add_command(
-            label=REDRAW_COMMAND,
+        redraw_menu = tk.Menu(tools_menu, tearoff=0)
+        tools_menu.add_cascade(label=REDRAW_MENU, menu=redraw_menu)
+        redraw_menu.add_command(
+            label=REDRAW_NOW,
             command=lambda: self._connection.redraw_nicknames(after_sync=False),
             state=tk.DISABLED,  # _refresh_ui enables it while a CLICK window is connected
         )
+        self.redraw_menu = redraw_menu
+        self._redraw_now_index = redraw_menu.index(tk.END)
+        redraw_menu.add_checkbutton(label=REDRAW_ON_SYNC, variable=self.settings.redraw_on_sync_var)
         self.tools_menu = tools_menu
-        self._tools_redraw_index = tools_menu.index(tk.END)
-        tools_menu.add_checkbutton(label=REDRAW_ON_SYNC, variable=self.settings.redraw_on_sync_var)
         repairs_menu = tk.Menu(tools_menu, tearoff=0, postcommand=self._refresh_upgrade_entry)
         tools_menu.add_cascade(label="Repairs", menu=repairs_menu)
         repairs_menu.add_command(
@@ -1696,9 +1775,9 @@ class ClickNickApp:
 
         # Workspace menu. Main-screen placement arrives in the focused UI
         # refresh; these commands own the stable behavior in the meantime.
-        workspace_menu = tk.Menu(menubar, tearoff=0)
+        workspace_menu = tk.Menu(menubar, tearoff=0, postcommand=self._workspace.refresh_review_now)
         menubar.add_cascade(label="Workspace", menu=workspace_menu)
-        workspace_menu.add_command(label="Review Changes", command=self._workspace.review_changes)
+        self._workspace.add_review_entry(workspace_menu)
         workspace_menu.add_command(
             label="Reload from CLICK...", command=self._workspace.reload_from_click
         )
@@ -1748,11 +1827,14 @@ class ClickNickApp:
             label="Report Issue",
             command=lambda: self.open_url("https://github.com/ssweber/clicknick/issues"),
         )
+        help_menu.add_separator()
+        help_menu.add_command(label="Open Settings Folder", command=self._open_settings_folder)
 
     def _create_widgets(self):
         """Create all UI widgets."""
         self._create_menu_bar()
 
+        self._create_status_bar()
         main_frame = ttk.Frame(self.root, padding="15")
         primary = ttk.Frame(main_frame)
         primary.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
@@ -1834,6 +1916,10 @@ class ClickNickApp:
 
         # The loaded address data (CSV or database) and the windows bound to it.
         self._data = None
+        # Whether the loaded data held unsynced edits when _on_store_changed last looked
+        self._store_had_edits = False
+        # Whether the main window is the active window. _on_activate and _on_deactivate set it.
+        self._main_window_active = True
 
         # Open Review Changes windows by the folder each shows
         self._review_changes_windows = {}
@@ -1883,6 +1969,9 @@ class ClickNickApp:
             pass  # Continue without icon if it fails
 
         self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
+        # The user may come back from an editor that changed src/plc.
+        self.root.bind("<Activate>", self._on_activate, add="+")
+        self.root.bind("<Deactivate>", self._on_deactivate, add="+")
 
         # Setup variables
         self._setup_variables()
@@ -1938,6 +2027,8 @@ class ClickNickApp:
             return False
         store.start_file_monitoring(self.root)
         store.add_sync_listener(self._on_database_synced)
+        self._store_had_edits = store.has_unsaved_changes()
+        store.add_observer(self._on_store_changed)
         self._data = DataSession(store, on_dataview_saved=self._on_dataview_saved)
         self.nickname_manager.set_store(store)
         return True
@@ -2115,6 +2206,23 @@ class ClickNickApp:
         if filepath:
             self._connection.load_csv(filepath)
 
+    def _open_settings_folder(self) -> None:
+        """Open the folder that holds ClickNick's settings in File Explorer."""
+        folder = self.settings.folder
+        if not folder.is_dir():
+            messagebox.showinfo(
+                "Open Settings Folder",
+                f"ClickNick has not saved any settings yet, so {folder} does not exist.",
+                parent=self.root,
+            )
+            return
+        try:
+            os.startfile(folder)  # noqa: S606 - explicit user action on Windows
+        except OSError as exc:
+            messagebox.showerror(
+                "Open Settings Folder", f"Could not open {folder}: {exc}", parent=self.root
+            )
+
     def open_url(self, url):
         """Open URL in default browser."""
         import webbrowser
@@ -2150,7 +2258,6 @@ class ClickNickApp:
 def main(argv: list[str] | None = None) -> None:
     """Entry point for the application."""
     import argparse
-    import os
 
     from .utils.mdb_shared import get_database_backend
 

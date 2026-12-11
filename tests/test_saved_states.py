@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from clicknick.services.project_workspace import WorkspaceMissingError
 from clicknick.services.saved_states import (
     BUG,
     KINDS,
@@ -36,6 +37,14 @@ def _source(tmp_path: Path, text: str = "Address,Data\nX001,1\n") -> Path:
     source = stick / "data.csv"
     source.write_text(text, encoding="utf-8")
     return source
+
+
+def _workspace(tmp_path: Path) -> Path:
+    """Return a workspace folder, with the .clicknick.toml that makes it one."""
+    workspace = tmp_path / "ws"
+    workspace.mkdir(exist_ok=True)
+    (workspace / ".clicknick.toml").write_text("", encoding="utf-8")
+    return workspace
 
 
 def _bug(
@@ -102,8 +111,7 @@ def test_the_read_time_defaults_to_the_files_modified_time(tmp_path):
 
 def test_save_copies_the_file_and_writes_the_note_beside_it(tmp_path):
     source = _source(tmp_path)
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
+    workspace = _workspace(tmp_path)
 
     files = save_machine_state(workspace, source, _bug(), plc="CasePacker")
 
@@ -126,7 +134,7 @@ def test_save_copies_the_file_and_writes_the_note_beside_it(tmp_path):
 
 
 def test_a_taken_name_gets_the_next_number_and_nothing_is_overwritten(tmp_path):
-    workspace = tmp_path / "ws"
+    workspace = _workspace(tmp_path)
     first = save_machine_state(workspace, _source(tmp_path, "first"), _bug(), plc=None)
     folder = workspace / SAVED_STATES_DIR
     # Only the .md of the -2 name exists, as if someone copied it in by hand.
@@ -154,6 +162,18 @@ def test_save_refuses_a_state_with_a_problem_and_writes_nothing(tmp_path):
     assert not (workspace / SAVED_STATES_DIR).exists()
 
 
+@pytest.mark.parametrize("sidecar", [False, True])
+def test_a_save_never_makes_the_workspace_folder(tmp_path, sidecar):
+    # The folder of the paired workspace is gone, or it lost its .clicknick.toml.
+    workspace = tmp_path / "ws"
+    if sidecar:
+        workspace.mkdir()
+    with pytest.raises(WorkspaceMissingError, match="Find Existing"):
+        save_machine_state(workspace, _source(tmp_path), _bug(), plc=None)
+    assert not (workspace / SAVED_STATES_DIR).exists()
+    assert workspace.exists() is sidecar
+
+
 def test_a_copy_that_fails_partway_leaves_no_file(tmp_path, monkeypatch):
     import clicknick.services.saved_states as module
 
@@ -162,7 +182,7 @@ def test_a_copy_that_fails_partway_leaves_no_file(tmp_path, monkeypatch):
         raise OSError("the USB stick was removed")
 
     monkeypatch.setattr(module.shutil, "copyfileobj", copy_half)
-    workspace = tmp_path / "ws"
+    workspace = _workspace(tmp_path)
     with pytest.raises(OSError, match="USB stick"):
         save_machine_state(workspace, _source(tmp_path), _bug(), plc=None)
     assert list((workspace / SAVED_STATES_DIR).iterdir()) == []
@@ -177,7 +197,7 @@ def test_a_note_that_fails_partway_leaves_no_file(tmp_path, monkeypatch):
         raise OSError("the disk is full")
 
     monkeypatch.setattr(module, "_write_new", write_half)
-    workspace = tmp_path / "ws"
+    workspace = _workspace(tmp_path)
     with pytest.raises(OSError, match="disk is full"):
         save_machine_state(workspace, _source(tmp_path), _bug(), plc=None)
     assert list((workspace / SAVED_STATES_DIR).iterdir()) == []
@@ -187,7 +207,7 @@ def test_a_note_that_fails_partway_leaves_no_file(tmp_path, monkeypatch):
 
 
 def test_a_failed_copy_leaves_no_file(tmp_path):
-    workspace = tmp_path / "ws"
+    workspace = _workspace(tmp_path)
     with pytest.raises(OSError):
         save_machine_state(workspace, tmp_path / "missing.csv", _bug(), plc=None)
     assert list((workspace / SAVED_STATES_DIR).iterdir()) == []
@@ -220,7 +240,7 @@ def test_the_note_quotes_a_name_that_yaml_would_read_as_something_else(name, wri
 
 
 def test_the_bug_prompt_names_the_note_and_is_the_specs_text(tmp_path):
-    workspace = tmp_path / "ws"
+    workspace = _workspace(tmp_path)
     files = save_machine_state(workspace, _source(tmp_path), _bug(), plc=None)
 
     assert prompt_for(BUG, workspace, files) == (
@@ -407,7 +427,7 @@ def test_no_workspace_or_no_folder_lists_nothing(tmp_path):
 
 
 def test_the_list_reads_back_the_names_that_a_save_wrote(tmp_path):
-    ws = tmp_path / "ws"
+    ws = _workspace(tmp_path)
     for name in ("It's #2 # again", "Jam: reset", "2026", "Cold start, line 2"):
         save_machine_state(ws, _source(tmp_path), MachineState(STARTUP, name, READ, ""), plc="P")
     files = save_machine_state(ws, _source(tmp_path), _bug(), plc="P")

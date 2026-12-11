@@ -42,6 +42,7 @@ class FakeStore:
         self.load_initial_data = MagicMock()
         self.start_file_monitoring = MagicMock()
         self.add_sync_listener = MagicMock()
+        self.add_observer = MagicMock()
         self.stop_file_monitoring = MagicMock()
         self.save_all_changes = MagicMock(side_effect=save_error)
 

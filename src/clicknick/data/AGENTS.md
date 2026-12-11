@@ -127,12 +127,12 @@ So it never hides a dialog that the redraw leaves to the user.
 
 `save_all_changes` calls the store's sync listeners (`add_sync_listener`) once it has written rows into the
 database. Every Sync path goes through `save_all_changes`: the Address Editor's Sync and Sync and Close, and
-Yes to a save prompt. The app's listener calls `ConnectionController.after_sync`. If Tools > Redraw Ladder on
-Sync is on (the default), `after_sync` runs the redraw for the connected window off the Tk thread
+Yes to a save prompt. The app's listener calls `ConnectionController.after_sync`. If Tools > Redraw Ladder in
+CLICK > Auto on Sync is on (the default), `after_sync` runs the redraw for the connected window off the Tk thread
 (`ConnectionController.redraw_nicknames`). A Sync that writes no row calls no listener, so it redraws nothing.
-If the setting is off, nothing runs, and the status line tells the user to choose Tools > Redraw Nicknames in
-CLICK. If a redraw is asked for while one runs, the request waits and runs once, after that redraw ends.
-Tools > Redraw Nicknames in CLICK works the same way, whatever the setting. A redraw's result and a waiting
+If the setting is off, nothing runs, and the status line tells the user to choose Tools > Redraw Ladder in
+CLICK > Now. If a redraw is asked for while one runs, the request waits and runs once, after that redraw ends.
+Tools > Redraw Ladder in CLICK > Now works the same way, whatever the setting. A redraw's result and a waiting
 request belong to the CLICK window (its hwnd). If another window is connected, or none, ClickNick drops them.
 A skipped or failed redraw shows as a status line and never fails the Sync.
 
@@ -150,8 +150,8 @@ the bytes that ClickNick wrote. A plain File > Save in CLICK, with no redraw, al
 - `after_dataview_save` asks for one redraw (`redraw_nicknames(after_dataview_save=True)`) when a file is in the
   connected window's DataView folder (`click_dataview_folder`). It does not tell a file that CLICK knows from a
   new one. With no window connected, or no file in that folder, it does nothing.
-- Tools > Redraw Ladder on Sync covers this redraw too. If the setting is off, nothing runs, and the status line
-  tells the user to save the project in CLICK.
+- Tools > Redraw Ladder in CLICK > Auto on Sync covers this redraw too. If the setting is off, nothing runs, and
+  the status line tells the user to save the project in CLICK.
 - If one of the saved Data Views is open in CLICK, a File > Save in CLICK was observed to write CLICK's own copy
   over ClickNick's file. Closing the Data View in CLICK first kept ClickNick's file. So, whatever the setting,
   `after_dataview_save` then shows one warning for the save command that names every such Data View
@@ -169,7 +169,8 @@ the bytes that ClickNick wrote. A plain File > Save in CLICK, with no redraw, al
 
 The first time a redraw after a Sync or a Data View save shows the names, ClickNick shows a message box with an
 OK button (`REDRAW_NOTICE` in `connection_controller.py`). It says what the redraw does and how to turn it off.
-ClickNick shows it once for each Windows user. It never shows it once the user has set Tools > Redraw Ladder on Sync.
+ClickNick shows it once for each Windows user. It never shows it once the user has set Tools > Redraw Ladder in
+CLICK > Auto on Sync.
 `AppSettings` (`config.py`) saves the setting and whether the message has shown in
 `%LOCALAPPDATA%\ClickNick\settings.json` (`services/settings_file.py`). Each time either value changes, it reads
 the file again and writes it with only that value changed. So two ClickNicks that run at once keep each other's

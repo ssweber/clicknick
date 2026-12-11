@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PLC_PACKAGE_PATH = Path("src") / "plc"
+# The file that makes a folder a workspace. It holds the PLC name and the project files.
+SIDECAR_NAME = ".clicknick.toml"
 PLC_BACKUP_PATH = Path("backup") / PLC_PACKAGE_PATH
 GENERATED_SOURCE_STATE_PATH = Path("backup") / "generated-source.json"
 # This file records when the backup in backup/src/plc was taken. An older backup has its time
@@ -42,6 +44,30 @@ class WorkspaceBusyError(ValueError):
 
     def __init__(self, where: Path | str) -> None:
         super().__init__(f"ClickNick is rebuilding {where} from CLICK. Try again when it finishes.")
+
+
+class WorkspaceMissingError(FileNotFoundError):
+    """Raised when ClickNick would write into the paired workspace, and it is not there.
+
+    The folder is not there, or it has no ``.clicknick.toml``. Its drive may not be connected,
+    or the user, File Explorer or another ClickNick may have moved it. ClickNick never makes
+    the folder again, so the write does not happen.
+    """
+
+    def __init__(self, folder: Path) -> None:
+        super().__init__(
+            f"{folder} is not there, or it has no .clicknick.toml. If its drive is not "
+            "connected, connect it and try again. If you moved or renamed the "
+            "folder, open Workspace > View/Setup Workspace..., click Use Another Workspace... > "
+            "Find Existing... and pick the folder at its new place."
+        )
+        self.folder = folder
+
+
+def check_workspace_exists(folder: Path) -> None:
+    """Raise WorkspaceMissingError if *folder* holds no ``.clicknick.toml``."""
+    if not (folder / SIDECAR_NAME).is_file():
+        raise WorkspaceMissingError(folder)
 
 
 @contextmanager
@@ -104,6 +130,14 @@ def _source_fingerprint(source: Path) -> dict[str, str]:
                 digest.update(chunk)
         fingerprint[path.relative_to(source).as_posix()] = digest.hexdigest()
     return fingerprint
+
+
+def plc_source_stamp(project_dir: Path) -> tuple[tuple[str, int, int], ...]:
+    """Return the path, size and modification time of each file in ``src/plc``.
+
+    The stamp reads no file, so a caller can compare it often to notice an edit on disk.
+    """
+    return _source_stamp(plc_source_dir(project_dir))
 
 
 def _file_digest(path: Path) -> str | None:

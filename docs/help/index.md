@@ -81,12 +81,27 @@ If the Simulator says it could not load some Text addresses, a comma in a Text v
 
 ### Workspace files
 
-A workspace is a folder that ClickNick links to your open project. Until you pick one, ClickNick uses a temporary folder. To keep the work with the machine, open **Options > View/Setup Workspace...** in the Workspace group. A small `.clicknick.toml` in the workspace holds the CLICK PLC name and the project file name, so ClickNick reconnects the same folder when you open that project again.
+A workspace is a folder that ClickNick links to your open project. Until you pick one, ClickNick uses a temporary folder. To keep the work with the machine, open **Workspace > View/Setup Workspace...**, or **Options > View/Setup Workspace...** in the Workspace group. A small `.clicknick.toml` in the workspace holds the CLICK PLC name and the project file name, so ClickNick reconnects the same folder when you open that project again.
 
-The first time you open Workspace setup, ClickNick asks where to create workspaces. To change the answer later, choose **Options > Where to Create Workspaces...**. The answer applies to new workspaces only.
+Workspace setup shows the PLC name and the workspace folder that the project uses. While the PLC has no workspace, **Set up this PLC** offers the ways to make one or pick one.
 
-- **One folder for all my PLCs.** When you open a project whose PLC has no workspace, ClickNick asks whether to add the PLC to that folder. If you choose **Yes**, ClickNick makes the workspace in a folder named for the PLC, such as `Documents\ClickNick\Case-Packer`, and copies the temporary workspace into it. Each space in the PLC name becomes `-`. If you choose **No**, the project keeps the temporary workspace, and Workspace setup fills in the folder for **Create Workspace**. ClickNick does not ask if the folder named for the PLC already holds files that are not this PLC's workspace, or if Windows keeps the PLC name for a device, such as `CON`. It does not ask either while a workspace that may be this PLC's is on a drive that is not connected, or while it cannot read a file that may record one. The Workspace group says why. For a project with no PLC name, ClickNick asks nothing. Give the PLC a name in Workspace setup, which then fills in its folder.
-- **Let me choose a folder for each PLC.** In Workspace setup, click **Choose Folder...** and pick an empty folder, or make a new one. That folder is the workspace.
+While the PLC has a workspace, **Move or Rename...** moves the workspace folder somewhere else or gives it a new name. The new folder must be new or empty, and must not be inside another workspace. ClickNick moves the whole folder, `.git` included, and the project keeps the workspace.
+
+**Use Another Workspace...** switches the project to another workspace of the same PLC: one of its other known workspaces, or one that you find with **Find Existing...**. ClickNick asks first. It copies nothing into the workspace that you pick, and the workspace that you leave stays as it is. The next build replaces the files that ClickNick generates in the workspace that you picked.
+
+If you move or rename the folder of the open project's workspace in File Explorer, the next build stops and names the folder. Pick the folder at its new place with **Use Another Workspace... > Find Existing...**.
+
+The first time you open Workspace setup, ClickNick asks where to create workspaces. To change the answer later, use **Where new workspaces go** in Workspace setup. The answer applies to new workspaces only.
+
+- **One folder for all my PLCs.** When you choose this, and each time you open a project whose PLC has no workspace, ClickNick asks whether to add the PLC to that folder. If you choose **Yes**, ClickNick makes the workspace in a folder named for the PLC, such as `Documents\ClickNick\Case-Packer`, and copies the temporary workspace into it. Each space in the PLC name becomes `-`. If you choose **No**, the project keeps the temporary workspace. The button in Workspace setup that is named for your folder, such as **Add to ClickNick folder**, does what **Yes** does. If the project has no PLC name, the question also asks for one, and **Yes** writes it to the project. Save the project in CLICK to keep the name. If ClickNick cannot use the folder for that name, it says why after you choose **Yes**.
+
+  ClickNick does not ask while one of these is true. The Workspace group says which.
+
+  - The PLC has a name, and the folder named for it holds files that are not this PLC's workspace.
+  - The PLC has a name that Windows keeps for a device, such as `CON`.
+  - A workspace that may be this PLC's is on a drive that is not connected.
+  - ClickNick cannot read a file that may record this PLC's workspace.
+- **Let me choose a folder for each PLC.** In Workspace setup, click **Choose Folder...** and pick an empty folder that is not inside another workspace, or make a new one. That folder is the workspace.
 
 If you open another project file with the same PLC name, ClickNick asks whether it uses the same workspace. If you choose No, that project uses a temporary workspace until you pick a folder for it in Workspace setup.
 
@@ -102,6 +117,8 @@ If you edited `src/plc/` and a CLICK save is about to replace it, ClickNick copi
 ## Review Changes
 
 Edits to the ladder text go back into CLICK through **Review Changes**. It draws CLICK's rungs and yours as CLICK draws them, and walks you through each paste in CLICK's ladder editor.
+
+While the Workspace group says **Clean** or **Unavailable**, **Review Changes** is greyed out. On **Clean**, it stays available while you have edits that are not synced to CLICK yet. It also stays available while the backup of your edits holds rungs that CLICK does not have, and a click then offers to restore that backup.
 
 - **The list** on the left shows each file as a card, with a grey line such as **15 rungs · 4 changed**. Click a card, or use the arrow keys, to choose a file. Drag the divider beside the list to make it wider or narrower.
 - **The bold line** at the top says what to do in CLICK at the current step. It starts with the mark of the <kbd>Ctrl</kbd>+<kbd>C</kbd> check.
@@ -206,7 +223,7 @@ If ClickNick cannot export the program, it writes nothing, and the message says 
 
 ClickNick does not directly edit the `.ckp` file. It works through the files that CLICK uses while a project is open. Nothing becomes part of the project until you save in CLICK. ClickNick is beta software, so review your changes before you do.
 
-- Nickname and comment tools read and write CLICK's temporary `SC_.mdb` working database. After a Sync, ClickNick makes CLICK redraw the nicknames in its ladder, and CLICK's Open dialog shows for a moment. To turn that off, untick **Tools > Redraw Ladder on Sync**, and choose **Tools > Redraw Nicknames in CLICK** when you want the new names.
+- Nickname and comment tools read and write CLICK's temporary `SC_.mdb` working database. After a Sync, ClickNick makes CLICK redraw the nicknames in its ladder, and CLICK's Open dialog shows for a moment. To turn that off, untick **Tools > Redraw Ladder in CLICK > Auto on Sync**, and choose **Tools > Redraw Ladder in CLICK > Now** when you want the new names.
 - Data View tools read and write `.cdv` files. After you save a Data View, close it in CLICK if it is open there, then save the project in CLICK. A new Data View is imported into CLICK by hand.
 - Ladder text edits stay in the workspace until you paste them through Review Changes.
 - The Tag Browser is built from nickname data and stores nothing.

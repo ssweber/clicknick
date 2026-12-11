@@ -199,10 +199,12 @@ def test_opening_the_repairs_menu_refreshes_the_upgrade_entry(tk_root):
     menubar = tk_root.nametowidget(tk_root.cget("menu"))
     try:
         assert app.repairs_menu.entrycget(1, "label") == "Upgrade Project"
-        # Redraw Ladder on Sync follows Redraw Nicknames in CLICK, checked by default.
-        setting = app._tools_redraw_index + 1
-        assert app.tools_menu.type(setting) == "checkbutton"
-        assert app.tools_menu.entrycget(setting, "label") == "Redraw Ladder on Sync"
+        # Tools > Redraw Ladder in CLICK holds Now, then Auto on Sync, which is checked by default.
+        assert app.tools_menu.type(app.tools_menu.index("Redraw Ladder in CLICK")) == "cascade"
+        redraw = app.redraw_menu
+        assert [redraw.entrycget(i, "label") for i in range(2)] == ["Now", "Auto on Sync"]
+        assert redraw.type(0) == "command"
+        assert redraw.type(1) == "checkbutton"
         assert app.settings.redraw_on_sync
         tk_root.tk.eval(app.repairs_menu.cget("postcommand"))
         app._refresh_upgrade_entry.assert_called_once_with()

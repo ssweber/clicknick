@@ -398,6 +398,7 @@ def test_unloadable_odbc_loads_off_ui_thread_and_handles_result(jet_database, mo
         nickname_manager=Mock(),
         _start_analysis_build=Mock(),
         _on_database_synced=Mock(),
+        _on_store_changed=Mock(),
         _on_dataview_saved=Mock(),
         _dialogs=DialogQueue(),
     )

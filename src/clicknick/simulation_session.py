@@ -1221,7 +1221,7 @@ class SimulationSession:
         if layout is not None and layout.has_cpu and not layout.unknown:
             state = replace(state, modules=layout.modules)
         try:
-            save_state(path, state)
+            save_state(path, state, workspace=self._settings_workspace())
         except OSError as exc:
             self._message(f"Could not save simulator settings to {path}: {exc}", "error")
 

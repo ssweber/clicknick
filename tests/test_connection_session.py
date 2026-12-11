@@ -12,7 +12,10 @@ from clicknick.connection_session import (
     ClickConnection,
     ConnectionSession,
     SavedProgram,
+    _BuildRequest,
 )
+from clicknick.services.analysis_service import AnalysisStatus
+from clicknick.services.project_workspace import WorkspaceMissingError
 
 
 class _Root:
@@ -67,6 +70,22 @@ def test_a_session_builds_once_its_database_is_read(tmp_path, monkeypatch) -> No
     session._start_analysis_thread.assert_called_once_with(tmp_path, tmp_path / "SC_.mdb")
     assert session.scr_watcher is not None
     assert session.saved_program().session is session
+
+
+def test_a_build_whose_workspace_is_gone_reports_the_text_without_the_class_name(
+    tmp_path,
+) -> None:
+    missing = WorkspaceMissingError(tmp_path / "Prewash1")
+    analysis = MagicMock(status=AnalysisStatus.BUILDING)
+    analysis.build.side_effect = missing
+    session = ConnectionSession(ClickConnection("1", 2, "Example.ckp"))
+    session.analysis = analysis
+    callback = MagicMock()
+
+    session._run_build(_BuildRequest(tmp_path, tmp_path / "SC_.mdb", [(None, callback)]))
+
+    callback.assert_called_once_with(False, str(missing))
+    assert analysis.mark_failed.call_args.args[0] == str(missing)
 
 
 class _Scheduler:

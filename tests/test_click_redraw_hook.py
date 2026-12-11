@@ -1,7 +1,7 @@
 """Issue #36: after a Sync into CLICK's database, the connected CLICK window redraws.
 
 The window redraws its nicknames. After the first redraw, a notice explains it, once for
-each Windows user. Tools > Redraw Nicknames in CLICK redraws by hand and shows no notice.
+each Windows user. Tools > Redraw Ladder in CLICK > Now redraws by hand and shows no notice.
 A Data View save into the connected window's DataView folder redraws too.
 """
 
@@ -97,7 +97,7 @@ class CsvSource(DatabaseSource):
 
 
 class FakeSettings:
-    """AppSettings' Redraw Ladder on Sync, without Tk. The notice has already shown."""
+    """AppSettings' Auto on Sync, without Tk. The notice has already shown."""
 
     def __init__(self, redraw_on_sync: bool = True) -> None:
         self.redraw_on_sync = redraw_on_sync
@@ -210,7 +210,7 @@ def test_with_redraw_ladder_on_sync_off_a_sync_says_how_to_redraw(redraws) -> No
 
     redraws.assert_not_called()
     app._update_status.assert_called_once_with(
-        "✓ Synced into CLICK's database. Use Tools > Redraw Nicknames in CLICK "
+        "✓ Synced into CLICK's database. Use Tools > Redraw Ladder in CLICK > Now "
         "to show the new names in CLICK's ladder",
         "connected",
     )
@@ -254,7 +254,7 @@ def test_the_first_redraw_after_a_sync_shows_the_notice_once(notices, fresh) -> 
     _sync(fresh, "Valve")
 
     assert fresh.desktop.calls == [(111, 222), (111, 222)]
-    assert notices == [("Redraw Ladder on Sync", REDRAW_NOTICE)]
+    assert notices == [("Redraw Ladder in CLICK", REDRAW_NOTICE)]
     assert read_settings(fresh.path) == SavedSettings(redraw_notice_shown=True)
     # The next start reads the file and shows no notice.
     again = AppSettings(fresh.path)
@@ -282,7 +282,8 @@ def test_a_sync_that_writes_nothing_shows_no_notice(notices, fresh) -> None:
 
 @pytest.mark.parametrize("value", [True, False], ids=["on", "off"])
 def test_setting_the_menu_entry_first_means_no_notice(notices, fresh, value) -> None:
-    fresh.app.settings.redraw_on_sync_var.set(value)  # Tools > Redraw Ladder on Sync
+    # Tools > Redraw Ladder in CLICK > Auto on Sync
+    fresh.app.settings.redraw_on_sync_var.set(value)
 
     _sync(fresh, "Pump")
 
@@ -503,7 +504,7 @@ def test_a_busy_click_after_sync_says_the_names_are_synced_and_how_to_redraw(des
     assert style == "error"
     assert message == (
         '⚠ Synced the nicknames into CLICK\'s database, but CLICK was busy (CLICK shows "Out"). '
-        "Use Tools > Redraw Nicknames in CLICK to show them"
+        "Use Tools > Redraw Ladder in CLICK > Now to show them"
     )
 
 
@@ -626,12 +627,12 @@ def test_the_menu_command_needs_a_connected_window(desktop) -> None:
 def test_the_menu_entry_is_enabled_only_while_a_window_is_connected(click, state) -> None:
     app = _app(click)
     app.root = MagicMock()
-    app.tools_menu = MagicMock()
-    app._tools_redraw_index = 5
+    app.redraw_menu = MagicMock()
+    app._redraw_now_index = 5
 
     app._refresh_ui()
 
-    app.tools_menu.entryconfigure.assert_called_once_with(5, state=state)
+    app.redraw_menu.entryconfigure.assert_called_once_with(5, state=state)
 
 
 # -- The Data View save hook -------------------------------------------------------------
@@ -794,7 +795,7 @@ def test_a_redraw_after_a_data_view_save_says_that_click_asks_to_save(
         "To add a new Data View to the project, import it in CLICK",
         "connected",
     )
-    assert notices == [("Redraw Ladder on Sync", REDRAW_NOTICE)]
+    assert notices == [("Redraw Ladder in CLICK", REDRAW_NOTICE)]
 
 
 def test_the_notice_shows_once_across_data_view_saves_and_syncs(
@@ -810,7 +811,7 @@ def test_the_notice_shows_once_across_data_view_saves_and_syncs(
     fresh.app.root.run(100)
 
     assert fresh.desktop.calls == [(111, 222)] * 3
-    assert notices == [("Redraw Ladder on Sync", REDRAW_NOTICE)]
+    assert notices == [("Redraw Ladder in CLICK", REDRAW_NOTICE)]
 
 
 @pytest.mark.parametrize(
@@ -855,7 +856,7 @@ def test_a_waiting_sync_and_data_view_save_report_both(desktop) -> None:
     assert desktop.threads == 2
     assert _status(app) == (
         "⚠ Synced the nicknames into CLICK's database and saved the Data View changes, but "
-        "CLICK was busy (CLICK does not answer). Use Tools > Redraw Nicknames in CLICK to "
+        "CLICK was busy (CLICK does not answer). Use Tools > Redraw Ladder in CLICK > Now to "
         "show the names. Save the project in CLICK to keep the changes to its Data Views",
         "error",
     )

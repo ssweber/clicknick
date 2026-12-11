@@ -23,6 +23,8 @@ def picked(tmp_path) -> Path:
 
 @pytest.fixture()
 def dialog(tk_root, tmp_path, picked):
+    (tmp_path / "ws").mkdir()
+    (tmp_path / "ws" / ".clicknick.toml").write_text("", encoding="utf-8")
     loaded: list[Path] = []
     copied: list[str] = []
     made = SaveStateDialog(

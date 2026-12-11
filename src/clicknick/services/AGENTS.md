@@ -177,7 +177,8 @@ a window that scrolls when the text is long.
 ## The workspace lock
 
 Each workspace folder has one lock (`workspace_writing`). A build holds it from its backup of edits to the
-generation record. `backup`, `restore` and choosing a workspace hold it throughout. So do the sidecar writes
+generation record. `backup`, `restore` and choosing a workspace hold it throughout. Moving a workspace
+(`move_workspace`) holds the lock of the old folder and of the new one throughout. So do the sidecar writes
 in `workspace_mirror.py`: `make_home_workspace` when the user answers Yes to ClickNick's offer of a workspace in
 the folder for all PLCs, and `record_project_file` when a session opens and when the user answers Yes to
 sharing a workspace. If the lock is busy, `make_home_workspace` raises `WorkspaceBusyError`, makes nothing, and
@@ -188,3 +189,10 @@ temporary workspace. `make_home_workspace` also creates the sidecar only if it d
 because the lock does not reach another ClickNick. The build waits for the lock. The others run on the Tk
 thread, so ClickNick refuses them (`WorkspaceBusyError`) and the window does not freeze. ClickNick refuses the
 `clicknick-cli` commands that read the workspace the same way while the analysis is BUILDING (`_get_project_dir`).
+
+A build never makes the folder of the paired workspace (`workspace_kind="persistent"`). The lock does not
+reach File Explorer or another ClickNick, so the folder may move while the session pairs it. Before the build
+and again under the lock, `check_workspace_exists` raises `WorkspaceMissingError` if the folder has no
+`.clicknick.toml`. The build then writes nothing. The simulator settings (`save_state`,
+`settle_state_file`) and a saved machine state (`save_machine_state`) never make the workspace folder either.
+They raise the same error, and each caller reports it as a failed write.

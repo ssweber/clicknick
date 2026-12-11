@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import re
+import shutil
 import uuid
 from dataclasses import replace
 from pathlib import Path
@@ -1370,8 +1371,7 @@ def test_pairing_a_workspace_moves_settings_into_it(ready, tmp_path):
     ready.sim.set_state_location("Line1", None)
     ready.open()
     ready.sim.toggle_switch("X001")
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
+    workspace = _paired_folder(tmp_path)
 
     ready.sim.set_state_location("Line1", workspace)
 
@@ -1381,10 +1381,37 @@ def test_pairing_a_workspace_moves_settings_into_it(ready, tmp_path):
     assert ready.sim.switch_on("X001")
 
 
+def test_pairing_a_workspace_that_is_gone_keeps_the_settings_in_app_data(ready, tmp_path):
+    ready.sim.set_state_location("Line1", None)
+    ready.open()
+    ready.sim.toggle_switch("X001")
+    workspace = tmp_path / "ws"
+
+    ready.sim.set_state_location("Line1", workspace)
+
+    assert "Could not move simulator settings" in ready.messages("error")
+    assert "Find Existing..." in ready.messages("error")
+    assert ready.sim.state_path == tmp_path / "app" / "Line1.toml"
+    assert not workspace.exists()
+
+
+def test_a_save_into_a_workspace_that_is_gone_writes_nothing_and_says_so(ready, tmp_path):
+    workspace = _paired_folder(tmp_path)
+    ready.sim.set_state_location("Line1", workspace)
+    ready.open()
+    shutil.rmtree(workspace)  # The user moved the folder in File Explorer.
+
+    ready.sim.toggle_switch("X001")
+    ready.scheduler.fire(SAVE_DELAY_MS)
+
+    assert "Could not save simulator settings" in ready.messages("error")
+    assert "Find Existing..." in ready.messages("error")
+    assert not workspace.exists()
+
+
 def test_workspace_settings_win_over_app_data(ready, tmp_path):
     save_state(tmp_path / "app" / "Line1.toml", SimulatorState(switches={"X001": True}))
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
+    workspace = _paired_folder(tmp_path)
     save_state(workspace / "simulator.toml", SimulatorState(switches={"X002": True}))
     ready.sim.set_state_location("Line1", None)
     ready.open()
@@ -1405,8 +1432,16 @@ def test_run_hint_is_remembered(ready, tmp_path):
     assert load_state(tmp_path / "app" / "Line1.toml").run_hint_seen
 
 
-def _workspace_with_data(tmp_path: Path) -> tuple[Path, Path]:
+def _paired_folder(tmp_path: Path) -> Path:
+    """Return a workspace folder, with the .clicknick.toml that makes it one."""
     workspace = tmp_path / "ws"
+    workspace.mkdir(exist_ok=True)
+    (workspace / ".clicknick.toml").write_text("", encoding="utf-8")
+    return workspace
+
+
+def _workspace_with_data(tmp_path: Path) -> tuple[Path, Path]:
+    workspace = _paired_folder(tmp_path)
     data = workspace / "tests" / "data" / "2026-12-09-bug-infeed.csv"
     data.parent.mkdir(parents=True)
     data.write_text("x", encoding="utf-8")
@@ -1437,8 +1472,7 @@ def test_the_last_plc_data_file_is_remembered_and_loaded_in_its_workspace(ready,
 
 
 def test_a_plc_data_file_outside_the_workspace_is_remembered_by_its_full_path(ready, tmp_path):
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
+    workspace = _paired_folder(tmp_path)
     data = tmp_path / "stick" / "data.csv"
     data.parent.mkdir()
     data.write_text("x", encoding="utf-8")
@@ -1453,8 +1487,7 @@ def test_a_plc_data_file_outside_the_workspace_is_remembered_by_its_full_path(re
 
 
 def test_a_remembered_plc_data_file_that_is_gone_is_reported_once(ready, tmp_path):
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
+    workspace = _paired_folder(tmp_path)
     save_state(
         workspace / "simulator.toml",
         SimulatorState(switches={"X001": True}, plc_data="tests/data/gone.csv"),
@@ -1483,8 +1516,7 @@ def test_a_remembered_plc_data_file_that_is_gone_is_reported_once(ready, tmp_pat
 
 def test_the_missing_file_notice_stays_beside_the_workspace_settings_notice(ready, tmp_path):
     save_state(tmp_path / "app" / "Line1.toml", SimulatorState(switches={"X001": True}))
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
+    workspace = _paired_folder(tmp_path)
     save_state(workspace / "simulator.toml", SimulatorState(plc_data="tests/data/gone.csv"))
     ready.sim.set_state_location("Line1", None)
 

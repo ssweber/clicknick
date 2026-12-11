@@ -9,7 +9,7 @@ from tkinter import filedialog, messagebox, ttk
 from ..services.settings_file import WorkspaceHome
 from ..services.workspace_mirror import default_workspace_home
 
-TITLE = "Where to Create Workspaces"
+TITLE = "Where New Workspaces Go"
 ONE_FOLDER = "One folder for all my PLCs"
 EACH_PLC = "Let me choose a folder for each PLC"
 
@@ -53,7 +53,6 @@ class WorkspaceHomeDialog:
             body,
             text="When you open a project whose PLC has no workspace, ClickNick asks whether "
             "to make one here, in a folder named for the PLC.",
-            style="Status.TLabel",
             wraplength=460,
             justify=tk.LEFT,
         ).pack(anchor=tk.W, padx=(20, 0), pady=(4, 10))
@@ -68,7 +67,6 @@ class WorkspaceHomeDialog:
             body,
             text="A project uses a temporary workspace until you choose its folder in "
             "Workspace setup.",
-            style="Status.TLabel",
             wraplength=460,
             justify=tk.LEFT,
         ).pack(anchor=tk.W, padx=(20, 0), pady=(4, 10))
