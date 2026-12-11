@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+## v0.30.0 (2026-12-10)
+
+If you picked a workspace folder, the Simulator now saves each PLC data file that you load, with a note, as a **Bug**, **Startup** or **Recipe** state. Choose one from the **PLC Data...** menu to start the simulation from it. For a bug, ClickNick copies a prompt that asks your AI assistant to reproduce it in a failing test before it changes the program. For the whole loop, see [How-to: fix an operator-reported bug with an AI agent](https://pyrung.com/clicknick/how-to/fix-an-operator-bug-with-ai/). Review Changes also shows the current step in a strip on CLICK's own ladder. Read Breaking changes if you edited `src/plc` in a workspace that 0.29.0 wrote.
+
 ### Breaking changes
 
 - **The workspace declares timers, counters and structures as classes.** `src/plc` now has `DetTimer = Timer("DetTimer")` where 0.29.0 wrote `DetTimer = Timer.clone("DetTimer")`, and `class SortType(NamedArray, base_type=Int, stride=4)` where 0.29.0 wrote `@named_array`. pyrung 0.24 no longer has `clone()`, `@udt` or `@named_array`. If `src/plc` still uses them, because you wrote them or because you edited a workspace that 0.29.0 wrote, change them to the class form. [pyrung's changelog](https://github.com/ssweber/pyrung/blob/v0.24.1/CHANGELOG.md) shows each change.
@@ -22,12 +26,13 @@
 
 - **Review Changes lists the files that need you first.** The files that CLICK already has wait at the bottom, under one **Up to date (N)** line that names them. Click the line to show their cards. When CLICK saves a file that you pasted, its card moves into that group.
 - Updated libraries:
-  - pyrung 0.23.0 to 0.24.1. [Changelog](https://github.com/ssweber/pyrung/blob/v0.24.1/CHANGELOG.md)
+  - pyrung 0.23.0 to 0.25.0. [Changelog](https://github.com/ssweber/pyrung/blob/v0.25.0/CHANGELOG.md)
   - laddercodec 0.10.0 to 0.11.0. [Changelog](https://github.com/ssweber/laddercodec/blob/v0.11.0/CHANGELOG.md)
 
 ### Fixed
 
-- **`uv sync` in the workspace installs the pyrung that the workspace's code was written for.** Each build now sets the pyrung entry in the workspace's `pyproject.toml` to the exact version that ClickNick runs, such as `pyrung==0.24.1`. The rest of the file stays as it is. 0.29.0 left the entry as pyrung wrote it, such as `pyrung>=0.23.0`. `uv sync` could then install a newer pyrung that the generated code does not run on.
+- **A subroutine that main never calls goes to CLICK.** 0.29.0 left out a subroutine in `src/plc/subroutines` that main never calls, and `rung apply` said to delete it in CLICK. Now Review Changes walks you through it, as for any other program. `clicknick-cli check` and **Check Program** warn: "AlarmCheck is defined, but main never calls it." A workspace made before this release keeps such a subroutine once the next build rewrites its `main.py`.
+- **`uv sync` in the workspace installs the pyrung that the workspace's code was written for.** Each build now sets the pyrung entry in the workspace's `pyproject.toml` to the exact version that ClickNick runs, such as `pyrung==0.25.0`. The rest of the file stays as it is. 0.29.0 left the entry as pyrung wrote it, such as `pyrung>=0.23.0`. `uv sync` could then install a newer pyrung that the generated code does not run on.
 - **Export Stripped Project.** If an empty rung stands in place of a Next, the message no longer says that the loop runs on when the copy has no For above it. If you minimise ClickNick while a long message opens, the message still shows, and other windows take no input until you close it.
 - `clicknick-cli ";"`, and any command line that holds only blank commands, now fails with "no command given". 0.29.0 sent nothing and exited with code 0.
 - **Save to a CSV file.** If the path is a folder, ClickNick says so. 0.29.0 said that the file is open in another program.
