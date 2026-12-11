@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from .services.rung_verify import StagedExport
     from .services.scr_watcher import ScrWatcher
     from .services.stripped_export import StrippedExport
+    from .services.unreadable_file import UnreadableFileError
     from .services.workspace_mirror import ProjectWorkspaceConfig, WorkspacePairing
     from .simulation_session import SimulationSession
 
@@ -79,6 +80,11 @@ def no_workspace_reason(session: ConnectionSession | None) -> str:
 
     if session is None or not session.has_database:
         return f"{no_database_reason(session)}."
+    if session.pairing.unconfirmed is not None:
+        return (
+            "ClickNick is waiting for you to say whether this project uses the workspace at "
+            f"{session.pairing.unconfirmed.workspace_path}. Answer that question first."
+        )
     analysis = session.analysis
     status = analysis.status if analysis is not None else None
     if status is AnalysisStatus.FAILED:
@@ -198,6 +204,9 @@ class ConnectionSession:
         # in it and not applied yet
         self.setup_window: Any | None = None
         self.pending_workspace: ProjectWorkspaceConfig | None = None
+        # The offered workspace that the user said Yes to, while it waits for a build to end
+        # (WorkspaceController.place_after_build)
+        self.workspace_after_build: ProjectWorkspaceConfig | None = None
         self.analysis: AnalysisService | None = None
         self.scr_watcher: ScrWatcher | None = None
         # The folder of CLICK's database when ClickNick last looked it up
@@ -345,11 +354,19 @@ class ConnectionSession:
         except (OSError, ValueError):
             return None
 
-    def load_workspace_pairing(self) -> None:
-        """Pair the user's preferred workspace for the project's PLC name."""
+    def load_workspace_pairing(
+        self, home: Path | None, home_error: UnreadableFileError | None = None
+    ) -> None:
+        """Pair the user's preferred workspace for the project's PLC name.
+
+        *home* is the folder that holds a folder for each PLC, or None when the user picks a
+        folder for each PLC. With *home*, the pairing of a PLC that has no workspace may offer
+        one there (``pairing.offer``). Nothing is made. *home_error* is the error from reading
+        which of the two the user chose. Then the pairing offers nothing.
+        """
         from .services.workspace_mirror import pair_workspace
 
-        self.pairing = pair_workspace(self.plc_name())
+        self.pairing = pair_workspace(self.plc_name(), self.click.filename, home, home_error)
 
     @property
     def synced_pending(self) -> int:
@@ -723,11 +740,13 @@ class ConnectionSession:
         made or moved, mark the analysis failed and build nothing. The next call tries again.
         The session makes the ScrWatcher once, because it counts what was synced since CLICK
         last saved. Nothing starts before ClickNick has read CLICK's database
-        (``has_database``).
+        (``has_database``). Nothing starts either while the user has not answered whether the
+        project uses a workspace made for another project file (``pairing.unconfirmed``).
+        Otherwise the build would go into the temporary workspace and then be thrown away.
         """
         from .services.analysis_service import AnalysisStatus
 
-        if not self.has_database:
+        if not self.has_database or self.pairing.unconfirmed is not None:
             return
         paths = None
         if (

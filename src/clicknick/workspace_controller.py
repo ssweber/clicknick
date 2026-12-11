@@ -15,8 +15,11 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
+    from .config import AppSettings
     from .connection_session import ConnectionSession
     from .live import LiveServer
+    from .services.settings_file import WorkspaceHome
+    from .services.unreadable_file import UnreadableFileError
     from .services.workspace_mirror import (
         ProjectWorkspaceConfig,
         WorkspaceDirectoryInfo,
@@ -26,10 +29,23 @@ if TYPE_CHECKING:
     from .utils.dialog_queue import DialogQueue
 
 
+def _holds_files(folder: Path) -> str:
+    """Return the message that refuses *folder* as a new workspace.
+
+    Workspace setup shows it when *folder* holds files and is not a ClickNick workspace.
+    """
+    return (
+        f"{folder} already holds files, and it is not a ClickNick workspace.\n\n"
+        "Pick an empty folder or make a new one."
+    )
+
+
 class WorkspaceHost(Protocol):
     """The parts of the app (``ClickNickApp``) that WorkspaceController uses."""
 
     root: tk.Tk
+    # Holds where ClickNick makes new workspaces (workspace_home)
+    settings: AppSettings
     _live_server: LiveServer | None
     # The message boxes that wait for each other
     _dialogs: DialogQueue
@@ -166,10 +182,14 @@ class WorkspaceController:
 
     def populate_options_menu(self, menu: tk.Menu) -> None:
         """Add active-directory commands to the Workspace options menu."""
+        from .views.workspace_home_dialog import TITLE as WORKSPACE_HOME_TITLE
+
         self.add_open_entry(menu)
         menu.add_separator()
         menu.add_command(label="View/Setup Workspace...", command=self.open_setup_window)
         menu.add_command(label="Restore Edits from Backup...", command=self.restore_edits)
+        menu.add_separator()
+        menu.add_command(label=f"{WORKSPACE_HOME_TITLE}...", command=self.choose_workspace_home)
 
     # -- Commands ------------------------------------------------------------
 
@@ -352,6 +372,320 @@ class WorkspaceController:
             unavailable="Workspace is not available",
         )
 
+    # -- Where new workspaces go ---------------------------------------------
+
+    def _workspace_home(self) -> tuple[WorkspaceHome | None, UnreadableFileError | None]:
+        """Return where the user chose to make new workspaces, and the error from reading it.
+
+        The choice is None if the user has not chosen, or if the settings file cannot be
+        read. In the second case, the error says why, and ClickNick offers no workspace
+        (``AppSettings.workspace_home``).
+        """
+        from .services.unreadable_file import UnreadableFileError
+
+        try:
+            return self._app.settings.workspace_home, None
+        except UnreadableFileError as exc:
+            return None, exc
+
+    def _ask_workspace_home(self, parent: tk.Misc) -> WorkspaceHome | None:
+        """Ask where ClickNick makes new workspaces, and save the answer.
+
+        Return the answer, or None if the user closed the question without one. Then nothing
+        is saved, and ClickNick asks again the next time.
+        """
+        from .views.workspace_home_dialog import ask_workspace_home
+
+        settings = self._app.settings
+        home = ask_workspace_home(parent, self._workspace_home()[0])
+        if home is not None:
+            settings.set_workspace_home(home)
+        return home
+
+    def choose_workspace_home(self) -> None:
+        """Ask where ClickNick makes new workspaces, from the Workspace's Options menu.
+
+        The answer changes nothing for a workspace that exists, or for the connected project.
+        """
+        self._ask_workspace_home(self._setup_parent())
+
+    def _pair_again(
+        self,
+        session: ConnectionSession,
+        home: Path | None,
+        home_error: UnreadableFileError | None = None,
+    ) -> None:
+        """Pair *session*'s project again, as a connect does (``pair_workspace``).
+
+        Workspace setup calls this when it opens, because the PLC name, the answer to where
+        workspaces go, or a file that could not be read may have changed since the connect.
+        *home* and *home_error* are as in ``pair_workspace``.
+
+        Do nothing if the project has a workspace, waits for an answer, has known workspaces
+        to choose from, waits for a build to end before its workspace is made, or has no PLC
+        name. If a workspace is found once ClickNick has read CLICK's database, the project
+        uses it and builds into it. The pairing's offer only fills in Workspace setup. The
+        question whether to make it is asked only when the session opens.
+        """
+        from .services.workspace_mirror import pair_workspace
+
+        pairing = session.pairing
+        if (
+            pairing.config is not None
+            or pairing.matches
+            or pairing.unconfirmed is not None
+            or session.workspace_after_build is not None
+        ):
+            return
+        plc_name = session.plc_name()
+        if not plc_name:
+            return
+        app = self._app
+        fresh = pair_workspace(plc_name, session.click.filename, home, home_error)
+        if fresh.config is not None and app._project_session() is session:
+            session.use_workspace(fresh.config)
+            app._update_status(f"Workspace: {fresh.config.workspace_path}", "connected")
+            app._request_ui_refresh()
+            app._start_analysis_build()
+            return
+        session.pairing = fresh
+        app._request_ui_refresh()
+        if fresh.unconfirmed is not None:
+            self.ask_to_share_workspace(session)
+
+    @staticmethod
+    def _building(session: ConnectionSession) -> bool:
+        """Return True while a build of *session*'s project runs."""
+        from .services.analysis_service import AnalysisStatus
+
+        analysis = session.analysis
+        return analysis is not None and analysis.status is AnalysisStatus.BUILDING
+
+    def ask_to_add_workspace(self, session: ConnectionSession) -> None:
+        """Ask whether to make the workspace that *session*'s pairing offers, and make it on Yes.
+
+        The offer is ``session.pairing.offer``, the PLC's folder in the folder for all PLCs.
+        ``_open_connection_session`` queues this question once for each connection. Ask
+        nothing if the session has closed, or if the project has a workspace or no offer by
+        then. Drop the answer if the session closed or the offer changed while the question
+        was open. If the user answers No, ClickNick writes nothing, and the project keeps the
+        temporary workspace. Yes makes the workspace (``_add_workspace``).
+        """
+        app = self._app
+        offer = session.pairing.offer
+        if offer is None or session.pairing.config is not None or app._session is not session:
+            return
+        add = messagebox.askyesno(
+            "Workspace",
+            f'Add PLC "{offer.plc_name}" to your workspace folder?\n\n'
+            f"ClickNick will make its workspace at {offer.workspace_path} and copy the "
+            "temporary workspace into it. If you choose No, this project uses a temporary "
+            "workspace. You can make one later in Workspace > View/Setup Workspace.",
+            parent=app.root,
+        )
+        if not add or app._session is not session:
+            return
+        if session.pairing.offer != offer or session.pairing.config is not None:
+            return
+        self._add_workspace(session, offer)
+
+    def _add_workspace(self, session: ConnectionSession, offer: ProjectWorkspaceConfig) -> None:
+        """Make the offered workspace, copy the temporary workspace into it, and use it.
+
+        This does what Create Workspace does for the folder (``_apply_setup``), with two
+        differences. The sidecar is created only if it does not exist yet
+        (``make_home_workspace``), and no missing workspace is forgotten.
+
+        While a build writes the temporary workspace, the copy would fail. If the last build
+        failed on an earlier save, the copy would take an old workspace. In both cases the
+        session keeps the offer (``workspace_after_build``), and ``place_after_build`` makes
+        the workspace after a build that succeeds. Before ClickNick has read CLICK's
+        database, nothing has been built, so there is nothing to copy. If ClickNick may not
+        make the workspace there, an error box says why, and so does the Workspace group.
+        """
+        from dataclasses import replace
+
+        from .services.unreadable_file import UnreadableFileError
+        from .services.workspace_mirror import (
+            make_home_workspace,
+            sync_workspace_to_mirror,
+            unreadable_message,
+        )
+
+        app = self._app
+        folder = offer.workspace_path
+        if self._building(session):
+            session.workspace_after_build = offer
+            session.pairing = replace(
+                session.pairing,
+                error=f"ClickNick will make this PLC's workspace at {folder} when it has "
+                "finished building the temporary workspace.",
+            )
+            app._request_ui_refresh()
+            return
+        if self.earlier_save_build_error() is not None:
+            session.workspace_after_build = offer
+            session.pairing = replace(
+                session.pairing,
+                error=f"ClickNick will make this PLC's workspace at {folder} when CLICK's "
+                "project builds. Fix the build error and save the project in CLICK.",
+            )
+            app._request_ui_refresh()
+            return
+        session.workspace_after_build = None
+        try:
+            config = make_home_workspace(offer, session.click.filename)
+        except UnreadableFileError as exc:
+            error = unreadable_message(offer.plc_name, exc)
+        except ValueError as exc:
+            error = str(exc)
+        except OSError as exc:
+            error = f"Could not make the workspace at {folder}: {exc}"
+        else:
+            error = None
+        if error is not None:
+            session.pairing = replace(session.pairing, offer=None, error=error)
+            app._request_ui_refresh()
+            messagebox.showerror("Workspace", error, parent=app.root)
+            return
+
+        source = self.source_dir()
+        copy_error = None
+        if source is not None:
+            try:
+                sync_workspace_to_mirror(source, config.workspace_path)
+            except (OSError, ValueError) as exc:
+                copy_error = exc
+        session.use_workspace(config)
+        session.record_rung_stage(0)
+        app._request_ui_refresh()
+        app._start_analysis_build()
+        if copy_error is not None:
+            app._update_status("Could not copy the temporary workspace", "error")
+            messagebox.showerror(
+                "Workspace",
+                f"ClickNick made the workspace at {folder}, but could not copy the temporary "
+                f"workspace into it: {copy_error}\n\nThe project uses the new workspace. "
+                f"The files that you added to the temporary workspace are still in {source}.",
+                parent=app.root,
+            )
+            return
+        app._update_status(f"Workspace configured: {folder}", "connected")
+
+    def place_after_build(self) -> None:
+        """Make the workspace that ``_add_workspace`` left for the end of the build.
+
+        Run on the Tk thread after each build. If another build has started, wait for it.
+        If the build failed, the pairing says so, and the next build that succeeds makes the
+        workspace. If the user has set up a workspace in Workspace setup meanwhile, make
+        nothing. The boxes that this opens go through the dialog queue (``_dialogs``).
+        """
+        app = self._app
+        session = app._session
+        if session is None or session.workspace_after_build is None or self._building(session):
+            return
+        offer = session.workspace_after_build
+        if session.pairing.config is not None:
+            session.workspace_after_build = None
+            return
+
+        def add() -> None:
+            if app._session is session and session.workspace_after_build == offer:
+                self._add_workspace(session, offer)
+
+        app._dialogs.show(add)
+
+    def ask_to_share_workspace(self, session: ConnectionSession) -> None:
+        """Ask whether *session*'s project uses the workspace that was made for another project.
+
+        The workspace is ``session.pairing.unconfirmed``. Yes records the project's file name
+        in the workspace's sidecar and pairs the workspace. No leaves the project on the
+        temporary workspace, and Workspace setup can then pick a folder for this project
+        only. Either answer starts the build that waited for it. Ask nothing if the session
+        has closed or the question has been answered.
+
+        If the sidecar names no project file, ClickNick could not record the first one at
+        connect, so it cannot tell which project the workspace is for. The question says so.
+        If Yes cannot record the file either, the project still uses the workspace, and the
+        status line says that the file was not recorded. If the sidecar names another PLC by
+        then, Yes is refused, because two PLCs never share a folder, and the project keeps
+        the temporary workspace.
+        """
+        from .services.workspace_mirror import (
+            WorkspacePairing,
+            WorkspaceTakenError,
+            record_project_file,
+        )
+
+        app = self._app
+        config = session.pairing.unconfirmed
+        if config is None or app._session is not session:
+            return
+        filename = session.click.filename
+        if config.project_files:
+            made_for = ", ".join(config.project_files)
+            known = (
+                f'The workspace for PLC "{config.plc_name}" at {config.workspace_path} was '
+                f"made for {made_for}."
+            )
+        else:
+            known = (
+                f"ClickNick could not record which project uses the workspace for PLC "
+                f'"{config.plc_name}" at {config.workspace_path}.'
+            )
+        use = messagebox.askyesno(
+            "Workspace",
+            f"{known} Use the same workspace for {filename}?\n\n"
+            "If you choose No, this project gets a temporary workspace. You can then choose "
+            "a folder for it in Workspace > View/Setup Workspace.",
+            parent=app.root,
+        )
+        if app._session is not session or session.pairing.unconfirmed is not config:
+            return
+        if use:
+            try:
+                recorded = record_project_file(config, filename)
+            except WorkspaceTakenError as exc:
+                # Two PLCs never share a folder, so Yes cannot apply.
+                messagebox.showerror(
+                    "Workspace",
+                    f"{exc}\n\nChoose a folder for this project in Workspace > View/Setup "
+                    "Workspace.",
+                    parent=app.root,
+                )
+                if app._session is session:
+                    session.pairing = WorkspacePairing(
+                        None,
+                        [
+                            match
+                            for match in session.pairing.matches
+                            if match.sidecar_path != config.sidecar_path
+                        ],
+                        error=f"This project uses a temporary workspace. {exc}",
+                    )
+                    app._request_ui_refresh()
+                    app._start_analysis_build()
+                return
+            if recorded is not None:
+                session.use_workspace(recorded)
+                app._update_status(f"Workspace: {recorded.workspace_path}", "connected")
+            else:
+                session.use_workspace(config.with_project_file(filename))
+                app._update_status(
+                    f"This project uses the workspace, but ClickNick could not record "
+                    f"{filename} in {config.sidecar_path}.",
+                    "error",
+                )
+        else:
+            session.pairing = WorkspacePairing(
+                None,
+                session.pairing.matches,
+                error=f"This project uses a temporary workspace. {known} Choose a folder for "
+                "this project in Workspace > View/Setup Workspace.",
+            )
+        app._request_ui_refresh()
+        app._start_analysis_build()
+
     # -- Workspace setup -----------------------------------------------------
 
     def _setup_parent(self):
@@ -480,13 +814,15 @@ class WorkspaceController:
             self._config_combobox.configure(values=[str(match.workspace_path) for match in matches])
 
     @staticmethod
-    def _asks_about_folder(session: ConnectionSession, mirror_path: Path) -> bool:
-        """Return True when `_apply_setup` must ask before it uses the files already in *mirror_path*.
+    def _holds_other_files(session: ConnectionSession, mirror_path: Path) -> bool:
+        """Return True when *mirror_path* holds files and is not the paired workspace.
 
-        That happens when the folder holds files and is not the paired workspace. Raise
-        OSError when the folder cannot be listed.
+        `_apply_setup` then refuses the folder, or asks before it uses a workspace there.
+        Raise OSError when the folder cannot be listed.
         """
-        if not (mirror_path.exists() and any(mirror_path.iterdir())):
+        from .services.workspace_mirror import folder_holds_files
+
+        if not folder_holds_files(mirror_path):
             return False
         current = session.pairing.config
         return current is None or mirror_path.resolve() != current.workspace_path.resolve()
@@ -500,8 +836,8 @@ class WorkspaceController:
         in the form. If *config* is the paired workspace and its `.clicknick.toml` still exists,
         this method asks nothing and applies nothing. If the folder already contains files, or
         cannot be listed, or `_apply_setup` will refuse because of the earlier save's build
-        error, this method asks nothing and calls `_apply_setup`, which asks about the files or
-        shows the refusal or the error.
+        error, this method asks nothing and calls `_apply_setup`. That method asks about the
+        workspace in the folder, or shows the refusal or the error.
         """
         if config == session.pairing.config and config.sidecar_path.is_file():
             return
@@ -509,10 +845,10 @@ class WorkspaceController:
         mirror_path = config.workspace_path.resolve()
         refused = self.refused_for_earlier_save(mirror_path) is not None
         try:
-            asks_about_folder = self._asks_about_folder(session, mirror_path)
+            holds_files = self._holds_other_files(session, mirror_path)
         except OSError:
-            asks_about_folder = True
-        if not (refused or asks_about_folder):
+            holds_files = True
+        if not (refused or holds_files):
             if config.sidecar_path.is_file():
                 question = f"Use the workspace at {config.workspace_path}?"
             else:
@@ -565,7 +901,11 @@ class WorkspaceController:
         self._offer_to_apply(session, window, config)
 
     def _select_location(self) -> None:
-        """Choose a home and preview the PLC-named workspace destination."""
+        """Choose the folder that becomes the PLC's workspace.
+
+        The folder must be empty or hold a workspace. ClickNick appends nothing to it. A
+        folder that holds other files is refused at once.
+        """
         session = self._app._session
         if session is None:
             return
@@ -575,9 +915,13 @@ class WorkspaceController:
             return
         parent = self._setup_parent()
         pending = session.pending_workspace
-        initial_dir = pending.workspace_path.parent if pending is not None else None
+        home = self._workspace_home()[0]
+        if pending is not None:
+            initial_dir = pending.workspace_path.parent
+        else:
+            initial_dir = home.folder if home is not None else None
         selected = filedialog.askdirectory(
-            title=f"Choose a location for the {plc_name} workspace",
+            title=f"Choose an empty folder for the {plc_name} workspace",
             initialdir=initial_dir,
             mustexist=True,
             parent=parent,
@@ -589,12 +933,10 @@ class WorkspaceController:
             ProjectWorkspaceConfig,
             load_project_workspace_config,
             sidecar_path_for,
-            workspace_path_for_selection,
         )
 
-        home = Path(selected)
-        workspace_path = workspace_path_for_selection(home, plc_name)
-        sidecar = sidecar_path_for(workspace_path)
+        sidecar = sidecar_path_for(Path(selected))
+        workspace_path = sidecar.parent
         if sidecar.is_file():
             try:
                 config = load_project_workspace_config(sidecar)
@@ -602,6 +944,16 @@ class WorkspaceController:
                 messagebox.showerror("Workspace", str(exc), parent=parent)
                 return
         else:
+            try:
+                holds_files = self._holds_other_files(session, workspace_path)
+            except OSError as exc:
+                messagebox.showerror(
+                    "Workspace", f"Could not list {workspace_path}: {exc}", parent=parent
+                )
+                return
+            if holds_files:
+                messagebox.showerror("Workspace", _holds_files(workspace_path), parent=parent)
+                return
             config = ProjectWorkspaceConfig(
                 plc_name=plc_name,
                 workspace_path=workspace_path,
@@ -623,7 +975,11 @@ class WorkspaceController:
             self._set_pending(session, config)
 
     def _apply_setup(self) -> None:
-        """Make the selected durable directory the active project workspace."""
+        """Make the selected durable directory the active project workspace.
+
+        The locator then forgets every workspace whose sidecar is missing. Only a choice
+        that the user applies here does that.
+        """
         app = self._app
         dialog_parent = self._setup_parent()
         session = app._project_session()
@@ -635,7 +991,7 @@ class WorkspaceController:
         if config is None:
             messagebox.showinfo(
                 "Workspace",
-                "Choose an existing workspace, or click Choose Location... to create a new one.",
+                "Choose an existing workspace, or click Choose Folder... to create a new one.",
                 parent=dialog_parent,
             )
             return
@@ -672,21 +1028,30 @@ class WorkspaceController:
             return
 
         try:
-            asks_about_folder = self._asks_about_folder(session, mirror_path)
+            holds_files = self._holds_other_files(session, mirror_path)
         except OSError as exc:
             messagebox.showerror(
                 "Workspace", f"Could not set up the workspace: {exc}", parent=dialog_parent
             )
             app._update_status("Could not set up the workspace", "error")
             return
-        if asks_about_folder:
-            if config.sidecar_path.is_file():
-                heading = f"Use the workspace at {mirror_path}?"
-            else:
-                heading = f"Use the existing folder?\n\n{mirror_path}"
+        has_sidecar = config.sidecar_path.is_file()
+        if holds_files and not has_sidecar:
+            messagebox.showerror("Workspace", _holds_files(mirror_path), parent=dialog_parent)
+            return
+        chosen, home_error = self._workspace_home()
+        # Creating a workspace is the second place where ClickNick asks this once. If the
+        # settings file cannot be read, it does not ask, because saving the answer would
+        # replace that file.
+        if not has_sidecar and chosen is None and home_error is None:
+            if self._ask_workspace_home(dialog_parent) is None:
+                return
+            if not self._setup_unchanged(session, window):
+                return
+        if holds_files:
             confirmed = messagebox.askokcancel(
                 "Use Existing Workspace Folder?",
-                f"{heading}\n\n"
+                f"Use the workspace at {mirror_path}?\n\n"
                 "ClickNick will replace the files in src/plc and csv, and the files "
                 "nicknames.csv, project_to_csv.py, run.py, AGENTS.pyrung.md, "
                 "README.pyrung.md, AGENTS.clicknick.md and README.clicknick.md. It will not "
@@ -698,7 +1063,10 @@ class WorkspaceController:
             if not confirmed or not self._setup_unchanged(session, window):
                 return
 
+        from .services.unreadable_file import UnreadableFileError
         from .services.workspace_mirror import (
+            check_locator_readable,
+            load_project_workspace_config,
             remember_project_sidecar,
             save_project_workspace_config,
             sync_workspace_to_mirror,
@@ -706,13 +1074,23 @@ class WorkspaceController:
         )
 
         try:
+            # A locator that cannot be read is never written over, so check it before the
+            # sidecar is written.
+            check_locator_readable()
+            if has_sidecar:
+                # Keep the project files that the sidecar names now, and add this one.
+                config = load_project_workspace_config(config.sidecar_path)
+            config = config.with_project_file(session.click.filename)
             if changing_location:
                 validate_mirror_destination(source, mirror_path)
             mirror_path.mkdir(parents=True, exist_ok=True)
             if changing_location:
                 sync_workspace_to_mirror(source, mirror_path)
-            remember_project_sidecar(save_project_workspace_config(config), preferred_for=plc_name)
-        except (OSError, ValueError) as exc:
+            remember_project_sidecar(
+                save_project_workspace_config(config),
+                preferred_for=plc_name,
+            )
+        except (OSError, ValueError, UnreadableFileError) as exc:
             messagebox.showerror(
                 "Workspace", f"Could not set up the workspace: {exc}", parent=dialog_parent
             )
@@ -777,7 +1155,7 @@ class WorkspaceController:
         new = ttk.LabelFrame(parent, text="Create a new workspace", padding=8)
         ttk.Label(
             new,
-            text="Choose a location. ClickNick will create the PLC-named folder shown below.",
+            text="Pick an empty folder or make a new one. That folder becomes the workspace.",
             style="Status.TLabel",
         ).pack(anchor=tk.W, pady=(0, 6))
         new_row = ttk.Frame(new)
@@ -788,7 +1166,7 @@ class WorkspaceController:
         ).pack(side=tk.LEFT, fill=tk.X, expand=True)
         ttk.Button(
             new_row,
-            text="Choose Location...",
+            text="Choose Folder...",
             command=self._select_location,
         ).pack(side=tk.LEFT, padx=(8, 0))
         new_row.pack(fill=tk.X)
@@ -814,7 +1192,12 @@ class WorkspaceController:
     def open_setup_window(self) -> None:
         """Show workspace details before offering setup or reconfiguration.
 
-        The window belongs to the connected session and closes with it.
+        The window belongs to the connected session and closes with it. If the user has not
+        chosen where ClickNick makes new workspaces, ask first. If the settings file cannot be
+        read, ask nothing. A project that has no workspace is then paired again
+        (``_pair_again``), which covers a PLC name that the user has just entered and a file
+        that ClickNick could not read at connect. If the pairing offers a workspace in the
+        folder for all PLCs, the form holds it, and Create Workspace makes it.
         """
         app = self._app
         session = app._session
@@ -832,11 +1215,20 @@ class WorkspaceController:
         session = app._session
         if session is None:
             return
+        home, home_error = self._workspace_home()
+        if home is None and home_error is None:
+            home = self._ask_workspace_home(app.root)
+            if app._session is not session:
+                return
+        self._pair_again(session, home.folder if home is not None else None, home_error)
+        if app._session is not session:
+            return
 
         config = session.pairing.config
-        session.pending_workspace = config
+        offer = session.pairing.offer if config is None else None
+        session.pending_workspace = config or offer
         app.mirror_project_selection_var.set(str(config.workspace_path) if config else "")
-        app.mirror_location_selection_var.set("")
+        app.mirror_location_selection_var.set(str(offer.workspace_path) if offer else "")
         app.workspace_setup_action_var.set("Use Workspace" if config else "Create Workspace")
         window = tk.Toplevel(app.root)
         window.title("Workspace")

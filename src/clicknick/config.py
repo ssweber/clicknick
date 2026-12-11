@@ -82,7 +82,23 @@ class AppSettings:
         """Save Redraw Ladder on Sync each time the user sets it in the Tools menu."""
         self._save(redraw_on_sync=self.redraw_on_sync)
 
-    def _save(self, **changes: bool) -> None:
+    @property
+    def workspace_home(self) -> settings_file.WorkspaceHome | None:
+        """Return where ClickNick makes a new workspace, or None if the user has not chosen.
+
+        Read the settings file each time, so a choice that another ClickNick saved counts.
+        If the file holds no choice, return this ClickNick's own. Raise UnreadableFileError
+        if the file exists and cannot be read. ClickNick then cannot tell what the user
+        chose, so it offers no workspace.
+        """
+        on_file = settings_file.read_workspace_home(self._settings_path)
+        return on_file if on_file is not None else self._saved.workspace_home
+
+    def set_workspace_home(self, home: settings_file.WorkspaceHome) -> None:
+        """Save *home* as where ClickNick makes a new workspace."""
+        self._save(workspace_home=home)
+
+    def _save(self, **changes: object) -> None:
         """Use *changes* from now on and write them to the settings file.
 
         Read the file again first and change only the values in *changes*. So another
@@ -98,6 +114,9 @@ class AppSettings:
             if on_file.redraw_on_sync is None
             else on_file.redraw_on_sync,
             redraw_notice_shown=on_file.redraw_notice_shown or own.redraw_notice_shown,
+            workspace_home=own.workspace_home
+            if on_file.workspace_home is None
+            else on_file.workspace_home,
         )
         self._saved = replace(own, **changes)
         saved = replace(merged, **changes)

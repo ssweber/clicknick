@@ -8,6 +8,18 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- **The folder that you pick is the workspace.** In Workspace setup, **Choose Folder...** replaces **Choose Location...**. 0.30.0 made a folder named `CasePacker Workspace` inside the folder that you picked. Pick the workspace folder itself, or make a new folder for it. If the folder holds files and is not a workspace, ClickNick refuses it: "Pick an empty folder or make a new one." 0.30.0 asked whether to use the files in it. The workspaces that 0.30.0 made keep working.
+
+### Added
+
+- **One folder for the workspaces of all your PLCs.** The first time you open **View/Setup Workspace...**, ClickNick asks where to create workspaces. If you choose **One folder for all my PLCs**, ClickNick asks "Add PLC "CasePacker" to your workspace folder?" when you open a project whose PLC has no workspace. Yes makes the workspace in a folder named for the PLC, such as `Documents\ClickNick\CasePacker`, and copies the temporary workspace into it. No keeps the temporary workspace, and ClickNick asks again the next time you open the project. If you choose **Let me choose a folder for each PLC**, you pick a folder for each project, as before. To change the answer, choose **Where to Create Workspaces...** in the Workspace's **Options** menu. Your existing workspaces stay where they are. [Help: Workspace files](https://pyrung.com/clicknick/help/#workspace-files)
+
+### Changed
+
+- **A second project file asks before it shares a workspace.** ClickNick records the project file name, such as `CasePacker.ckp`, in the workspace's `.clicknick.toml`. If you open another project file with the same PLC name, ClickNick asks whether it uses the same workspace. If you choose No, the project uses a temporary workspace until you choose a folder for it. 0.30.0 used the workspace without asking. A workspace that 0.30.0 made gets the name of the first project file that you open with it.
+
 ## v0.30.0 (2026-12-10)
 
 If you picked a workspace folder, the Simulator now saves each PLC data file that you load, with a note, as a **Bug**, **Startup** or **Recipe** state. Choose one from the **PLC Data...** menu to start the simulation from it. For a bug, ClickNick copies a prompt that asks your AI assistant to reproduce it in a failing test before it changes the program. For the whole loop, see [How-to: fix an operator-reported bug with an AI agent](https://pyrung.com/clicknick/how-to/fix-an-operator-bug-with-ai/). Review Changes also shows the current step in a strip on CLICK's own ladder. Read Breaking changes if you edited `src/plc` in a workspace that 0.29.0 wrote.

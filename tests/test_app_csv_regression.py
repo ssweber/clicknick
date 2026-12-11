@@ -76,6 +76,8 @@ def _session(click: ClickConnection = _MY_PROJECT):
 
 def _make_app_stub() -> ClickNickApp:
     app = ClickNickApp.__new__(ClickNickApp)
+    # The user has not chosen where ClickNick makes new workspaces
+    app.settings = SimpleNamespace(workspace_home=None)
     app._request_ui_refresh = MagicMock()
     app._session = _session()
     app._data = None
@@ -208,7 +210,7 @@ def test_project_change_loads_new_database_off_the_ui_thread(monkeypatch):
     app._data = DataSession(FakeAddressStore(is_database=True))
     app.instances_combobox = {}
     # Stub the pairing lookup so that the test does not read CLICK's folder.
-    monkeypatch.setattr(ConnectionSession, "load_workspace_pairing", lambda _self: None)
+    monkeypatch.setattr(ConnectionSession, "load_workspace_pairing", lambda _self, _home: None)
     app._connection._load_instance_database = MagicMock()
     app.nickname_manager.has_database_backend = lambda: True
 

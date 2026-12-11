@@ -80,6 +80,9 @@ _PERSISTENT = """\
 This folder is outside CLICK's temporary folder. When CLICK closes, the folder
 stays, with your tests and the backups. Every `clicknick-cli` command works on
 the workspace, whatever folder your terminal is in.
+
+The folder above this one may hold the workspaces of several PLCs. Run `uv` and
+`pytest` in this folder, not in the one above it.
 """
 
 _REST = """\

@@ -1,15 +1,23 @@
-"""ClickNick's settings file: Redraw Ladder on Sync and its one-time notice."""
+"""ClickNick's settings file: Redraw Ladder on Sync, its one-time notice and where new workspaces go."""
 
 from __future__ import annotations
 
 import json
 import logging
+from pathlib import Path
 
 import pytest
 
 from clicknick.config import AppSettings
 from clicknick.services import settings_file
-from clicknick.services.settings_file import SavedSettings, read_settings, write_settings
+from clicknick.services.settings_file import (
+    SavedSettings,
+    WorkspaceHome,
+    read_settings,
+    read_workspace_home,
+    write_settings,
+)
+from clicknick.services.unreadable_file import UnreadableFileError
 
 
 @pytest.mark.parametrize(
@@ -150,3 +158,109 @@ def test_a_failed_write_keeps_the_values_until_closing(tk_root, tmp_path, caplog
 
     assert not settings.redraw_notice_due
     assert "Could not save ClickNick's settings file" in caplog.text
+
+
+# -- Where new workspaces go ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "home",
+    [WorkspaceHome(), WorkspaceHome(Path("C:/Users/Engineer/Documents/ClickNick"))],
+    ids=["a folder for each PLC", "one folder for all PLCs"],
+)
+def test_the_workspace_home_reads_back(tmp_path, home) -> None:
+    path = tmp_path / "settings.json"
+
+    assert write_settings(SavedSettings(workspace_home=home), path)
+
+    assert read_settings(path) == SavedSettings(workspace_home=home)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["workspace_home"] == {"folder": str(home.folder) if home.folder else None}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [[], {"folder": 3}, {"folder": ""}, {}, "C:/ClickNick", None],
+    ids=["a list", "a number", "blank", "no folder key", "a string", "null"],
+)
+def test_a_workspace_home_of_the_wrong_kind_counts_as_never_chosen(tmp_path, value) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"workspace_home": value}), encoding="utf-8")
+
+    assert read_settings(path).workspace_home is None
+
+
+def test_choosing_the_workspace_home_keeps_the_other_settings(tk_root, tmp_path) -> None:
+    path = tmp_path / "settings.json"
+    settings = AppSettings(path)
+    settings.redraw_on_sync_var.set(False)
+    home = WorkspaceHome(tmp_path / "ClickNick")
+
+    settings.set_workspace_home(home)
+    settings.mark_redraw_notice_shown()
+
+    assert settings.workspace_home == home
+    assert read_settings(path) == SavedSettings(
+        redraw_on_sync=False, redraw_notice_shown=True, workspace_home=home
+    )
+
+
+def test_a_workspace_home_that_another_clicknick_chose_counts(tk_root, tmp_path) -> None:
+    path = tmp_path / "settings.json"
+    first = AppSettings(path)
+    second = AppSettings(path)
+    home = WorkspaceHome(tmp_path / "ClickNick")
+
+    second.set_workspace_home(home)
+    first.mark_redraw_notice_shown()
+
+    assert first.workspace_home == home
+    assert read_settings(path).workspace_home == home
+
+
+def test_a_missing_settings_file_holds_no_workspace_home(tmp_path) -> None:
+    assert read_workspace_home(tmp_path / "settings.json") is None
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        ("", "the file is empty"),
+        ("{", "the file is not valid JSON"),
+        ("[]", "the file holds no settings"),
+        ('{"workspace_home": {"folder": 3}}', "workspace_home names no folder"),
+    ],
+    ids=["empty", "not JSON", "not an object", "the wrong kind"],
+)
+def test_a_settings_file_that_cannot_be_read_never_counts_as_no_choice(
+    tk_root, tmp_path, content, reason
+) -> None:
+    """ClickNick offers to make a workspace only once it knows what the user chose."""
+    path = tmp_path / "settings.json"
+    path.write_text(content, encoding="utf-8")
+    settings = AppSettings(path)
+
+    with pytest.raises(UnreadableFileError, match=reason):
+        read_workspace_home(path)
+    with pytest.raises(UnreadableFileError):
+        _ = settings.workspace_home
+
+
+def test_a_settings_file_that_another_program_holds_open_cannot_be_read(
+    monkeypatch, tmp_path
+) -> None:
+    path = tmp_path / "settings.json"
+    assert write_settings(SavedSettings(workspace_home=WorkspaceHome(tmp_path)), path)
+    read_text = Path.read_text
+
+    def held_open(self: Path, *args, **kwargs):
+        if self == path:
+            raise PermissionError(13, "Being used by another process", str(self), 32)
+        return read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", held_open)
+
+    with pytest.raises(UnreadableFileError) as raised:
+        read_workspace_home(path)
+    assert raised.value.path == path
+    assert not raised.value.damaged

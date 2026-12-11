@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,6 +23,7 @@ from .project_workspace import (
     workspace_writing,
 )
 from .pyrung_pin import pin_workspace_pyrung
+from .unreadable_file import UnreadableFileError, path_is_absent, read_text_if_present
 from .workspace_guide import GUIDE_FILES, write_guides
 
 SIDECAR_NAME = ".clicknick.toml"
@@ -67,10 +69,32 @@ class ProjectWorkspaceConfig:
 
     plc_name: str
     workspace_path: Path
+    # The file names, with .ckp, of the CLICK projects that use this workspace. A sidecar
+    # that an older ClickNick wrote names none. The PLC name and the folder identify the
+    # workspace, so two configs that differ only here are equal.
+    project_files: tuple[str, ...] = field(default=(), compare=False)
 
     @property
     def sidecar_path(self) -> Path:
         return sidecar_path_for(self.workspace_path)
+
+    def serves(self, project_file: str) -> bool:
+        """Return True if the project *project_file* may use this workspace without asking.
+
+        That is the case when the sidecar names *project_file*, or names no project file.
+        Windows file names ignore case, so the names are compared with ``casefold()``.
+        """
+        if not self.project_files:
+            return True
+        return project_file.casefold() in {name.casefold() for name in self.project_files}
+
+    def with_project_file(self, project_file: str) -> ProjectWorkspaceConfig:
+        """Return this config with *project_file* added to its project files."""
+        if self.project_files and self.serves(project_file):
+            return self
+        return ProjectWorkspaceConfig(
+            self.plc_name, self.workspace_path, (*self.project_files, project_file)
+        )
 
 
 @dataclass(frozen=True)
@@ -93,17 +117,106 @@ class WorkspaceDirectoryInfo:
     last_backup_at: dt.datetime | None
 
 
-def workspace_path_for_selection(selection: Path, plc_name: str) -> Path:
-    """Resolve a selected home to ``<PLC name> Workspace``."""
+# The names that Windows keeps for devices. A folder cannot have one of these names.
+_RESERVED_FOLDER_NAMES = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"com{number}" for number in range(1, 10)}
+    | {f"lpt{number}" for number in range(1, 10)}
+)
+
+
+def workspace_folder_name(plc_name: str) -> str:
+    """Return the name of the folder for *plc_name*'s workspace in a folder for all PLCs.
+
+    A PLC name holds only letters, digits, ``_``, ``-`` and spaces (``validate_click_name``).
+    Each space becomes ``-``, so that a shell command needs no quotes around the path.
+    Raise ValueError if the name is not a valid PLC name, or if Windows keeps the folder name
+    for a device.
+    """
     is_valid, error = validate_click_name(plc_name)
     if not is_valid:
         raise ValueError(error)
-    selection = _normalized(selection)
-    return selection / f"{plc_name.strip()} Workspace"
+    name = plc_name.strip().replace(" ", "-")
+    if name.casefold() in _RESERVED_FOLDER_NAMES:
+        raise ValueError(
+            f'Windows keeps the name "{name}" for a device, so no folder can have it. '
+            "ClickNick cannot make this PLC's workspace in the folder for all PLCs. Choose a "
+            "folder in Workspace > View/Setup Workspace, or rename the PLC in CLICK."
+        )
+    return name
 
 
-def save_project_workspace_config(config: ProjectWorkspaceConfig) -> Path:
-    """Atomically write a PLC-owned active-workspace configuration."""
+def default_workspace_home() -> Path:
+    """Return ``ClickNick`` in the user's Documents folder."""
+    documents: Path | None = None
+    try:
+        import ctypes
+
+        buffer = ctypes.create_unicode_buffer(260)
+        # CSIDL_PERSONAL is the Documents folder, wherever the user has moved it.
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buffer) == 0:
+            documents = Path(buffer.value)
+    except (AttributeError, OSError):
+        documents = None
+    return (documents or Path.home() / "Documents") / "ClickNick"
+
+
+def folder_holds_files(folder: Path) -> bool:
+    """Return True if *folder* exists and is not empty.
+
+    Return False only if the folder is empty or does not exist (FileNotFoundError). Raise
+    OSError if it cannot be listed for any other reason.
+    """
+    try:
+        with os.scandir(folder) as entries:
+            return any(True for _entry in entries)
+    except FileNotFoundError:
+        return False
+
+
+def _toml_string(value: str) -> str:
+    """Return *value* as a TOML basic string.
+
+    JSON escapes the quote, the backslash and every control character below U+0020, as
+    TOML needs. TOML also forbids DEL (U+007F) in a basic string, so it is escaped too.
+    Every other character is written as it is. With ``ensure_ascii=True``, JSON would write
+    a character outside the Basic Multilingual Plane as a pair of surrogate escapes, which
+    TOML rejects.
+    """
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def _staging_path(target: Path) -> Path:
+    """Return a staging file for *target* that no other process or thread writes."""
+    return target.with_name(f"{target.name}.{os.getpid()}-{threading.get_ident()}.staging")
+
+
+def _write_durably(target: Path, text: str) -> None:
+    """Replace *target* with *text*, written to the disk first.
+
+    Write a staging file, flush it and ``os.fsync`` it, then replace *target* with it. A
+    crash or a power cut then leaves either the old file or the new one, never an empty
+    one. If the write fails, remove the staging file and leave *target* as it was.
+    """
+    staging = _staging_path(target)
+    try:
+        with staging.open("w", encoding="utf-8", newline="\n") as file:
+            file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
+        staging.replace(target)
+    except BaseException:
+        staging.unlink(missing_ok=True)
+        raise
+
+
+def save_project_workspace_config(config: ProjectWorkspaceConfig, *, create: bool = False) -> Path:
+    """Atomically write a PLC-owned active-workspace configuration.
+
+    If *create* is True, write the sidecar only if it does not exist yet, and raise
+    FileExistsError if it does. The check and the write are one step for Windows, so
+    another process that makes the sidecar at the same moment cannot share the folder.
+    """
     is_valid, error = validate_click_name(config.plc_name)
     if not is_valid:
         raise ValueError(error)
@@ -116,23 +229,73 @@ def save_project_workspace_config(config: ProjectWorkspaceConfig) -> Path:
         "version = 1",
         "",
         "[plc]",
-        f"name = {json.dumps(config.plc_name.strip())}",
+        f"name = {_toml_string(config.plc_name.strip())}",
     ]
+    if config.project_files:
+        # The CLICK projects that use this workspace. Older ClickNick releases read version 1
+        # and ignore this key, so the version stays 1.
+        files = ", ".join(_toml_string(name) for name in config.project_files)
+        lines.append(f"project_files = [{files}]")
     lines.append("")
 
-    staging = sidecar.with_suffix(f"{sidecar.suffix}.staging")
-    staging.write_text("\n".join(lines), encoding="utf-8")
-    staging.replace(sidecar)
+    if create:
+        with sidecar.open("x", encoding="utf-8", newline="\n") as file:
+            file.write("\n".join(lines))
+            file.flush()
+            os.fsync(file.fileno())
+        return sidecar
+    _write_durably(sidecar, "\n".join(lines))
     return sidecar
 
 
 def load_project_workspace_config(sidecar: Path) -> ProjectWorkspaceConfig:
-    """Load and validate a PLC-owned workspace sidecar."""
+    """Load and validate a PLC-owned workspace sidecar.
+
+    Raise ValueError if the sidecar does not exist or cannot be read. ``read_sidecar`` tells
+    the two apart.
+    """
     sidecar = _normalized(sidecar)
     if sidecar.name.casefold() != SIDECAR_NAME.casefold():
         raise ValueError(f"not a ClickNick project sidecar: {sidecar}")
     try:
-        data = tomllib.loads(sidecar.read_text(encoding="utf-8"))
+        text = read_text_if_present(sidecar)
+    except UnreadableFileError as exc:
+        raise ValueError(_unreadable_sidecar(sidecar)) from exc
+    if text is None:
+        raise ValueError(_unreadable_sidecar(sidecar))
+    return _parse_sidecar(sidecar, text)
+
+
+def read_sidecar(sidecar: Path) -> ProjectWorkspaceConfig | None:
+    """Return the workspace that *sidecar* describes, or None if the sidecar does not exist.
+
+    Only FileNotFoundError counts as "does not exist". Raise UnreadableFileError if the
+    sidecar exists, or may exist, and cannot be read or holds no workspace that this
+    ClickNick can read.
+    """
+    sidecar = _normalized(sidecar)
+    if sidecar.name.casefold() != SIDECAR_NAME.casefold():
+        raise UnreadableFileError(sidecar, f"it is not a {SIDECAR_NAME} file", damaged=True)
+    text = read_text_if_present(sidecar)
+    if text is None:
+        return None
+    try:
+        return _parse_sidecar(sidecar, text)
+    except ValueError as exc:
+        raise UnreadableFileError(
+            sidecar, "the file is damaged, or a newer ClickNick wrote it", damaged=True
+        ) from exc
+
+
+def _unreadable_sidecar(sidecar: Path) -> str:
+    """Return the message that refuses *sidecar* as the sidecar of a workspace."""
+    return f"Could not read {sidecar}. Choose a folder that ClickNick set up as a workspace."
+
+
+def _parse_sidecar(sidecar: Path, text: str) -> ProjectWorkspaceConfig:
+    """Return the workspace that *text*, read from *sidecar*, describes. Raise ValueError if none."""
+    try:
+        data = tomllib.loads(text)
         if data.get("version") != 1:
             raise ValueError(f"{sidecar} has a version that this ClickNick cannot read.")
         plc_name = data["plc"]["name"]
@@ -141,14 +304,18 @@ def load_project_workspace_config(sidecar: Path) -> ProjectWorkspaceConfig:
         is_valid, error = validate_click_name(plc_name)
         if not is_valid:
             raise ValueError(error)
-    except (KeyError, OSError, TypeError, UnicodeError, tomllib.TOMLDecodeError) as exc:
-        raise ValueError(
-            f"Could not read {sidecar}. Choose a folder that ClickNick set up as a workspace."
-        ) from exc
+        project_files = data["plc"].get("project_files", [])
+        if not isinstance(project_files, list) or not all(
+            isinstance(name, str) for name in project_files
+        ):
+            raise ValueError(f"In {sidecar}, plc.project_files must be a list of file names.")
+    except (AttributeError, KeyError, TypeError, tomllib.TOMLDecodeError) as exc:
+        raise ValueError(_unreadable_sidecar(sidecar)) from exc
 
     return ProjectWorkspaceConfig(
         plc_name=plc_name.strip(),
         workspace_path=sidecar.parent,
+        project_files=tuple(project_files),
     )
 
 
@@ -159,30 +326,68 @@ def default_locator_path() -> Path:
     return root / "ClickNick" / "project-sidecars.json"
 
 
-def _read_locator(locator_path: Path) -> tuple[list[Path], dict[str, Path]]:
+@dataclass
+class _Locator:
+    """What ``project-sidecars.json`` holds."""
+
+    sidecars: list[Path] = field(default_factory=list)
+    # The user's workspace for each PLC name, keyed by the name in casefold()
+    preferred: dict[str, Path] = field(default_factory=dict)
+    # The PLC name in each sidecar, as ClickNick last read it. A locator that an older
+    # ClickNick wrote has none.
+    names: dict[Path, str] = field(default_factory=dict)
+
+
+def _read_locator(locator_path: Path) -> _Locator:
+    """Return what the locator at *locator_path* holds. A locator that does not exist holds nothing.
+
+    Raise UnreadableFileError if the locator exists, or may exist, and cannot be read. Raise
+    it too if the file holds anything but ClickNick's list of sidecars, its preferred
+    sidecars and its PLC names. Such a file may still record a workspace, so it never
+    counts as empty.
+    """
+    text = read_text_if_present(locator_path)
+    if text is None:
+        return _Locator()
     try:
-        data = json.loads(locator_path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            return [], {}
-        values = data.get("sidecars", [])
-        if not isinstance(values, list):
-            return [], {}
-        preferred_values = data.get("preferred", {})
-        preferred = (
-            {
-                key: _normalized(Path(value))
-                for key, value in preferred_values.items()
-                if isinstance(key, str) and isinstance(value, str)
-            }
-            if isinstance(preferred_values, dict)
-            else {}
+        data = json.loads(text)
+    except (ValueError, RecursionError) as exc:  # A deeply nested file raises RecursionError
+        reason = "the file is empty" if not text.strip() else "the file is not valid JSON"
+        raise UnreadableFileError(locator_path, reason, damaged=True) from exc
+    damaged = UnreadableFileError(
+        locator_path, "the file does not hold ClickNick's list of workspaces", damaged=True
+    )
+    if not isinstance(data, dict):
+        raise damaged
+    sidecars = data.get("sidecars", [])
+    preferred = data.get("preferred", {})
+    names = data.get("plc_names", {})
+    if not (
+        isinstance(sidecars, list)
+        and all(isinstance(value, str) for value in sidecars)
+        and isinstance(preferred, dict)
+        and all(isinstance(value, str) for value in preferred.values())
+        and isinstance(names, dict)
+        and all(isinstance(value, str) for value in names.values())
+    ):
+        raise damaged
+    try:
+        return _Locator(
+            [_normalized(Path(value)) for value in sidecars],
+            {key: _normalized(Path(value)) for key, value in preferred.items()},
+            {_normalized(Path(key)): value for key, value in names.items()},
         )
-        return (
-            [_normalized(Path(value)) for value in values if isinstance(value, str)],
-            preferred,
-        )
-    except (OSError, TypeError, ValueError):
-        return [], {}
+    except (OSError, ValueError) as exc:
+        raise damaged from exc
+
+
+def check_locator_readable() -> None:
+    """Raise UnreadableFileError if the locator exists and cannot be read.
+
+    Workspace setup calls this before it writes a sidecar. ``remember_project_sidecar``
+    would refuse to write the locator afterwards, and the sidecar would be left behind.
+    """
+    _read_locator(_normalized(default_locator_path()))
 
 
 def remember_project_sidecar(
@@ -190,13 +395,37 @@ def remember_project_sidecar(
     locator_path: Path | None = None,
     *,
     preferred_for: str | None = None,
+    forget_missing: bool = True,
 ) -> Path:
-    """Remember where a sidecar lives without duplicating its configuration."""
+    """Remember where a sidecar lives without duplicating its configuration.
+
+    Read the locator again first and keep what it holds. Also record the PLC name of each
+    sidecar that can be read. If *forget_missing* is True, forget each sidecar that does
+    not exist (``path_is_absent``). Workspace setup does that when the user applies a
+    choice. ClickNick passes False when it writes the locator by itself, so a workspace on
+    a drive that is not connected stays known.
+
+    If the locator exists and cannot be read, raise UnreadableFileError and write nothing.
+    The file may record workspaces that a new locator would forget. The new locator is
+    flushed to the disk before it replaces the old one (``_write_durably``).
+    """
     locator_path = _normalized(locator_path or default_locator_path())
     sidecar = _normalized(sidecar)
-    known_paths, preferred = _read_locator(locator_path)
-    known = {path for path in known_paths if path.is_file()}
+    locator = _read_locator(locator_path)
+    if forget_missing:
+        known = {path for path in locator.sidecars if not path_is_absent(path)}
+    else:
+        known = set(locator.sidecars)
     known.add(sidecar)
+    names = {path: name for path, name in locator.names.items() if path in known}
+    for path in known:
+        try:
+            config = read_sidecar(path)
+        except UnreadableFileError:
+            continue
+        if config is not None:
+            names[path] = config.plc_name
+    preferred = locator.preferred
     if preferred_for:
         preferred[preferred_for.strip().casefold()] = sidecar
     locator_path.parent.mkdir(parents=True, exist_ok=True)
@@ -204,31 +433,39 @@ def remember_project_sidecar(
         "version": 1,
         "sidecars": [str(path) for path in sorted(known)],
         "preferred": {key: str(path) for key, path in sorted(preferred.items())},
+        # Older ClickNick releases ignore this key and drop it when they write the file.
+        "plc_names": {str(path): name for path, name in sorted(names.items())},
     }
-    staging = locator_path.with_suffix(f"{locator_path.suffix}.staging")
-    staging.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    staging.replace(locator_path)
+    _write_durably(locator_path, json.dumps(payload, indent=2) + "\n")
     return locator_path
+
+
+def _read_workspaces(plc_name: str, sidecars: list[Path]) -> dict[Path, ProjectWorkspaceConfig]:
+    """Return the workspace of each sidecar in *sidecars* that names *plc_name*.
+
+    Skip a sidecar that does not exist. Raise UnreadableFileError if one exists, or may
+    exist, and cannot be read.
+    """
+    key = plc_name.strip().casefold()
+    found: dict[Path, ProjectWorkspaceConfig] = {}
+    for sidecar in sidecars:
+        config = read_sidecar(sidecar)
+        if config is not None and config.plc_name.casefold() == key:
+            found[sidecar] = config
+    return found
 
 
 def find_project_configs(
     plc_name: str,
     locator_path: Path | None = None,
 ) -> list[ProjectWorkspaceConfig]:
-    """Return known valid sidecars matching a connected PLC name."""
-    locator_path = _normalized(locator_path or default_locator_path())
-    matches: list[ProjectWorkspaceConfig] = []
-    sidecars, _ = _read_locator(locator_path)
-    for sidecar in sidecars:
-        if not sidecar.is_file():
-            continue
-        try:
-            config = load_project_workspace_config(sidecar)
-        except ValueError:
-            continue
-        if config.plc_name.casefold() == plc_name.strip().casefold():
-            matches.append(config)
-    return matches
+    """Return the workspaces for *plc_name* among the sidecars that the locator lists.
+
+    Skip a sidecar that does not exist. Raise UnreadableFileError if the locator or a
+    listed sidecar exists and cannot be read.
+    """
+    locator = _read_locator(_normalized(locator_path or default_locator_path()))
+    return list(_read_workspaces(plc_name, locator.sidecars).values())
 
 
 def preferred_project_config(
@@ -236,13 +473,84 @@ def preferred_project_config(
     configs: list[ProjectWorkspaceConfig],
     locator_path: Path | None = None,
 ) -> ProjectWorkspaceConfig | None:
-    """Return the user's remembered choice when it remains a valid match."""
+    """Return the user's remembered choice when it remains a valid match.
+
+    Raise UnreadableFileError if the locator exists and cannot be read.
+    """
     locator_path = _normalized(locator_path or default_locator_path())
-    _, preferred = _read_locator(locator_path)
-    preferred_path = preferred.get(plc_name.strip().casefold())
+    preferred_path = _read_locator(locator_path).preferred.get(plc_name.strip().casefold())
     if preferred_path is None:
         return None
     return next((config for config in configs if config.sidecar_path == preferred_path), None)
+
+
+def drive_is_connected(path: Path) -> bool:
+    """Return True if the drive or network share that holds *path* exists.
+
+    The drive is the root of *path*, such as ``E:\\`` or ``\\\\server\\share\\``. A path with no
+    drive counts as connected.
+    """
+    return not path.anchor or os.path.exists(path.anchor)
+
+
+def _drive_name(path: Path) -> str:
+    """Return the drive of *path* as a user reads it: "drive E:" or "the network share \\\\server\\share"."""
+    if path.drive.startswith("\\\\"):
+        return f"the network share {path.drive}"
+    return f"drive {path.drive}"
+
+
+def unreachable_message(plc_name: str, sidecar: Path, *, recorded: bool) -> str:
+    """Return why ClickNick pairs no workspace for *plc_name* while *sidecar* cannot be reached.
+
+    *recorded* is True when the locator records *sidecar* as the workspace of *plc_name*.
+    Otherwise the locator does not say whose workspace it is, so it may be this PLC's. The
+    message says whether the drive or network share is not connected, the folder does not
+    exist, or the folder holds no sidecar.
+    """
+    plc = plc_name.strip()
+    workspace = sidecar.parent
+    find = (
+        "If you moved the workspace, click Find Existing... in Workspace > View/Setup "
+        "Workspace and pick its folder."
+    )
+    if not drive_is_connected(workspace):
+        drive = _drive_name(workspace)
+        problem = (
+            f"The folder {workspace} is on {drive}. {drive[0].upper()}{drive[1:]} is not connected."
+        )
+        fix = f"Connect {drive}, then click Find Existing... in Workspace > View/Setup Workspace."
+    elif not workspace.is_dir():
+        problem, fix = f"The folder {workspace} does not exist.", find
+    else:
+        problem, fix = f"The folder {workspace} holds no {SIDECAR_NAME}.", find
+    if recorded:
+        return (
+            f'ClickNick cannot reach the workspace of PLC "{plc}". {problem} {fix} To use '
+            "another folder, click Choose Folder... there."
+        )
+    return (
+        f'ClickNick cannot reach a workspace that may belong to PLC "{plc}". {problem} {fix} '
+        "To make a workspace for this PLC instead, click Choose Folder... there."
+    )
+
+
+def unreadable_message(plc_name: str | None, exc: UnreadableFileError) -> str:
+    """Return why *plc_name* has no workspace while the file in *exc* cannot be read."""
+    plc = f'PLC "{plc_name.strip()}"' if plc_name else "this PLC"
+    if exc.damaged:
+        fix = "Repair or delete the file."
+    else:
+        fix = "If another program has the file open, close it."
+    return (
+        f"{exc}. ClickNick needs that file to tell whether {plc} has a workspace, so this "
+        f"project uses a temporary workspace. {fix} Then open Workspace > View/Setup Workspace "
+        "to try again."
+    )
+
+
+class WorkspaceTakenError(ValueError):
+    """Raised when a workspace's sidecar names another PLC by the time ClickNick writes it."""
 
 
 @dataclass
@@ -253,15 +561,339 @@ class WorkspacePairing:
     config: ProjectWorkspaceConfig | None = None
     # Every known workspace for the project's PLC name
     matches: list[ProjectWorkspaceConfig] = field(default_factory=list)
-    # Why no workspace was paired although some are known
+    # Why no workspace was paired, or why ClickNick offers none
     error: str | None = None
+    # The workspace for the PLC name that was made for another project file. ClickNick asks
+    # the user whether this project uses it too. Until the user answers, config is None and
+    # the session builds nothing.
+    unconfirmed: ProjectWorkspaceConfig | None = None
+    # The workspace that ClickNick offers to make in the folder for all PLCs. Its folder is
+    # new or empty, and its sidecar does not exist yet. ClickNick asks the user once, when
+    # the session opens (WorkspaceController.ask_to_add_workspace).
+    offer: ProjectWorkspaceConfig | None = None
 
 
-def pair_workspace(plc_name: str | None) -> WorkspacePairing:
-    """Pair the user's preferred workspace for *plc_name*. Without a name, pair none."""
+def pair_workspace(
+    plc_name: str | None,
+    project_file: str,
+    home: Path | None = None,
+    home_error: UnreadableFileError | None = None,
+) -> WorkspacePairing:
+    """Pair the workspace for *plc_name*, or offer to make one in *home*. Without a name, pair none.
+
+    *project_file* is the connected project's file name, with .ckp. *home* is the folder
+    that holds a folder for each PLC, or None when the user picks a folder for each PLC.
+    *home_error* is the error that ClickNick got when it read which of the two the user
+    chose (``AppSettings.workspace_home``). *home* is then None.
+
+    Pairing and offering follow two rules (``_survey`` reads the records):
+
+    - **Pairing.** A sidecar that cannot be read, or that names another PLC, is skipped. If
+      a readable workspace for *plc_name* is found, it is paired (``_pair_found``), whatever
+      else cannot be read.
+    - **Offering.** If none is found, the pairing offers ``<home>/<PLC folder>`` only when
+      ClickNick can tell that the PLC has no workspace. The locator and the settings file
+      must read, ClickNick must reach every sidecar that may hold this PLC's workspace
+      (``_survey``), and the PLC's folder in *home* must be new or empty. Otherwise the pairing's error
+      names the file or the folder, and nothing is offered.
+
+    Nothing is made here. The user's Yes makes the offered workspace (``make_home_workspace``).
+    """
     if not plc_name:
         return WorkspacePairing()
-    matches = find_project_configs(plc_name)
+    try:
+        locator, found, blocker = _survey(plc_name, home)
+    except UnreadableFileError as exc:
+        return WorkspacePairing(error=unreadable_message(plc_name, exc))
+    if found:
+        return _pair_found(plc_name, project_file, locator, found)
+    if blocker is not None:
+        return WorkspacePairing(error=blocker)
+    if home_error is not None:
+        return WorkspacePairing(error=unreadable_message(plc_name, home_error))
+    if home is None:
+        return WorkspacePairing()
+    try:
+        offer, exists = _home_workspace(home, plc_name)
+    except UnreadableFileError as exc:
+        return WorkspacePairing(error=unreadable_message(plc_name, exc))
+    except ValueError as exc:
+        return WorkspacePairing(error=str(exc))
+    except OSError as exc:
+        return WorkspacePairing(
+            error=f"ClickNick could not look in {home} for this PLC's folder: {exc}"
+        )
+    if exists:
+        # Another ClickNick made the workspace after _survey read the folder.
+        return _pair_found(plc_name, project_file, locator, {offer.sidecar_path: offer})
+    return WorkspacePairing(offer=offer)
+
+
+def _home_sidecar(home: Path | None, plc_name: str) -> list[Path]:
+    """Return the sidecar of ``<home>/<PLC folder>`` in a list, or no sidecar.
+
+    Return none without *home*, or when *plc_name* can have no folder there.
+    """
+    if home is None:
+        return []
+    try:
+        return [sidecar_path_for(home / workspace_folder_name(plc_name))]
+    except ValueError:
+        return []
+
+
+def _survey(
+    plc_name: str, home: Path | None
+) -> tuple[_Locator, dict[Path, ProjectWorkspaceConfig], str | None]:
+    """Read every record of a workspace for *plc_name*.
+
+    Return the locator, the readable workspaces for *plc_name* by sidecar, and why ClickNick
+    cannot tell that *plc_name* has no workspace (None if it can tell). Raise
+    UnreadableFileError if the locator exists and cannot be read.
+
+    The locator records a workspace for the PLC in two places: the user's preferred
+    workspace for the name, and the PLC name that it records for a sidecar. Workspace setup,
+    or an older ClickNick, may have dropped a missing sidecar from the list of sidecars and
+    kept these. The function reads each of these sidecars, each sidecar in the list, and,
+    with *home*, the sidecar in ``<home>/<PLC folder>``.
+
+    A sidecar that does not exist (FileNotFoundError), or that cannot be read, may hold this
+    PLC's workspace. It stops the offer unless the locator records it as another PLC's: the
+    locator names another PLC for it, or it is another PLC's preferred workspace. A sidecar
+    in *home* that does not exist stops nothing, because that is where ClickNick would make
+    the workspace. The reason names the first such sidecar, this PLC's own record first
+    (``unreachable_message``, ``unreadable_message``).
+
+    The only write is to the locator, when a sidecar in its list reads and the locator
+    records no PLC name for it, as in a locator that 0.30.0 wrote. ClickNick records the
+    name then, so the sidecar stops no offer for another PLC once it is missing.
+    """
+    key = plc_name.strip().casefold()
+    locator = _read_locator(_normalized(default_locator_path()))
+    recorded = [locator.preferred[key]] if key in locator.preferred else []
+    recorded += [path for path, name in locator.names.items() if name.casefold() == key]
+    candidates = list(dict.fromkeys([*recorded, *locator.sidecars, *_home_sidecar(home, plc_name)]))
+    listed = {*recorded, *locator.sidecars}
+    # The sidecars that the locator records for some PLC. Those that are not in recorded
+    # belong to another PLC.
+    owned = {*locator.names, *locator.preferred.values()}
+    found: dict[Path, ProjectWorkspaceConfig] = {}
+    unnamed: list[Path] = []
+    blocker: str | None = None
+    for sidecar in candidates:
+        problem: UnreadableFileError | None = None
+        try:
+            config = read_sidecar(sidecar)
+        except UnreadableFileError as exc:
+            config, problem = None, exc
+        if config is not None:
+            if config.plc_name.casefold() == key:
+                found[sidecar] = config
+            if sidecar in locator.sidecars and sidecar not in locator.names:
+                unnamed.append(sidecar)
+            continue
+        if problem is None and sidecar not in listed:
+            continue
+        if blocker is not None:
+            continue
+        if sidecar not in recorded and sidecar in owned:
+            continue
+        if problem is None or not drive_is_connected(sidecar):
+            blocker = unreachable_message(plc_name, sidecar, recorded=sidecar in recorded)
+        else:
+            blocker = unreadable_message(plc_name, problem)
+    if unnamed:
+        try:
+            # remember_project_sidecar records the PLC name of every sidecar that reads.
+            remember_project_sidecar(unnamed[0], forget_missing=False)
+        except (OSError, UnreadableFileError):
+            # The next connect tries again.
+            pass
+    return locator, found, blocker
+
+
+def _pair_found(
+    plc_name: str,
+    project_file: str,
+    locator: _Locator,
+    found: dict[Path, ProjectWorkspaceConfig],
+) -> WorkspacePairing:
+    """Pair one of *found*, the readable workspaces for *plc_name* by sidecar.
+
+    - A sidecar for *plc_name* that the locator's list leaves out is added to it, without
+      forgetting any other.
+    - The workspaces are then paired (``_pair_known``). A workspace whose sidecar names
+      other project files and not *project_file* is returned as ``unconfirmed``, for the
+      user to answer. If its sidecar names no project file, *project_file* is recorded in
+      it. If ClickNick cannot record it, the workspace is returned as ``unconfirmed`` too, so
+      no second project file shares it unasked. If the sidecar names another PLC by then,
+      the pairing's error says so.
+    """
+    for sidecar in found:
+        if sidecar not in locator.sidecars:
+            try:
+                remember_project_sidecar(sidecar, forget_missing=False)
+            except (OSError, UnreadableFileError):
+                # The workspace is paired all the same. The locator stays as it was, and
+                # the next connect adds the sidecar again.
+                pass
+    key = plc_name.strip().casefold()
+    pairing = _pair_known(list(found.values()), project_file, locator.preferred.get(key))
+    config = pairing.config
+    if config is None:
+        return pairing
+    if not config.serves(project_file):
+        return WorkspacePairing(None, pairing.matches, unconfirmed=config)
+    if config.project_files:
+        return pairing
+    try:
+        recorded_config = record_project_file(config, project_file, claim=True)
+    except WorkspaceTakenError as exc:
+        return WorkspacePairing(None, pairing.matches, error=_taken_message(exc))
+    if recorded_config is None or not recorded_config.serves(project_file):
+        unconfirmed = recorded_config or config
+        matches = _replace_match(pairing.matches, unconfirmed)
+        return WorkspacePairing(None, matches, unconfirmed=unconfirmed)
+    return WorkspacePairing(recorded_config, _replace_match(pairing.matches, recorded_config))
+
+
+def _taken_message(exc: WorkspaceTakenError) -> str:
+    """Return the Workspace group's text when the paired workspace now belongs to another PLC."""
+    return f"{exc} Choose a folder for this project in Workspace > View/Setup Workspace."
+
+
+def _replace_match(
+    matches: list[ProjectWorkspaceConfig], config: ProjectWorkspaceConfig
+) -> list[ProjectWorkspaceConfig]:
+    """Return *matches* with *config* in place of the config for the same sidecar."""
+    return [config if match.sidecar_path == config.sidecar_path else match for match in matches]
+
+
+def record_project_file(
+    config: ProjectWorkspaceConfig, project_file: str, *, claim: bool = False
+) -> ProjectWorkspaceConfig | None:
+    """Add *project_file* to the sidecar of *config*, and return the config that it holds.
+
+    Read the sidecar again under the workspace's lock first, so a project file that another
+    connection recorded meanwhile stays. If *claim* is True, add *project_file* only while
+    the sidecar names no project file. If the sidecar names others by then, return what it
+    holds and write nothing. Return None if the sidecar cannot be read or written, or if a
+    build holds the workspace's lock. Raise WorkspaceTakenError if the sidecar names another
+    PLC by then.
+    """
+    try:
+        with workspace_writing(config.workspace_path):
+            current = load_project_workspace_config(config.sidecar_path)
+            if current.plc_name.casefold() != config.plc_name.casefold():
+                raise WorkspaceTakenError(
+                    f'{config.workspace_path} is now the workspace of PLC "{current.plc_name}".'
+                )
+            if claim and current.project_files and not current.serves(project_file):
+                return current
+            updated = current.with_project_file(project_file)
+            if updated is not current:
+                save_project_workspace_config(updated)
+            return updated
+    except WorkspaceTakenError:
+        raise
+    except (OSError, ValueError):
+        return None
+
+
+def _holds_files_message(workspace: Path) -> str:
+    """Return why ClickNick makes no workspace in *workspace*, a folder that holds files."""
+    return (
+        f"{workspace} already holds files, so ClickNick cannot make this PLC's workspace there. "
+        "Empty that folder, or choose another in Workspace > View/Setup Workspace."
+    )
+
+
+def _home_workspace(home: Path, plc_name: str) -> tuple[ProjectWorkspaceConfig, bool]:
+    """Return the workspace for *plc_name* in ``<home>/<PLC folder>``, and True if it exists.
+
+    If the folder holds the sidecar of a workspace for *plc_name*, return that workspace. If
+    the folder is new or empty, return a config whose sidecar does not exist yet. Raise
+    ValueError, with a message for the Workspace group, if ClickNick may not make the
+    workspace there: Windows keeps the folder name for a device, the folder holds other
+    files, or its sidecar names another PLC. Raise UnreadableFileError if the sidecar
+    exists and cannot be read. Raise OSError if the folder cannot be listed.
+    """
+    workspace = _normalized(home / workspace_folder_name(plc_name))
+    found = read_sidecar(sidecar_path_for(workspace))
+    if found is not None:
+        if found.plc_name.casefold() != plc_name.strip().casefold():
+            raise ValueError(
+                f'{workspace} is the workspace of PLC "{found.plc_name}", so ClickNick cannot '
+                f'make the workspace of "{plc_name.strip()}" there. Choose another folder in '
+                "Workspace > View/Setup Workspace."
+            )
+        return found, True
+    if folder_holds_files(workspace):
+        raise ValueError(_holds_files_message(workspace))
+    return ProjectWorkspaceConfig(plc_name.strip(), workspace), False
+
+
+def make_home_workspace(offer: ProjectWorkspaceConfig, project_file: str) -> ProjectWorkspaceConfig:
+    """Make the workspace that ``pair_workspace`` offered, and return it.
+
+    The user said Yes to *offer*, the PLC's folder in the folder for all PLCs. Check the
+    folder again, because files or a workspace may have arrived since the offer. Make the
+    workspace only if the folder is new or empty, and record *project_file* in its sidecar.
+
+    Raise ValueError, with a message for the user, if ClickNick may not make the workspace
+    there (``_home_workspace``), if the folder holds a workspace by then, or if a build
+    holds the folder's lock (``WorkspaceBusyError``). Raise UnreadableFileError if the
+    folder's sidecar exists and cannot be read. Raise OSError if the folder cannot be listed
+    or written.
+
+    The write holds the workspace's lock (``workspace_writing``), which keeps out the other
+    threads of this ClickNick. The sidecar is created only if it does not exist, which keeps
+    out another ClickNick (``save_project_workspace_config(create=True)``).
+    """
+    home = offer.workspace_path.parent
+    config, exists = _home_workspace(home, offer.plc_name)
+    workspace = config.workspace_path
+    taken = ValueError(
+        f"{workspace} became a workspace while ClickNick asked, so ClickNick made none there. "
+        "If it is this PLC's workspace, click Find Existing... in Workspace > View/Setup "
+        "Workspace to use it."
+    )
+    if exists:
+        raise taken
+    config = config.with_project_file(project_file)
+    with workspace_writing(workspace):
+        if folder_holds_files(workspace):
+            raise ValueError(_holds_files_message(workspace))
+        workspace.mkdir(parents=True, exist_ok=True)
+        try:
+            sidecar = save_project_workspace_config(config, create=True)
+        except FileExistsError as exc:
+            raise taken from exc
+    try:
+        remember_project_sidecar(sidecar, preferred_for=config.plc_name, forget_missing=False)
+    except (OSError, UnreadableFileError):
+        # The workspace exists. The next pairing finds its sidecar in the folder for all
+        # PLCs and adds it to the locator then.
+        pass
+    return config
+
+
+def _pair_known(
+    matches: list[ProjectWorkspaceConfig], project_file: str, preferred: Path | None
+) -> WorkspacePairing:
+    """Pair one of *matches*, the known workspaces for the project's PLC name.
+
+    Pair the one workspace whose sidecar names *project_file*, if exactly one does and its
+    folder exists. Otherwise pair the only known workspace, or the one whose sidecar is
+    *preferred*, the user's preferred sidecar.
+    """
+    named = [
+        match
+        for match in matches
+        if match.project_files and match.serves(project_file) and match.workspace_path.is_dir()
+    ]
+    if len(named) == 1:
+        return WorkspacePairing(named[0], matches)
     if len(matches) == 1:
         if matches[0].workspace_path.is_dir():
             return WorkspacePairing(matches[0], matches)
@@ -273,7 +905,7 @@ def pair_workspace(plc_name: str | None) -> WorkspacePairing:
         )
     if not matches:
         return WorkspacePairing()
-    config = preferred_project_config(plc_name, matches)
+    config = next((match for match in matches if match.sidecar_path == preferred), None)
     if config is not None and config.workspace_path.is_dir():
         return WorkspacePairing(config, matches)
     return WorkspacePairing(

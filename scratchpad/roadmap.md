@@ -28,9 +28,6 @@ to 3 are done. #242 pinned laddercodec 0.10.0, #243 pinned pyrung 0.23.0, and Sa
 5. Links and recording, ClickNick side (item 10, and "Links" below). This step waits on pyrung's console
    commands for every change and its recording core.
 
-Sam settled the design of item 11, the workspace home, on 2026-12-10, after v0.30.0 was ready to tag. It waits
-on nothing. Its place in this order is Sam's to set.
-
 ## Links (waits on pyrung, and on Sam's approval of the design)
 
 Sam ruled on 2026-11-20 that the pyrung APIs for links wait for a later release: "we can figure out better apis
@@ -103,6 +100,16 @@ steps, and Sync racing a CLICK save.
 
 These are step 4 of the order. They go in small branches that group the items by file.
 
+- A damaged `project-sidecars.json` stops every offer to add a PLC to the folder for all PLCs, and its message
+  says to repair or delete the file. Deleting it forgets every workspace outside that folder, so the next connect
+  can offer a second one for such a PLC. Offer a safer repair, such as rebuilding the file from the sidecars
+  that ClickNick can find.
+- One ClickNick version drops what another wrote. A 0.30.0 ClickNick that saves `settings.json` drops
+  `workspace_home`, and `remember_project_sidecar` drops locator keys that it does not know. Carry unknown keys
+  through. The locator's read-modify-write also takes no lock, and the `plc_names` backfill now runs it at
+  connect, so two ClickNicks that write at once can lose one change. Retry when the file changed since the read.
+- `AppSettings._save` writes over a `settings.json` that it could not read, which loses the other settings and
+  the workspace home. Refuse that write, as the locator does.
 - The ScrWatcher's retry for files that vanish and come back unchanged: it can queue one build too many, and it
   covers neither SC_.mdb missing at a lookup nor a locked Scr file. The analysis then stays failed until a save or
   retry (`_on_files_returned`, `_analysis_paths` in `connection_session.py`).
@@ -244,9 +251,10 @@ Plan 1, step 4. pyrung, ClickNick and the VS Code extension release together.
 - **Recordings on every CLICK save:** run them after the build publishes, off the Tk thread (on the build
   worker), and only in a permanent workspace.
 - **Right-click "Assert this".**
-- **Setup prompt:** starting a recording opens the workspace setup, so that recordings land in a workspace
-  that persists. If the user declines, nothing is recorded. A window that was never saved has no Project.ini
-  and so no PLC name. In that case the prompt says to save in CLICK first.
+- **Setup prompt:** starting a recording in a project that is on the temporary workspace opens the workspace
+  setup, so that recordings land in a workspace that persists. If the user declines, nothing is recorded. A
+  window that was never saved has no Project.ini and so no PLC name. In that case the prompt says to save in
+  CLICK first.
 - **Names and renames:** recordings hold names (the nickname, or the display address where there is none).
   The rewrite happens at the build that first carries the new names, which follows a Sync or a CLICK save,
   whatever made the rename. It never happens at edit time. At that build, ClickNick builds the old-to-new map
@@ -254,71 +262,16 @@ Plan 1, step 4. pyrung, ClickNick and the VS Code extension release together.
   run. A name that still exists is left alone, so a swap rewrites nothing. A name that is gone becomes whatever
   now names its old address (the display address if the nickname was deleted). `plan_carry` already builds
   these maps.
-- **Where recordings live:** a permanent workspace is `<chosen folder>/<PLC name> Workspace` with a
+- **Where recordings live:** a permanent workspace is `<folder>/<PLC name>/`, with each space in the name as
+  `-`, when the user chose one folder for all PLCs, or else the folder that the user picked. It holds a
   `.clicknick.toml` sidecar. ClickNick finds it through `%LOCALAPPDATA%\ClickNick\project-sidecars.json`, by
-  the PLC name in Project.ini. A rebuild replaces only `csv/`, `src/plc`, `nicknames.csv`,
-  `project_to_csv.py`, `run.py`, `AGENTS.pyrung.md` and `README.pyrung.md`, and it deletes `csv_output/`.
-  Anything else is created only when it is missing, so a recordings folder survives rebuilds and the mirror
-  copy. ClickNick deletes the temporary workspace (`CLICK (hwnd)\pyrung_project`) when the window closes.
+  the PLC name in Project.ini and the project file names that the sidecar records. A rebuild replaces only
+  `csv/`, `src/plc`, `nicknames.csv`, `project_to_csv.py`, `run.py`, `AGENTS.pyrung.md` and `README.pyrung.md`,
+  and it deletes `csv_output/`. Anything else is created only when it is missing, so a recordings folder
+  survives rebuilds and the mirror copy. ClickNick deletes the temporary workspace
+  (`CLICK (hwnd)\pyrung_project`) when the window closes.
 - Remove the Console pane's refusals of `record` and `replay` (a3f84e1, f1b1471) once ClickNick's write and
   name mapping cover them.
-
-## 11. Workspace home (nothing; Sam settled the design on 2026-12-10)
-
-Today ClickNick makes `<chosen folder>/<PLC name> Workspace` for each PLC, and the user picks the folder for
-every PLC. The space in the name makes every shell command quote the path, and the suffix repeats in every
-folder. Nothing records a choice that holds for every PLC.
-
-- **One choice for every PLC.** ClickNick asks once, the first time the user opens Workspace setup or clicks
-  **Create Workspace**, never at connect. Either "One folder for all my PLCs", with `Documents/ClickNick/` as
-  the default, or "Let me choose a folder for each PLC". Closing the question without an answer makes no
-  choice, and ClickNick asks again next time. Until there is a choice, ClickNick works as today. The choice is
-  saved in `%LOCALAPPDATA%\ClickNick\`, and the Workspace's **Options** menu changes it. A change, including
-  another folder, applies to new workspaces only.
-- **One folder for all PLCs:** each project that ClickNick connects to gets `<folder>/<PLC name>/` at once.
-  There is no **Create Workspace** step. A project with no PLC name keeps the temporary workspace: a window that
-  was never saved has no Project.ini, and a saved project can have an empty name. Workspace setup still asks
-  for a name (`_ensure_plc_name`), as today. The folder can be one git repo with a folder for each PLC. The
-  workspace guide says to open an AI assistant in the PLC's folder, not in the parent.
-- **A folder for each PLC:** as today, with a temporary workspace until the user picks a folder. The folder
-  that the user picks or makes is the workspace itself. ClickNick appends nothing.
-- **A folder that holds files:** a new workspace goes only into an empty folder or a new one, as GitHub
-  Desktop's clone does.
-  - A folder that holds files and no `.clicknick.toml` is refused: "Pick an empty folder or make a new one."
-    Today ClickNick asks whether to use such a folder (`WorkspaceController._asks_about_folder`). It no longer
-    asks.
-  - A folder with a `.clicknick.toml` for the same PLC name is an existing workspace. Choosing it keeps
-    today's confirmation, which lists the files that ClickNick will replace.
-  - A folder whose `.clicknick.toml` names another PLC is refused, as today (`_apply_setup`). PLC names are
-    compared with `casefold()`, as `find_project_configs` does.
-  - With one folder for all PLCs, ClickNick makes no workspace in a `<folder>/<PLC name>/` that holds files and
-    no sidecar, or whose sidecar names another PLC. "Line 1" and "line-1" map to the same folder, because a
-    space becomes `-` and Windows folder names ignore case. The project keeps the temporary workspace, and the
-    Workspace group says why, in the style of the refusal above.
-- **Names:** no ` Workspace` suffix in either case. A PLC name passes `validate_click_name`
-  (`[A-Za-z0-9_\- ]`, at most 24 characters), so only a space needs changing, and it becomes `-`. A name that
-  Windows reserves for a device (CON, NUL, AUX, PRN, COM1 to COM9, LPT1 to LPT9) cannot be a folder. With one
-  folder for all PLCs, such a PLC keeps the temporary workspace and the Workspace group says why.
-- **Same PLC name, another project file:** `.clicknick.toml` also records the project's file name, with
-  `.ckp` (`ClickConnection.filename`). A sidecar written before this has no file name. The first connection
-  records it without a question. When a project with another file name and the same PLC name connects,
-  ClickNick asks whether to use the same workspace. No leaves the project on the temporary workspace, and
-  Workspace setup can pick another folder for that project. Picking one does not change the choice for every
-  PLC. Today two such projects share the folder without a question. Keep
-  `version = 1` if an older ClickNick reads a sidecar with the extra key; `load_project_workspace_config`
-  refuses any other version.
-- Workspaces made before this keep their folders. ClickNick finds them through the
-  `%LOCALAPPDATA%\ClickNick\project-sidecars.json` locator, as now. With one folder for all PLCs, ClickNick
-  also looks for `<folder>/<PLC name>/.clicknick.toml` and adds a sidecar that it finds there to the locator, so
-  a workspace folder carried to another machine is found.
-- `tests/data/` stays as it is: ClickNick makes it at the first **Save** of a PLC data state, not with the
-  workspace.
-- Item 10's setup prompt for recordings applies to every project that is on the temporary workspace, in either
-  case.
-- Change the CHANGELOG, `docs/getting-started.md`, `docs/help/index.md` (Workspace files),
-  `docs/tour/engineering-workspace.md` (it shows `CasePacker Workspace/`),
-  `docs/how-to/fix-an-operator-bug-with-ai.md` if its menu names change, and the paragraph above on where
-  recordings live.
 
 ## Shelved
 
@@ -532,6 +485,13 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
 - `tag apply` on an unedited workspace leaves analog inputs alone (no `[external]`).
 - Workspace setup refuses when both workspaces' src/plc hold edits, naming both.
 - `clicknick-cli get/set` by workspace tag names.
+- **Where to Create Workspaces:** with Documents moved to OneDrive, the dialog's default folder is
+  `ClickNick` in the OneDrive Documents folder. At the default window size, look at how the dialog and the
+  Workspace group's new reason line wrap, and whether the line crowds the buttons.
+- In CLICK, File > Save As under another file name, with the same PLC name: ClickNick asks once whether to use
+  the same workspace, and after Yes the next connect does not ask again.
+- The "Add PLC ... to your workspace folder?" question: its text and wrapping in the real message box. With a
+  USB stick removed, and with a network share offline, the Workspace group names the drive or share to connect.
 
 ### Review Changes
 - Whole copy with no comparison: wording says delete the program's rungs first; refuses to copy while

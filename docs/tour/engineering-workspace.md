@@ -5,7 +5,7 @@
 A workspace is a folder that links up with your open project. ClickNick fills it with your ladder (as Python) after every save. Everything else in it is yours: startup notes, test cases, known-good tag states, fault reproductions, the explanation somebody will need during the next shutdown. Today that's scattered across a Downloads folder and one person's memory.
 
 <div class="workspace" role="group" aria-label="What lives in a workspace folder">
-  <p class="workspace__head"><code>CasePacker.ckp</code> <span class="workspace__link">linked by PLC name to</span> <code>CasePacker Workspace/</code></p>
+  <p class="workspace__head"><code>CasePacker.ckp</code> <span class="workspace__link">linked by PLC name to</span> <code>CasePacker/</code></p>
   <div class="workspace__cols">
     <div class="workspace__col workspace__col--managed">
       <strong class="workspace__title">ClickNick refreshes</strong>

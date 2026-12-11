@@ -15,7 +15,7 @@ from clicknick.connection_controller import ConnectionController
 from clicknick.connection_session import ClickConnection, ConnectionSession
 from clicknick.data_session import DataSession
 from clicknick.detection.window_detector import ClickInstance, ClickWindowDetector
-from clicknick.services.workspace_mirror import ProjectWorkspaceConfig
+from clicknick.services.workspace_mirror import ProjectWorkspaceConfig, WorkspacePairing
 from clicknick.utils.dialog_queue import DialogQueue
 from clicknick.utils.win32_utils import WIN32
 from clicknick.workspace_controller import WorkspaceController
@@ -160,6 +160,8 @@ def _app(monkeypatch, *, answer=None, yes_no=False) -> tuple[ClickNickApp, list]
         lambda *args, **kwargs: prompts.append(("showerror", *args[:2])),
     )
     app = ClickNickApp.__new__(ClickNickApp)
+    # The user has not chosen where ClickNick makes new workspaces
+    app.settings = SimpleNamespace(workspace_home=None)
     app.__dict__["_ui_refresh_id"] = None
     app._connection = ConnectionController(app)
     app._request_ui_refresh = MagicMock()
@@ -176,7 +178,7 @@ def _app(monkeypatch, *, answer=None, yes_no=False) -> tuple[ClickNickApp, list]
     app.instances_combobox = {}
     app.selected_instance_var = FakeVar("Main.ckp")
     # CLICK's folder is not read
-    monkeypatch.setattr(ConnectionSession, "load_workspace_pairing", lambda _self: None)
+    monkeypatch.setattr(ConnectionSession, "load_workspace_pairing", lambda _self, _home: None)
     app._connection._load_instance_database = MagicMock()
     app._remove_stale_compare_copies = MagicMock()
     app.detector = SimpleNamespace(
@@ -518,7 +520,7 @@ def test_project_change_can_keep_unsaved_database_edits_for_the_new_project(monk
         "clicknick.connection_session.ConnectionSession",
         lambda click, **kw: (
             sessions.append((click, kw["has_database"]))
-            or MagicMock(click=click, simulator=None, synced_pending=0)
+            or MagicMock(click=click, simulator=None, synced_pending=0, pairing=WorkspacePairing())
         ),
     )
     app, prompts = _app(monkeypatch, yes_no=True)
@@ -592,7 +594,9 @@ def test_project_change_asks_one_question_about_dataview_edits(monkeypatch, keep
     """
     monkeypatch.setattr(
         "clicknick.connection_session.ConnectionSession",
-        lambda click, **_kw: MagicMock(click=click, simulator=None, synced_pending=0),
+        lambda click, **_kw: MagicMock(
+            click=click, simulator=None, synced_pending=0, pairing=WorkspacePairing()
+        ),
     )
     app, prompts = _app(monkeypatch, yes_no=keep)
     store = FakeStore(is_database=True)
@@ -1532,7 +1536,7 @@ def test_after_keep_open_editors_follow_the_new_project_and_its_build(monkeypatc
     monkeypatch.setattr(
         "clicknick.views.address_editor.window.AddressEditorWindow", FakeAddressEditor
     )
-    new_session = MagicMock(simulator=None, synced_pending=0)
+    new_session = MagicMock(simulator=None, synced_pending=0, pairing=WorkspacePairing())
     monkeypatch.setattr(
         "clicknick.connection_session.ConnectionSession",
         lambda click, **_kw: new_session.configure_mock(click=click) or new_session,
@@ -1865,7 +1869,9 @@ def test_kept_database_edits_leave_the_dataview_editor_open_and_list_its_folder(
     """A Save As keeps the folder, so the editor keeps its tabs and its Modbus connection."""
     monkeypatch.setattr(
         "clicknick.connection_session.ConnectionSession",
-        lambda click, **_kw: MagicMock(click=click, simulator=None, synced_pending=0),
+        lambda click, **_kw: MagicMock(
+            click=click, simulator=None, synced_pending=0, pairing=WorkspacePairing()
+        ),
     )
     app, prompts = _app(monkeypatch, yes_no=True)
     app._data = DataSession(FakeStore(is_database=True, unsaved=True))

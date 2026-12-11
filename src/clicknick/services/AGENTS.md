@@ -177,7 +177,14 @@ a window that scrolls when the text is long.
 ## The workspace lock
 
 Each workspace folder has one lock (`workspace_writing`). A build holds it from its backup of edits to the
-generation record. `backup`, `restore` and choosing a workspace hold it throughout. The build waits for the
-lock. The others run on the Tk thread, so ClickNick refuses them (`WorkspaceBusyError`) and the window does
-not freeze. ClickNick refuses the `clicknick-cli` commands that read the workspace the same way while the
-analysis is BUILDING (`_get_project_dir`).
+generation record. `backup`, `restore` and choosing a workspace hold it throughout. So do the sidecar writes
+in `workspace_mirror.py`: `make_home_workspace` when the user answers Yes to ClickNick's offer of a workspace in
+the folder for all PLCs, and `record_project_file` when a session opens and when the user answers Yes to
+sharing a workspace. If the lock is busy, `make_home_workspace` raises `WorkspaceBusyError`, makes nothing, and
+the Workspace group shows the error. `record_project_file` writes nothing and returns None. At connect,
+ClickNick then asks the user before this project uses the workspace (`pairing.unconfirmed`). If the sidecar
+names another PLC by then, `record_project_file` raises WorkspaceTakenError, and the project keeps the
+temporary workspace. `make_home_workspace` also creates the sidecar only if it does not exist (`create=True`),
+because the lock does not reach another ClickNick. The build waits for the lock. The others run on the Tk
+thread, so ClickNick refuses them (`WorkspaceBusyError`) and the window does not freeze. ClickNick refuses the
+`clicknick-cli` commands that read the workspace the same way while the analysis is BUILDING (`_get_project_dir`).

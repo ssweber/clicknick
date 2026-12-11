@@ -31,10 +31,10 @@ Put all three on the stick.
 Until you pick a folder, ClickNick uses a temporary workspace inside CLICK's temporary folder. CLICK deletes that folder when it closes, with your tests in it. For this work, make a real one.
 
 1. In the **Workspace** group of ClickNick's main window, open **Options** and choose **View/Setup Workspace...**.
-2. Under **Create a new workspace**, click **Choose Location...** and pick a parent folder, such as `Documents\PLC Workspaces`. ClickNick shows the folder it will create, named for the PLC, such as `CasePacker Workspace`.
-3. Click **Create Workspace**.
+2. The first time, ClickNick asks where to create workspaces. If you choose **One folder for all my PLCs**, ClickNick fills in the folder for this PLC, such as `Documents\ClickNick\CasePacker`. Click **Create Workspace**.
+3. If you choose **Let me choose a folder for each PLC**, click **Choose Folder...** under **Create a new workspace**, and pick an empty folder or make a new one, such as `Documents\CasePacker`. When ClickNick asks whether to create the workspace there, choose **Yes**.
 
-The folder carries the CLICK PLC name. The next time you open this project, ClickNick connects the same folder, with every test you wrote last time. You only do this once for each project on this machine.
+The workspace's `.clicknick.toml` holds the CLICK PLC name. The next time you open this project, ClickNick connects the same folder, with every test you wrote last time. You only do this once for each project on this machine.
 
 ## 4. Load the stop and save it as a bug
 
@@ -59,7 +59,7 @@ Before you hand it off, look around yourself for a minute. Right-click the outpu
 Open a terminal in the workspace folder and start the agent there.
 
 ```text
-cd "C:\Users\you\Documents\PLC Workspaces\CasePacker Workspace"
+cd "C:\Users\you\Documents\ClickNick\CasePacker"
 claude
 ```
 
