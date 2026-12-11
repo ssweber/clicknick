@@ -84,6 +84,8 @@ def _session(*, legacy=(), dropped=(), warning=None) -> SimpleNamespace:
         ),
         build_warning_to_report=MagicMock(side_effect=[warning, None]),
         record_rung_stage=MagicMock(),
+        # No workspace waits for the build to end
+        workspace_after_build=None,
     )
 
 

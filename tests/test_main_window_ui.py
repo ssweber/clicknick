@@ -70,6 +70,7 @@ def test_workspace_options_menu_exposes_active_folder_and_setup() -> None:
     workspace.display_dir = MagicMock(return_value=None)
     workspace.open_workspace = MagicMock()
     workspace.open_setup_window = MagicMock()
+    workspace.choose_workspace_home = MagicMock()
     menu = MagicMock()
     menu.index.return_value = 0
 
@@ -90,6 +91,11 @@ def test_workspace_options_menu_exposes_active_folder_and_setup() -> None:
         call.add_command(
             label="Restore Edits from Backup...",
             command=workspace.restore_edits,
+        ),
+        call.add_separator(),
+        call.add_command(
+            label="Where to Create Workspaces...",
+            command=workspace.choose_workspace_home,
         ),
     ]
 

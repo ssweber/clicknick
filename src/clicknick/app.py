@@ -1036,6 +1036,29 @@ class ClickNickApp:
             compound=tk.LEFT,
             command=self._workspace.reload_from_click,
         ).pack(fill=tk.X)
+        # Why the project has no workspace of its own, such as a folder that holds other
+        # files. The label shows only while there is a reason.
+        pairing_note = ttk.Label(
+            workspace,
+            textvariable=self.mirror_detail_var,
+            style="Error.TLabel",
+            wraplength=220,
+            justify=tk.LEFT,
+        )
+
+        def show_pairing_note(*_args: object) -> None:
+            if self.mirror_detail_var.get():
+                pairing_note.pack(fill=tk.X, pady=(8, 0))
+            else:
+                pairing_note.pack_forget()
+
+        self.mirror_detail_var.trace_add("write", show_pairing_note)
+        workspace.bind(
+            "<Configure>",
+            lambda event: pairing_note.configure(wraplength=max(event.width - 24, 100)),
+            add="+",
+        )
+        show_pairing_note()
 
         edit.grid(row=0, column=0, sticky="nsew", padx=(0, 5))
         test.grid(row=0, column=1, sticky="nsew", padx=5)
@@ -2065,6 +2088,7 @@ class ClickNickApp:
             self.root.after(0, self._report_legacy_encodings)
             self.root.after(0, self._report_dropped_checks)
             self.root.after(0, self._report_build_warning)
+            self.root.after(0, self._workspace.place_after_build)
         except (RuntimeError, tk.TclError):
             pass  # The window closed while the build ran
 

@@ -328,10 +328,12 @@ def test_none_connects_through_existing_csv_flow(monkeypatch):
     monkeypatch.setenv("CLICKNICK_DB_BACKEND", "none")
     # Stub the pairing lookup so that the test does not read CLICK's folder.
     monkeypatch.setattr(
-        "clicknick.connection_session.ConnectionSession.load_workspace_pairing", lambda _self: None
+        "clicknick.connection_session.ConnectionSession.load_workspace_pairing",
+        lambda _self, _home: None,
     )
     view = SimpleNamespace(
         root=Mock(),
+        settings=SimpleNamespace(workspace_home=None),
         _session=None,
         _data=None,
         _on_sync_status_changed=Mock(),
@@ -479,7 +481,8 @@ def test_switch_closes_old_session_before_loading_new_database(monkeypatch):
     events = []
     # Stub the pairing lookup so that the test does not read CLICK's folder.
     monkeypatch.setattr(
-        "clicknick.connection_session.ConnectionSession.load_workspace_pairing", lambda _self: None
+        "clicknick.connection_session.ConnectionSession.load_workspace_pairing",
+        lambda _self, _home: None,
     )
     previous = Mock()
     previous.close.side_effect = lambda: events.append("close session")
@@ -487,6 +490,7 @@ def test_switch_closes_old_session_before_loading_new_database(monkeypatch):
     data.close.side_effect = lambda *_args, **_kwargs: events.append("close data") or True
     view = SimpleNamespace(
         root=Mock(),
+        settings=SimpleNamespace(workspace_home=None),
         _session=previous,
         _data=data,
         nickname_manager=Mock(),

@@ -267,6 +267,7 @@ def test_app_refreshes_on_the_tk_thread_when_a_build_finishes() -> None:
     app._report_legacy_encodings = MagicMock()
     app._report_dropped_checks = MagicMock()
     app._report_build_warning = MagicMock()
+    app._workspace = MagicMock()
 
     app._on_build_finished()
 
@@ -275,11 +276,13 @@ def test_app_refreshes_on_the_tk_thread_when_a_build_finishes() -> None:
         call(0, app._report_legacy_encodings),
         call(0, app._report_dropped_checks),
         call(0, app._report_build_warning),
+        call(0, app._workspace.place_after_build),
     ]
     app._request_ui_refresh.assert_not_called()
     app._report_legacy_encodings.assert_not_called()
     app._report_dropped_checks.assert_not_called()
     app._report_build_warning.assert_not_called()
+    app._workspace.place_after_build.assert_not_called()
 
 
 def test_failure_before_the_build_starts_does_not_stay_preparing(tmp_path, monkeypatch) -> None:

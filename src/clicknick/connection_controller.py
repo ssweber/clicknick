@@ -51,6 +51,7 @@ if TYPE_CHECKING:
     from .services.click_redraw import RedrawResult
     from .utils.dialog_queue import DialogQueue
     from .views.redraw_splash import RedrawSplash
+    from .workspace_controller import WorkspaceController
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +106,8 @@ class ConnectionHost(Protocol):
     _data: DataSession | None
     nickname_manager: NicknameManager
     detector: ClickWindowDetector
+    # The Workspace group and Workspace setup
+    _workspace: WorkspaceController
     # The CLICK Windows section
     instances_combobox: ttk.Combobox
     selected_instance_var: tk.StringVar
@@ -305,9 +308,16 @@ class ConnectionController:
         """Open the session for the connected window and pair its workspace.
 
         *has_database* is True when the loaded data is already this project's database
-        (kept edits after a project change). Otherwise the database load sets it.
+        (kept edits after a project change). Otherwise the database load sets it. Once Tk is
+        idle, ask one question through the dialog queue, if the pairing needs one. If the
+        PLC's workspace was made for another project file, ask whether this project uses it
+        too (``WorkspaceController.ask_to_share_workspace``). If the pairing offers a
+        workspace in the folder for all PLCs, ask whether to make it
+        (``WorkspaceController.ask_to_add_workspace``). This is the only place that asks it,
+        so it is asked once for each connection.
         """
         from .connection_session import ConnectionSession
+        from .services.unreadable_file import UnreadableFileError
 
         app = self._app
         session = ConnectionSession(
@@ -316,8 +326,21 @@ class ConnectionController:
             on_sync_status_changed=app._on_sync_status_changed,
             on_build_finished=app._on_build_finished,
         )
-        session.load_workspace_pairing()
+        try:
+            home = app.settings.workspace_home
+        except UnreadableFileError as exc:
+            session.load_workspace_pairing(None, exc)
+        else:
+            session.load_workspace_pairing(home.folder if home is not None else None)
         app._session = session
+        if session.pairing.unconfirmed is not None:
+            app.root.after_idle(
+                lambda: app._dialogs.show(lambda: app._workspace.ask_to_share_workspace(session))
+            )
+        elif session.pairing.offer is not None:
+            app.root.after_idle(
+                lambda: app._dialogs.show(lambda: app._workspace.ask_to_add_workspace(session))
+            )
 
     def close_session(self) -> bool:
         """End the connection session and tear down everything it owns.

@@ -81,7 +81,14 @@ If the Simulator says it could not load some Text addresses, a comma in a Text v
 
 ### Workspace files
 
-A workspace is a folder that ClickNick links to your open project. Until you pick one, ClickNick uses a temporary folder. To keep the work with the machine, pick a real folder from the Workspace controls. A small `.clicknick.toml` in it holds the CLICK PLC name, so ClickNick reconnects the same folder when you open that project again.
+A workspace is a folder that ClickNick links to your open project. Until you pick one, ClickNick uses a temporary folder. To keep the work with the machine, open **Options > View/Setup Workspace...** in the Workspace group. A small `.clicknick.toml` in the workspace holds the CLICK PLC name and the project file name, so ClickNick reconnects the same folder when you open that project again.
+
+The first time you open Workspace setup, ClickNick asks where to create workspaces. To change the answer later, choose **Options > Where to Create Workspaces...**. The answer applies to new workspaces only.
+
+- **One folder for all my PLCs.** When you open a project whose PLC has no workspace, ClickNick asks whether to add the PLC to that folder. If you choose **Yes**, ClickNick makes the workspace in a folder named for the PLC, such as `Documents\ClickNick\Case-Packer`, and copies the temporary workspace into it. Each space in the PLC name becomes `-`. If you choose **No**, the project keeps the temporary workspace, and Workspace setup fills in the folder for **Create Workspace**. ClickNick does not ask if the folder named for the PLC already holds files that are not this PLC's workspace, or if Windows keeps the PLC name for a device, such as `CON`. It does not ask either while a workspace that may be this PLC's is on a drive that is not connected, or while it cannot read a file that may record one. The Workspace group says why. For a project with no PLC name, ClickNick asks nothing. Give the PLC a name in Workspace setup, which then fills in its folder.
+- **Let me choose a folder for each PLC.** In Workspace setup, click **Choose Folder...** and pick an empty folder, or make a new one. That folder is the workspace.
+
+If you open another project file with the same PLC name, ClickNick asks whether it uses the same workspace. If you choose No, that project uses a temporary workspace until you pick a folder for it in Workspace setup.
 
 On every CLICK save, ClickNick refreshes `src/plc/` (your ladder as Python), `csv/` (the CLICK snapshot it was built from), nickname data, and its generation scripts. Files you add are left alone.
 
