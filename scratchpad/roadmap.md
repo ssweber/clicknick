@@ -100,6 +100,22 @@ steps, and Sync racing a CLICK save.
 
 These are step 4 of the order. They go in small branches that group the items by file.
 
+- **A rule for every pyrung pin (waits on pyrung).** `tag diff`, `tag apply` and `rung diff` build their baseline
+  by running the pinned pyrung over the workspace's csv/ folder (the ladder CSVs and `nicknames.csv`), in
+  `_get_before_files` (`live/rung_commands.py`). A pyrung whose generated tags.py writes a field that an older
+  workspace's tags.py lacks makes that baseline differ from the tags.py on disk, so rows in workspaces built by
+  the older pyrung can show as changed. Until pyrung ships the three-way merge of tags.py that it plans, check
+  each pin for such a field, and take the merge when it ships.
+- A move of a workspace to another drive (**Move or Rename...**) copies on the Tk thread, so ClickNick does not
+  respond until a large workspace is copied. Move the copy to a thread, with a progress notice. The move holds
+  the `workspace_writing` lock on both folders for the whole copy, so a build or backup meanwhile raises
+  `WorkspaceBusyError`.
+- If the paired workspace's folder was deleted, not moved, a build stops with a message, and there is no way to
+  make a new workspace until the user connects to CLICK again. **Set up this PLC** stays hidden while the pairing holds. Offer
+  **Set up this PLC** from that message, without dropping the pairing on a drive that is only disconnected.
+- Messages name "Workspace > View/Setup Workspace" without the menu label's "...". Write
+  `Workspace > View/Setup Workspace...` in each, as `services/project_workspace.py` already does. The others are
+  in `services/workspace_mirror.py`, `workspace_controller.py` and `views/add_plc_dialog.py`.
 - A damaged `project-sidecars.json` stops every offer to add a PLC to the folder for all PLCs, and its message
   says to repair or delete the file. Deleting it forgets every workspace outside that folder, so the next connect
   can offer a second one for such a PLC. Offer a safer repair, such as rebuilding the file from the sidecars
@@ -485,13 +501,15 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
 - `tag apply` on an unedited workspace leaves analog inputs alone (no `[external]`).
 - Workspace setup refuses when both workspaces' src/plc hold edits, naming both.
 - `clicknick-cli get/set` by workspace tag names.
-- **Where to Create Workspaces:** with Documents moved to OneDrive, the dialog's default folder is
+- **Where New Workspaces Go:** with Documents moved to OneDrive, the dialog's default folder is
   `ClickNick` in the OneDrive Documents folder. At the default window size, look at how the dialog and the
   Workspace group's new reason line wrap, and whether the line crowds the buttons.
 - In CLICK, File > Save As under another file name, with the same PLC name: ClickNick asks once whether to use
   the same workspace, and after Yes the next connect does not ask again.
 - The "Add PLC ... to your workspace folder?" question: its text and wrapping in the real message box. With a
   USB stick removed, and with a network share offline, the Workspace group names the drive or share to connect.
+- (Sam) The main window's status bar at the default window size: how a long message is cut off, and its
+  tooltip.
 - Choosing one folder for all PLCs showed no add question for Sam (branch offer-on-choice). Open Workspace setup
   on that project and read **PLC name**. If it says "None", the project had no PLC name, and 0.30.0 offered
   nothing for such a project. The branch asks for the name in the same question.
