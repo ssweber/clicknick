@@ -24,6 +24,7 @@ from pyrung.click import (
     ladder_to_pyrung_project,
 )
 
+from clicknick.connection_session import no_workspace_reason
 from clicknick.live.tag_commands import _export_nicknames
 from clicknick.models.address_row import AddressRow
 from clicknick.services.analysis_service import (
@@ -41,6 +42,7 @@ from clicknick.services.analysis_service import (
     undecoded_rungs_in,
 )
 from clicknick.services.project_workspace import (
+    WorkspaceMissingError,
     backup_plc_source,
     generated_source_state_path,
     older_plc_backups,
@@ -57,6 +59,11 @@ from clicknick.services.workspace_guide import (
     readme_guide,
     write_guides,
 )
+from clicknick.services.workspace_mirror import (
+    ProjectWorkspaceConfig,
+    save_project_workspace_config,
+)
+from clicknick.services.workspace_service import get_workspace_status
 
 
 class TestBuildTagAddrKeyMap:
@@ -1697,6 +1704,62 @@ def test_a_build_reads_clicks_files_once_and_publishes_every_file(tmp_path, monk
     assert program.read_unread_comments(workspace / "csv")
 
 
+def _pair(workspace: Path) -> None:
+    """Make *workspace* a workspace that a project can pair, with its ``.clicknick.toml``."""
+    workspace.mkdir(parents=True, exist_ok=True)
+    save_project_workspace_config(ProjectWorkspaceConfig("Prewash1", workspace, ("Prewash.ckp",)))
+
+
+def test_a_build_never_makes_the_folder_of_a_paired_workspace_that_is_gone(
+    tmp_path, monkeypatch
+) -> None:
+    scr, _rows = _two_programs(tmp_path, monkeypatch)
+    workspace = tmp_path / "Plants" / "Prewash1"
+
+    with pytest.raises(WorkspaceMissingError, match="Use Another Workspace... > Find Existing"):
+        AnalysisService().build(scr, scr / "made_up.mdb", workspace, "persistent")
+
+    assert not workspace.exists()
+    assert not workspace.parent.exists()
+
+
+def test_a_build_writes_nothing_into_a_folder_whose_clicknick_toml_is_gone(
+    tmp_path, monkeypatch
+) -> None:
+    scr, _rows = _two_programs(tmp_path, monkeypatch)
+    workspace = tmp_path / "Prewash1"
+    workspace.mkdir()
+    (workspace / "notes.txt").write_text("mine\n", encoding="utf-8")
+    service = AnalysisService()
+
+    with pytest.raises(WorkspaceMissingError) as raised:
+        service.build(scr, scr / "made_up.mdb", workspace, "persistent")
+
+    assert str(workspace) in str(raised.value)
+    assert [path.name for path in workspace.iterdir()] == ["notes.txt"]
+    assert service.status is AnalysisStatus.FAILED
+    # The text already says what to do, so the Workspace group and the commands show it
+    # without the class name.
+    assert service.error == str(raised.value)
+    assert get_workspace_status(service).detail == str(raised.value)
+    session = SimpleNamespace(
+        has_database=True, pairing=SimpleNamespace(unconfirmed=None), analysis=service
+    )
+    assert no_workspace_reason(session) == f"Could not build the workspace: {raised.value}"
+    assert "WorkspaceMissingError" not in no_workspace_reason(session)
+
+
+def test_a_publish_into_a_paired_workspace_that_is_gone_makes_no_folder(tmp_path) -> None:
+    persist = tmp_path / "Prewash1"
+
+    with pytest.raises(WorkspaceMissingError):
+        _publish_generated_project(
+            _staged_project(tmp_path / "staged", "generated\n"), persist, paired=True
+        )
+
+    assert not persist.exists()
+
+
 @pytest.mark.parametrize(
     ("kind", "shown", "left_out"),
     [
@@ -1709,6 +1772,8 @@ def test_a_build_writes_clicknicks_guides_beside_pyrungs(
 ) -> None:
     scr, _rows = _two_programs(tmp_path, monkeypatch)
     workspace = tmp_path / "workspace"
+    if kind == "persistent":
+        _pair(workspace)
 
     assert AnalysisService().build(scr, scr / "made_up.mdb", workspace, kind)
 
@@ -1731,6 +1796,7 @@ def test_a_build_replaces_clicknicks_guides_and_another_kind_rewrites_them(
     workspace = tmp_path / "workspace"
     assert AnalysisService().build(scr, scr / "made_up.mdb", workspace, "temporary")
     (workspace / AGENTS_GUIDE).write_text("an edit\n", encoding="utf-8")
+    _pair(workspace)
 
     assert AnalysisService().build(scr, scr / "made_up.mdb", workspace, "persistent")
 

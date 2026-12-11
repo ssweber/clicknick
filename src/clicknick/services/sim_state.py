@@ -24,6 +24,7 @@ from pyclickplc.addresses import normalize_address
 from pyrung.click import MIGRATIONS
 
 from .physical_response import PHYSICAL_KEYS, Response, response_check, response_of
+from .project_workspace import check_workspace_exists
 
 PlcValue = bool | int | float | str
 
@@ -338,8 +339,16 @@ def dump_state(state: SimulatorState) -> str:
     return tomlkit.dumps(doc)
 
 
-def save_state(path: Path, state: SimulatorState) -> None:
-    """Write *state* atomically, creating the folder if needed."""
+def save_state(path: Path, state: SimulatorState, *, workspace: Path | None = None) -> None:
+    """Write *state* atomically.
+
+    *workspace* is the paired workspace that holds *path*, or None for a file in
+    ``%LOCALAPPDATA%``. The function never makes a workspace folder. It raises
+    WorkspaceMissingError if *workspace* has no ``.clicknick.toml``. Otherwise it makes the
+    folder of *path* if needed.
+    """
+    if workspace is not None:
+        check_workspace_exists(workspace)
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, staging_value = tempfile.mkstemp(
         prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
@@ -367,7 +376,9 @@ def settle_state_file(
     """Pick the state file, moving the app-data copy into a newly paired workspace.
 
     If the workspace already has its own ``simulator.toml``, that copy wins and the
-    app-data copy is deleted.
+    app-data copy is deleted. The function never makes the workspace folder. Before it moves
+    the app-data copy, it raises WorkspaceMissingError if *workspace_dir* has no
+    ``.clicknick.toml``. The app-data copy then stays where it is.
     """
     app_path = app_data_state_path(plc_name, root=app_data_root)
     if workspace_dir is None:
@@ -383,8 +394,8 @@ def settle_state_file(
             "This workspace already had simulator settings, so ClickNick is using "
             "them instead of the ones saved before the workspace was set up.",
         )
+    check_workspace_exists(workspace_dir)
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
         app_path.replace(target)
     except OSError:
         # A file cannot be renamed across drives, so copy it and delete the original.

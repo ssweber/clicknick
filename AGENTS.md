@@ -90,7 +90,7 @@ sibling checkouts. `uv run clicknick` re-syncs the same way unless `UV_NO_SYNC=1
 ```
 src/clicknick/
 ├── app.py                 # Main ClickNickApp class
-├── config.py              # AppSettings: autocomplete and Redraw Ladder on Sync, as tkinter variables (not saved)
+├── config.py              # AppSettings: autocomplete and Auto on Sync, as tkinter variables
 ├── data_session.py        # DataSession: current store + Dataview model + editor windows
 ├── connection_session.py  # ClickConnection + ConnectionSession (watch, workspace, analysis, simulation)
 ├── connection_controller.py  # ConnectionController: window list, connect, project change, watch tick

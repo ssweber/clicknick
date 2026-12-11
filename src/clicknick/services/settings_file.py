@@ -2,7 +2,7 @@
 
 The file holds three values:
 
-- ``redraw_on_sync``: Tools > Redraw Ladder on Sync. ClickNick writes it only once the user
+- ``redraw_on_sync``: Tools > Redraw Ladder in CLICK > Auto on Sync. ClickNick writes it only once the user
   sets it in the Tools menu.
 - ``redraw_notice_shown``: whether ClickNick has shown the notice that explains the redraw
   after a Sync.
@@ -43,7 +43,7 @@ class WorkspaceHome:
 class SavedSettings:
     """The values in the settings file."""
 
-    # None until the user sets Tools > Redraw Ladder on Sync
+    # None until the user sets Tools > Redraw Ladder in CLICK > Auto on Sync
     redraw_on_sync: bool | None = None
     redraw_notice_shown: bool = False
     # None until the user chooses where ClickNick makes new workspaces

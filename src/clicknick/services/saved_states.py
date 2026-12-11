@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from .project_workspace import check_workspace_exists
+
 #: The folder of the saved states, relative to the workspace.
 SAVED_STATES_DIR = Path("tests", "data")
 
@@ -215,11 +217,14 @@ def save_machine_state(
     or a write fails, the save removes each file that it created.
 
     Raise ValueError with the text of :meth:`MachineState.problem` if the state cannot be
-    saved. Raise OSError if a copy or a write fails.
+    saved. Raise OSError if a copy or a write fails. Raise WorkspaceMissingError, an OSError,
+    if *workspace* has no ``.clicknick.toml``. The function never makes the workspace folder,
+    only the folder for saved states in it.
     """
     problem = state.problem()
     if problem is not None:
         raise ValueError(problem)
+    check_workspace_exists(workspace)
     (workspace / SAVED_STATES_DIR).mkdir(parents=True, exist_ok=True)
     text = note_text(state, plc=plc, copied_from=source)
     while True:

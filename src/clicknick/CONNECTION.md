@@ -15,9 +15,25 @@ wait for each other (`utils/dialog_queue.py`).
 ## Main window refresh
 
 - `ClickNickApp._refresh_ui()` recomputes the window title, the project name and the Workspace details. It
-  also sets the Test group's legend and its Start/Stop label. It enables or disables Tools > Redraw Nicknames
-  in CLICK and the system nickname entry of the Repairs menu. It updates the label and state of each Open
-  Workspace menu entry (`WorkspaceController.refresh_menu_states`).
+  also sets the Test group's legend and its Start/Stop label. It enables or disables Tools > Redraw Ladder in CLICK >
+  Now and the system nickname entry of the Repairs menu. It updates the label and state of each Open
+  Workspace menu entry (`WorkspaceController.refresh_menu_states`). It shows the connected project's workspace
+  in Workspace setup, if that window is open (`WorkspaceController.refresh_setup_window`).
+- `_refresh_ui` also enables or disables the Review Changes button and the Workspace menu entry
+  (`WorkspaceController.refresh_review_state`). They are disabled while the Workspace group's title says
+  "Unavailable" or "Clean". `review_changes_state` lists the cases that keep them enabled on a clean
+  workspace.
+- The state must match src/plc as it is on disk whenever the user can see or click Review Changes. An editor
+  outside ClickNick changes src/plc without telling ClickNick. Three things catch that:
+  - The main window requests a refresh when it becomes the active window (`ClickNickApp._on_activate`).
+  - The Workspace menu updates its entry as it opens (`WorkspaceController.refresh_review_now`).
+  - While the main window is the active window, the connection watch compares the size and time of each file
+    in src/plc with its last look every 2 seconds. It requests a refresh if one changed
+    (`WorkspaceController.notice_source_change`). On a network share that does not answer, the look could hold
+    up the window, so the watch does not look while another window is active. An error in the look does not
+    stop the autocomplete popups.
+- `ClickNickApp._on_store_changed` requests a refresh when the first edit that is not synced appears in the store,
+  and when a Sync or a discard removes the last one.
 - Assigning `_data` or `_session` (`_ShownState` attributes) schedules one refresh for when Tk is idle.
   Requests made before it runs merge into it.
 - These also call `_request_ui_refresh()`: the `ConnectionSession` events (sync count, analysis progress,
@@ -38,7 +54,7 @@ wait for each other (`utils/dialog_queue.py`).
     (`_report_dropped_checks`). If the window that asked for it has closed, the box opens over the main window.
   - **Workspace**, with the build's warning (`_report_build_warning`).
   - **Reload from CLICK**, when the reload fails (`WorkspaceController._reload_finished`).
-  - **Redraw Ladder on Sync**, the notice after the first redraw (`ConnectionController._show_redraw_notice`).
+  - **Redraw Ladder in CLICK**, the notice after the first redraw (`ConnectionController._show_redraw_notice`).
   - **Database Connection**, when ClickNick cannot read CLICK's database. ClickNick falls back to CSV after the
     user closes this box.
   - **Workspace**, when the CLICK window closes or shows another project and Workspace setup held a choice that
@@ -48,8 +64,8 @@ wait for each other (`utils/dialog_queue.py`).
     the session has closed before the box opens, the box does not open.
   - **Workspace**, asking whether to add the PLC to the folder for all PLCs
     (`WorkspaceController.ask_to_add_workspace`). `_open_connection_session` queues it when Tk is idle, the same
-    way. Yes may show an error box from inside it. The boxes that `place_after_build` opens after a build go
-    through the queue too.
+    way. `_pair_after_choice` queues it when the user chooses where workspaces go. Yes may show an error box
+    from inside it. The boxes that `place_after_build` opens after a build go through the queue too.
 - The first three boxes work out their message when they open. If a newer build has replaced the build that
   asked for a box, the box shows what the newer build found. If the newer build has nothing new to say, the box
   does not open.
@@ -120,10 +136,13 @@ wait for each other (`utils/dialog_queue.py`).
 - When the session opens, it pairs the durable workspace for the project's PLC name and project file
   (`pair_workspace`). ClickNick never makes a workspace by itself. If the user chose one folder for all PLCs
   (`AppSettings.workspace_home`) and the PLC has no workspace, the pairing offers the PLC's folder there
-  (`pairing.offer`). `_open_connection_session` then asks once whether to make it
-  (`WorkspaceController.ask_to_add_workspace`). The build starts at once, into the temporary workspace. A
-  pairing that waits for the share question (`pairing.unconfirmed`) starts no build. A command that needs the
-  workspace then says why (`no_workspace_reason`).
+  (`pairing.offer`). If the project has no PLC name, `pair_workspace` reads nothing, and the pairing holds
+  only the folder for all PLCs (`pairing.offer_home`). If Project.ini cannot be read, the pairing offers
+  nothing, and its error says why (`ConnectionSession.workspace_pairing`). `_open_connection_session` then
+  asks once whether to make the workspace (`WorkspaceController.ask_to_add_workspace`). Each connection asks
+  again. A connect again to the same window and project is a new connection. The build starts at once, into
+  the temporary workspace. A pairing that waits for the share question (`pairing.unconfirmed`) starts no
+  build. A command that needs the workspace then says why (`no_workspace_reason`).
 - Yes to the offer makes the workspace (`_add_workspace`). `make_home_workspace` checks the folder again, then
   creates the sidecar only if it does not exist (`create=True`). The temporary workspace is then copied into
   the folder, and the project uses it. While a build writes the temporary workspace, or after a build of an
@@ -132,11 +151,33 @@ wait for each other (`utils/dialog_queue.py`).
   schedules it. If the user answers No, ClickNick writes nothing and does not keep the answer, so the next
   connection asks again. If the session closes, or the project changes, before the user answers, the answer is
   dropped.
+- With `offer_home`, one window asks for the PLC name and the Yes or No (`views/add_plc_dialog.py`,
+  `WorkspaceController._name_and_add`). The window says why and stays open in these cases:
+  - The name fails `validate_click_name`.
+  - Windows keeps the name for a device, such as `CON`.
+  - Project.ini cannot be read when the user answers Yes.
+  - Project.ini holds a name by then. ClickNick never writes over it.
+- Yes writes the name to Project.ini, as `_ensure_plc_name` does, and pairs the project again with the name.
+  If the PLC has a workspace by that name, the project uses it. Otherwise Yes makes the workspace that the new
+  pairing offers, with no second question. If the PLC's workspace was made for another project file, the share
+  question follows (`ask_to_share_workspace`). That question asks about another project file, so it is not a
+  second add question.
+- When the user chooses where workspaces go in Workspace setup (`choose_home`, `change_home_folder`),
+  ClickNick saves the answer and pairs the project again (`_pair_after_choice`). If the new pairing offers a
+  workspace, ClickNick asks the same question at once, even if the connect asked it already. The first
+  question when Workspace setup opens does the same. If `_pair_again` makes no new pairing, ClickNick asks
+  nothing. After a Yes that waits for a build (`workspace_after_build`), it asks nothing either, and the
+  workspace is still made in the folder that the user said Yes to.
+- Once **Find Existing...** has read a workspace for the PLC, the session records it (`found_workspace`), even
+  if the user declines it. For the rest of the connection, ClickNick offers to make no workspace for the PLC
+  (`WorkspaceController._adds_nothing`). It asks no add question, and Workspace setup shows no add button. The
+  user has just seen a workspace for this PLC, so an offer to make a second one would surprise them. The
+  pairing is frozen and does not change. **Choose Folder...** can still make a workspace.
 - `project-sidecars.json` records the known workspaces in three places: the list of sidecars, the preferred
   workspace for each PLC name, and the PLC name of each sidecar (`plc_names`). A workspace whose sidecar is
   missing may be on a drive that is not connected. Only a choice that the user applies in Workspace setup
-  (Create Workspace, Use Workspace, or Yes after **Choose Folder...** or **Find Existing...**) drops such a
-  workspace from the list. Every other write keeps it (`remember_project_sidecar(forget_missing=False)`): the
+  (`_apply_setup`, after **Choose Folder...**, **Find Existing...** or the list of known workspaces) drops such
+  a workspace from the list. Every other write keeps it (`remember_project_sidecar(forget_missing=False)`): the
   pairing, and Yes to the offer. An older ClickNick may also drop it from the list and keep the preferred
   workspace.
 - `_survey` reads every record of a workspace for the PLC. It reads the locator once. Then it reads each
@@ -161,8 +202,8 @@ wait for each other (`utils/dialog_queue.py`).
   says whether the drive or network share is not connected and names it, whether the folder does not exist,
   or whether the folder holds no sidecar (`unreachable_message`). If only the settings file cannot be read,
   the PLC's known workspace is still paired. Opening Workspace setup pairs the project again (`_pair_again`).
-  If that pairing offers a workspace, the form holds it, and Create Workspace makes it. It does not ask the
-  question again.
+  If that pairing offers a workspace, the window shows the add button, which does what Yes does
+  (`_add_from_setup`). Opening the window does not ask the question again.
 - `remember_project_sidecar` never writes over a locator that it cannot read. `_apply_setup` checks the locator
   before it writes a sidecar (`check_locator_readable`), so Workspace setup then writes nothing either. The
   locator and each sidecar reach the disk (`os.fsync`) before they replace the old file.
@@ -172,15 +213,80 @@ wait for each other (`utils/dialog_queue.py`).
   `_handle_window_closed` and `_handle_project_change` then show a warning that the choice was not applied.
   They show a dialog, not a status message, because the load rewrites the status line.
   Closing the Workspace setup window by hand drops the choice without a notice.
-- **Choose Folder...** and **Find Existing...** ask at once whether to apply the folder (`_offer_to_apply`).
-  Yes runs `_apply_setup`. **Choose Folder...** refuses a folder that holds files and no `.clicknick.toml`. If
-  the folder holds a workspace of the same PLC, `_offer_to_apply` asks nothing, and `_apply_setup` asks its
-  question about the files that it will replace. If the folder is the paired workspace, `_offer_to_apply` asks
-  nothing and applies nothing. Picking from the list of known workspaces only fills in the form.
-- The first time the user opens Workspace setup or clicks **Create Workspace**, `WorkspaceController` asks where
-  to create workspaces (`views/workspace_home_dialog.py`). The question opens directly, because the user's click
-  opens it. If the user closes it, ClickNick saves no answer and asks again next time. If the settings file
-  cannot be read, ClickNick does not ask, because saving the answer would replace that file.
+- The window (`views/workspace_setup_window.py`) only shows what `WorkspaceController._setup_view_state`
+  returns and calls the controller's methods. It has three groups:
+  - **This PLC** shows the PLC name and the workspace. While there is one, it shows **Open Folder**,
+    **Move or Rename...** and **Use Another Workspace...**.
+  - **Set up this PLC** shows only while the project has no workspace. It holds the add button, the list of
+    known workspaces with **Find Existing...**, and **Choose Folder...**.
+  - **Where new workspaces go** is the only place to change that answer after the first question.
+
+  Each button runs through `ClickNickApp._dialogs`, so a box that a build opens waits until its dialogs close.
+- **Choose Folder...**, **Find Existing...** and a pick in the list ask at once whether to apply the folder
+  (`_offer_to_apply`). Yes runs `_apply_setup`. After the question, the choice is dropped, whether or not it
+  was applied. The choice never changes the pairing. `WorkspacePairing` is frozen, so only a new pairing can
+  change what the project uses. **Choose Folder...** refuses a folder that holds files and no
+  `.clicknick.toml`, and an empty folder inside a workspace (`enclosing_workspace`). A build of that
+  workspace could delete it. If the folder holds a workspace of the same PLC, `_offer_to_apply` asks nothing,
+  and `_apply_setup` asks its question about the files that it will replace. If the folder is the paired
+  workspace, `_offer_to_apply` asks nothing and applies nothing.
+- **Use Another Workspace...** opens a menu with the PLC's other known workspaces and **Find Existing...**.
+  It offers only workspaces that exist. To put the workspace in another folder, the user moves it with
+  **Move or Rename...**. A pick goes to `_apply_setup` with no question first (`_switches`). `_apply_setup`
+  refuses a folder that has no `.clicknick.toml` by then. It asks one question, which names the workspace
+  that the project will use and says that the current one stays where it is. On Yes it records the project
+  file in the chosen workspace's sidecar and pairs that workspace as it is. It copies nothing into it
+  (no `sync_workspace_to_mirror`), and the next build writes its generated files. The workspace that the
+  project leaves stays in the locator.
+- **Move or Rename...** (`WorkspaceController._move_or_rename`) asks for the folder to move into and the
+  new name (`views/move_workspace_dialog.py`). It starts with the folder that holds the workspace and the
+  PLC's folder name (`workspace_folder_name`). `move_workspace` in `services/workspace_mirror.py` does the
+  move:
+  - It refuses a new folder that holds files, that is inside the workspace or holds it, or whose name Windows
+    does not allow. It refuses a new folder inside another workspace (`enclosing_workspace`), because a build
+    of that workspace could delete it. It also refuses while it cannot read the locator. Nothing changes
+    then.
+  - It holds the lock of both folders throughout (`workspace_writing`).
+  - On one drive, it renames the folder. If the new folder appeared in the meantime (`FileExistsError`), the
+    message says that it holds files. If the rename fails for another reason, a program may have a file in
+    the folder open, and the message says so.
+  - Across drives, it first renames the folder and back, to learn whether a program has a file in it open.
+    It copies the folder to a hidden folder beside the new one, and checks that the copy lists the same
+    files with the same sizes. Only then does it rename the copy to the new folder. If that fails, it
+    deletes the copy and makes the empty new folder again if it removed one.
+  - Then it writes the locator. The new sidecar takes the old one's place in the list, as the preferred
+    workspace and in `plc_names`. Nothing else in the locator changes. If the write fails, the folder goes
+    back, or the copy is deleted, and the message says where the workspace is.
+  - On one drive, if the folder cannot go back either, `move_workspace` raises `WorkspaceLostError`. The
+    folder is at the new place, and the locator still names the old one. The controller drops the pairing
+    (`ConnectionSession.workspace_moved` with an error), so builds go to the temporary workspace and
+    **Set up this PLC** shows. It lists the folder at its new place, and the message tells the user to pick
+    it with **Find Existing...**.
+  - Across drives, it deletes the old folder last, its `.clicknick.toml` first (`_delete_workspace`). If
+    the delete fails, the workspace has moved, and a warning tells the user to delete the old folder. If
+    the `.clicknick.toml` is left, the warning says that ClickNick treats the old folder as a workspace
+    until that file is deleted.
+- The controller refuses the move while the simulation is on, while the Simulator window is open, while a
+  build runs (`ConnectionSession.build_running`) and while Review Changes shows the workspace's files
+  (`ClickNickApp._workspace_review_open`). The move runs on the Tk thread, inside the dialog, so no build
+  can start during it. If it fails, the dialog shows why and stays open. If the project uses another
+  workspace by the time the user clicks Move, the dialog says that nothing moved. After a move, the project
+  uses the workspace at its new folder with no build (`ConnectionSession.workspace_moved`). The analysis
+  keeps its result and points at the new folder (`AnalysisService.relocate`), and so do the simulator
+  settings.
+- A build never makes the folder of the paired workspace. If the folder is not there, or has no
+  `.clicknick.toml`, the build fails with `WorkspaceMissingError` and writes nothing. It checks before it
+  starts and again under the workspace lock, before it copies the project in. The user may have moved the
+  folder in File Explorer, or another ClickNick may have moved it. The message names the folder and tells
+  the user to pick it with **Use Another Workspace... > Find Existing...**. The Workspace group and
+  `no_workspace_reason` show the message without the class name (`build_error_text`). The simulator
+  settings and the saved machine states never make the folder either (`check_workspace_exists`).
+- The first time the user opens Workspace setup, `WorkspaceController` asks where to create workspaces
+  (`views/workspace_home_dialog.py`). `_apply_setup` asks the same question if it has no answer when it creates
+  a workspace. The question opens directly, because the user's click opens it. If the user closes it, ClickNick
+  saves no answer and asks again next time. If the settings file cannot be read, ClickNick does not ask,
+  because saving the answer would replace that file. The window then disables **Where new workspaces go** and
+  says why.
 - `monitoring` is the user's choice. It starts on. **Stop** turns it off, and only **Start** or a window that the
   user picks turns it on again. A project change, the CSV fallback and an automatic connect leave it as it was.
 - When the window closes, database data closes, and CSV data stays loaded. The app reads the CSV path

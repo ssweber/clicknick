@@ -24,7 +24,7 @@ class AppSettings:
         self.exclude_sc_sd_var = tk.BooleanVar(value=False)
         self.exclude_nicknames_var = tk.StringVar(value="")
         self.show_info_tooltip_var = tk.BooleanVar(value=True)
-        # Tools > Redraw Ladder on Sync. It is on until the user turns it off.
+        # Tools > Redraw Ladder in CLICK > Auto on Sync. It is on until the user turns it off.
         self._settings_path = settings_path
         self._saved = settings_file.read_settings(settings_path)
         saved_redraw = self._saved.redraw_on_sync
@@ -61,6 +61,11 @@ class AppSettings:
         return self.sort_by_nickname_var.get() if self.sort_by_nickname_var else False
 
     @property
+    def folder(self) -> Path:
+        """The folder that holds the settings file."""
+        return (self._settings_path or settings_file.default_settings_path()).parent
+
+    @property
     def redraw_on_sync(self) -> bool:
         """Return True if CLICK should redraw its nicknames after each Sync."""
         return self.redraw_on_sync_var.get()
@@ -70,7 +75,7 @@ class AppSettings:
         """Return True if the next redraw after a Sync should show the notice about it.
 
         The notice shows once for each Windows user. It never shows once the user has set
-        Redraw Ladder on Sync in the Tools menu.
+        Redraw Ladder in CLICK > Auto on Sync in the Tools menu.
         """
         return not self._saved.redraw_notice_shown and self._saved.redraw_on_sync is None
 
@@ -79,7 +84,7 @@ class AppSettings:
         self._save(redraw_notice_shown=True)
 
     def _on_redraw_on_sync_set(self, *_args: object) -> None:
-        """Save Redraw Ladder on Sync each time the user sets it in the Tools menu."""
+        """Save Tools > Redraw Ladder in CLICK > Auto on Sync each time the user sets it in the Tools menu."""
         self._save(redraw_on_sync=self.redraw_on_sync)
 
     @property

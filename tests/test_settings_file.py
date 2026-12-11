@@ -1,4 +1,4 @@
-"""ClickNick's settings file: Redraw Ladder on Sync, its one-time notice and where new workspaces go."""
+"""ClickNick's settings file: Auto on Sync, its one-time notice and where new workspaces go."""
 
 from __future__ import annotations
 

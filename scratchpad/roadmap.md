@@ -212,7 +212,7 @@ These are step 4 of the order. They go in small branches that group the items by
   redraw failed, the user is not told that CLICK will close without asking to save. The same holds when the
   user picks another window while a close prompt is open: the close prompts' redraw (`redraws_held`) is then
   for a window that is no longer connected, and it is dropped.
-- With Tools > Redraw Ladder on Sync off, a later Sync's status line replaces the one that told the user to save
+- With Tools > Redraw Ladder in CLICK > Auto on Sync off, a later Sync's status line replaces the one that told the user to save
   the project in CLICK after a Data View save.
 - A redraw request that waits for a running redraw (`_redraw_pending`) is dropped when ClickNick closes or
   connects to another window. The close prompts' redraw (`redraws_held`) waits like that if a redraw that
@@ -369,7 +369,7 @@ and no question to Sam. The shelf is reviewed once the current roadmap is covere
   Windows' own "Open" and "Cancel" can read otherwise. It assumes that CLICK's mode names ("Merge (Project
   priority)", "Merge (File priority)", "Delete Existing") are English on every Windows.
 - When one of CLICK's dock panes is floated (Navigation, Output, Instruction List), CLICK's process shows another
-  top-level window. Does every redraw, **Tools > Redraw Nicknames in CLICK** included, then report CLICK busy? If
+  top-level window. Does every redraw, **Tools > Redraw Ladder in CLICK > Now** included, then report CLICK busy? If
   so, which window classes should the redraw tolerate besides the main window and tooltips?
 - CLICK can hold a Modbus TCP address with leading zeros, such as `010.002.003.004`, after an earlier paste.
   laddercodec 0.5.0 reads it as `10.2.3.4`, so Review Changes no longer lists that rung, and CLICK keeps the padded
@@ -492,6 +492,13 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
   the same workspace, and after Yes the next connect does not ask again.
 - The "Add PLC ... to your workspace folder?" question: its text and wrapping in the real message box. With a
   USB stick removed, and with a network share offline, the Workspace group names the drive or share to connect.
+- Choosing one folder for all PLCs showed no add question for Sam (branch offer-on-choice). Open Workspace setup
+  on that project and read **PLC name**. If it says "None", the project had no PLC name, and 0.30.0 offered
+  nothing for such a project. The branch asks for the name in the same question.
+- The question that asks for a PLC name and whether to add the PLC: answer Yes in a project with no name, save
+  in CLICK, and check that CLICK's System Configuration shows the name.
+- Workspace setup's three groups at the default font size, with a long OneDrive path. Check how the paths wrap,
+  and the **Folder:** line in the main window's Workspace group.
 
 ### Review Changes
 - Whole copy with no comparison: wording says delete the program's rungs first; refuses to copy while

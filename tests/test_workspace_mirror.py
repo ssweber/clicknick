@@ -71,9 +71,6 @@ def _app(session, home: WorkspaceHome | None = _EACH_PLC) -> ClickNickApp:
     app._update_status = MagicMock()
     app._start_analysis_build = MagicMock()
     app.plc_name_var = MagicMock()
-    app.mirror_project_selection_var = MagicMock()
-    app.mirror_location_selection_var = MagicMock()
-    app.workspace_setup_action_var = MagicMock()
     app._workspace = WorkspaceController(app)
     return app
 
@@ -816,7 +813,7 @@ def test_session_requires_a_choice_for_unpreferred_duplicate_matches(
     session.load_workspace_pairing(None)
 
     assert session.pairing.config is None
-    assert session.pairing.matches == matches
+    assert session.pairing.matches == tuple(matches)
     assert "Several workspaces" in session.pairing.error
 
 
@@ -878,12 +875,16 @@ def test_a_folder_for_each_plc_offers_nothing(tmp_path: Path) -> None:
     assert list(tmp_path.iterdir()) == []
 
 
-def test_a_project_with_no_plc_name_keeps_the_temporary_workspace(tmp_path: Path) -> None:
+def test_a_project_with_no_plc_name_is_offered_only_the_folder_for_all_plcs(
+    tmp_path: Path,
+) -> None:
     home = tmp_path / "ClickNick"
 
-    assert pair_workspace(None, "NewProject1.ckp", home) == WorkspacePairing()
-    assert pair_workspace("", "NewProject1.ckp", home) == WorkspacePairing()
+    assert pair_workspace(None, "NewProject1.ckp", home) == WorkspacePairing(offer_home=home)
+    assert pair_workspace("", "NewProject1.ckp", home) == WorkspacePairing(offer_home=home)
+    assert pair_workspace(None, "NewProject1.ckp", None) == WorkspacePairing()
     assert not home.exists()
+    assert not _locator_path().exists()
 
 
 def test_one_folder_for_all_plcs_offers_nothing_in_a_folder_that_holds_files(
@@ -1118,7 +1119,7 @@ def test_no_leaves_the_other_project_on_the_temporary_workspace(
 
     assert session.pairing.config is None
     assert session.pairing.unconfirmed is None
-    assert session.pairing.matches == [first]
+    assert session.pairing.matches == (first,)
     assert "View/Setup Workspace" in session.pairing.error
     assert first.sidecar_path.read_text(encoding="utf-8") == text
     app.settings.set_workspace_home.assert_not_called()
@@ -1321,15 +1322,28 @@ def test_yes_shows_why_when_the_folder_got_files_while_the_question_was_open(
     assert sorted(path.name for path in (home / "Conveyor").iterdir()) == ["notes.txt"]
 
 
-def _open_setup(monkeypatch, app) -> None:
-    """Open Workspace setup with its window and widgets replaced by mocks."""
-    monkeypatch.setattr("clicknick.workspace_controller.tk.Toplevel", MagicMock())
-    monkeypatch.setattr("clicknick.workspace_controller.ttk.Frame", MagicMock())
-    app._workspace._create_setup_contents = MagicMock()
+def _open_setup(monkeypatch, app) -> MagicMock:
+    """Open Workspace setup with its window replaced by a mock, and return the mock.
+
+    ``window.show`` records each SetupView that the window was asked to show.
+    """
+    window = MagicMock()
+    monkeypatch.setattr(
+        "clicknick.views.workspace_setup_window.WorkspaceSetupWindow",
+        MagicMock(return_value=window),
+    )
     app._workspace.open_setup_window()
+    return window
 
 
-def test_the_first_setup_asks_where_new_workspaces_go(monkeypatch, tmp_path: Path) -> None:
+def _shown(window: MagicMock):
+    """Return the last SetupView that the mocked Workspace setup window showed."""
+    return window.show.call_args.args[0]
+
+
+def test_the_first_setup_asks_where_new_workspaces_go_and_then_to_add_the_plc(
+    monkeypatch, tmp_path: Path
+) -> None:
     session = ConnectionSession(ClickConnection("1", 2, "Conveyor.ckp"))
     monkeypatch.setattr(session, "plc_name", lambda: "Conveyor")
     app = _app(session, None)
@@ -1337,23 +1351,30 @@ def test_the_first_setup_asks_where_new_workspaces_go(monkeypatch, tmp_path: Pat
     home = tmp_path / "ClickNick"
     ask = MagicMock(return_value=WorkspaceHome(home))
     monkeypatch.setattr("clicknick.views.workspace_home_dialog.ask_workspace_home", ask)
+    askyesno = MagicMock(return_value=False)
+    monkeypatch.setattr("clicknick.workspace_controller.messagebox.askyesno", askyesno)
 
-    _open_setup(monkeypatch, app)
+    window = _open_setup(monkeypatch, app)
 
     ask.assert_called_once_with(app.root, None)
     app.settings.set_workspace_home.assert_called_once_with(WorkspaceHome(home))
-    # The form holds the PLC's folder in the folder for all PLCs. Create Workspace makes it.
+    # The choice asks at once whether to add the PLC. After No, the window offers it.
+    askyesno.assert_called_once()
+    assert askyesno.call_args.args[1].startswith('Add PLC "Conveyor" to your workspace folder?')
     offer = ProjectWorkspaceConfig("Conveyor", (home / "Conveyor").resolve())
     assert session.pairing.config is None
-    assert session.pending_workspace == offer
-    app.mirror_location_selection_var.set.assert_called_with(str(offer.workspace_path))
-    app.workspace_setup_action_var.set.assert_called_with("Create Workspace")
+    assert session.pairing.offer == offer
+    assert session.pending_workspace is None
+    shown = _shown(window)
+    assert shown.add_button == "Add to ClickNick folder"
+    assert shown.add_detail == f"Makes {offer.workspace_path}"
     assert not home.exists()
-    assert session.setup_window is not None
+    assert session.setup_window is window.window
 
 
 def test_closing_the_first_question_opens_setup_as_before(monkeypatch, tmp_path: Path) -> None:
     session = ConnectionSession(ClickConnection("1", 2, "Conveyor.ckp"))
+    monkeypatch.setattr(session, "plc_name", lambda: "Conveyor")
     app = _app(session, None)
     app._workspace._ensure_plc_name = MagicMock(return_value="Conveyor")
     monkeypatch.setattr(
@@ -1377,29 +1398,6 @@ def test_setup_asks_nothing_once_the_user_has_chosen(monkeypatch) -> None:
     _open_setup(monkeypatch, app)
 
     ask.assert_not_called()
-
-
-def test_choosing_one_folder_in_the_options_menu_only_saves_the_answer(
-    monkeypatch, tmp_path: Path
-) -> None:
-    session = ConnectionSession(ClickConnection("1", 2, "Conveyor.ckp"), has_database=True)
-    monkeypatch.setattr(session, "plc_name", lambda: "Conveyor")
-    app = _app(session, WorkspaceHome())
-    home = tmp_path / "ClickNick"
-    monkeypatch.setattr(
-        "clicknick.views.workspace_home_dialog.ask_workspace_home",
-        MagicMock(return_value=WorkspaceHome(home)),
-    )
-    askyesno = MagicMock()
-    monkeypatch.setattr("clicknick.workspace_controller.messagebox.askyesno", askyesno)
-
-    app._workspace.choose_workspace_home()
-
-    app.settings.set_workspace_home.assert_called_once_with(WorkspaceHome(home))
-    askyesno.assert_not_called()
-    assert session.pairing == WorkspacePairing()
-    assert not home.exists()
-    app._start_analysis_build.assert_not_called()
 
 
 # -- A workspace on a drive that is not connected ------------------------------------------
@@ -2039,18 +2037,18 @@ def test_the_chosen_folder_is_the_workspace_with_nothing_appended(
         MagicMock(return_value=str(folder)),
     )
 
-    monkeypatch.setattr(
-        "clicknick.workspace_controller.messagebox.askyesno", MagicMock(return_value=False)
-    )
+    askyesno = MagicMock(return_value=False)
+    monkeypatch.setattr("clicknick.workspace_controller.messagebox.askyesno", askyesno)
     app = _app(ConnectionSession(ClickConnection("1", 2, "LaserBall.ckp")))
+    app._workspace_askyesno = askyesno
     app._workspace._ensure_plc_name = MagicMock(return_value="LaserBall")
 
     app._workspace._select_location()
 
-    assert app._session.pending_workspace == ProjectWorkspaceConfig("LaserBall", folder.resolve())
-    app.mirror_project_selection_var.set.assert_called_once_with("")
-    app.mirror_location_selection_var.set.assert_called_once_with(str(folder.resolve()))
-    app.workspace_setup_action_var.set.assert_called_once_with("Create Workspace")
+    question = app._workspace_askyesno.call_args.args[1]
+    assert question == f"Create the LaserBall workspace at {folder.resolve()}?"
+    # No drops the choice.
+    assert app._session.pending_workspace is None
 
 
 def test_find_existing_workspace_selects_a_folder_not_a_config_file(
@@ -2063,21 +2061,21 @@ def test_find_existing_workspace_selects_a_folder_not_a_config_file(
         MagicMock(return_value=str(config.workspace_path)),
     )
 
-    monkeypatch.setattr(
-        "clicknick.workspace_controller.messagebox.askyesno", MagicMock(return_value=False)
-    )
+    askyesno = MagicMock(return_value=False)
+    monkeypatch.setattr("clicknick.workspace_controller.messagebox.askyesno", askyesno)
     monkeypatch.setattr(
         "clicknick.workspace_controller.messagebox.askokcancel", MagicMock(return_value=False)
     )
     app = _app(ConnectionSession(ClickConnection("1", 2, "LaserBall.ckp")))
+    app._workspace_askyesno = askyesno
     app._workspace._ensure_plc_name = MagicMock(return_value="LaserBall")
 
     app._workspace._select_existing()
 
-    assert app._session.pending_workspace == config
-    app.mirror_project_selection_var.set.assert_called_once_with(str(config.workspace_path))
-    app.mirror_location_selection_var.set.assert_called_once_with("")
-    app.workspace_setup_action_var.set.assert_called_once_with("Use Workspace")
+    # Nothing was applied, so the choice leaves no trace in the pairing.
+    app._workspace_askyesno.assert_not_called()
+    assert app._session.pending_workspace is None
+    assert app._session.pairing.matches == ()
 
 
 def test_workspace_setup_prompts_for_and_writes_a_missing_plc_name(monkeypatch) -> None:
@@ -2139,7 +2137,7 @@ def test_choosing_a_new_location_asks_to_create_the_workspace_and_yes_creates_it
     assert session.use_workspace.call_args.args[0].project_files == ("LaserBall.ckp",)
 
 
-def test_answering_no_leaves_the_chosen_location_in_the_form(monkeypatch, tmp_path: Path) -> None:
+def test_answering_no_drops_the_chosen_location(monkeypatch, tmp_path: Path) -> None:
     config = _config(tmp_path, "LaserBall")
     config.workspace_path.mkdir()
     app, session, askyesno, _ = _setup_after_picking(
@@ -2149,7 +2147,7 @@ def test_answering_no_leaves_the_chosen_location_in_the_form(monkeypatch, tmp_pa
     app._workspace._select_location()
 
     askyesno.assert_called_once()
-    assert session.pending_workspace == config
+    assert session.pending_workspace is None
     assert not config.sidecar_path.exists()
     session.use_workspace.assert_not_called()
 
@@ -2274,7 +2272,7 @@ def test_a_folder_that_holds_a_workspace_gets_one_question_not_two(
     session.use_workspace.assert_called_once()
 
 
-def test_a_folder_that_holds_a_workspace_stays_pending_when_the_one_question_is_declined(
+def test_a_folder_that_holds_a_workspace_is_dropped_when_the_one_question_is_declined(
     monkeypatch, tmp_path: Path
 ) -> None:
     config = _config(tmp_path, "LaserBall")
@@ -2287,7 +2285,7 @@ def test_a_folder_that_holds_a_workspace_stays_pending_when_the_one_question_is_
 
     askyesno.assert_not_called()
     askokcancel.assert_called_once()
-    assert session.pending_workspace == config
+    assert session.pending_workspace is None
     session.use_workspace.assert_not_called()
 
 
@@ -2360,22 +2358,30 @@ def test_using_an_existing_workspace_does_not_ask_where_new_workspaces_go(
     session.use_workspace.assert_called_once_with(config)
 
 
-def test_selecting_a_known_workspace_in_the_combobox_does_not_ask(
-    monkeypatch, tmp_path: Path
-) -> None:
+def test_picking_a_known_workspace_in_the_list_asks_to_use_it(monkeypatch, tmp_path: Path) -> None:
     config = _config(tmp_path, "LaserBall")
-    ask = MagicMock()
-    monkeypatch.setattr("clicknick.workspace_controller.messagebox.askyesno", ask)
-    monkeypatch.setattr("clicknick.workspace_controller.messagebox.askokcancel", ask)
-    session = ConnectionSession(ClickConnection("1", 2, "LaserBall.ckp"))
+    config.workspace_path.mkdir()
+    save_project_workspace_config(config)
+    askyesno = MagicMock()
+    askokcancel = MagicMock(return_value=True)
+    monkeypatch.setattr("clicknick.workspace_controller.messagebox.askyesno", askyesno)
+    monkeypatch.setattr("clicknick.workspace_controller.messagebox.askokcancel", askokcancel)
+    session = ConnectionSession(ClickConnection("1", 2, "LaserBall.ckp"), has_database=True)
+    session.setup_window = MagicMock()
     session.pairing = WorkspacePairing(None, [config])
+    session.use_workspace = MagicMock()
     app = _app(session)
-    app.mirror_project_selection_var.get.return_value = str(config.workspace_path)
+    app._workspace._ensure_plc_name = MagicMock(return_value="LaserBall")
+    app._workspace.source_dir = MagicMock(return_value=None)
 
-    app._workspace._on_config_selected()
+    app._workspace._on_config_selected(str(config.workspace_path))
 
-    ask.assert_not_called()
-    assert session.pending_workspace == config
+    askyesno.assert_not_called()
+    assert askokcancel.call_args.args[1].startswith(
+        f"Use the workspace at {config.workspace_path}?"
+    )
+    session.use_workspace.assert_called_once()
+    assert session.use_workspace.call_args.args[0].workspace_path == config.workspace_path
 
 
 def test_closing_the_session_reports_a_choice_that_was_not_applied(tmp_path: Path) -> None:
@@ -2430,8 +2436,7 @@ def test_a_folder_chosen_after_the_click_window_showed_another_project_is_droppe
     app._workspace._select_location()
 
     assert other.pending_workspace is None
-    assert other.pairing.matches == []
-    app.mirror_location_selection_var.set.assert_not_called()
+    assert other.pairing.matches == ()
 
 
 def test_a_plc_name_entered_after_the_click_window_closed_is_not_written(monkeypatch) -> None:
@@ -2939,3 +2944,428 @@ def test_connect_asks_nothing_while_clicknick_cannot_tell_that_the_plc_has_no_wo
     app.root.after_idle.assert_not_called()
     askyesno.assert_not_called()
     assert sorted(path.relative_to(tmp_path) for path in tmp_path.rglob("*")) == before
+
+
+# -- Asking to add the PLC when the user chooses where workspaces go -------------
+
+
+def _chosen_in_setup(monkeypatch, tmp_path: Path, home: WorkspaceHome, plc_name: str | None):
+    """Return (app, session, askyesno): a connected project with Workspace setup open.
+
+    *home* is the answer saved before. Every yes/no question is answered No.
+    """
+    session = ConnectionSession(ClickConnection("1", 2, "Conveyor.ckp"), has_database=True)
+    monkeypatch.setattr(session, "plc_name", lambda: plc_name)
+    session.setup_window = MagicMock()
+    app = _app(session, home)
+    app._workspace.source_dir = MagicMock(return_value=None)
+    askyesno = MagicMock(return_value=False)
+    monkeypatch.setattr("clicknick.workspace_controller.messagebox.askyesno", askyesno)
+    monkeypatch.setattr(
+        "clicknick.services.workspace_mirror.default_workspace_home",
+        lambda: tmp_path / "Documents" / "ClickNick",
+    )
+    return app, session, askyesno
+
+
+def test_choosing_one_folder_in_setup_asks_at_once_to_add_the_plc(
+    monkeypatch, tmp_path: Path
+) -> None:
+    app, session, askyesno = _chosen_in_setup(monkeypatch, tmp_path, WorkspaceHome(), "Conveyor")
+    askyesno.return_value = True
+    home = tmp_path / "Documents" / "ClickNick"
+
+    app._workspace.choose_home("one")
+
+    app.settings.set_workspace_home.assert_called_once_with(WorkspaceHome(home))
+    askyesno.assert_called_once()
+    assert askyesno.call_args.args[1].startswith('Add PLC "Conveyor" to your workspace folder?')
+    assert askyesno.call_args.kwargs["parent"] is session.setup_window
+    workspace = (home / "Conveyor").resolve()
+    assert session.pairing.config == ProjectWorkspaceConfig("Conveyor", workspace)
+    assert (workspace / ".clicknick.toml").is_file()
+
+
+def test_changing_the_folder_for_all_plcs_asks_to_add_the_plc_there(
+    monkeypatch, tmp_path: Path
+) -> None:
+    old = tmp_path / "Old"
+    new = tmp_path / "New"
+    app, session, askyesno = _chosen_in_setup(monkeypatch, tmp_path, WorkspaceHome(old), "Conveyor")
+    session.load_workspace_pairing(old)
+    assert session.pairing.offer.workspace_path == (old / "Conveyor").resolve()
+    monkeypatch.setattr(
+        "clicknick.workspace_controller.filedialog.askdirectory",
+        MagicMock(return_value=str(new)),
+    )
+
+    app._workspace.change_home_folder()
+
+    app.settings.set_workspace_home.assert_called_once_with(WorkspaceHome(new))
+    offer = ProjectWorkspaceConfig("Conveyor", (new / "Conveyor").resolve())
+    assert session.pairing.offer == offer
+    assert str(offer.workspace_path) in askyesno.call_args.args[1]
+    # No makes nothing, and Workspace setup still offers the folder.
+    assert not new.exists()
+    assert app._workspace._setup_view_state(session).add_button == "Add to New folder"
+
+
+def test_choosing_a_folder_for_each_plc_asks_nothing(monkeypatch, tmp_path: Path) -> None:
+    home = tmp_path / "ClickNick"
+    app, session, askyesno = _chosen_in_setup(
+        monkeypatch, tmp_path, WorkspaceHome(home), "Conveyor"
+    )
+
+    app._workspace.choose_home("each")
+
+    app.settings.set_workspace_home.assert_called_once_with(WorkspaceHome())
+    askyesno.assert_not_called()
+    assert session.pairing.offer is None
+    assert app._workspace._setup_view_state(session).add_button is None
+
+
+def test_choosing_the_saved_answer_again_saves_nothing_and_asks_nothing(
+    monkeypatch, tmp_path: Path
+) -> None:
+    home = tmp_path / "ClickNick"
+    app, _session, askyesno = _chosen_in_setup(
+        monkeypatch, tmp_path, WorkspaceHome(home), "Conveyor"
+    )
+
+    app._workspace.choose_home("one")
+
+    app.settings.set_workspace_home.assert_not_called()
+    askyesno.assert_not_called()
+
+
+# -- Asking for a missing PLC name in the same question ---------------------------
+
+
+@pytest.fixture
+def name_question(monkeypatch, tmp_path: Path):
+    """Replace the question that names the PLC with one that types the names in *answers*.
+
+    Set ``answers`` to the names to type, in order, and ``say_yes`` to False to answer No.
+    The fixture records the messages that the question showed in ``refused`` and its
+    parent in ``parents``. Project.ini is in a temporary folder.
+    """
+    state = MagicMock(answers=["CasePacker"], say_yes=True, refused=[], parents=[])
+
+    def ask(parent, _home, accept):
+        state.parents.append(parent)
+        if not state.say_yes:
+            return None
+        for name in state.answers:
+            message = accept(name.strip())
+            if message is None:
+                return name.strip()
+            state.refused.append(message)
+        return None
+
+    ini = tmp_path / "CLICK-temp" / "Project.ini"
+    monkeypatch.setattr(ConnectionSession, "project_ini", property(lambda _self: ini))
+    state.write = MagicMock()
+    monkeypatch.setattr("pyclickplc.project.write_plc_name", state.write)
+    state.read = MagicMock(return_value=None)
+    monkeypatch.setattr("pyclickplc.project.read_plc_name", state.read)
+    monkeypatch.setattr("clicknick.views.add_plc_dialog.ask_to_name_and_add", ask)
+    state.ini = ini
+    return state
+
+
+def test_connect_without_a_plc_name_asks_for_the_name_and_adds_the_plc_in_one_question(
+    monkeypatch, tmp_path: Path, name_question
+) -> None:
+    home = tmp_path / "ClickNick"
+    name_question.answers = ["Bad.Name", "CON", "CasePacker"]
+    app, askyesno = _connect(monkeypatch, tmp_path, WorkspaceHome(home), plc_name=None)
+    session = app._session
+    assert session.pairing.offer_home == home
+    app._project_session = lambda: session
+    (ask,) = app.root.after_idle.call_args.args
+
+    ask()
+
+    assert len(name_question.refused) == 2
+    assert 'Windows keeps the name "CON"' in name_question.refused[1]
+    # One question asks for both. No second question follows.
+    askyesno.assert_not_called()
+    name_question.write.assert_called_once_with(name_question.ini, "CasePacker")
+    app.plc_name_var.set.assert_called_once_with("CasePacker")
+    workspace = (home / "CasePacker").resolve()
+    assert session.pairing.config == ProjectWorkspaceConfig("CasePacker", workspace)
+    assert (workspace / ".clicknick.toml").is_file()
+
+
+def test_the_name_question_never_writes_over_a_name_that_project_ini_holds(
+    monkeypatch, tmp_path: Path, name_question
+) -> None:
+    # At connect, Project.ini could not be read. By the time of Yes, it reads a name.
+    home = tmp_path / "ClickNick"
+    name_question.read.return_value = "Conveyor"
+    app, _askyesno = _connect(monkeypatch, tmp_path, WorkspaceHome(home), plc_name=None)
+    (ask,) = app.root.after_idle.call_args.args
+
+    ask()
+
+    assert name_question.refused == [
+        'This project has the PLC name "Conveyor" already. Choose No, then open Workspace '
+        "setup to add the PLC."
+    ]
+    name_question.write.assert_not_called()
+    assert not home.exists()
+
+
+def test_no_to_the_name_question_writes_nothing(monkeypatch, tmp_path: Path, name_question) -> None:
+    home = tmp_path / "ClickNick"
+    name_question.say_yes = False
+    app, askyesno = _connect(monkeypatch, tmp_path, WorkspaceHome(home), plc_name=None)
+    (ask,) = app.root.after_idle.call_args.args
+
+    ask()
+
+    askyesno.assert_not_called()
+    name_question.write.assert_not_called()
+    assert app._session.pairing.config is None
+    assert not home.exists()
+
+
+def test_a_project_with_no_plc_name_asks_nothing_with_a_folder_for_each_plc(
+    monkeypatch, tmp_path: Path, name_question
+) -> None:
+    app, _askyesno = _connect(monkeypatch, tmp_path, WorkspaceHome(), plc_name=None)
+
+    assert app._session.pairing == WorkspacePairing()
+    app.root.after_idle.assert_not_called()
+
+
+def test_choosing_one_folder_for_a_project_with_no_plc_name_asks_for_the_name(
+    monkeypatch, tmp_path: Path, name_question
+) -> None:
+    app, session, askyesno = _chosen_in_setup(monkeypatch, tmp_path, WorkspaceHome(), None)
+    home = tmp_path / "Documents" / "ClickNick"
+
+    app._workspace.choose_home("one")
+
+    askyesno.assert_not_called()
+    assert name_question.parents == [session.setup_window]
+    name_question.write.assert_called_once_with(name_question.ini, "CasePacker")
+    assert session.pairing.config.workspace_path == (home / "CasePacker").resolve()
+
+
+def test_the_setup_add_button_asks_for_the_name_as_the_connect_does(
+    monkeypatch, tmp_path: Path, name_question
+) -> None:
+    home = tmp_path / "ClickNick"
+    app, session, askyesno = _chosen_in_setup(monkeypatch, tmp_path, WorkspaceHome(home), None)
+    session.load_workspace_pairing(home)
+    view = app._workspace._setup_view_state(session)
+    assert view.add_button == "Add to ClickNick folder"
+    assert str(home) in view.add_detail
+
+    app._workspace._add_from_setup()
+
+    askyesno.assert_not_called()
+    assert name_question.parents == [session.setup_window]
+    assert session.pairing.config.workspace_path == (home / "CasePacker").resolve()
+
+
+def test_the_setup_add_button_makes_the_offered_workspace_without_a_question(
+    monkeypatch, tmp_path: Path
+) -> None:
+    home = tmp_path / "ClickNick"
+    app, session, askyesno = _chosen_in_setup(
+        monkeypatch, tmp_path, WorkspaceHome(home), "Conveyor"
+    )
+    session.load_workspace_pairing(home)
+
+    app._workspace._add_from_setup()
+
+    askyesno.assert_not_called()
+    workspace = (home / "Conveyor").resolve()
+    assert session.pairing.config == ProjectWorkspaceConfig("Conveyor", workspace)
+    assert app._workspace._setup_view_state(session).add_button is None
+
+
+# -- Asking at every connect -------------------------------------------------------
+
+
+def test_connecting_again_to_the_same_window_and_project_asks_again(
+    monkeypatch, tmp_path: Path
+) -> None:
+    home = tmp_path / "ClickNick"
+    app, askyesno = _connect(monkeypatch, tmp_path, WorkspaceHome(home), answer=False)
+    app.root.after_idle.call_args.args[0]()
+    controller = ConnectionController(app)
+    controller.close_session()
+
+    controller._open_connection_session(ClickConnection("1", 2, "Conveyor.ckp"))
+
+    assert app.root.after_idle.call_count == 2
+    app.root.after_idle.call_args.args[0]()
+    assert askyesno.call_count == 2
+
+
+def test_the_connect_after_a_new_folder_for_all_plcs_offers_the_new_folder(
+    monkeypatch, tmp_path: Path
+) -> None:
+    app, _askyesno = _connect(monkeypatch, tmp_path, WorkspaceHome(tmp_path / "Old"), answer=False)
+    controller = ConnectionController(app)
+    controller.close_session()
+    app.settings.workspace_home = WorkspaceHome(tmp_path / "New")
+
+    controller._open_connection_session(ClickConnection("1", 2, "Conveyor.ckp"))
+
+    offer = app._session.pairing.offer
+    assert offer.workspace_path == (tmp_path / "New" / "Conveyor").resolve()
+    assert app.root.after_idle.call_count == 2
+
+
+def test_a_plc_with_an_older_workspace_folder_is_paired_without_a_question(
+    monkeypatch, tmp_path: Path
+) -> None:
+    config = ProjectWorkspaceConfig("Conveyor", (tmp_path / "Conveyor Workspace").resolve())
+    config.workspace_path.mkdir()
+    remember_project_sidecar(save_project_workspace_config(config), preferred_for="Conveyor")
+    home = tmp_path / "ClickNick"
+
+    app, askyesno = _connect(monkeypatch, tmp_path, WorkspaceHome(home))
+
+    assert app._session.pairing.config == config
+    app.root.after_idle.assert_not_called()
+    askyesno.assert_not_called()
+    assert not home.exists()
+    assert app._workspace._setup_view_state(app._session).workspace == config.workspace_path
+
+
+# -- A choice that the user does not apply leaves no trace ---------------------------
+
+
+def test_a_folder_declined_in_setup_leaves_the_pairing_as_it_was(
+    monkeypatch, tmp_path: Path
+) -> None:
+    app, session, askyesno = _chosen_in_setup(monkeypatch, tmp_path, WorkspaceHome(), "Conveyor")
+    session.load_workspace_pairing(None)
+    before = session.pairing
+    picked = tmp_path / "Picked"
+    picked.mkdir()
+    monkeypatch.setattr(
+        "clicknick.workspace_controller.filedialog.askdirectory",
+        MagicMock(return_value=str(picked)),
+    )
+    app._workspace._ensure_plc_name = MagicMock(return_value="Conveyor")
+
+    app._workspace._select_location()
+
+    askyesno.assert_called_once()
+    assert session.pairing is before
+    assert session.pending_workspace is None
+    assert app._workspace._setup_view_state(session).known == ()
+    # A later choice of one folder pairs the project again and asks to add the PLC.
+    askyesno.reset_mock()
+    app._workspace.choose_home("one")
+
+    askyesno.assert_called_once()
+    offer = session.pairing.offer
+    assert offer.workspace_path == (tmp_path / "Documents" / "ClickNick" / "Conveyor").resolve()
+
+
+def test_a_workspace_found_and_declined_in_setup_stops_the_add_question(
+    monkeypatch, tmp_path: Path
+) -> None:
+    app, session, askyesno = _chosen_in_setup(monkeypatch, tmp_path, WorkspaceHome(), "Conveyor")
+    session.load_workspace_pairing(None)
+    before = session.pairing
+    found = _config(tmp_path / "Elsewhere", "Conveyor")
+    save_project_workspace_config(found)
+    monkeypatch.setattr(
+        "clicknick.workspace_controller.filedialog.askdirectory",
+        MagicMock(return_value=str(found.workspace_path)),
+    )
+    askokcancel = MagicMock(return_value=False)
+    monkeypatch.setattr("clicknick.workspace_controller.messagebox.askokcancel", askokcancel)
+    app._workspace._ensure_plc_name = MagicMock(return_value="Conveyor")
+
+    app._workspace._select_existing()
+
+    askokcancel.assert_called_once()
+    # The user declined the workspace, so the pairing is as it was.
+    assert session.pairing is before
+    assert session.found_workspace == found
+    # ClickNick has just shown a workspace for this PLC, so it offers to make no other one
+    # for the rest of the connection.
+    app._workspace.choose_home("one")
+    app._workspace.ask_to_add_workspace(session)
+    app._workspace._add_from_setup()
+
+    assert session.pairing.offer is not None
+    askyesno.assert_not_called()
+    assert session.pairing.config is None
+    assert not session.pairing.offer.workspace_path.exists()
+    assert app._workspace._setup_view_state(session).add_button is None
+
+
+def test_a_yes_that_waits_for_a_build_is_not_asked_again_when_the_choice_changes(
+    monkeypatch, tmp_path: Path
+) -> None:
+    home = tmp_path / "ClickNick"
+    app, session, askyesno = _chosen_in_setup(
+        monkeypatch, tmp_path, WorkspaceHome(home), "Conveyor"
+    )
+    session.load_workspace_pairing(home)
+    offer = session.pairing.offer
+    monkeypatch.setattr(WorkspaceController, "_building", staticmethod(lambda _session: True))
+    app._workspace._add_workspace(session, offer)
+    assert session.workspace_after_build == offer
+    monkeypatch.setattr(
+        "clicknick.workspace_controller.filedialog.askdirectory",
+        MagicMock(return_value=str(tmp_path / "Other")),
+    )
+
+    app._workspace.choose_home("each")
+    app.settings.workspace_home = WorkspaceHome()
+    app._workspace.change_home_folder()
+
+    askyesno.assert_not_called()
+    # The user said Yes to that folder, so ClickNick still makes it there after the build.
+    assert session.workspace_after_build == offer
+    assert app._workspace._setup_view_state(session).add_button is None
+
+
+def test_a_project_ini_that_cannot_be_read_offers_no_name_question(
+    monkeypatch, tmp_path: Path
+) -> None:
+    ini = tmp_path / "CLICK-temp" / "Project.ini"
+    monkeypatch.setattr(ConnectionSession, "project_ini", property(lambda _self: ini))
+    home = tmp_path / "ClickNick"
+
+    app, askyesno = _connect(monkeypatch, tmp_path, WorkspaceHome(home), plc_name=None)
+
+    pairing = app._session.pairing
+    assert pairing.offer_home is None and pairing.offer is None
+    assert pairing.error.startswith("Could not read the PLC name from Project.ini: ")
+    app.root.after_idle.assert_not_called()
+    askyesno.assert_not_called()
+
+
+def test_the_setup_buttons_wait_for_a_box_that_the_dialog_queue_shows(
+    monkeypatch, tmp_path: Path
+) -> None:
+    app, _session, _askyesno = _chosen_in_setup(monkeypatch, tmp_path, WorkspaceHome(), "Conveyor")
+    order: list[str] = []
+    app._workspace.choose_home = MagicMock(side_effect=lambda choice: order.append(choice))
+    window_class = MagicMock()
+    monkeypatch.setattr("clicknick.views.workspace_setup_window.WorkspaceSetupWindow", window_class)
+    app._workspace._setup_view = None
+    app._session.setup_window = None
+    app._workspace.open_setup_window()
+    actions = window_class.call_args.args[1]
+
+    def build_warning() -> None:
+        # The user clicks a radio button while the box is open.
+        actions.choose_home("one")
+        order.append("box closed")
+
+    app._dialogs.show(build_warning)
+
+    assert order == ["box closed", "one"]

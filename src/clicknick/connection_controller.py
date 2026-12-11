@@ -55,12 +55,17 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# The Tools menu command that redraws CLICK's nicknames
-REDRAW_COMMAND = "Redraw Nicknames in CLICK"
-# The Tools menu setting that redraws them after each Sync
-REDRAW_ON_SYNC = "Redraw Ladder on Sync"
+# The Tools submenu that redraws CLICK's ladder
+REDRAW_MENU = "Redraw Ladder in CLICK"
+# Its command that redraws at once
+REDRAW_NOW = "Now"
+# Its setting that redraws after each Sync
+REDRAW_ON_SYNC = "Auto on Sync"
+# How the status lines and the notice name them
+REDRAW_NOW_PATH = f"Tools > {REDRAW_MENU} > {REDRAW_NOW}"
+REDRAW_ON_SYNC_PATH = f"Tools > {REDRAW_MENU} > {REDRAW_ON_SYNC}"
 # The notice after the first redraw that follows a Sync or a Data View save. It does not
-# show once the user has set Tools > Redraw Ladder on Sync.
+# show once the user has set Tools > Redraw Ladder in CLICK > Auto on Sync.
 REDRAW_NOTICE = (
     "CLICK doesn't redraw its ladder when ClickNick syncs nicknames. When ClickNick saves a "
     "Data View, CLICK doesn't count its project as changed. CLICK would then close without "
@@ -68,7 +73,7 @@ REDRAW_NOTICE = (
     "So after a Sync or a Data View save, ClickNick opens CLICK's File > Import > Nickname "
     "and cancels it. CLICK then shows the new names, and it asks to save the project when "
     "you close it.\n\n"
-    f"To stop this, turn off Tools > {REDRAW_ON_SYNC}."
+    f"To stop this, turn off {REDRAW_ON_SYNC_PATH}."
 )
 # What the user does so that CLICK keeps a Data View change when no redraw has run. CLICK was
 # observed to pack a changed .cdv into the project on a plain File > Save. It keeps only the
@@ -78,6 +83,8 @@ DATAVIEW_SAVE_STEPS = "Save the project in CLICK to keep the changes to its Data
 NEW_DATAVIEW_STEPS = "To add a new Data View to the project, import it in CLICK"
 # The status line when a command needs a CLICK window and none is connected
 NOT_CONNECTED = f"⚠ {CONNECT_FIRST}"
+# How many ticks of the connection watch (100 ms each) pass between two looks at src/plc
+SOURCE_CHECK_TICKS = 20
 
 
 def _merge_requests(
@@ -108,6 +115,8 @@ class ConnectionHost(Protocol):
     detector: ClickWindowDetector
     # The Workspace group and Workspace setup
     _workspace: WorkspaceController
+    # Whether the main window is the active window
+    _main_window_active: bool
     # The CLICK Windows section
     instances_combobox: ttk.Combobox
     selected_instance_var: tk.StringVar
@@ -163,6 +172,8 @@ class ConnectionController:
         # How many redraws_held blocks are open, and the request made in them, in the same form
         self._redraw_holds = 0
         self._redraw_held: tuple[int, bool, bool] | None = None
+        # Ticks of the connection watch since it last looked at src/plc on disk
+        self._source_ticks = 0
 
     # -- The window list -----------------------------------------------------
 
@@ -313,8 +324,9 @@ class ConnectionController:
         PLC's workspace was made for another project file, ask whether this project uses it
         too (``WorkspaceController.ask_to_share_workspace``). If the pairing offers a
         workspace in the folder for all PLCs, ask whether to make it
-        (``WorkspaceController.ask_to_add_workspace``). This is the only place that asks it,
-        so it is asked once for each connection.
+        (``WorkspaceController.ask_to_add_workspace``). If the project has no PLC name, that
+        question asks for the name too. Each connection queues one question, so a connect
+        again to the same window and project asks again.
         """
         from .connection_session import ConnectionSession
         from .services.unreadable_file import UnreadableFileError
@@ -337,7 +349,7 @@ class ConnectionController:
             app.root.after_idle(
                 lambda: app._dialogs.show(lambda: app._workspace.ask_to_share_workspace(session))
             )
-        elif session.pairing.offer is not None:
+        elif session.pairing.offer is not None or session.pairing.offer_home is not None:
             app.root.after_idle(
                 lambda: app._dialogs.show(lambda: app._workspace.ask_to_add_workspace(session))
             )
@@ -780,6 +792,20 @@ class ConnectionController:
                 self._watch_connection()
             return
 
+        # An editor outside ClickNick may change src/plc while ClickNick stays in front. The
+        # look reads only the files' sizes and times, but on a network share that does not
+        # answer it can still hold up the window. So the watch looks only while the main
+        # window is active. The refresh when it becomes active again covers the rest.
+        self._source_ticks += 1
+        if self._source_ticks >= SOURCE_CHECK_TICKS:
+            self._source_ticks = 0
+            if app._main_window_active:
+                try:
+                    app._workspace.notice_source_change()
+                except Exception:
+                    # The popups below must still work. The next look tries again.
+                    logger.exception("Could not look at src/plc")
+
         if self.monitoring and app._data is not None:
             if not (session.overlay and session.overlay.is_active()):
                 self._handle_popup_detection(session)
@@ -797,14 +823,14 @@ class ConnectionController:
     def after_sync(self) -> None:
         """Make CLICK redraw the nicknames that a Sync just wrote into its database.
 
-        If the user turned Tools > Redraw Ladder on Sync off, redraw nothing. The status
-        line then says how to show the new names.
+        If the user turned Tools > Redraw Ladder in CLICK > Auto on Sync off, redraw
+        nothing. The status line then says how to show the new names.
         """
         if self._app.settings.redraw_on_sync:
             self.redraw_nicknames(after_sync=True)
             return
         self._app._update_status(
-            f"✓ Synced into CLICK's database. Use Tools > {REDRAW_COMMAND} "
+            f"✓ Synced into CLICK's database. Use {REDRAW_NOW_PATH} "
             "to show the new names in CLICK's ladder",
             "connected",
         )
@@ -818,9 +844,9 @@ class ConnectionController:
         close without asking to save, and the change was lost. After the redraw, CLICK asks.
 
         Do nothing unless a file in *paths* is in the connected window's DataView folder. If
-        the user turned Tools > Redraw Ladder on Sync off, redraw nothing. The status line
-        then tells the user to save the project in CLICK. CLICK was observed to write a
-        changed .cdv into the project on a plain save, with no redraw.
+        the user turned Tools > Redraw Ladder in CLICK > Auto on Sync off, redraw nothing.
+        The status line then tells the user to save the project in CLICK. CLICK was observed
+        to write a changed .cdv into the project on a plain save, with no redraw.
 
         Then, if CLICK has any of those Data Views open, one message names them all and tells
         the user to close them in CLICK first (``_warn_open_in_click``).
@@ -1010,7 +1036,7 @@ class ConnectionController:
         settings.mark_redraw_notice_shown()
         root = self._app.root
         self._app._dialogs.show(
-            lambda: messagebox.showinfo(REDRAW_ON_SYNC, REDRAW_NOTICE, parent=root)
+            lambda: messagebox.showinfo(REDRAW_MENU, REDRAW_NOTICE, parent=root)
         )
 
     def _show_splash(self, click_hwnd: int) -> RedrawSplash | None:
@@ -1072,7 +1098,7 @@ class ConnectionController:
             if after_sync:
                 message = (
                     "⚠ Synced the nicknames into CLICK's database and saved the Data View "
-                    f"changes, but {what} ({result.detail}). Use Tools > {REDRAW_COMMAND} to "
+                    f"changes, but {what} ({result.detail}). Use {REDRAW_NOW_PATH} to "
                     f"show the names. {DATAVIEW_SAVE_STEPS}"
                 )
             else:
@@ -1084,7 +1110,7 @@ class ConnectionController:
             what = "CLICK was busy" if busy else "CLICK did not redraw them"
             message = (
                 f"⚠ Synced the nicknames into CLICK's database, but {what} ({result.detail}). "
-                f"Use Tools > {REDRAW_COMMAND} to show them"
+                f"Use {REDRAW_NOW_PATH} to show them"
             )
         elif busy:
             message = (
