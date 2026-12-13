@@ -217,14 +217,15 @@ class AddressPanel(ttk.Frame):
         """Return the notice for the results of *prefix*, or "" if they need none.
 
         The filters that read the built program stop at each rung that ClickNick could not
-        read. ``tree:`` reads only the nicknames.
+        read, and at each rung that CLICK's Syntax Check refuses (``program_stops``).
+        ``tree:`` reads only the nicknames.
         """
         if prefix == "tree":
             return ""
         svc = self._get_analysis()
         if svc is None or not svc.is_available:
             return ""
-        return filter_stop_notice(svc.undecoded_rungs)
+        return filter_stop_notice(svc.program_stops)
 
     def _show_program_notice(self, text: str) -> None:
         """Show *text* above the table, or hide the notice if *text* is empty."""

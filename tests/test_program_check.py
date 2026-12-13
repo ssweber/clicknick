@@ -197,14 +197,14 @@ with Program(strict=False) as logic:
 
 
 def test_check_stop_notes_name_the_program_and_clicks_rung() -> None:
-    from clicknick.services.analysis_service import UndecodedRung
+    from clicknick.services.analysis_service import ProgramStop
     from clicknick.services.program_check import check_stop_notes
 
     paste = (
         "To include the rest, click that rung's number in CLICK to select the rung. Then paste "
         "the rung again and save."
     )
-    assert check_stop_notes([UndecodedRung("Main Program", 2), UndecodedRung("Fill", 4)]) == [
+    assert check_stop_notes([ProgramStop("Main Program", 2), ProgramStop("Fill", 4)]) == [
         "ClickNick could not read rung 2 of Main Program. In Main Program, the checks cover only "
         f"the rungs before it. {paste}",
         "ClickNick could not read rung 4 of Fill. In Fill, the checks cover only the rungs before "

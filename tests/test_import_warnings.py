@@ -11,7 +11,12 @@ import pytest
 
 from clicknick.ladder import codec_warnings
 from clicknick.ladder.codec_warnings import recording_import
-from clicknick.services.analysis_service import AnalysisService, _build_graph
+from clicknick.services.analysis_service import (
+    AnalysisService,
+    ProgramStop,
+    _build_graph,
+    program_stops_in,
+)
 
 _HEADER = [
     "marker", *"ABCDEFGHIJKLMNOPQRSTUVWXYZ", "AA", "AB", "AC", "AD", "AE", "AF"
@@ -77,12 +82,22 @@ def test_the_build_lists_each_import_warning_once(tmp_path, monkeypatch, persist
     ]
 
 
-def test_a_bridge_fails_the_build_as_click_refuses_it(tmp_path, monkeypatch):
-    """CLICK's Syntax Check refuses a bridge with C0001, and so does pyrung's import."""
-    _save(monkeypatch, _bridge())
+def test_a_bridge_builds_and_the_program_stops_at_it(tmp_path, monkeypatch):
+    """CLICK's Syntax Check refuses a bridge with C0001. pyrung keeps it as as_drawn()."""
+    _save(monkeypatch, [_rung("X010", "out(Y010)"), *_bridge(), _rung("X007", "out(Y007)")])
+    service = AnalysisService()
+    service.mark_building()
 
-    with pytest.raises(ValueError, match="rung 1: .*not series-parallel"):
-        _build_graph(tmp_path, None, tmp_path / "workspace", on_warning=lambda _text: None)
+    assert service.build(tmp_path, None, tmp_path / "workspace")
+
+    assert service.program_stops == (
+        ProgramStop("Main Program", 2, "the circuit is not series-parallel", "C0001"),
+    )
+    assert service.build_warning is None
+    tags = service._result.program.dataview().tags
+    assert "X010" in tags
+    # The scan stops at the bridge, so the rung after it is not in the program
+    assert "X007" not in tags
 
 
 def test_the_analysis_keeps_the_import_warnings_beside_the_others(tmp_path, monkeypatch):
@@ -98,14 +113,25 @@ def test_the_analysis_keeps_the_import_warnings_beside_the_others(tmp_path, monk
     assert imported.endswith(f"- {_FILL_WARNING.format(rung=1)}")
 
 
-def test_a_rung_that_pyrung_refuses_fails_the_build_and_names_the_contact(tmp_path, monkeypatch):
-    """pyrung refuses a rung with a contact that reaches no output."""
+def test_a_contact_that_feeds_no_box_builds_and_the_program_stops_at_its_rung(
+    tmp_path, monkeypatch
+):
+    """CLICK's Syntax Check refuses the rung with C0202, and the stop names the contact's cell."""
     _save(monkeypatch, [_rung("X001", "out(Y001)"), _row("", {0: "X002"})])
     found: list[str] = []
 
-    with pytest.raises(ValueError, match="row 1 column 0: the contact feeds no box"):
-        _build_graph(tmp_path, None, tmp_path / "workspace", on_warning=found.append)
+    _dataview, program, project, _maps = _build_graph(
+        tmp_path, None, tmp_path / "workspace", on_warning=found.append
+    )
 
+    assert program_stops_in(program, project / "csv") == (
+        ProgramStop(
+            "Main Program",
+            1,
+            "row 2, column A in CLICK's numbering: the contact's output reaches no box",
+            "C0202",
+        ),
+    )
     assert found == []
 
 

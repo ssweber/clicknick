@@ -567,7 +567,8 @@ def _run_export(project_dir: Path) -> Path:
     beside the earlier CSVs that it did not write again.
 
     The script runs in ``_export_worker``. If pyrung refuses the export because the source
-    holds ``undecoded()``, the error names each rung that the call stands in for.
+    holds ``undecoded()``, the error names each rung that the call stands in for. pyrung
+    writes an ``as_drawn()`` rung back as CLICK drew it.
     """
     script = _export_script(project_dir)
     output_dir = project_dir / "csv_output"
@@ -598,7 +599,9 @@ def _export_worker(script: Path) -> None:
     pyrung's export refuses ``undecoded()``. If the program holds one when the export fails,
     print ``export_stop_refusal`` and exit with code 1. That text names CLICK's program and
     rung for each call. pyrung's own text leaves out the subroutine's name, and it suggests
-    removing the rung. Any other failure raises as the script raised it.
+    removing the rung. Any other failure raises as the script raised it. That includes a
+    refusal of an ``as_drawn()`` rung, such as a comment that is too long for CLICK, because
+    pyrung's text names CLICK's limit.
     """
     import runpy
 

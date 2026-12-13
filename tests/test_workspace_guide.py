@@ -179,6 +179,28 @@ def test_each_guide_says_where_the_program_stops_and_that_the_fix_goes_in_click(
 
 
 @pytest.mark.parametrize("kind", ["temporary", "persistent"])
+def test_each_guide_says_that_an_as_drawn_rung_is_redrawn_in_click(kind):
+    stops = _words(agents_guide(kind).split("## Where the program stops")[1].split("## Propose")[0])
+
+    assert (
+        "- `as_drawn(...)` stands where CLICK's Syntax Check refuses the rung, such as a rung "
+        "with a bridge or a missing wire. It holds the rung's rows as CLICK drew them. The "
+        "`comment(...)` above it says why CLICK refuses the rung."
+    ) in stops
+    assert "A rung inside a For loop that CLICK's Syntax Check refuses fails the build." in stops
+    assert (
+        "For an `as_drawn(...)` rung, the fix is to redraw the rung in CLICK until its Syntax "
+        "Check passes, and to save."
+    ) in stops
+    assert (
+        "`rung apply` writes the rung back as CLICK drew it, so Review Changes never offers an "
+        "unchanged `as_drawn(...)` rung as a change."
+    ) in stops
+    # The rule about markers covers as_drawn() too: it is never moved or deleted
+    assert stops.index("Never move a marker") < stops.index("For an `as_drawn(...)` rung")
+
+
+@pytest.mark.parametrize("kind", ["temporary", "persistent"])
 def test_each_guide_says_what_the_failed_build_note_means(kind):
     guide = agents_guide(kind)
     first = _words(guide.split("## First")[1].split("## Reach ClickNick")[0])

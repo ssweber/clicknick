@@ -31,7 +31,7 @@ from clicknick.services.analysis_service import (
     AnalysisResult,
     AnalysisService,
     AnalysisStatus,
-    UndecodedRung,
+    ProgramStop,
     simulation_stop_notice,
 )
 from clicknick.services.dap_service import DapRequestError
@@ -492,10 +492,10 @@ class Harness:
         self.snapshot: dict = {}
         self.read_snapshot = lambda _path: dict(self.snapshot)
         # Where src/plc stops, as read_program_stops would read it, or the error it raises
-        self.stops: tuple[UndecodedRung, ...] | Exception = ()
+        self.stops: tuple[ProgramStop, ...] | Exception = ()
         self.stops_reads = 0
 
-        def read_stops(_project_dir: Path) -> tuple[UndecodedRung, ...]:
+        def read_stops(_project_dir: Path) -> tuple[ProgramStop, ...]:
             self.stops_reads += 1
             if isinstance(self.stops, Exception):
                 raise self.stops
@@ -693,7 +693,7 @@ def _record_unreadable(
     write_csv(csv_dir / "subroutines" / "Conf_Compare.csv", saved)
 
 
-def _stop_at(harness: Harness, *rungs: UndecodedRung) -> None:
+def _stop_at(harness: Harness, *rungs: ProgramStop) -> None:
     """Make the workspace's src/plc hold pyrung's undecoded() marker in place of *rungs*."""
     harness.stops = rungs
 
@@ -767,7 +767,7 @@ def test_a_legacy_encoding_alone_does_not_stop_the_simulation(ready):
     assert ready.sim.status is SimStatus.READY
 
 
-COMPARE_STOP = UndecodedRung("Conf_Compare", 4)
+COMPARE_STOP = ProgramStop("Conf_Compare", 4)
 
 
 def test_a_program_with_a_marker_runs_up_to_it_with_a_notice(ready):
@@ -790,7 +790,7 @@ def test_a_program_with_a_marker_runs_up_to_it_with_a_notice(ready):
 
 
 def test_the_stop_notice_names_every_rung_where_the_program_stops():
-    notice = simulation_stop_notice([COMPARE_STOP, UndecodedRung("Main Program", 12)])
+    notice = simulation_stop_notice([COMPARE_STOP, ProgramStop("Main Program", 12)])
 
     assert notice.startswith(
         "ClickNick could not read rung 4 of Conf_Compare and rung 12 of Main Program. "
@@ -864,7 +864,7 @@ def test_a_failed_read_of_a_program_without_markers_shows_only_the_error(ready):
 
 
 def test_a_launch_whose_read_fails_names_the_markers_of_the_build(ready):
-    ready.analysis._result = replace(ready.analysis._result, undecoded=(COMPARE_STOP,))
+    ready.analysis._result = replace(ready.analysis._result, stops=(COMPARE_STOP,))
     _stop_at(ready, COMPARE_STOP)
     ready.stops = ValueError("reading src/plc took longer than 60 seconds.")
 
@@ -3663,7 +3663,7 @@ def _on_pyrung_built(tmp_path, pyrung_dap, monkeypatch, *, unreadable: bool) -> 
     (scr / "Scr1.tmp").write_bytes(b"scr")
     analysis = AnalysisService()
     assert analysis.build(scr, None, persist_dir=tmp_path / "pyrung_project")
-    assert bool(analysis.undecoded_rungs) is unreadable
+    assert bool(analysis.program_stops) is unreadable
     home = tmp_path / "home"
     home.mkdir()
     harness = Harness(home, analysis)
@@ -3682,7 +3682,7 @@ def _plc_main(harness: Harness) -> Path:
     return harness.analysis.project_dir / "src" / "plc" / "main.py"
 
 
-MAIN_STOP = UndecodedRung("Main Program", 2)
+MAIN_STOP = ProgramStop("Main Program", 2)
 
 
 def test_pyrung_runs_a_built_program_up_to_its_marker(tmp_path, pyrung_dap, monkeypatch):
@@ -3728,7 +3728,7 @@ def test_a_write_without_the_marker_clears_the_stop_notice(tmp_path, pyrung_dap,
     harness.scheduler.run_ready()
 
     assert "OK - the simulation runs the new program." in harness.messages(), harness.messages()
-    assert harness.analysis.undecoded_rungs == (MAIN_STOP,)
+    assert harness.analysis.program_stops == (MAIN_STOP,)
     assert harness.sim.stop_notice is None
     dap = harness.dap
     harness.sim.set_switch_position("run")
@@ -3760,7 +3760,7 @@ def test_a_marker_put_in_src_plc_shows_the_stop_notice(tmp_path, pyrung_dap, mon
     harness.sim.write_program()
     harness.scheduler.run_ready()
 
-    assert harness.analysis.undecoded_rungs == ()
+    assert harness.analysis.program_stops == ()
     assert harness.sim.stop_notice == simulation_stop_notice([MAIN_STOP])
 
     harness.sim.restart()

@@ -932,7 +932,7 @@ class ClickNickApp:
             grouped_findings=grouped,
             project_name=self._click.filename if self._click else "",
             checked_rules=report.checked_rules if report is not None else frozenset(),
-            stop_notes=tuple(check_stop_notes(run.undecoded if run is not None else ())),
+            stop_notes=tuple(check_stop_notes(run.stops if run is not None else ())),
         )
 
     def _choose_program_checks(self, parent, on_saved) -> None:

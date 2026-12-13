@@ -78,6 +78,7 @@ USED_NAMES = {
         "SystemNicknameRepairRequired",
         "TagMap",
         "TagMeta",
+        "as_drawn_rungs",
         "comment_needs_upgrade",
         "export_project_nicknames",
         "format_tag_meta",

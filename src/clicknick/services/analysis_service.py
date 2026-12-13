@@ -7,6 +7,7 @@ return sets of addr_keys, and the address editor filters its rows by those sets.
 
 from __future__ import annotations
 
+import csv
 import enum
 import json
 import os
@@ -86,30 +87,161 @@ class AnalysisStatus(enum.Enum):
 
 
 @dataclass(frozen=True)
-class UndecodedRung:
-    """A CLICK rung that pyrung's ``undecoded()`` marker stands in for in the built program.
+class ProgramStop:
+    """A CLICK rung where the built program stops, because pyrung holds a marker in its place.
 
-    pyrung leaves every rung after the marker out of the program, in the same main program or
-    subroutine. So each view of the program stops at this rung.
+    The marker is ``undecoded()`` when ClickNick could not read the rung from CLICK. It is
+    ``as_drawn()`` when CLICK's Syntax Check refuses the rung. pyrung leaves every rung after
+    the marker out of the program, in the same main program or subroutine. So each view of
+    the program stops at this rung.
     """
 
     #: CLICK's name for the program: "Main Program", or the subroutine's name
     program: str
-    #: CLICK's number for the rung, from 1
-    rung: int
+    #: CLICK's number for the rung, from 1, or None if ClickNick could not find the rung
+    rung: int | None
+    #: Why CLICK's Syntax Check refuses the rung, in pyrung's words. None for ``undecoded()``.
+    refusal: str | None = None
+    #: CLICK's error for the refusal, such as "C0001", or None if pyrung has none
+    click_id: str | None = None
 
     def __str__(self) -> str:
+        if self.rung is None:
+            return f"a rung of {self.program}"
         return f"rung {self.rung} of {self.program}"
 
+    @property
+    def refused(self) -> bool:
+        """True if CLICK's Syntax Check refuses the rung, so the marker is ``as_drawn()``."""
+        return self.refusal is not None
 
-def undecoded_rungs_in(program: Program) -> tuple[UndecodedRung, ...]:
+    def refusal_sentence(self) -> str:
+        """Return the sentence that says why CLICK refuses the rung, with CLICK's error.
+
+        Call it only for a stop that is :attr:`refused`.
+        """
+        reason = (self.refusal or "").rstrip().rstrip(".")
+        error = f" ({self.click_id})" if self.click_id else ""
+        return f"CLICK's Syntax Check refuses {self}: {reason}{error}."
+
+
+def _program_name(subroutine: str | None) -> str:
+    """Return CLICK's name for the program that pyrung names *subroutine*, None for main."""
+    return "Main Program" if subroutine is None else subroutine
+
+
+def undecoded_rungs_in(program: Program) -> tuple[ProgramStop, ...]:
     """Return the CLICK rungs that pyrung's ``undecoded()`` markers in *program* stand in for."""
     from pyrung.click import undecoded_rungs
 
     return tuple(
-        UndecodedRung("Main Program" if subroutine is None else subroutine, marker.rung + 1)
+        ProgramStop(_program_name(subroutine), marker.rung + 1)
         for subroutine, _index, marker in undecoded_rungs(program)
     )
+
+
+def program_stops_in(program: Program, csv_dir: Path | None) -> tuple[ProgramStop, ...]:
+    """Return the CLICK rungs where *program* stops: the main program first, then each subroutine.
+
+    A stop is a rung that pyrung's ``undecoded()`` or ``as_drawn()`` marker stands in for. An
+    ``undecoded()`` marker records CLICK's rung number. An ``as_drawn()`` marker does not. Its
+    number is the place of the same rows in *csv_dir*, the CSVs that the build read from
+    CLICK (``click_rung_number``). pyrung's own rung number can differ, because pyrung splits
+    a CLICK rung that holds several wires into several rungs.
+    """
+    from pyrung.click import as_drawn_rungs, undecoded_rungs
+
+    found: list[tuple[str | None, ProgramStop]] = [
+        (subroutine, ProgramStop(_program_name(subroutine), marker.rung + 1))
+        for subroutine, _index, marker in undecoded_rungs(program)
+    ]
+    for subroutine, _index, marker in as_drawn_rungs(program):
+        number = None if csv_dir is None else click_rung_number(csv_dir, subroutine, marker.rows)
+        stop = ProgramStop(
+            _program_name(subroutine),
+            number,
+            marker.refusal.message,
+            marker.refusal.click_id,
+        )
+        found.append((subroutine, stop))
+    # pyrung lists the main program first, then the subroutines in sorted order. A marker ends
+    # its scope, so each scope has one marker at most.
+    found.sort(key=lambda item: (item[0] is not None, item[0] or ""))
+    return tuple(stop for _subroutine, stop in found)
+
+
+def _row_key(row: Sequence[str]) -> tuple[str, ...]:
+    """Return *row* of a ladder CSV in a form that two writers of the same row agree on.
+
+    A comment row keeps its cells without the blank cells at its end. A data row keeps
+    whether it starts a rung and its 32 cells, the blank cells at the end included. A rung's
+    first cell can be ``R`` or a numbered form such as ``R12``.
+    """
+    cells = list(row)
+    if cells and cells[0] == "#":
+        while len(cells) > 2 and cells[-1] == "":
+            cells.pop()
+        return tuple(cells)
+    cells += [""] * (33 - len(cells))
+    start = "R" if cells[0].strip().startswith("R") else ""
+    return (start, *cells[1:33])
+
+
+def _csv_rungs(path: Path) -> list[tuple[tuple[str, ...], ...]]:
+    """Return the rows of each rung in the ladder CSV at *path*, its comment rows first.
+
+    The rows before the header row are not part of a rung.
+    """
+    rungs: list[list[tuple[str, ...]]] = []
+    comments: list[tuple[str, ...]] = []
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        reader = csv.reader(handle)
+        for row in reader:
+            if row and row[0] == "marker":
+                break
+        for row in reader:
+            if not row:
+                continue
+            key = _row_key(row)
+            if key[0] == "#":
+                comments.append(key)
+            elif key[0] == "R":
+                rungs.append([*comments, key])
+                comments = []
+            elif rungs:
+                rungs[-1].append(key)
+    return [tuple(rung) for rung in rungs]
+
+
+def click_rung_number(
+    csv_dir: Path, subroutine: str | None, rows: Iterable[Sequence[str]]
+) -> int | None:
+    """Return CLICK's number, from 1, of the rung that *rows* hold, in the program *subroutine*.
+
+    *subroutine* is pyrung's name for the subroutine, or None for the main program. *csv_dir*
+    holds the CSVs that ``program_save`` wrote from CLICK's files. The number is that of the
+    first rung of the program's CSV with the same rows. Return None if the folder has no CSV
+    for the program, or no rung with those rows.
+    """
+    from ..ladder.program import program_stem
+
+    if subroutine is None:
+        paths = [csv_dir / "main.csv"]
+    else:
+        stem = program_stem(subroutine).casefold()
+        folder = csv_dir / "subroutines"
+        paths = sorted(folder.glob("*.csv")) if folder.is_dir() else []
+        paths = [path for path in paths if path.stem.casefold() == stem]
+    wanted = tuple(_row_key(row) for row in rows)
+    for path in paths:
+        try:
+            rungs = _csv_rungs(path)
+        except (OSError, UnicodeError, csv.Error):
+            continue
+        for number, rung in enumerate(rungs, 1):
+            if rung == wanted:
+                return number
+    return None
 
 
 def _listed(items: Sequence[object]) -> str:
@@ -118,21 +250,57 @@ def _listed(items: Sequence[object]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
-def filter_stop_notice(rungs: Sequence[UndecodedRung]) -> str:
+def stop_reasons(stops: Sequence[ProgramStop]) -> str:
+    """Return the sentences that name each rung in *stops* and say why the program stops there."""
+    unread = [stop for stop in stops if not stop.refused]
+    sentences = [f"ClickNick could not read {_listed(unread)}."] if unread else []
+    sentences += [stop.refusal_sentence() for stop in stops if stop.refused]
+    return " ".join(sentences)
+
+
+def stop_fixes(stops: Sequence[ProgramStop], lead: str) -> str:
+    """Return the sentences that tell the user how to fix each rung in *stops* in CLICK.
+
+    *lead* starts the first sentence, such as ``"To include the rest, "``. A rung that
+    ClickNick could not read needs a paste in CLICK. A rung that CLICK refuses needs a new
+    drawing in CLICK. When *stops* holds both kinds, each fix names the rungs that it is for,
+    because "that rung" would no longer say which one.
+    """
+    from ..ladder.program import paste_again
+
+    unread = [stop for stop in stops if not stop.refused]
+    refused = [stop for stop in stops if stop.refused]
+    if not refused:
+        return paste_again(one=len(unread) == 1, lead=lead)
+    if not unread:
+        which = "that rung" if len(refused) == 1 else "each of those rungs"
+        text = f"{lead}redraw {which} in CLICK until its Syntax Check passes. Then save."
+        return text[0].upper() + text[1:]
+    if len(unread) == 1:
+        text = (
+            f"{lead}click the number of {unread[0]} in CLICK to select the rung. "
+            "Then paste the rung again."
+        )
+        paste = text[0].upper() + text[1:]
+    else:
+        paste = paste_again(one=False, lead=lead, save=False)
+    check = "its Syntax Check" if len(refused) == 1 else "the Syntax Check"
+    return f"{paste} Redraw {_listed(refused)} in CLICK until {check} passes. Then save."
+
+
+def filter_stop_notice(rungs: Sequence[ProgramStop]) -> str:
     """Return the notice for a filter that reads the program, or "" if *rungs* is empty.
 
     The Address Editor shows it beside the results of ``input:``, ``upstream:`` and the other
     filters that read the built program.
     """
-    from ..ladder.program import paste_again
-
     if not rungs:
         return ""
     one = len(rungs) == 1
     return (
-        f"ClickNick could not read {_listed(rungs)}. "
+        f"{stop_reasons(rungs)} "
         f"This filter covers only the rungs before {'it' if one else 'each one'}. "
-        + paste_again(one=one, lead="To include the rest, ")
+        + stop_fixes(rungs, "To include the rest, ")
     )
 
 
@@ -145,11 +313,11 @@ class ValidationRun:
     """
 
     report: ValidationReport
-    #: The CLICK rungs that pyrung's undecoded() markers stand in for in the checked program
-    undecoded: tuple[UndecodedRung, ...]
+    #: The CLICK rungs where the checked program stops (``program_stops_in``)
+    stops: tuple[ProgramStop, ...]
 
 
-def simulation_stop_notice(rungs: Sequence[UndecodedRung]) -> str:
+def simulation_stop_notice(rungs: Sequence[ProgramStop]) -> str:
     """Return the Simulator's notice for a program that stops at *rungs*.
 
     Return "" if *rungs* is empty. pyrung leaves the rungs after each marker out of the
@@ -158,26 +326,32 @@ def simulation_stop_notice(rungs: Sequence[UndecodedRung]) -> str:
     after its own markers. Until the next write, the build can differ from the program that
     runs. So the text says only that the panel can leave out a point that only those rungs
     use.
-    """
-    from ..ladder.program import paste_again
 
+    The text says that the PLC runs the rungs after a rung that ClickNick could not read. It
+    says nothing about the PLC when any rung in *rungs* is one that CLICK's Syntax Check
+    refuses. CLICK does not write a project with such a rung to the PLC, so the PLC runs
+    none of this project's rungs. It runs the program that CLICK wrote to it before.
+    """
     if not rungs:
         return ""
     one = len(rungs) == 1
+    plc = "" if any(stop.refused for stop in rungs) else "The PLC runs them. "
     return (
-        f"ClickNick could not read {_listed(rungs)}. The simulation does not run the rungs "
-        f"after {'it in that program' if one else 'each one in its program'}. The PLC runs "
-        "them. If only those rungs use an X or Y point, the panel can leave it out. "
-        + paste_again(one=one, lead="To simulate the rest, ")
+        f"{stop_reasons(rungs)} The simulation does not run the rungs after "
+        f"{'it in that program' if one else 'each one in its program'}. {plc}"
+        "If only those rungs use an X or Y point, the panel can leave it out. "
+        + stop_fixes(rungs, "To simulate the rest, ")
     )
 
 
-def export_stop_refusal(rungs: Sequence[UndecodedRung]) -> str:
+def export_stop_refusal(rungs: Sequence[ProgramStop]) -> str:
     """Return why the workspace cannot be exported while its source holds *rungs* as markers.
 
-    CLICK cannot take pyrung's ``undecoded()``, so pyrung's export refuses it. pyrung's own
-    text suggests removing the rung. The text here does not, because Review Changes would
-    then paste the program without that rung and delete it in CLICK.
+    *rungs* are the rungs that ``undecoded()`` stands in for. CLICK cannot take that marker,
+    so pyrung's export refuses it. pyrung's own text suggests removing the rung. The text
+    here does not, because Review Changes would then paste the program without that rung and
+    delete it in CLICK. pyrung's export writes an ``as_drawn()`` rung back as CLICK drew it,
+    so no such rung is in *rungs*.
     """
     from ..ladder.program import paste_again
 
@@ -208,9 +382,10 @@ class AnalysisResult:
     project_dir: Path | None = None
     #: A message for the user about what the build could not read, or None.
     warning: str | None = None
-    #: The CLICK rungs that pyrung's undecoded() markers stand in for in the program
-    undecoded: tuple[UndecodedRung, ...] = ()
-    #: pyrung's undecoded_notice() for the program: a line for each marker, or ""
+    #: The CLICK rungs where the program stops (``program_stops_in``)
+    stops: tuple[ProgramStop, ...] = ()
+    #: pyrung's undecoded_notice() for the program: a line for each undecoded() or as_drawn()
+    #: marker, or ""
     undecoded_notice: str = ""
 
 
@@ -1030,21 +1205,22 @@ class AnalysisService:
         return result.warning if result is not None else None
 
     @property
-    def undecoded_rungs(self) -> tuple[UndecodedRung, ...]:
-        """The CLICK rungs that pyrung's ``undecoded()`` markers stand in for in the latest built program.
+    def program_stops(self) -> tuple[ProgramStop, ...]:
+        """The CLICK rungs where the latest built program stops (``program_stops_in``).
 
-        The roles, ``known_tag_names()``, the cones and ``run_validation()`` stop at each of
-        these rungs. The tuple is empty when nothing is built.
+        pyrung's ``undecoded()`` or ``as_drawn()`` marker stands in for each one. The roles,
+        ``known_tag_names()``, the cones and ``run_validation()`` stop at each of these rungs.
+        The tuple is empty when nothing is built.
         """
         result = self._result
-        return result.undecoded if result is not None else ()
+        return result.stops if result is not None else ()
 
     @property
     def undecoded_notice(self) -> str:
         """pyrung's ``undecoded_notice()`` for the latest built program, or "".
 
-        It has a line for each marker. The line says which rung the marker stands in for, why,
-        and what the marker does to the scan.
+        It has a line for each ``undecoded()`` or ``as_drawn()`` marker. The line says which
+        rung the marker stands in for, why, and what the marker does to the scan.
         """
         result = self._result
         return result.undecoded_notice if result is not None else ""
@@ -1320,7 +1496,8 @@ class AnalysisService:
             )
             from pyrung.click import undecoded_notice
 
-            undecoded = undecoded_rungs_in(program)
+            # project_dir holds csv/, the CSVs that this build read from CLICK
+            stops = program_stops_in(program, project_dir / "csv" if project_dir else None)
             notice = undecoded_notice(program)
         except Exception as exc:
             with self._lock:
@@ -1368,7 +1545,7 @@ class AnalysisService:
                 addr_key_to_tag=key_to_tag,
                 project_dir=project_dir,
                 warning="\n\n".join(warnings) or None,
-                undecoded=undecoded,
+                stops=stops,
                 undecoded_notice=notice,
             )
             failed_request = None
@@ -1517,4 +1694,4 @@ class AnalysisService:
                 load_check_config(self.project_dir / "pyproject.toml") if self.project_dir else None
             ) or CheckConfig()
         report = result.program.check(select=set(config.resolve()))
-        return ValidationRun(report, result.undecoded)
+        return ValidationRun(report, result.stops)

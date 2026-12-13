@@ -224,11 +224,11 @@ _STOPPED = (
     ],
 )
 def test_a_filter_that_reads_the_program_says_where_it_stops(panel, typed, shown):
-    from clicknick.services.analysis_service import UndecodedRung
+    from clicknick.services.analysis_service import ProgramStop
 
     analysis = Mock(
         is_available=True,
-        undecoded_rungs=(UndecodedRung("Main Program", 3),),
+        program_stops=(ProgramStop("Main Program", 3),),
         **{
             "get_role_keys.return_value": {1},
             "known_tag.side_effect": {"Pump": "Pump"}.get,
@@ -264,7 +264,7 @@ def test_upstream_finds_a_system_point_by_tag_address_or_nickname(panel, store, 
 
 
 def test_a_filter_on_a_program_that_clicknick_read_whole_shows_no_notice(panel) -> None:
-    analysis = Mock(is_available=True, undecoded_rungs=(), **{"get_role_keys.return_value": {1}})
+    analysis = Mock(is_available=True, program_stops=(), **{"get_role_keys.return_value": {1}})
     panel._get_analysis = lambda: analysis
 
     panel.filter_var.set("input:")

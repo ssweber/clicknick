@@ -176,8 +176,8 @@ The workspace is the pyrung project that ClickNick generates from the connected 
 - One check says whether the workspace's program can run (`_workspace_problem`). It needs a conversion that
   succeeded, a current workspace, a `run.py`, and no empty stand-in rung (`_stand_in_reason`). Start, a write
   and Restart all use it. If it refuses a write or a Restart, the simulation keeps running and a notice says
-  why. A rung that the workspace holds as pyrung's `undecoded()` marker does not refuse. See "A program that
-  stops at a marker".
+  why. A rung that the workspace holds as pyrung's `undecoded()` or `as_drawn()` marker does not refuse. See
+  "A program that stops at a marker".
 - A write (`_write_program`) is one job on the action worker. The Console refuses commands until the write is
   answered. No write is offered while a Console command runs. The Restart button is disabled until the write is
   answered, and `restart()` refuses with a message meanwhile.
@@ -189,10 +189,14 @@ The workspace is the pyrung project that ClickNick generates from the connected 
 ## A program that stops at a marker
 
 When ClickNick cannot read a rung from CLICK, the workspace holds pyrung's `undecoded()` marker in its place.
-Inside a For loop, and for a `next()`, it holds an empty stand-in rung instead (`is_stand_in`).
+Inside a For loop, and for a `next()`, it holds an empty stand-in rung instead (`is_stand_in`). When CLICK's
+Syntax Check refuses a rung, the workspace holds pyrung's `as_drawn()` marker, with the rung's rows. A refused
+rung inside a For loop fails the build.
 
 - pyrung leaves out every rung after a marker in the same main program or subroutine. The simulation runs the
-  program up to the marker. The PLC runs the rest.
+  program up to the marker. After `undecoded()`, the PLC runs the rest. When any stop is `as_drawn()`, the
+  notice says nothing about the PLC, because CLICK does not write a project with such a rung to the PLC. The
+  PLC runs the program that CLICK wrote to it before.
 - A stand-in refuses the launch, a write and a Restart. The simulation would run the empty rung and look
   right. `stand_in_findings` reads the workspace's `csv/` to tell a stand-in from a marker, because both come
   with the same finding in `legacy_encodings.json`.
@@ -210,10 +214,11 @@ Inside a For loop, and for a `next()`, it holds an empty stand-in rung instead (
   (`_stops_reading`, `PlcSourceWatch.same`). It keeps those stops. A launch always reads. A build of a CLICK
   save writes `src/plc` again, so the write after it still waits for the read.
 - If the read fails or times out, the session keeps the stops that the program had. If it had none, it uses
-  the markers of the latest build (`AnalysisService.undecoded_rungs`). It sends the failure as an error, and
+  the markers of the latest build (`AnalysisService.program_stops`). It sends the failure as an error, and
   the Simulator shows that as a banner. pyrung imports the same source, so its launch or write usually fails
   too.
-- `stop_notice` names each program and CLICK rung where the program stops. The Simulator shows it as a banner.
+- `stop_notice` names each program and CLICK rung where the program stops. For `as_drawn()` it also gives
+  CLICK's reason and error. The Simulator shows it as a banner.
   The banner has no Dismiss button. It stays while the program runs. The session also sends the notice to the
   Console at each launch, and after a write that changes the rungs.
 - The panel shows the X and Y points that the latest build uses (`_used_io`), plus every point of an
