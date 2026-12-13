@@ -29,7 +29,12 @@ from pyclickplc.addresses import (
 from pyrung.click import OldCommentFormError, SystemNicknameRepair, SystemNicknameRepairRequired
 
 from ..utils.click_temp import scr_files
-from .project_workspace import WorkspaceMissingError, check_workspace_exists
+from .project_workspace import (
+    PYRUNG_EXPORT_NAME,
+    WorkspaceMissingError,
+    check_workspace_exists,
+    write_export_stamp,
+)
 from .pyrung_pin import pin_workspace_pyrung
 from .workspace_guide import (
     BUILD_FAILED_FILE,
@@ -382,6 +387,9 @@ _CP1252_LISTED = 10
 _GENERATED_DIR_NAMES = {"src", "csv", "csv_output"}
 _GENERATED_FILE_NAMES = {
     "nicknames.csv",
+    # pyrung's export of the code as it generated it. project_to_csv.py and tag apply compare
+    # the code with this file, so it must come from the same build as src/plc.
+    PYRUNG_EXPORT_NAME,
     "project_to_csv.py",
     "run.py",
     # pyrung's guidance and ClickNick's, rewritten with the program on every save.
@@ -389,6 +397,29 @@ _GENERATED_FILE_NAMES = {
     "README.pyrung.md",
     *GUIDE_FILES,
 }
+#: The files that belong with the build's src/plc. project_to_csv.py reads both, and tag apply
+#: diffs the code with ``nicknames.pyrung.csv``.
+_PAIRED_WITH_SOURCE = ("nicknames.csv", PYRUNG_EXPORT_NAME)
+
+
+def _read_if_present(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _put_back(path: Path, content: bytes | None) -> None:
+    """Give *path* the *content* that ``_read_if_present`` read, or remove it if it had none."""
+    try:
+        if content is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_bytes(content)
+    except OSError:
+        pass  # The error that stopped the publish is the one to report
+
+
 #: The user's own files that pyrung seeds. In a file that is already there, pyrung rewrites
 #: only the line that holds its marker, so the build copies the workspace's files in first
 #: (``_stage_user_seeds``).
@@ -559,25 +590,35 @@ def _publish_generated_project(
         # Copy the support files first. Replace csv/ and src/plc last, and together, so that a
         # failure such as a file open in Excel never leaves csv/ from one save beside src/plc
         # from another. The generation record is written only after both are replaced.
-        for child in staged_dir.iterdir():
-            if child.name in {"src", "csv"}:
-                continue
-            destination = persist_dir / child.name
-            if child.name in _GENERATED_DIR_NAMES:
-                _replace_tree(child, destination)
-            elif child.name in _GENERATED_FILE_NAMES:
-                shutil.copy2(child, destination)
-            elif child.name in _USER_SEEDS:
-                _publish_user_seed(child, destination, user_seeds.get(child.name))
-            else:
-                _copy_missing(child, destination)
-        # Remove outputs that this generation does not write, such as csv_output/.
-        _clean_generated(persist_dir, keep=frozenset(child.name for child in staged_dir.iterdir()))
+        # nicknames.csv and nicknames.pyrung.csv belong with src/plc, so they go back to the
+        # earlier build's if the replace fails.
+        earlier = {name: _read_if_present(persist_dir / name) for name in _PAIRED_WITH_SOURCE}
+        try:
+            for child in staged_dir.iterdir():
+                if child.name in {"src", "csv"}:
+                    continue
+                destination = persist_dir / child.name
+                if child.name in _GENERATED_DIR_NAMES:
+                    _replace_tree(child, destination)
+                elif child.name in _GENERATED_FILE_NAMES:
+                    shutil.copy2(child, destination)
+                elif child.name in _USER_SEEDS:
+                    _publish_user_seed(child, destination, user_seeds.get(child.name))
+                else:
+                    _copy_missing(child, destination)
+            # Remove outputs that this generation does not write, such as csv_output/.
+            _clean_generated(
+                persist_dir, keep=frozenset(child.name for child in staged_dir.iterdir())
+            )
 
-        pairs = [(staged_source, plc_source_dir(persist_dir))]
-        if (staged_dir / "csv").is_dir():
-            pairs.insert(0, (staged_dir / "csv", persist_dir / "csv"))
-        _replace_trees(pairs)
+            pairs = [(staged_source, plc_source_dir(persist_dir))]
+            if (staged_dir / "csv").is_dir():
+                pairs.insert(0, (staged_dir / "csv", persist_dir / "csv"))
+            _replace_trees(pairs)
+        except BaseException:
+            for name, content in earlier.items():
+                _put_back(persist_dir / name, content)
+            raise
         record_generated_plc_source(persist_dir)
         if on_published is not None:
             on_published()
@@ -765,6 +806,8 @@ def _regenerate_persisted_project(
                 index=True,
                 host_guides=list(GUIDE_FILES),
             )
+        # src/plc names the export that this build made, wherever a copy of it goes
+        write_export_stamp(staged_dir)
         # pyrung no longer allows clicknick-cli. A workspace that has this file keeps its own.
         allow_clicknick_cli(staged_dir / ".claude" / "settings.json")
         _publish_generated_project(

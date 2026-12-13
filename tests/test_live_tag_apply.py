@@ -1,11 +1,9 @@
 """Tests for the ``tag apply`` live command.
 
-``tag apply`` exports the pristine (baseline) and edited (current) ``tags.py``,
-diffs the two exports so only the agent's real edits survive, lands them as one
-batched staged change, and asks the GUI to open the Address Editor filtered to
-"Changed". The diff-of-two-exports is what cancels pyrung's systematic
-round-trip artifacts (``[external]`` inference, bank-default retentive/initial on
-unnamed slots, hex padding) — see ``_compute_tag_changes``.
+``tag apply`` exports the code in ``src/plc`` and diffs it with ``nicknames.pyrung.csv``,
+pyrung's export of the code as the build generated it. Only the edits survive the diff. It
+stages them as one change and asks the GUI to open the Address Editor filtered to
+"Changed". See ``_compute_tag_changes``.
 """
 
 from __future__ import annotations
@@ -19,6 +17,7 @@ from clicknick.data.address_store import AddressStore
 from clicknick.live import tag_commands
 from clicknick.live.dispatch import DispatchContext, dispatch
 from clicknick.live.tag_commands import _compute_tag_changes
+from clicknick.services.project_workspace import write_export_stamp
 from clicknick.utils import mdb_operations
 
 
@@ -238,7 +237,7 @@ def test_rung_apply_stages_no_tags_when_tags_py_cannot_be_read(store, tmp_path, 
     monkeypatch.setattr(tag_commands, "_load_export_rows", fail)
     ctx = DispatchContext(store=store, analysis=MockAnalysis(tmp_path))
     line = tag_commands.stage_tags_for_rung_apply(ctx, tmp_path)
-    assert line.startswith("NOTE: ClickNick could not read src/plc/tags.py, so it staged no tags.")
+    assert line.startswith(f"NOTE: {tag_commands.TAGS_NOT_STAGED} It could not read the file.")
 
 
 def test_unstaged_tags_note_says_nothing_when_tags_py_cannot_be_read(store, tmp_path, monkeypatch):
@@ -256,110 +255,69 @@ def test_tag_apply_requires_project(store):
         dispatch(DispatchContext(store=store), "tag apply")
 
 
-def test_load_export_rows_reads_src_plc_tags(tmp_path, monkeypatch):
-    from clicknick.data import data_source
-    from clicknick.live import rung_commands
-
-    tags_dir = tmp_path / "src" / "plc"
-    tags_dir.mkdir(parents=True)
-    (tags_dir / "tags.py").write_text("current tags\n", encoding="utf-8")
-    (tmp_path / "csv").mkdir()
-    (tmp_path / "csv" / "analog_inputs.json").write_text('["DF1"]\n', encoding="utf-8")
-
-    regenerated_with: list[frozenset[str]] = []
-
-    def _before_files(_project_dir, *, analog_inputs):
-        regenerated_with.append(analog_inputs)
-        return {"src/plc/tags.py": "baseline tags\n"}
-
-    monkeypatch.setattr(rung_commands, "_get_before_files", _before_files)
-    exported: list[str] = []
-    monkeypatch.setattr(
-        tag_commands,
-        "_export_nicknames",
-        lambda tags_file, _path, **_kw: exported.append(tags_file.read_text(encoding="utf-8")),
-    )
-
-    class FakeDataSource:
-        def __init__(self, path):
-            self.path = path
-
-        def load_all_addresses(self):
-            return {self.path: self.path}
-
-    monkeypatch.setattr(data_source, "CsvDataSource", FakeDataSource)
-
-    tag_commands._load_export_rows(tmp_path)
-
-    assert exported == ["baseline tags\n", "current tags\n"]
-    assert regenerated_with == [frozenset({"DF1"})]
+_EMPTY_TAGS = (
+    "from pyrung.click import ClickBlocks, TagMap\n"
+    "blocks = ClickBlocks()\n"
+    "mapping = TagMap([], include_system=False)\n"
+)
+_MOTOR = 'blocks.c.slot(1, name="Motor")\n'
 
 
-def test_load_export_rows_says_where_each_character_comes_from(tmp_path, monkeypatch):
-    from clicknick.live import rung_commands
+def _plc_workspace(tmp_path, *, tags: str, system_tags: str | None = None, baseline: bool = True):
+    plc = tmp_path / "src" / "plc"
+    plc.mkdir(parents=True)
+    (plc / "__init__.py").write_text("", encoding="utf-8")
+    (plc / "tags.py").write_text(tags, encoding="utf-8")
+    if system_tags is not None:
+        (plc / "system_tags.py").write_text(system_tags, encoding="utf-8")
+    if baseline:
+        tag_commands._export_tags(plc, tmp_path / "nicknames.pyrung.csv")
+        write_export_stamp(tmp_path)
 
-    clean = (
-        "from pyrung.click import ClickBlocks, TagMap\n"
-        "blocks = ClickBlocks()\n"
-        "mapping = TagMap([], include_system=False)\n"
-    )
-    tags_dir = tmp_path / "src" / "plc"
-    tags_dir.mkdir(parents=True)
-    (tmp_path / "csv").mkdir()
-    (tmp_path / "csv" / "analog_inputs.json").write_text("[]\n", encoding="utf-8")
-    monkeypatch.setattr(
-        rung_commands, "_get_before_files", lambda _d, **_kw: {"src/plc/tags.py": clean}
-    )
 
-    # The agent's tags.py holds the character, and the baseline is clean.
-    (tags_dir / "tags.py").write_text(_TAGS_WITH_AN_ARROW, encoding="utf-8")
-    with pytest.raises(ValueError, match="src/plc/tags.py"):
+def test_load_export_rows_diffs_the_code_with_the_builds_export(tmp_path):
+    _plc_workspace(tmp_path, tags=_EMPTY_TAGS + _MOTOR)
+    tags = tmp_path / "src" / "plc" / "tags.py"
+    tags.write_text(tags.read_text(encoding="utf-8").replace("Motor", "Pump"), encoding="utf-8")
+
+    base, cur = tag_commands._load_export_rows(tmp_path)
+
+    key = get_addr_key("C", 1)
+    assert (base[key].nickname, cur[key].nickname) == ("Motor", "Pump")
+
+
+def test_load_export_rows_reads_system_tags_py(tmp_path):
+    system_tags = "from .tags import blocks\nblocks.sc.slot(50, comment='First scan')\n"
+    _plc_workspace(tmp_path, tags=_EMPTY_TAGS, system_tags=system_tags)
+    path = tmp_path / "src" / "plc" / "system_tags.py"
+    path.write_text(system_tags.replace("First scan", "Startup"), encoding="utf-8")
+
+    base, cur = tag_commands._load_export_rows(tmp_path)
+
+    key = get_addr_key("SC", 50)
+    assert (base[key].comment, cur[key].comment) == ("First scan", "Startup")
+
+
+def test_load_export_rows_refuses_code_with_no_baseline(tmp_path):
+    _plc_workspace(tmp_path, tags=_EMPTY_TAGS, baseline=False)
+
+    with pytest.raises(tag_commands.NoTagBaselineError) as caught:
         tag_commands._load_export_rows(tmp_path)
 
-    # The baseline holds it, which comes from the project's nicknames.
-    monkeypatch.setattr(
-        rung_commands,
-        "_get_before_files",
-        lambda _d, **_kw: {"src/plc/tags.py": _TAGS_WITH_AN_ARROW},
-    )
-    (tags_dir / "tags.py").write_text(clean, encoding="utf-8")
-    with pytest.raises(ValueError, match="Address Editor and Sync"):
-        tag_commands._load_export_rows(tmp_path)
+    message = str(caught.value)
+    assert message.startswith(tag_commands.TAGS_NOT_STAGED)
+    assert "nicknames.pyrung.csv" in message
+    assert "Reload from CLICK" in message
 
 
-def test_load_export_rows_keeps_its_advice_for_an_older_workspaces_nickname_csv(tmp_path):
-    """0.25.0 wrote csv/nicknames.csv with any character, and pyrung refuses one that cp1252 lacks."""
-    (tmp_path / "src" / "plc").mkdir(parents=True)
-    (tmp_path / "src" / "plc" / "tags.py").write_text("unused\n", encoding="utf-8")
-    csv_dir = tmp_path / "csv"
-    csv_dir.mkdir()
-    (csv_dir / "main.csv").write_text("", encoding="utf-8")
-    (csv_dir / "analog_inputs.json").write_text("[]\n", encoding="utf-8")
-    (csv_dir / "nicknames.csv").write_text(
-        "Address,Data Type,Nickname,Initial Value,Retentive,Address Comment\r\n"
-        'X001,BIT,"Go\u2192",0,No,""\r\n',
-        encoding="utf-8",
-    )
+def test_rung_apply_says_why_it_stages_no_tags_without_a_baseline(store, tmp_path):
+    _plc_workspace(tmp_path, tags=_EMPTY_TAGS + _MOTOR, baseline=False)
+    ctx = DispatchContext(store=store, analysis=MockAnalysis(tmp_path))
 
-    with pytest.raises(ValueError, match="Address Editor and Sync"):
-        tag_commands._load_export_rows(tmp_path)
+    line = tag_commands.stage_tags_for_rung_apply(ctx, tmp_path)
 
-
-def test_load_export_rows_passes_an_unreadable_nickname_csv_error_through(tmp_path):
-    """The advice is for a character that cp1252 lacks. A UTF-16 file needs other advice."""
-    (tmp_path / "src" / "plc").mkdir(parents=True)
-    csv_dir = tmp_path / "csv"
-    csv_dir.mkdir()
-    (csv_dir / "analog_inputs.json").write_text("[]\n", encoding="utf-8")
-    (csv_dir / "nicknames.csv").write_text(
-        "Address,Data Type,Nickname,Initial Value,Retentive,Address Comment\r\n",
-        encoding="utf-16",
-    )
-
-    with pytest.raises(ValueError, match="UTF-16") as caught:
-        tag_commands._load_export_rows(tmp_path)
-
-    assert "Address Editor" not in str(caught.value)
+    assert line.startswith(f"NOTE: {tag_commands.TAGS_NOT_STAGED} The workspace has no")
+    assert store.get_dirty_keys() == set()
 
 
 # --- a real workspace generated from CLICK's nicknames -----------------------
@@ -472,12 +430,13 @@ def test_tag_apply_uses_the_analog_inputs_the_workspace_was_generated_with(tmp_p
     assert store.get_dirty_keys() == set()
 
 
-def test_tag_apply_refuses_a_workspace_with_no_record_of_its_analog_inputs(tmp_path, monkeypatch):
+def test_tag_apply_refuses_a_workspace_with_no_baseline(tmp_path, monkeypatch):
     rows = _rows(DF1="Level in")
     store, ctx = _generated_workspace(tmp_path, monkeypatch, rows, project_ini=_ANALOG_INPUT_DF1)
-    (ctx.analysis.project_dir / "csv" / "analog_inputs.json").unlink()
+    _edit_tags_py(ctx, "name='Level_Scaled'", "name='Level_Scaled', uom='mm'")
+    (ctx.analysis.project_dir / "nicknames.pyrung.csv").unlink()
 
-    with pytest.raises(ValueError, match="Use Workspace > Reload from CLICK"):
+    with pytest.raises(ValueError, match="Workspace > Reload from CLICK"):
         dispatch(ctx, "tag apply")
     assert store.get_dirty_keys() == set()
 
@@ -506,24 +465,16 @@ def test_tag_apply_refuses_annotations_that_clash_with_the_comment(store):
         _compute_tag_changes(base, cur, store)
 
 
-_TAGS_WITH_AN_ARROW = (
-    "from pyrung.click import ClickBlocks, TagMap\n"
-    "blocks = ClickBlocks()\n"
-    "mapping = TagMap([], include_system=False)\n"
-    'blocks.c.slot(1, name="Motor", comment="a\\u2192b")\n'
-)
+def test_a_missing_tags_py_says_how_to_write_it_again(tmp_path) -> None:
+    _plc_workspace(tmp_path, tags=_EMPTY_TAGS)
+    (tmp_path / "src" / "plc" / "tags.py").unlink()
+    with pytest.raises(ValueError, match=r"holds no tags.py. Use Workspace > Reload from CLICK"):
+        tag_commands._export_tags(tmp_path / "src" / "plc", tmp_path / "out.csv")
 
 
-@pytest.mark.parametrize(
-    ("fix", "message"),
-    [
-        ("Change it in the Address Editor and Sync.", "Address Editor and Sync"),
-        ("Change it in src/plc/tags.py.", "src/plc/tags.py"),
-    ],
-)
-def test_a_character_click_cannot_hold_says_where_to_change_it(tmp_path, fix, message) -> None:
+def test_a_character_click_cannot_hold_says_where_to_change_it(tmp_path) -> None:
     """Run pyrung's own ``to_nickname_file``, which pyclickplc's ``write_csv`` refuses."""
-    tags_file = tmp_path / "tags.py"
-    tags_file.write_text(_TAGS_WITH_AN_ARROW, encoding="utf-8")
-    with pytest.raises(ValueError, match=rf"C1.*→.*{message}"):
-        tag_commands._export_nicknames(tags_file, tmp_path / "out.csv", fix=fix)
+    arrow = 'blocks.c.slot(1, name="Motor", comment="a\\u2192b")\n'
+    _plc_workspace(tmp_path, tags=_EMPTY_TAGS + arrow, baseline=False)
+    with pytest.raises(ValueError, match=r"C1.*→.*Change it in src/plc/tags.py"):
+        tag_commands._export_tags(tmp_path / "src" / "plc", tmp_path / "out.csv")

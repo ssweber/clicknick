@@ -206,3 +206,23 @@ class TestMetaHasAdvanced:
     def test_physical_flags(self, flag: str) -> None:
         meta = TagMeta(**{flag: True})  # type: ignore[arg-type]
         assert AnnotationService.meta_has_advanced(meta) is True
+
+
+class TestUnreadFlags:
+    def test_a_flag_that_pyrung_does_not_know_is_not_an_error(self) -> None:
+        _block, meta, text = AnnotationService.decompose_comment("[readonly, readonyl] Motor")
+        assert meta == TagMeta(readonly=True, unread=("readonyl",))
+        assert text == "Motor"
+        assert AnnotationService.validate_meta(meta) == []
+
+    def test_the_warning_names_each_flag_but_lock(self) -> None:
+        assert AnnotationService.unread_warning(None) == ""
+        assert AnnotationService.unread_warning(TagMeta(unread=("lock",))) == ""
+        assert AnnotationService.unread_warning(TagMeta(unread=("lock", "spare"))) == (
+            "pyrung does not know the flag 'spare'. ClickNick keeps it as it is. "
+            "Check its spelling."
+        )
+        assert AnnotationService.unread_warning(TagMeta(unread=("spare", "WIP"))) == (
+            "pyrung does not know the flags 'spare', 'WIP'. ClickNick keeps them as they "
+            "are. Check their spelling."
+        )

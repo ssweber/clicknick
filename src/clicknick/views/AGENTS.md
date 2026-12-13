@@ -684,6 +684,10 @@ stages them in the store instead.
   (`_follow_saved_program`).
 - `rung apply` stages `src/plc/tags.py` before the window opens (`stage_tags_for_rung_apply`), so the window
   starts on the row. It also opens the window when only tags wait to be synced.
+- If it cannot stage the tags, the rungs still go on. That is when the workspace has no `nicknames.pyrung.csv`
+  that the stamp in `src/plc` names (`export_matches_stamp`), or when tags.py does not run. Its reply then
+  holds a note that starts with `TAGS_NOT_STAGED`, and Review Changes shows that note in a warning
+  (`WorkspaceController.review_changes`).
 - In place of the panes, the row shows the Address Editor's `AddressPanel` on Changed (`_show_tags_sheet`).
   The window builds it once per store and redraws it from the store's notifications, as the Address Editor
   does. `AddressPanel.show_rows` filters it again each time it shows.

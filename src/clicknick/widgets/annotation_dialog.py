@@ -44,7 +44,10 @@ class AnnotationDialog(tk.Toplevel):
             ttk.Label(parent, text=f"Comment: {self._free_text}", foreground="gray").pack(
                 anchor=tk.W
             )
-        if self._block_tag_str or self._free_text:
+        warning = AnnotationService.unread_warning(self._meta)
+        if warning:
+            ttk.Label(parent, text=warning, wraplength=360).pack(anchor=tk.W)
+        if self._block_tag_str or self._free_text or warning:
             ttk.Separator(parent, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(4, 8))
 
     # ── Parsing helpers ──
@@ -141,6 +144,9 @@ class AnnotationDialog(tk.Toplevel):
             physical=physical,
             system=system,
             **meta_fields(response_of(values)),
+            # The dialog has no widget for the flags that pyrung does not read, such as lock.
+            # OK writes them back as they were.
+            unread=self._meta.unread,
         )
 
     def _update_preview(self) -> None:

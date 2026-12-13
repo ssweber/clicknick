@@ -21,12 +21,14 @@ from clicknick.services.project_workspace import (
     PlcRestore,
     backup_modified_plc_source,
     backup_plc_source,
+    export_matches_stamp,
     headless_python,
     older_plc_backups,
     plc_backup_time,
     project_environment,
     record_generated_plc_source,
     restore_plc_source,
+    write_export_stamp,
 )
 
 
@@ -534,6 +536,238 @@ def test_a_backup_pruned_part_way_is_no_longer_listed(tmp_path: Path, monkeypatc
     _back_up(tmp_path, "edits 6\n")  # the next prune clears what was left
 
     assert not deleted[0].exists()
+
+
+def _back_up_with_export(project_dir: Path, text: str, export: str | None) -> None:
+    """Back up src/plc holding *text*, with *export* as the nicknames.pyrung.csv beside it."""
+    baseline = project_dir / "nicknames.pyrung.csv"
+    if export is None:
+        baseline.unlink(missing_ok=True)
+    else:
+        baseline.write_text(export, encoding="utf-8")
+    _back_up(project_dir, text)
+
+
+def _export_beside(root: Path) -> str | None:
+    path = root / "nicknames.pyrung.csv"
+    return path.read_text(encoding="utf-8") if path.is_file() else None
+
+
+def test_each_backup_keeps_the_export_that_belongs_with_its_code(tmp_path: Path, monkeypatch):
+    _clock(monkeypatch, dt.datetime(2026, 11, 12, 9, 0, 0, tzinfo=dt.UTC))
+    _back_up_with_export(tmp_path, "edits A\n", "export A\n")
+    _back_up_with_export(tmp_path, "edits B\n", None)
+    _back_up_with_export(tmp_path, "edits C\n", "export C\n")
+
+    older = tmp_path / "backup" / "older"
+    assert _export_beside(tmp_path / "backup") == "export C\n"
+    assert [_export_beside(older / name) for name in older_plc_backups(tmp_path)] == [
+        None,
+        "export A\n",
+    ]
+
+    # The same code with another export is another backup
+    _back_up_with_export(tmp_path, "edits C\n", "export D\n")
+    assert _export_beside(tmp_path / "backup") == "export D\n"
+    assert len(older_plc_backups(tmp_path)) == 3
+
+    # An older backup that becomes the newest takes its export along
+    _back_up_with_export(tmp_path, "edits A\n", "export A\n")
+    assert _main(tmp_path / "backup" / "src" / "plc") == "edits A\n"
+    assert _export_beside(tmp_path / "backup") == "export A\n"
+
+
+def test_a_restore_puts_back_the_export_of_the_restored_code(tmp_path: Path, monkeypatch):
+    _clock(monkeypatch, dt.datetime(2026, 11, 12, 9, 0, 0, tzinfo=dt.UTC))
+    _back_up_with_export(tmp_path, "edits A\n", "export A\n")
+    _back_up_with_export(tmp_path, "edits B\n", None)
+    (tmp_path / "nicknames.pyrung.csv").write_text("export C\n", encoding="utf-8")
+    (tmp_path / "src" / "plc" / "main.py").write_text("edits C\n", encoding="utf-8")
+
+    restore_plc_source(tmp_path, older_plc_backups(tmp_path)[0])
+
+    assert _main(tmp_path / "src" / "plc") == "edits A\n"
+    assert _export_beside(tmp_path) == "export A\n"
+    # The edits that the restore backed up kept their own export
+    assert _main(tmp_path / "backup" / "src" / "plc") == "edits C\n"
+    assert _export_beside(tmp_path / "backup") == "export C\n"
+
+    restore_plc_source(tmp_path, older_plc_backups(tmp_path)[0])
+
+    # A backup with no export, such as one that ClickNick 0.30.0 made, leaves none
+    assert _main(tmp_path / "src" / "plc") == "edits B\n"
+    assert _export_beside(tmp_path) is None
+
+
+def _with_stamp(project_dir: Path, text: str, export: str) -> None:
+    """Give the workspace *text* in src/plc, *export* beside it, and the stamp that names it."""
+    (project_dir / "src" / "plc").mkdir(parents=True, exist_ok=True)
+    (project_dir / "src" / "plc" / "main.py").write_text(text, encoding="utf-8")
+    (project_dir / "nicknames.pyrung.csv").write_text(export, encoding="utf-8")
+    write_export_stamp(project_dir)
+
+
+def test_tag_apply_refuses_a_restored_backup_that_holds_another_builds_export(
+    tmp_path: Path, monkeypatch
+):
+    """A sync or copy that stopped part way can leave such a pair in a backup."""
+    from clicknick.live.tag_commands import NoTagBaselineError, _load_export_rows
+
+    _clock(monkeypatch, dt.datetime(2026, 11, 12, 9, 0, 0, tzinfo=dt.UTC))
+    _with_stamp(tmp_path, "edits A\n", "export A\n")
+    backup_plc_source(tmp_path)
+    _with_stamp(tmp_path, "edits B\n", "export B\n")
+    (tmp_path / "nicknames.pyrung.csv").write_text("export C\n", encoding="utf-8")
+    backup_plc_source(tmp_path)
+    _with_stamp(tmp_path, "generated D\n", "export D\n")
+    record_generated_plc_source(tmp_path)
+    assert export_matches_stamp(tmp_path)
+
+    restore_plc_source(tmp_path)
+
+    assert _main(tmp_path / "src" / "plc") == "edits B\n"
+    assert _export_beside(tmp_path) == "export C\n"
+    assert not export_matches_stamp(tmp_path)
+    with pytest.raises(NoTagBaselineError):
+        _load_export_rows(tmp_path)
+
+    # A backup that holds its own export restores a pair that tag apply diffs
+    restore_plc_source(tmp_path, older_plc_backups(tmp_path)[0])
+    assert _main(tmp_path / "src" / "plc") == "edits A\n"
+    assert export_matches_stamp(tmp_path)
+
+
+@pytest.mark.parametrize("step", ["move the export aside", "replace src/plc", "place the export"])
+def test_a_failed_restore_never_pairs_the_code_with_another_export(
+    tmp_path: Path, monkeypatch, step: str
+):
+    """A step can fail, such as when nicknames.pyrung.csv is open in another program."""
+    _clock(monkeypatch, dt.datetime(2026, 11, 12, 9, 0, 0, tzinfo=dt.UTC))
+    _back_up_with_export(tmp_path, "edits A\n", "export A\n")
+    (tmp_path / "nicknames.pyrung.csv").write_text("export B\n", encoding="utf-8")
+    (tmp_path / "src" / "plc" / "main.py").write_text("generated B\n", encoding="utf-8")
+    record_generated_plc_source(tmp_path)
+
+    move = project_workspace._move_pyrung_export
+    replace = project_workspace._replace_tree
+
+    def failing_move(from_root: Path, to_root: Path) -> None:
+        if (step == "move the export aside" and from_root == tmp_path) or (
+            step == "place the export" and to_root == tmp_path
+        ):
+            raise PermissionError("nicknames.pyrung.csv is open in another program")
+        move(from_root, to_root)
+
+    def failing_replace(source: Path, destination: Path) -> int:
+        if step == "replace src/plc":
+            raise PermissionError("main.py is open in another program")
+        return replace(source, destination)
+
+    monkeypatch.setattr(project_workspace, "_move_pyrung_export", failing_move)
+    monkeypatch.setattr(project_workspace, "_replace_tree", failing_replace)
+    with pytest.raises(PermissionError):
+        restore_plc_source(tmp_path)
+
+    pair = (_main(tmp_path / "src" / "plc"), _export_beside(tmp_path))
+    assert pair in {("generated B\n", "export B\n"), ("generated B\n", None), ("edits A\n", None)}
+
+
+def _backups(project_dir: Path) -> list[tuple[str, str | None]]:
+    """Return (code, export) for each backup, and fail on a folder that holds only an export."""
+    older = project_dir / "backup" / "older"
+    roots = [project_dir / "backup", *sorted(older.iterdir() if older.is_dir() else ())]
+    found = []
+    for root in roots:
+        if (root / "src" / "plc").is_dir():
+            found.append((_main(root / "src" / "plc"), _export_beside(root)))
+        else:
+            assert _export_beside(root) is None, f"{root} holds an export without its code"
+    return found
+
+
+@pytest.mark.parametrize(
+    ("failure", "export_from", "code_from", "copy_fails"),
+    [
+        (
+            "retiring the newest: its export cannot move, nor its code back",
+            "backup",
+            "retired",
+            False,
+        ),
+        (
+            "retiring the newest: its code cannot move, nor the export back",
+            "retired",
+            "backup",
+            False,
+        ),
+        (
+            "promoting an older backup: its code cannot move, nor the retired export back",
+            "retired",
+            "oldest",
+            False,
+        ),
+        (
+            "backing up: the export cannot be copied, nor the retired export moved back",
+            "retired",
+            None,
+            True,
+        ),
+    ],
+)
+def test_a_failed_backup_keeps_every_backup_and_its_export(
+    tmp_path: Path,
+    monkeypatch,
+    failure: str,
+    export_from: str,
+    code_from: str | None,
+    copy_fails: bool,
+):
+    """A rollback that fails too deletes no backup's code and leaves no export on its own."""
+    _clock(monkeypatch, dt.datetime(2026, 11, 12, 9, 0, 0, tzinfo=dt.UTC))
+    _back_up_with_export(tmp_path, "edits A\n", "export A\n")
+    _back_up_with_export(tmp_path, "edits B\n", "export B\n")
+    older = tmp_path / "backup" / "older"
+    (oldest,) = older_plc_backups(tmp_path)
+
+    def root_of(role: str | None, path: Path) -> bool:
+        if role == "retired":
+            return path.parent == older and path.name != oldest
+        if role == "oldest":
+            return path == older / oldest
+        return role == "backup" and path == tmp_path / "backup"
+
+    move_export = project_workspace._move_pyrung_export
+    replace = Path.replace
+
+    def failing_move_export(from_root: Path, to_root: Path) -> None:
+        if root_of(export_from, from_root):
+            raise PermissionError("nicknames.pyrung.csv is open in another program")
+        move_export(from_root, to_root)
+
+    def failing_replace(self: Path, target):
+        if self.name == "plc" and root_of(code_from, self.parent.parent):
+            raise PermissionError("main.py is open in another program")
+        return replace(self, target)
+
+    def failing_copy_export(from_root: Path, to_root: Path) -> None:
+        raise PermissionError("nicknames.pyrung.csv is open in another program")
+
+    monkeypatch.setattr(project_workspace, "_move_pyrung_export", failing_move_export)
+    monkeypatch.setattr(Path, "replace", failing_replace)
+    if copy_fails:
+        monkeypatch.setattr(project_workspace, "_copy_pyrung_export", failing_copy_export)
+
+    # Edits A again make the older backup of A the newest. Edits C make a new backup.
+    text, export = (
+        ("edits A\n", "export A\n") if failure.startswith("promoting") else ("edits C\n", None)
+    )
+    with pytest.raises(PermissionError):
+        _back_up_with_export(tmp_path, text, export)
+
+    backups = _backups(tmp_path)
+    assert sorted(code for code, _ in backups) == ["edits A\n", "edits B\n"]
+    for code, kept in backups:
+        assert kept in {None, code.replace("edits", "export")}
 
 
 def test_rung_list_metadata_uses_preceding_click_comments():

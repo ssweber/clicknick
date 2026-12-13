@@ -97,11 +97,11 @@ The folder above this one may hold the workspaces of several PLCs. Run `uv` and
 
 _REST = f"""\
 Each time the engineer saves in CLICK, ClickNick builds this folder again. The
-build replaces `src/plc/`, `csv/`, `nicknames.csv`, `run.py`,
-`project_to_csv.py`, the two `*.pyrung.md` files and the two `*.clicknick.md`
-files. It deletes `csv_output/`. It keeps your other files, such as `backup/`,
-`tests/`, `pyproject.toml`, `uv.lock` and `.venv/`. The build backs up your
-edits in `src/plc/` first. See "Backups" at the end of this file.
+build replaces `src/plc/`, `csv/`, `nicknames.csv`, `nicknames.pyrung.csv`,
+`run.py`, `project_to_csv.py`, the two `*.pyrung.md` files and the two
+`*.clicknick.md` files. It deletes `csv_output/`. It keeps your other files,
+such as `backup/`, `tests/`, `pyproject.toml`, `uv.lock` and `.venv/`. The
+build backs up your edits in `src/plc/` first. See "Backups" at the end of this file.
 
 In `pyproject.toml`, the build sets the pyrung entry to the pyrung that
 ClickNick runs, so do not change it. The next `uv sync` installs that pyrung.
@@ -112,8 +112,13 @@ you edit `src/plc/`.
 `csv/` holds the ladder from CLICK's last save. `nicknames.csv` holds the
 nicknames that ClickNick read from the CLICK project for the last build. pyrung
 built `src/plc/tags.py` from it. Read both, but do not edit them. To change a
-tag, edit `src/plc/tags.py`. Do not edit `run.py` either. The next build
-replaces it.
+tag, edit `src/plc/tags.py`. `nicknames.pyrung.csv` holds pyrung's export of
+`src/plc/tags.py` as pyrung generated it. `project_to_csv.py` and `tag apply`
+compare your code with it, so do not edit it. ClickNick writes
+`src/plc/nicknames.pyrung.csv.sha256` to name the export that belongs with
+`src/plc/`. `tag apply` refuses `src/plc/tags.py` beside any other export, so
+do not edit, move or delete the stamp. Do not edit `run.py` either. The next
+build replaces it.
 
 ## Simulation
 
@@ -265,13 +270,17 @@ ClickNick forgets the staged rungs when it closes or connects to another project
 
 Before a build replaces `src/plc/` that holds edits, ClickNick copies it to
 `backup/src/plc/`. The backup that was there moves to
-`backup/older/<time>/src/plc/`. ClickNick keeps 5 backups. `clicknick-cli backup`
-makes one by hand. `rung apply` does not touch the backups.
+`backup/older/<time>/src/plc/`. Each backup keeps the `nicknames.pyrung.csv`
+of its code beside its `src/plc/`. ClickNick keeps 5 backups.
+`clicknick-cli backup` makes one by hand. `rung apply` does not touch the
+backups.
 
 `clicknick-cli restore` puts back the newest backup. `restore list` lists the
 older ones, and `restore <time>` puts one back. Before a restore replaces
-`src/plc/`, it backs up any edits there that no backup holds. Edit and apply
-from `src/plc/`, never from `backup/`.
+`src/plc/`, it backs up any edits there that no backup holds. It puts back the
+backup's `nicknames.pyrung.csv` too. A backup that ClickNick 0.30.0 made has
+none, so `tag apply` refuses its tags. Edit and apply from `src/plc/`, never
+from `backup/`.
 """
 
 

@@ -72,8 +72,21 @@ and the nicknames from its database, and generates the workspace again.
   that snapshot's `nicknames.csv` (`services/tag_names.py`). So they match the code, whatever pyrung does with
   spaces. ClickNick's edits reach the analysis on the next build after a Sync.
 - `clicknick-cli` finds tags by the workspace's names (`project_tag_to_addr_key`).
-- `csv/analog_inputs.json` records the analog inputs that a workspace was generated with. `tag apply`
-  regenerates its baseline `tags.py` from them, never from CLICK's Project.ini at the time it runs.
+- pyrung writes `nicknames.pyrung.csv` beside `nicknames.csv`. It is pyrung's export of the code as pyrung
+  generated it. The workspace's `project_to_csv.py` compares the code with it, and writes `nicknames.csv` back
+  with only the user's edits changed. A copy from another build would make every change since that build look
+  like an edit. So every build replaces the file (`_GENERATED_FILE_NAMES`), and a sync to a mirror replaces the
+  mirror's copy, or deletes it if the active workspace has none. If `nicknames.csv` is there and
+  `nicknames.pyrung.csv` is not, `project_to_csv.py` exits with code 1.
+- The build writes `src/plc/nicknames.pyrung.csv.sha256` (`EXPORT_STAMP_NAME`, `write_export_stamp`). It holds
+  the SHA-256 of the `nicknames.pyrung.csv` that the build made. It is part of `src/plc`, so it goes with the
+  code through every backup, restore, sync and copy, and the generation record counts it. Before `tag apply`
+  and `rung apply` stage tags, they check the export against it (`export_matches_stamp`). If either file is
+  missing, or they do not match, they stage nothing and say why (`NoTagBaselineError`). So no writer has to
+  keep the two together step by step: a backup, restore or sync that stops part way ends in that refusal, not
+  in wrong tags. An edit to tags.py does not touch the stamp.
+- `csv/analog_inputs.json` records the analog inputs that a workspace was generated with. ClickNick does not
+  read it.
 - If pyclickplc raises `ValueError` while the build reads a malformed Project.ini, the build goes on with no
   analog inputs. pyclickplc skips a module that it does not know, and lists it in `read_modules(...).unknown`.
   The build then goes on with the analog inputs of the other modules. If the CPU is the unknown module,

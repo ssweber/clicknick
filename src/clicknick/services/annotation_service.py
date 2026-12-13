@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pyclickplc.blocks import format_block_tag, parse_block_tag
-from pyrung.click import TagMeta, format_tag_meta, parse_tag_meta
+from pyrung.click import QUIET_FLAGS, TagMeta, format_tag_meta, parse_tag_meta
 
 from .physical_response import meta_response, response_check
 
@@ -68,6 +68,28 @@ class AnnotationService:
                 errors.append(str(exc))
 
         return errors
+
+    @staticmethod
+    def unread_warning(meta: TagMeta | None) -> str:
+        """Return a warning that names each flag in *meta* that pyrung does not know, or ``""``.
+
+        pyrung keeps such a flag in ``TagMeta.unread`` and writes it back, so it is not an
+        error. It may be a misspelt flag, such as ``readonyl``. ``lock`` gets no warning.
+        """
+        if meta is None:
+            return ""
+        unknown = [repr(token) for token in meta.unread if token not in QUIET_FLAGS]
+        if not unknown:
+            return ""
+        if len(unknown) == 1:
+            return (
+                f"pyrung does not know the flag {unknown[0]}. ClickNick keeps it as it is. "
+                "Check its spelling."
+            )
+        return (
+            f"pyrung does not know the flags {', '.join(unknown)}. ClickNick keeps them as "
+            "they are. Check their spelling."
+        )
 
     @staticmethod
     def meta_has_advanced(meta: TagMeta | None) -> bool:

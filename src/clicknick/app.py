@@ -859,15 +859,26 @@ class ClickNickApp:
             for upgrade in upgrades
             if upgrade.problem
         ]
+        flag_warnings = [
+            f"{upgrade.display_address}: {upgrade.warning}"
+            for upgrade in upgrades
+            if upgrade.staged and upgrade.warning
+        ]
         if staged:
             self._open_address_editor("changed")
+        sections = []
         if problems:
-            messagebox.showwarning(
-                "Upgrade Project",
+            sections.append(
                 "Upgrade Project left these comments unchanged, because pyrung would still "
-                "refuse them. Edit them in the Address Editor.\n\n" + "\n".join(problems),
-                parent=self.root,
+                "refuse them. Edit them in the Address Editor.\n\n" + "\n".join(problems)
             )
+        if flag_warnings:
+            sections.append(
+                "Upgrade Project staged these comments with a flag that pyrung does not "
+                "know.\n\n" + "\n".join(flag_warnings)
+            )
+        if sections:
+            messagebox.showwarning("Upgrade Project", "\n\n".join(sections), parent=self.root)
         if not staged:
             if problems:
                 self._update_status("No comment upgrade staged", "error")

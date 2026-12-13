@@ -20,7 +20,7 @@ _TO_TEXT = "convert=to_text(suppress_zero=1,termination_code=none)"
 
 def _row(contact: str, instruction: str) -> list[str]:
     pin = instruction.startswith(".")
-    return ["" if pin else "R", contact, *["" if pin else "-"] * 30, instruction]
+    return ["" if pin else "R", contact, *["-"] * 30, instruction]
 
 
 def _round_trip(folder: Path, rows: list[list[str]]) -> tuple[str, list[tuple[str, str]]]:

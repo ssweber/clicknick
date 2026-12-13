@@ -216,3 +216,77 @@ def test_opening_the_repairs_menu_refreshes_the_upgrade_entry(tk_root):
         # A menubar left on a Windows root breaks the Tk roots and menus of later modules.
         tk_root.config(menu="")
         menubar.destroy()
+
+
+_SPARE = "[link=Run, profile=pulse:on_dwell=8ms|off_dwell=8ms, spare] Encoder"
+_LOCKED = "[link=Run, profile=pulse:on_dwell=8ms|off_dwell=8ms, lock] Encoder"
+
+
+def test_a_flag_that_pyrung_does_not_know_is_staged_with_a_warning():
+    """pyrung 0.25.0 refused the flag, so Upgrade Project left the comment for the user."""
+    store = _store({("X", 1): _SPARE, ("X", 2): _LOCKED})
+    upgrades = {upgrade.display_address: upgrade for upgrade in stage_comment_upgrades(store)}
+
+    assert upgrades["X001"].staged
+    assert upgrades["X001"].warning == (
+        "pyrung does not know the flag 'spare'. ClickNick keeps it as it is. Check its spelling."
+    )
+    assert _comment(store, "X", 1) == "[link=Run, flasher_on=8ms, flasher_off=8ms, spare] Encoder"
+    assert upgrades["X002"].staged
+    assert upgrades["X002"].warning == ""
+    assert _comment(store, "X", 2) == "[link=Run, flasher_on=8ms, flasher_off=8ms, lock] Encoder"
+
+
+def test_cli_upgrade_project_names_a_flag_that_pyrung_does_not_know():
+    store = _store({("X", 1): _SPARE})
+
+    result = dispatch(DispatchContext(store=store), "tag upgrade-project")
+
+    assert result.splitlines()[1:3] == [
+        f"X001: {_SPARE!r} -> '[link=Run, flasher_on=8ms, flasher_off=8ms, spare] Encoder'",
+        "X001: pyrung does not know the flag 'spare'. ClickNick keeps it as it is."
+        " Check its spelling.",
+    ]
+
+
+def test_the_repairs_entry_warns_about_a_flag_that_pyrung_does_not_know(monkeypatch):
+    from clicknick import app as app_module
+
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        app_module.messagebox, "showwarning", lambda _title, text, **_kw: warnings.append(text)
+    )
+    app = _app(_store({("X", 1): _SPARE, ("DF", 2): STUCK}))
+
+    app._upgrade_project()
+
+    app._open_address_editor.assert_called_once_with("changed")
+    (text,) = warnings
+    assert "DF2: the old setting profile=approach:toward=180 has no upgrade" in text
+    assert text.endswith(
+        "Upgrade Project staged these comments with a flag that pyrung does not know.\n\n"
+        "X001: pyrung does not know the flag 'spare'. ClickNick keeps it as it is. "
+        "Check its spelling."
+    )
+
+
+def test_tag_show_and_set_flag_name_a_flag_that_pyrung_does_not_know():
+    store = _store({("C", 1): "[readonly, spare] Pump", ("C", 2): "[readonly, lock] Motor"})
+    ctx = DispatchContext(store=store)
+
+    shown = dispatch(ctx, "tag show C1").splitlines()
+    assert "annotations: [readonly, spare]" in shown
+    assert (
+        "note: pyrung does not know the flag 'spare'. ClickNick keeps it as it is."
+        " Check its spelling." in shown
+    )
+    assert not any(line.startswith("note:") for line in dispatch(ctx, "tag show C2").splitlines())
+
+    result = dispatch(ctx, "tag set-flag C2 public")
+    assert result.splitlines()[0] == "OK: C2 -> [readonly, public, lock] (staged change)"
+    assert _comment(store, "C", 2) == "[readonly, public, lock] Motor"
+    assert (
+        dispatch(ctx, "tag set-flag C1 public")
+        .splitlines()[1]
+        .startswith("NOTE: pyrung does not know the flag 'spare'.")
+    )

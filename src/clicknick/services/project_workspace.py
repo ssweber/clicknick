@@ -13,7 +13,7 @@ import sys
 import tempfile
 import threading
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,6 +21,14 @@ PLC_PACKAGE_PATH = Path("src") / "plc"
 # The file that makes a folder a workspace. It holds the PLC name and the project files.
 SIDECAR_NAME = ".clicknick.toml"
 PLC_BACKUP_PATH = Path("backup") / PLC_PACKAGE_PATH
+#: pyrung's export of src/plc as the build generated it, beside src/plc. tag apply diffs the
+#: code with it. Each backup keeps its own beside its src/plc, such as
+#: ``backup/nicknames.pyrung.csv`` beside ``backup/src/plc``.
+PYRUNG_EXPORT_NAME = "nicknames.pyrung.csv"
+#: The file in src/plc that names the ``nicknames.pyrung.csv`` of the build that wrote src/plc.
+#: It holds the SHA-256 of the export's bytes, as ``sha256sum`` writes it. Every copy of
+#: src/plc carries it, so tag apply can tell whether the export beside src/plc belongs to it.
+EXPORT_STAMP_NAME = f"{PYRUNG_EXPORT_NAME}.sha256"
 GENERATED_SOURCE_STATE_PATH = Path("backup") / "generated-source.json"
 # This file records when the backup in backup/src/plc was taken. An older backup has its time
 # in its folder name instead.
@@ -105,6 +113,100 @@ def plc_backup_dir(project_dir: Path) -> Path:
 def older_plc_backups_dir(project_dir: Path) -> Path:
     """Return the folder of the older backups, each ``<YYYYMMDD-HHMMSS>/src/plc``."""
     return project_dir / OLDER_PLC_BACKUPS_PATH
+
+
+def pyrung_export_path(root: Path) -> Path:
+    """Return the ``nicknames.pyrung.csv`` that belongs with ``root/src/plc``.
+
+    *root* is a workspace, ``backup``, or an older backup's folder in ``backup/older``.
+    """
+    return root / PYRUNG_EXPORT_NAME
+
+
+def _backup_fingerprint(root: Path) -> dict[str, str]:
+    """Return ``_source_fingerprint`` of ``root/src/plc``, with ``nicknames.pyrung.csv`` beside it.
+
+    Two backups are the same only when both their code and its baseline match.
+    """
+    fingerprint = _source_fingerprint(root / PLC_PACKAGE_PATH)
+    digest = _file_digest(pyrung_export_path(root))
+    if digest is not None:
+        fingerprint[f"../../{PYRUNG_EXPORT_NAME}"] = digest
+    return fingerprint
+
+
+def _move_pyrung_export(from_root: Path, to_root: Path) -> None:
+    """Move ``nicknames.pyrung.csv`` from *from_root* to *to_root*, or remove *to_root*'s copy.
+
+    *to_root* then holds the baseline that *from_root* held, or none if it held none.
+    """
+    source, destination = pyrung_export_path(from_root), pyrung_export_path(to_root)
+    if source.is_file():
+        source.replace(destination)
+    else:
+        destination.unlink(missing_ok=True)
+
+
+def _move_backup(from_root: Path, to_root: Path) -> None:
+    """Move ``from_root/src/plc`` and its ``nicknames.pyrung.csv`` to *to_root*.
+
+    The export moves first. If ``src/plc`` then cannot move, the export goes back, or is
+    deleted if it cannot go back. A ``src/plc`` left beside no export, or beside one that
+    its stamp does not name, is one that tag apply refuses.
+    """
+    _move_pyrung_export(from_root, to_root)
+    try:
+        (from_root / PLC_PACKAGE_PATH).replace(to_root / PLC_PACKAGE_PATH)
+    except OSError:
+        try:
+            _move_pyrung_export(to_root, from_root)
+        except OSError:
+            with suppress(OSError):
+                pyrung_export_path(to_root).unlink(missing_ok=True)
+        raise
+
+
+def _copy_pyrung_export(from_root: Path, to_root: Path) -> None:
+    """Copy ``nicknames.pyrung.csv`` from *from_root* to *to_root*, or remove *to_root*'s copy.
+
+    No reader of *to_root* sees the file half copied.
+    """
+    source, destination = pyrung_export_path(from_root), pyrung_export_path(to_root)
+    if not source.is_file():
+        destination.unlink(missing_ok=True)
+        return
+    staging = destination.with_name(f".{destination.name}.staging")
+    shutil.copy2(source, staging)
+    staging.replace(destination)
+
+
+def write_export_stamp(root: Path) -> None:
+    """Write the stamp in ``root/src/plc`` that names ``root/nicknames.pyrung.csv``.
+
+    If *root* has no ``nicknames.pyrung.csv``, remove the stamp. A build calls this before it
+    publishes its src/plc.
+    """
+    stamp = root / PLC_PACKAGE_PATH / EXPORT_STAMP_NAME
+    digest = _file_digest(pyrung_export_path(root))
+    if digest is None:
+        stamp.unlink(missing_ok=True)
+        return
+    stamp.write_text(f"{digest}  {PYRUNG_EXPORT_NAME}\n", encoding="ascii", newline="\n")
+
+
+def export_matches_stamp(root: Path) -> bool:
+    """Return whether ``root/nicknames.pyrung.csv`` is the export that ``root/src/plc`` names.
+
+    False when either file is missing or cannot be read, or the two do not match. Then the
+    export is from another build, or none, and nothing can tell which tags the code changed.
+    """
+    try:
+        text = (root / PLC_PACKAGE_PATH / EXPORT_STAMP_NAME).read_text(encoding="ascii")
+    except (OSError, UnicodeDecodeError):
+        return False
+    named = text.split()[:1]
+    digest = _file_digest(pyrung_export_path(root))
+    return digest is not None and named == [digest]
 
 
 def generated_source_state_path(project_dir: Path) -> Path:
@@ -552,9 +654,10 @@ def _retire_newest_backup(project_dir: Path) -> Path:
     slot = root / (base if suffix == 1 else f"{base}-{suffix}")
     (slot / PLC_PACKAGE_PATH).parent.mkdir(parents=True)
     try:
-        plc_backup_dir(project_dir).replace(slot / PLC_PACKAGE_PATH)
+        _move_backup(project_dir / "backup", slot)
     except OSError:
-        shutil.rmtree(slot, ignore_errors=True)
+        if not (slot / PLC_PACKAGE_PATH).exists():
+            shutil.rmtree(slot, ignore_errors=True)
         raise
     return slot
 
@@ -592,10 +695,10 @@ def _promote_older_backup(project_dir: Path, name: str) -> Path | None:
     slot = older_plc_backups_dir(project_dir) / name
     retired = _retire_newest_backup(project_dir) if newest.exists() else None
     try:
-        (slot / PLC_PACKAGE_PATH).replace(newest)
+        _move_backup(slot, project_dir / "backup")
     except OSError:
         if retired is not None and not newest.exists():
-            (retired / PLC_PACKAGE_PATH).replace(newest)
+            _move_backup(retired, project_dir / "backup")
             shutil.rmtree(retired, ignore_errors=True)
         raise
     shutil.rmtree(slot, ignore_errors=True)  # Its src/plc has moved out, so the slot is empty
@@ -608,21 +711,23 @@ def _back_up(project_dir: Path) -> tuple[int, Path | None]:
     Return the backup's file count and the folder in ``backup/older`` that the previous
     newest backup moved to. That folder is None if no backup moved.
 
-    If a kept backup already holds the same tree, no new backup is made. If that backup is
-    the newest, it only gets a new time. If it is an older one, it becomes the newest.
+    The backup keeps the workspace's ``nicknames.pyrung.csv`` beside its src/plc. If a kept
+    backup already holds the same tree and the same ``nicknames.pyrung.csv``, no new backup
+    is made. If that backup is the newest, it only gets a new time. If it is an older one,
+    it becomes the newest.
     """
     source = plc_source_dir(project_dir)
     if not source.is_dir():
         raise ValueError(f"{source} does not exist, so there is nothing to back up.")
     destination = plc_backup_dir(project_dir)
     when = _now()
-    fingerprint = _source_fingerprint(source)
-    if destination.is_dir() and _source_fingerprint(destination) == fingerprint:
+    fingerprint = _backup_fingerprint(project_dir)
+    if destination.is_dir() and _backup_fingerprint(project_dir / "backup") == fingerprint:
         _record_backup_time(project_dir, when)
         return _file_count(destination), None
     root = older_plc_backups_dir(project_dir)
     for name in older_plc_backups(project_dir):
-        if _source_fingerprint(root / name / PLC_PACKAGE_PATH) == fingerprint:
+        if _backup_fingerprint(root / name) == fingerprint:
             retired = _promote_older_backup(project_dir, name)
             _record_backup_time(project_dir, when)
             return _file_count(destination), retired
@@ -630,9 +735,15 @@ def _back_up(project_dir: Path) -> tuple[int, Path | None]:
     retired = _retire_newest_backup(project_dir) if destination.exists() else None
     try:
         file_count = _replace_tree(source, destination)
+        try:
+            _copy_pyrung_export(project_dir, project_dir / "backup")
+        except Exception:
+            # Without its baseline, the new backup would pair the code with another export
+            shutil.rmtree(destination, ignore_errors=True)
+            raise
     except Exception:
         if retired is not None and not destination.exists():
-            (retired / PLC_PACKAGE_PATH).replace(destination)
+            _move_backup(retired, project_dir / "backup")
             shutil.rmtree(retired, ignore_errors=True)
         raise
     _record_backup_time(project_dir, when)
@@ -692,17 +803,32 @@ def _restore(project_dir: Path, older: str | None) -> PlcRestore:
     with tempfile.TemporaryDirectory(
         prefix=".restoring-", dir=project_dir / "backup", ignore_cleanup_errors=True
     ) as staging_root:
-        staged = Path(staging_root) / "plc"
+        # The same layout as a workspace: src/plc, with nicknames.pyrung.csv beside it
+        staged_root = Path(staging_root)
+        staged = staged_root / PLC_PACKAGE_PATH
         shutil.copytree(chosen, staged, ignore=_COPY_IGNORE)
+        _copy_pyrung_export(chosen.parent.parent, staged_root)
         backed_up, retired = False, None
         if (
             destination.is_dir()
             and plc_source_is_modified(project_dir)
-            and _source_fingerprint(destination) != _source_fingerprint(staged)
+            and _backup_fingerprint(project_dir) != _backup_fingerprint(staged_root)
         ):
             _count, retired = _back_up(project_dir)
             backed_up = True
-        file_count = _replace_tree(staged, destination)
+        # The workspace's nicknames.pyrung.csv moves aside first, and comes back if the tree
+        # cannot be replaced. A failure after the swap can still leave the restored code
+        # beside it. tag apply then refuses the pair, unless the stamp in src/plc names it.
+        aside = staged_root / "previous"
+        aside.mkdir()
+        _move_pyrung_export(project_dir, aside)
+        try:
+            file_count = _replace_tree(staged, destination)
+        except BaseException:
+            _move_pyrung_export(aside, project_dir)
+            raise
+        # A backup without one is from code that tag apply has no baseline for
+        _move_pyrung_export(staged_root, project_dir)
     if older is None and retired is not None:
         chosen = retired / PLC_PACKAGE_PATH
         older = retired.name
@@ -712,6 +838,11 @@ def _restore(project_dir: Path, older: str | None) -> PlcRestore:
 
 def restore_plc_source(project_dir: Path, older: str | None = None) -> PlcRestore:
     """Replace active ``src/plc`` with the newest backup, or the older one named *older*.
+
+    The backup's ``nicknames.pyrung.csv`` replaces the workspace's. If the backup has none,
+    the workspace's is removed. If a step fails, ``src/plc`` may sit beside another build's
+    ``nicknames.pyrung.csv``. Either way, tag apply diffs ``src/plc`` only with the export
+    that the stamp in it names (``export_matches_stamp``), and refuses it otherwise.
 
     First, edits in ``src/plc`` that match neither the last generation nor the chosen backup
     become the newest backup, as in ``backup_modified_plc_source``. That backup moves

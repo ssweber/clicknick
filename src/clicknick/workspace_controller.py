@@ -50,8 +50,8 @@ def _holds_files(folder: Path) -> str:
 # pairs such a workspace.
 _BUILD_REPLACES = (
     "ClickNick will replace the files in src/plc and csv, and the files nicknames.csv, "
-    "project_to_csv.py, run.py, AGENTS.pyrung.md, README.pyrung.md, AGENTS.clicknick.md and "
-    "README.clicknick.md. It will not delete other files, and it will not replace your tests, "
+    "nicknames.pyrung.csv, project_to_csv.py, run.py, AGENTS.pyrung.md, README.pyrung.md, "
+    "AGENTS.clicknick.md and README.clicknick.md. It will not delete other files, and it will not replace your tests, "
     "documentation or editor settings. If you edited src/plc there, ClickNick first copies it "
     "to backup/src/plc."
 )
@@ -349,13 +349,21 @@ class WorkspaceController:
             return
 
         try:
-            app._live_server.dispatch_now("rung apply")
+            reply = app._live_server.dispatch_now("rung apply")
         except Exception as exc:
             messagebox.showerror(
                 "Review Changes", f"Could not open Review Changes: {exc}", parent=app.root
             )
             app._update_status("Could not open Review Changes", "error")
             return
+        from .live.tag_commands import TAGS_NOT_STAGED
+
+        # The rungs go on to Review Changes. The user must hear that the tag edits did not.
+        for line in reply.splitlines():
+            if line.startswith(f"NOTE: {TAGS_NOT_STAGED}"):
+                messagebox.showwarning(
+                    "Review Changes", line.removeprefix("NOTE: "), parent=app.root
+                )
 
         status = self.status()
         if status.changed_rungs:
