@@ -51,6 +51,7 @@ from clicknick.services.project_workspace import (
 from clicknick.services.pyrung_pin import installed_pyrung_version, is_release, pin_pyrung
 from clicknick.services.workspace_guide import (
     AGENTS_GUIDE,
+    BUILD_FAILED_FILE,
     CLICKNICK_CLI_PERMISSION,
     GUIDE_FILES,
     README_GUIDE,
@@ -64,6 +65,7 @@ from clicknick.services.workspace_mirror import (
     save_project_workspace_config,
 )
 from clicknick.services.workspace_service import get_workspace_status
+from clicknick.simulation_session import SimulationSession
 
 
 class TestBuildTagAddrKeyMap:
@@ -798,6 +800,33 @@ class TestAnalysisStatus:
         assert svc.error == "No Click project database found."
         # The failed request is a save the workspace does not hold.
         assert not svc.project_is_current
+
+    @pytest.mark.parametrize("fails", [False, True])
+    def test_a_request_failing_during_a_build_writes_the_note(self, monkeypatch, tmp_path, fails):
+        """The build publishes the workspace, then the request's failure makes it older."""
+        workspace = tmp_path / "Conveyor"
+        (workspace / "src" / "plc").mkdir(parents=True)
+        svc = AnalysisService()
+
+        def _graph(*_args, on_project_generated=None, **_kwargs):
+            on_project_generated(workspace, ({}, {}))
+            svc.mark_failed("No Click project database found.")
+            if fails:
+                raise ValueError("bad rung")
+            return MagicMock(), MagicMock(), workspace, ({}, {})
+
+        monkeypatch.setattr("clicknick.services.analysis_service._build_graph", _graph)
+        serves = svc.mark_building()
+
+        if fails:
+            with pytest.raises(ValueError):
+                svc.build(tmp_path, None, persist_dir=workspace, serves=serves)
+        else:
+            assert svc.build(tmp_path, None, persist_dir=workspace, serves=serves)
+        assert not svc.project_is_current
+        assert svc.failure_note_written
+        note = (workspace / BUILD_FAILED_FILE).read_text(encoding="utf-8")
+        assert "    No Click project database found.\n" in note
 
     def test_a_failed_request_waits_for_the_build_queued_before_it(self, monkeypatch, tmp_path):
         svc = AnalysisService()
@@ -1749,6 +1778,229 @@ def test_a_build_writes_nothing_into_a_folder_whose_clicknick_toml_is_gone(
     assert "WorkspaceMissingError" not in no_workspace_reason(session)
 
 
+def _fail_code_generation(monkeypatch, then=None) -> None:
+    """Make the next build fail in pyrung's importer, before it writes the workspace."""
+
+    def refuse(*_args, **_kwargs):
+        if then is not None:
+            then()
+        raise ValueError("rung 3 of Main Program has a bridge.\nRemove it in CLICK.")
+
+    monkeypatch.setattr("pyrung.click.ladder_to_pyrung", refuse)
+
+
+@pytest.mark.parametrize("kind", ["temporary", "persistent"])
+def test_a_failed_build_says_so_in_the_workspace_until_a_build_replaces_it(
+    tmp_path, monkeypatch, kind
+) -> None:
+    import pyrung.click
+
+    scr, _rows = _two_programs(tmp_path, monkeypatch)
+    workspace = tmp_path / "Conveyor"
+    if kind == "persistent":
+        _pair(workspace)
+    service = AnalysisService()
+    assert service.build(scr, scr / "made_up.mdb", workspace, kind)
+    assert not (workspace / BUILD_FAILED_FILE).exists()
+    main = (workspace / "src" / "plc" / "main.py").read_bytes()
+
+    generate = pyrung.click.ladder_to_pyrung
+    _fail_code_generation(monkeypatch)
+    with pytest.raises(ValueError):
+        service.build(scr, scr / "made_up.mdb", workspace, kind)
+
+    assert (workspace / "src" / "plc" / "main.py").read_bytes() == main
+    note = (workspace / BUILD_FAILED_FILE).read_text(encoding="utf-8")
+    # The note quotes the text that the Workspace group shows, line by line
+    assert service.error is not None
+    for line in service.error.splitlines():
+        assert f"    {line}\n" in note
+    assert "from an earlier build" in note
+    assert service.failure_note_written
+    assert "from an earlier build" in SimulationSession._analysis_failure(service)[0]
+
+    monkeypatch.setattr("pyrung.click.ladder_to_pyrung", generate)
+    assert service.build(scr, scr / "made_up.mdb", workspace, kind)
+
+    assert not (workspace / BUILD_FAILED_FILE).exists()
+
+
+def test_a_build_that_fails_after_it_replaced_the_workspace_leaves_no_note(
+    tmp_path, monkeypatch
+) -> None:
+    """src/plc is then from CLICK's last save, so nothing in the workspace calls it older."""
+    scr, _rows = _two_programs(tmp_path, monkeypatch)
+    workspace = tmp_path / "Conveyor"
+    service = AnalysisService()
+    assert service.build(scr, scr / "made_up.mdb", workspace)
+    # The note that an earlier failed build left
+    (workspace / BUILD_FAILED_FILE).write_text("ValueError: bridge\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "clicknick.services.analysis_service.undecoded_rungs_in",
+        MagicMock(side_effect=RuntimeError("could not list the markers")),
+    )
+
+    with pytest.raises(RuntimeError):
+        service.build(scr, scr / "made_up.mdb", workspace)
+
+    assert service.project_is_current
+    assert not (workspace / BUILD_FAILED_FILE).exists()
+
+
+def test_a_failure_after_the_publish_recorded_the_generation_writes_no_note(
+    tmp_path, monkeypatch
+) -> None:
+    """The publish replaced src/plc and csv/ before the failure, so they are this build's."""
+    scr, _rows = _two_programs(tmp_path, monkeypatch)
+    workspace = tmp_path / "Conveyor"
+    service = AnalysisService()
+    assert service.build(scr, scr / "made_up.mdb", workspace)
+    (workspace / BUILD_FAILED_FILE).write_text("ValueError: bridge\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "clicknick.services.analysis_service.pin_workspace_pyrung",
+        MagicMock(side_effect=PermissionError("pyproject.toml is open")),
+    )
+
+    with pytest.raises(PermissionError):
+        service.build(scr, scr / "made_up.mdb", workspace)
+
+    assert service.project_is_current
+    assert not service.failure_note_written
+    assert not (workspace / BUILD_FAILED_FILE).exists()
+
+
+def test_the_simulator_says_nothing_of_an_earlier_build_after_the_folder_moved(
+    tmp_path, monkeypatch
+) -> None:
+    """The build wrote no note, so the Simulator does not call the workspace's code older."""
+    scr, _rows = _two_programs(tmp_path, monkeypatch)
+    workspace = tmp_path / "Line1"
+    _pair(workspace)
+    service = AnalysisService()
+    assert service.build(scr, scr / "made_up.mdb", workspace, "persistent")
+    workspace.rename(tmp_path / "Line1 moved")
+
+    with pytest.raises(WorkspaceMissingError):
+        service.build(scr, scr / "made_up.mdb", workspace, "persistent")
+
+    assert not service.failure_note_written
+    reason, _detail = SimulationSession._analysis_failure(service)
+    assert service.error is not None
+    assert service.error in reason
+    assert "earlier" not in reason
+    assert "builds it again" not in reason
+
+
+def test_a_failed_request_writes_the_note_into_a_workspace_with_src_plc(tmp_path) -> None:
+    workspace = tmp_path / "Conveyor"
+    (workspace / "src" / "plc").mkdir(parents=True)
+    service = AnalysisService()
+
+    service.mark_failed("Could not find the database.", workspace=workspace)
+
+    assert service.failure_note_written
+    note = (workspace / BUILD_FAILED_FILE).read_text(encoding="utf-8")
+    assert "    Could not find the database.\n" in note
+
+
+def test_a_failed_request_skips_the_note_while_a_backup_holds_the_lock(tmp_path) -> None:
+    import threading
+
+    from clicknick.services.project_workspace import workspace_writing
+
+    workspace = tmp_path / "Conveyor"
+    (workspace / "src" / "plc").mkdir(parents=True)
+    service = AnalysisService()
+    held = threading.Event()
+    release = threading.Event()
+
+    def backup() -> None:
+        with workspace_writing(workspace):
+            held.set()
+            release.wait(10)
+
+    holder = threading.Thread(target=backup)
+    holder.start()
+    try:
+        assert held.wait(5)
+        caller = threading.Thread(
+            target=service.mark_failed,
+            args=("Could not find the database.",),
+            kwargs={"workspace": workspace},
+        )
+        caller.start()
+        caller.join(5)
+        assert not caller.is_alive()
+    finally:
+        release.set()
+        holder.join(5)
+
+    assert service.status is AnalysisStatus.FAILED
+    assert not service.failure_note_written
+    assert not (workspace / BUILD_FAILED_FILE).exists()
+
+
+def test_a_failed_request_writes_no_note_where_the_build_would_write_none(tmp_path) -> None:
+    empty = tmp_path / "Conveyor"
+    empty.mkdir()
+    unpaired = tmp_path / "Line1"
+    (unpaired / "src" / "plc").mkdir(parents=True)
+    service = AnalysisService()
+
+    service.mark_failed("no Scr*.tmp files", workspace=empty)
+    service.mark_failed("no Scr*.tmp files", workspace=unpaired, paired=True)
+    service.mark_building()
+    service.mark_failed("no Scr*.tmp files", workspace=unpaired)  # the running build decides
+
+    assert not (empty / BUILD_FAILED_FILE).exists()
+    assert not (unpaired / BUILD_FAILED_FILE).exists()
+    assert not service.failure_note_written
+
+
+def test_a_failed_first_build_writes_no_note_and_makes_no_folder(tmp_path, monkeypatch) -> None:
+    scr, _rows = _two_programs(tmp_path, monkeypatch)
+    workspace = tmp_path / "Conveyor"
+    _fail_code_generation(monkeypatch)
+
+    with pytest.raises(ValueError):
+        AnalysisService().build(scr, scr / "made_up.mdb", workspace)
+
+    assert not workspace.exists()
+
+
+def test_a_failed_build_writes_no_note_into_a_paired_folder_without_its_clicknick_toml(
+    tmp_path, monkeypatch
+) -> None:
+    scr, _rows = _two_programs(tmp_path, monkeypatch)
+    workspace = tmp_path / "Line1"
+    _pair(workspace)
+    service = AnalysisService()
+    assert service.build(scr, scr / "made_up.mdb", workspace, "persistent")
+    (workspace / ".clicknick.toml").unlink()
+    _fail_code_generation(monkeypatch)
+
+    with pytest.raises(ValueError):
+        service.build(scr, scr / "made_up.mdb", workspace, "persistent")
+
+    assert not (workspace / BUILD_FAILED_FILE).exists()
+
+
+def test_a_failed_build_writes_no_note_after_the_project_left_the_workspace(
+    tmp_path, monkeypatch
+) -> None:
+    """If Workspace setup pairs another workspace during the build, the old folder gets no note."""
+    scr, _rows = _two_programs(tmp_path, monkeypatch)
+    workspace = tmp_path / "Conveyor"
+    service = AnalysisService()
+    assert service.build(scr, scr / "made_up.mdb", workspace)
+    _fail_code_generation(monkeypatch, then=service.invalidate)
+
+    with pytest.raises(ValueError):
+        service.build(scr, scr / "made_up.mdb", workspace)
+
+    assert not (workspace / BUILD_FAILED_FILE).exists()
+
+
 def test_a_publish_into_a_paired_workspace_that_is_gone_makes_no_folder(tmp_path) -> None:
     persist = tmp_path / "Prewash1"
 
@@ -1882,7 +2134,11 @@ def test_a_partial_read_leaves_the_workspace_alone(tmp_path, monkeypatch, when, 
         "ClickNick did not update the workspace. ClickNick builds again after CLICK's next save."
     )
     assert not svc.project_is_current
-    assert _files(workspace) == before
+    # Only the note that the code is from an earlier save is new
+    after = _files(workspace)
+    assert BUILD_FAILED_FILE not in before
+    assert after.pop(BUILD_FAILED_FILE)
+    assert after == before
 
 
 def test_a_file_that_disappears_after_it_was_read_does_not_fail_the_build(

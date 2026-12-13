@@ -22,13 +22,38 @@ and the nicknames from its database, and generates the workspace again.
   ScrWatcher counts the addresses synced into CLICK's database since CLICK last saved. It also holds the count of
   staged rungs.
 - A build reads CLICK's program once, for both the analysis and the workspace. If a Scr*.tmp file disappears
-  before it is read, the build fails and the workspace stays as it was. If the files come back as they were, the
-  ScrWatcher starts one more build and does not count a save. If ClickNick looked for the Scr*.tmp files and found
-  none, the ScrWatcher also starts a build when they come back unchanged.
+  before it is read, the build fails and the workspace stays as it was, apart from `BUILD_FAILED.clicknick.md`.
+  If the files come back as they were, the ScrWatcher starts one more build and does not count a save. If
+  ClickNick looked for the Scr*.tmp files and found none, the ScrWatcher also starts a build when they come back
+  unchanged.
 - When a build finishes, it replaces `csv/` and `src/plc` as a pair and records the generation last. So a
   workspace never holds `csv/` from one save and `src/plc` from another.
 - If a build fails before it replaces them, `project_dir` stays at an earlier save (`project_is_current` is
   False). Review Changes then has nothing to compare with.
+- That build also writes `BUILD_FAILED.clicknick.md` (`BUILD_FAILED_FILE`) at the workspace root, with the error
+  that the Workspace group shows (`_record_build_failure`). An agent that only reads files then knows that
+  `src/plc` and `csv/` are older than CLICK's last save. The build writes the file under the workspace lock,
+  and only if the workspace already has `src/plc`. It writes nothing after `invalidate()`, for example when
+  Workspace setup pairs another workspace during the build. Into a paired workspace, it writes nothing if the
+  folder has no `.clicknick.toml`.
+  - The publish step marks the workspace as this build's (`on_project_generated`) right after the generation
+    record, still under the lock. It then deletes the file. A build that fails after that leaves no file and
+    keeps `project_is_current` True, because that code is from CLICK's last save.
+  - A request that fails before `build()` runs writes the file through `mark_failed(workspace=, paired=)`,
+    with the same guards. ConnectionSession passes the folder that the build would write
+    (`ConnectionSession._build_target`): the paired workspace, or `pyrung_project` in CLICK's temporary
+    folder. One case cannot know the folder: no SC_.mdb, no paired workspace, and no earlier lookup in the
+    session that found CLICK's temporary folder. That failure writes no file. A `mark_failed` on the Tk
+    thread skips the file when a backup or restore holds the workspace lock, so the main window never waits.
+    A failure that waits for a running build (`mark_failed` while BUILDING) leaves the file to that build.
+  - `failure_note_written` says whether the latest failure wrote the file. Only then does the Simulator say
+    that the workspace holds the code of an earlier build. A paired folder that moved gets no file and no such
+    text.
+  - A mirror sync copies the file first, before `csv/` and `src/plc`. If the active workspace has none, the
+    sync deletes the mirror's copy last. A sync that stops partway then never leaves a mirror whose code is
+    older with no file. Backups, restores, Review Changes and the watch on `src/plc` never read it, because it
+    is outside `src/plc`, `csv/` and `csv_output/`. **Export Workspace** and **Move or Rename...** take it with
+    the rest of the folder.
 - `SavedProgram.save_count` is the one signal that CLICK saved. Only the ScrWatcher raises it, once per save.
   The ScrWatcher checks the Scr*.tmp files every 3 s (`SCR_WATCH_INTERVAL_MS`). After it sees a change, it
   checks every 500 ms (`SCR_SETTLE_MS`). It counts a save once two checks in a row (`SCR_QUIET_CHECKS`) find

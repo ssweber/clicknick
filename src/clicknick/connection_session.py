@@ -514,7 +514,14 @@ class ConnectionSession:
             # The build failed before build() ran, so nothing else ends the "building" status.
             # The only exception is a build that was queued after this one.
             if analysis.status is AnalysisStatus.BUILDING:
-                analysis.mark_failed(error, traceback.format_exc(), serves=request.serves)
+                analysis.mark_failed(
+                    error,
+                    traceback.format_exc(),
+                    serves=request.serves,
+                    workspace=persist,
+                    paired=persistent_workspace,
+                    wait_for_lock=True,
+                )
 
         for root, on_complete in request.callbacks:
             if root is None:
@@ -636,8 +643,11 @@ class ConnectionSession:
 
         db_value = find_click_database(click_hwnd=self.click.hwnd)
         if not db_value:
+            workspace, paired = self._build_target(self._scr_folder)
             self.analysis.mark_failed(
-                "Could not find the database, SC_.mdb, of the connected CLICK project."
+                "Could not find the database, SC_.mdb, of the connected CLICK project.",
+                workspace=workspace,
+                paired=paired,
             )
             return None
 
@@ -647,11 +657,28 @@ class ConnectionSession:
         if not scr_files(scr_folder):
             if self.scr_watcher is not None and self.scr_watcher.folder == scr_folder:
                 self.scr_watcher.retry_when_files_return()
+            workspace, paired = self._build_target(scr_folder)
             self.analysis.mark_failed(
-                "The project folder has no Scr*.tmp ladder files. Save the project in CLICK first."
+                "The project folder has no Scr*.tmp ladder files. Save the project in CLICK first.",
+                workspace=workspace,
+                paired=paired,
             )
             return None
         return scr_folder, db_path
+
+    def _build_target(self, scr_folder: Path | None) -> tuple[Path | None, bool]:
+        """Return the workspace that a build would write, and whether it is the paired one.
+
+        A build writes the paired workspace if there is one, and otherwise ``pyrung_project``
+        in CLICK's temporary folder *scr_folder*. Return None for the folder when there is no
+        paired workspace and *scr_folder* is None.
+        """
+        workspace_dir = self.workspace_dir
+        if workspace_dir is not None:
+            return workspace_dir, True
+        if scr_folder is None:
+            return None, False
+        return scr_folder / "pyrung_project", False
 
     def export_stripped_project(self, destination: Path) -> StrippedExport:
         """Write a copy of CLICK's last save, without its names and comments, to *destination*.
@@ -839,9 +866,12 @@ class ConnectionSession:
             self._watch_saves(root, self._scr_folder)
         except Exception as exc:
             assert self.analysis is not None
+            workspace, paired = self._build_target(self._scr_folder)
             self.analysis.mark_failed(
                 f"ClickNick could not watch the CLICK project's folder: {exc}",
                 traceback.format_exc(),
+                workspace=workspace,
+                paired=paired,
             )
             return
         if paths is None and self.analysis.status is not AnalysisStatus.BUILDING:
