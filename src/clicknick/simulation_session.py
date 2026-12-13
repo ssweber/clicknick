@@ -1649,11 +1649,20 @@ class SimulationSession:
 
     @staticmethod
     def _analysis_failure(analysis: AnalysisService) -> tuple[str, str | None]:
-        guidance = (
-            "Open the generated workspace to inspect and edit the source. "
-            if analysis.project_dir is not None
-            else ""
-        )
+        if analysis.project_dir is None:
+            guidance = ""
+        elif analysis.project_is_current:
+            guidance = "Open the workspace to inspect the generated source. "
+        elif analysis.failure_note_written:
+            # The failure left the workspace's code of an earlier build and wrote the note that
+            # says so. An edit there would start from that build, so the text offers none.
+            guidance = (
+                "The workspace still holds the code from an earlier build, and may not match "
+                "CLICK's project. "
+            )
+        else:
+            # No note, as when the paired folder moved. The error says what to do.
+            guidance = ""
         error = f"{analysis.error}\n" if analysis.error else ""
         return (
             f"Could not build the workspace.\n{error}{guidance}Nickname editing is still available.",

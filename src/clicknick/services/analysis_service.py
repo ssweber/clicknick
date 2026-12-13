@@ -32,9 +32,11 @@ from ..utils.click_temp import scr_files
 from .project_workspace import WorkspaceMissingError, check_workspace_exists
 from .pyrung_pin import pin_workspace_pyrung
 from .workspace_guide import (
+    BUILD_FAILED_FILE,
     GUIDE_FILES,
     WorkspaceKind,
     allow_clicknick_cli,
+    build_failed_text,
     write_guides,
 )
 
@@ -511,6 +513,7 @@ def _publish_generated_project(
     *,
     on_warning: Callable[[str], None] | None = None,
     paired: bool = False,
+    on_published: Callable[[], None] | None = None,
 ) -> None:
     """Copy a fully generated project from *staged_dir* into the workspace *persist_dir*.
 
@@ -524,7 +527,11 @@ def _publish_generated_project(
     makes the folder. Under the lock, it raises WorkspaceMissingError and writes nothing if
     the folder has no ``.clicknick.toml``. Otherwise it makes the folder if it is not there.
 
-    After the generation record, set the pyrung entry in the workspace's pyproject.toml to
+    Right after the generation record, still under the lock, call *on_published*. The
+    workspace then holds this build, even if a later step fails. Then delete
+    ``BUILD_FAILED_FILE``. If that fails, call *on_warning* with the reason.
+
+    Then set the pyrung entry in the workspace's pyproject.toml to
     the pyrung that ClickNick runs (``pin_workspace_pyrung``). If the new source is not
     published, the pin stays as it was. If the pin fails, call *on_warning* with the reason.
     """
@@ -572,7 +579,58 @@ def _publish_generated_project(
             pairs.insert(0, (staged_dir / "csv", persist_dir / "csv"))
         _replace_trees(pairs)
         record_generated_plc_source(persist_dir)
+        if on_published is not None:
+            on_published()
+        # src/plc and csv/ are from this save, so delete the note that calls them older.
+        try:
+            (persist_dir / BUILD_FAILED_FILE).unlink(missing_ok=True)
+        except OSError as exc:
+            if on_warning is not None:
+                on_warning(
+                    f"ClickNick could not delete {BUILD_FAILED_FILE} from the workspace: {exc}. "
+                    "src/plc and csv/ are from the latest build, so delete the file."
+                )
         pin_workspace_pyrung(persist_dir, on_warning)
+
+
+def _record_build_failure(
+    persist_dir: Path,
+    error: str,
+    *,
+    paired: bool,
+    still_ours: Callable[[], bool],
+    wait: bool,
+) -> bool:
+    """Write ``BUILD_FAILED_FILE`` with *error* at the root of the workspace *persist_dir*.
+
+    Return True if the file was written. A build calls this when it failed before it replaced
+    ``src/plc`` and ``csv/``, and ``mark_failed`` when a request failed before its build
+    started. Write nothing if the workspace has no ``src/plc``, because then no earlier build
+    is there to warn about. Take the workspace's lock. If *wait* is True, wait for it, as the
+    build's own publish step does. Otherwise write nothing if a backup or restore holds it,
+    so that the Tk thread never waits. Under the lock, write nothing if *still_ours* returns
+    False. It returns False after ``invalidate()``, as when the project pairs another
+    workspace or the session closes. If *paired* is True, also write nothing if the folder
+    has no ``.clicknick.toml`` (``check_workspace_exists``). The build has already failed,
+    so an error here is only printed.
+    """
+    from .project_workspace import WorkspaceBusyError, plc_source_dir, workspace_writing
+
+    if not plc_source_dir(persist_dir).is_dir():
+        return False
+    try:
+        with workspace_writing(persist_dir, wait=wait):
+            if paired:
+                check_workspace_exists(persist_dir)
+            if not plc_source_dir(persist_dir).is_dir() or not still_ours():
+                return False
+            (persist_dir / BUILD_FAILED_FILE).write_text(build_failed_text(error), encoding="utf-8")
+            return True
+    except (WorkspaceMissingError, WorkspaceBusyError):
+        return False
+    except OSError:
+        traceback.print_exc()
+        return False
 
 
 class ScrFilesMissingError(FileNotFoundError):
@@ -655,6 +713,7 @@ def _regenerate_persisted_project(
     workspace_kind: WorkspaceKind = "temporary",
     import_warnings: list[str] | None = None,
     on_warning: Callable[[str], None] | None = None,
+    on_published: Callable[[], None] | None = None,
 ) -> Path:
     """Generate the pyrung project in a temporary folder beside *persist_dir*, then copy it in.
 
@@ -671,6 +730,9 @@ def _regenerate_persisted_project(
 
     If ClickNick cannot set the pyrung entry in the workspace's pyproject.toml, the function
     calls *on_warning* with the reason and goes on (``pin_workspace_pyrung``).
+
+    The publish step calls *on_published* once the workspace holds the new project
+    (``_publish_generated_project``).
 
     A *workspace_kind* of ``"persistent"`` means that *persist_dir* is the paired workspace.
     If it has no ``.clicknick.toml``, the function raises WorkspaceMissingError before it
@@ -706,7 +768,12 @@ def _regenerate_persisted_project(
         # pyrung no longer allows clicknick-cli. A workspace that has this file keeps its own.
         allow_clicknick_cli(staged_dir / ".claude" / "settings.json")
         _publish_generated_project(
-            staged_dir, persist_dir, user_seeds, on_warning=on_warning, paired=paired
+            staged_dir,
+            persist_dir,
+            user_seeds,
+            on_warning=on_warning,
+            paired=paired,
+            on_published=on_published,
         )
     return persist_dir
 
@@ -758,6 +825,15 @@ def _build_graph(
         # and repair the source even if running it does not produce a Program.
         project_dir = None
         if persist_dir is not None:
+            workspace = persist_dir
+
+            def published() -> None:
+                # Runs under the workspace lock, right after the generation record. A failure
+                # after that, such as in the cleanup of the staging folder, leaves the
+                # workspace marked as this build's.
+                if on_project_generated is not None:
+                    on_project_generated(workspace, tag_maps)
+
             project_dir = _regenerate_persisted_project(
                 csv_dir,
                 nickname_csv,
@@ -766,6 +842,7 @@ def _build_graph(
                 workspace_kind=workspace_kind,
                 import_warnings=import_warnings,
                 on_warning=on_warning,
+                on_published=published,
             )
             if on_project_generated is not None:
                 on_project_generated(project_dir, tag_maps)
@@ -844,6 +921,7 @@ class AnalysisService:
         self._error_detail: str | None = None
         self._system_nickname_repairs: tuple[SystemNicknameRepair, ...] = ()
         self._needs_comment_upgrade = False
+        self._failure_note_written = False
         # Builds run on a worker thread, and invalidate() runs on the Tk thread. The lock
         # makes each increase of _epoch atomic. It also makes a build's check that _epoch is
         # unchanged and the storing of its result one atomic step.
@@ -934,6 +1012,15 @@ class AnalysisService:
         return self._needs_comment_upgrade
 
     @property
+    def failure_note_written(self) -> bool:
+        """Whether the latest failure wrote ``BUILD_FAILED_FILE`` in the workspace.
+
+        The Simulator says that the workspace holds an earlier build's code only when this is
+        True.
+        """
+        return self._failure_note_written
+
+    @property
     def project_is_current(self) -> bool:
         """Return True if ``project_dir`` holds what the latest build read from CLICK.
 
@@ -973,9 +1060,17 @@ class AnalysisService:
         self._error_detail = detail
         self._system_nickname_repairs = ()
         self._needs_comment_upgrade = False
+        self._failure_note_written = False
 
     def mark_failed(
-        self, reason: str, detail: str | None = None, *, serves: int | None = None
+        self,
+        reason: str,
+        detail: str | None = None,
+        *,
+        serves: int | None = None,
+        workspace: Path | None = None,
+        paired: bool = False,
+        wait_for_lock: bool = False,
     ) -> None:
         """Record a failure that the build thread never got to raise.
 
@@ -989,6 +1084,13 @@ class AnalysisService:
         the build for that request failed before ``build()`` ran.
         If that build serves fewer requests than were made, this call does nothing, and the
         build queued after it sets the status.
+
+        *workspace* is the folder that the request would have built, and *paired* says whether
+        it is the paired workspace. If this call sets the status, it writes
+        ``BUILD_FAILED_FILE`` there with the same guards as a build (``_record_build_failure``).
+        If the failure waits for a running build, that build decides. If a backup or restore
+        holds the workspace's lock, the call writes no note and returns at once, so the Tk
+        thread never waits. A build worker passes *wait_for_lock* True to wait for the lock.
         """
         with self._lock:
             if serves is None:
@@ -1000,6 +1102,28 @@ class AnalysisService:
             elif self._failed_request is not None:
                 reason, detail = self._failed_request
             self._record_failure(reason, detail)
+            settled = self._epoch
+        if workspace is not None:
+            self._write_failure_note(
+                workspace, reason, paired=paired, epoch=settled, wait=wait_for_lock
+            )
+
+    def _write_failure_note(
+        self, workspace: Path, error: str, *, paired: bool, epoch: int, wait: bool
+    ) -> None:
+        """Write ``BUILD_FAILED_FILE`` in *workspace* unless the analysis moved past *epoch*.
+
+        Record that the note was written (``failure_note_written``).
+        """
+
+        def still_ours() -> bool:
+            with self._lock:
+                return self._epoch == epoch
+
+        if _record_build_failure(workspace, error, paired=paired, still_ours=still_ours, wait=wait):
+            with self._lock:
+                if self._epoch == epoch:
+                    self._failure_note_written = True
 
     def mark_building(self) -> int:
         """Set the status to BUILDING as soon as a build is queued.
@@ -1016,6 +1140,7 @@ class AnalysisService:
             self._error_detail = None
             self._system_nickname_repairs = ()
             self._needs_comment_upgrade = False
+            self._failure_note_written = False
             return self._builds_asked
 
     @property
@@ -1114,7 +1239,8 @@ class AnalysisService:
         a newer build or request has taken over. Either way, the exception is raised again.
         The UI can explain the failure even if the caller swallows the exception. Any previous
         good result is kept, so a failed *rebuild* does not take working analysis away from
-        open windows.
+        open windows. If the build fails before it replaces the workspace's ``src/plc``, it
+        writes ``BUILD_FAILED_FILE`` in *persist_dir* (``_record_build_failure``).
         """
         with self._lock:
             # Readers compare this counter before and after their work to learn whether a
@@ -1130,6 +1256,7 @@ class AnalysisService:
             self._error_detail = None
             self._system_nickname_repairs = ()
             self._needs_comment_upgrade = False
+            self._failure_note_written = False
 
         def _project_generated(project_dir: Path, tag_maps: _TagMaps) -> None:
             with self._lock:
@@ -1154,8 +1281,14 @@ class AnalysisService:
             notice = undecoded_notice(program)
         except Exception as exc:
             with self._lock:
+                # If this build never replaced src/plc, the workspace still holds an earlier
+                # build. Read the flag before _record_failure clears it.
+                stale = self._epoch == epoch and not self._project_is_current
                 if self._epoch == epoch and serves >= self._builds_asked:
                     if self._failed_request is not None:
+                        # A request failed while this build ran, so the workspace is older
+                        # than CLICK's last save even if this build replaced src/plc.
+                        stale = True
                         self._record_failure(*self._failed_request)
                     else:
                         self._status = AnalysisStatus.FAILED
@@ -1164,6 +1297,19 @@ class AnalysisService:
                         if isinstance(exc, SystemNicknameRepairRequired):
                             self._system_nickname_repairs = exc.repairs
                         self._needs_comment_upgrade = _is_old_comment_form(exc)
+                # _record_failure moves the epoch on, so compare with the epoch from here
+                settled = self._epoch
+                # The text that the Workspace group shows. A newer request's failure replaces
+                # the build's own error.
+                shown = self._error or build_error_text(exc)
+            if stale and persist_dir is not None:
+                self._write_failure_note(
+                    persist_dir,
+                    shown,
+                    paired=workspace_kind == "persistent",
+                    epoch=settled,
+                    wait=True,
+                )
             raise
         with self._lock:
             if self._epoch != epoch:
@@ -1182,11 +1328,24 @@ class AnalysisService:
                 undecoded=undecoded,
                 undecoded_notice=notice,
             )
+            failed_request = None
             if serves >= self._builds_asked:
                 if self._failed_request is not None:
+                    failed_request = self._failed_request[0]
                     self._record_failure(*self._failed_request)
                 else:
                     self._status = AnalysisStatus.READY
+            settled = self._epoch
+        # A request failed while this build ran. The workspace holds this build, which is
+        # older than CLICK's last save.
+        if failed_request is not None and persist_dir is not None:
+            self._write_failure_note(
+                persist_dir,
+                failed_request,
+                paired=workspace_kind == "persistent",
+                epoch=settled,
+                wait=True,
+            )
         return True
 
     def relocate(self, old: Path, new: Path) -> None:
@@ -1223,6 +1382,7 @@ class AnalysisService:
             self._error_detail = None
             self._system_nickname_repairs = ()
             self._needs_comment_upgrade = False
+            self._failure_note_written = False
 
     def known_tag_names(self) -> frozenset[str]:
         """Return the tag names that are both in the program's DataView and in the addr_key map."""

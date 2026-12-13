@@ -602,6 +602,16 @@ def test_failed_rebuild_does_not_launch_previous_program(ready):
     assert "reset() requires at least one condition" in ready.messages()
 
 
+def test_a_build_that_failed_after_it_replaced_the_workspace_offers_its_source(ready):
+    ready.analysis._status = AnalysisStatus.FAILED
+    ready.analysis._error = "TypeError: logic is not a Program"
+    ready.open()
+
+    assert ready.analysis.project_is_current
+    assert "Open the workspace to inspect the generated source." in ready.messages()
+    assert "earlier save" not in ready.messages()
+
+
 def test_failed_conversion_during_poll_is_reported(ready):
     serves = ready.analysis.mark_building()
     ready.open()
@@ -614,13 +624,32 @@ def test_failed_conversion_during_poll_is_reported(ready):
     )
 
 
-def test_guidance_mentions_the_generated_workspace(tmp_path):
+def test_guidance_says_that_the_workspace_holds_an_earlier_build(tmp_path):
+    """The failure wrote the note, so the text calls the code older and offers no edit."""
+    (tmp_path / "src" / "plc").mkdir(parents=True)
+    svc = AnalysisService()
+    svc._project_dir = tmp_path
+    svc.mark_failed("TypeError: boom", workspace=tmp_path)
+    harness = Harness(tmp_path, svc)
+    harness.open()
+    assert not svc.project_is_current
+    assert (
+        "The workspace still holds the code from an earlier build, and may not match"
+        in harness.messages()
+    )
+    assert "edit the source" not in harness.messages()
+
+
+def test_guidance_says_nothing_of_the_workspace_when_the_failure_wrote_no_note(tmp_path):
+    """Nothing says that the workspace's code is older, so the text does not either."""
     svc = AnalysisService()
     svc._project_dir = tmp_path
     svc.mark_failed("TypeError: boom")
     harness = Harness(tmp_path, svc)
     harness.open()
-    assert "Open the generated workspace" in harness.messages()
+    assert "TypeError: boom" in harness.messages()
+    assert "earlier" not in harness.messages()
+    assert "edit the source" not in harness.messages()
 
 
 def _record_unreadable(

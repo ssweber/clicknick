@@ -16,6 +16,7 @@ from clicknick.live.rung_commands import _get_project_dir
 from clicknick.services.analysis_service import AnalysisStatus
 from clicknick.services.project_workspace import record_generated_plc_source
 from clicknick.services.rung_diff import WORKSPACE_SOURCE
+from clicknick.services.workspace_guide import BUILD_FAILED_FILE
 from clicknick.services.workspace_mirror import ProjectWorkspaceConfig, WorkspacePairing
 from clicknick.services.workspace_service import (
     WorkspaceState,
@@ -156,6 +157,23 @@ def test_connection_session_reload_reports_unsaved_click_project(tmp_path, monke
         False,
         "The project folder has no Scr*.tmp ladder files. Save the project in CLICK first.",
     )
+
+
+def test_a_request_without_scr_files_marks_the_temporary_workspace_older(
+    tmp_path, monkeypatch
+) -> None:
+    db_path = tmp_path / "SC_.mdb"
+    db_path.write_text("db", encoding="utf-8")
+    monkeypatch.setattr(
+        "clicknick.utils.mdb_shared.find_click_database", lambda **_kwargs: str(db_path)
+    )
+    (tmp_path / "pyrung_project" / "src" / "plc").mkdir(parents=True)
+    session = ConnectionSession(ClickConnection("1", 2, "Conveyor.ckp"), has_database=True)
+
+    assert session.reload_workspace_from_click(_Root(), MagicMock()) is False
+
+    note = (tmp_path / "pyrung_project" / BUILD_FAILED_FILE).read_text(encoding="utf-8")
+    assert "    The project folder has no Scr*.tmp ladder files." in note
 
 
 def test_connection_session_builds_into_configured_workspace(tmp_path, monkeypatch) -> None:
@@ -608,6 +626,8 @@ def test_no_build_starts_until_the_watcher_exists(tmp_path, monkeypatch) -> None
     from clicknick.services.scr_watcher import ScrWatcher
 
     _saved_click_project(tmp_path, monkeypatch)
+    # The temporary workspace that an earlier build wrote
+    (tmp_path / "pyrung_project" / "src" / "plc").mkdir(parents=True)
     session = ConnectionSession(ClickConnection("1", 2, "Example.ckp"), has_database=True)
     session._start_analysis_thread = MagicMock()
     snapshot = ScrWatcher._snapshot
@@ -618,6 +638,8 @@ def test_no_build_starts_until_the_watcher_exists(tmp_path, monkeypatch) -> None
     assert session.scr_watcher is None
     assert session.analysis.status is AnalysisStatus.FAILED
     assert session.analysis.error == "ClickNick could not watch the CLICK project's folder: denied"
+    note = (tmp_path / "pyrung_project" / BUILD_FAILED_FILE).read_text(encoding="utf-8")
+    assert "    ClickNick could not watch the CLICK project's folder: denied" in note
 
     monkeypatch.setattr(ScrWatcher, "_snapshot", snapshot)
     session.start_analysis(MagicMock())

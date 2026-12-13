@@ -3,7 +3,9 @@
 pyrung writes its guide files without a word about ClickNick. Each workspace build writes
 ``AGENTS.clicknick.md`` for an AI assistant and ``README.clicknick.md`` for the engineer
 (``write_guides``). The build then adds ``CLICKNICK_CLI_PERMISSION`` to the
-``.claude/settings.json`` that pyrung wrote.
+``.claude/settings.json`` that pyrung wrote. A build that fails before it replaces ``src/plc``,
+or a request that fails before its build starts, writes ``BUILD_FAILED_FILE`` at the
+workspace root (``build_failed_text``).
 """
 
 from __future__ import annotations
@@ -25,6 +27,10 @@ AGENTS_GUIDE = "AGENTS.clicknick.md"
 README_GUIDE = "README.clicknick.md"
 #: Both guides. The build passes this to pyrung as ``host_guides``, and pyrung links each file.
 GUIDE_FILES = (AGENTS_GUIDE, README_GUIDE)
+#: The file that a failed build or build request writes at the workspace root while
+#: ``src/plc`` is from an earlier build (``build_failed_text``). The next build that replaces
+#: ``src/plc`` deletes it.
+BUILD_FAILED_FILE = "BUILD_FAILED.clicknick.md"
 
 _NOTICE = "ClickNick writes this file again on every build, so do not edit it."
 
@@ -38,6 +44,10 @@ project.
 {_NOTICE}
 
 ## First
+"""
+
+_FIRST_BUILD_FAILED = f"""\
+- If this folder holds `{BUILD_FAILED_FILE}`, read it before anything else.
 """
 
 _FIRST_TEMPORARY = """\
@@ -85,7 +95,7 @@ The folder above this one may hold the workspaces of several PLCs. Run `uv` and
 `pytest` in this folder, not in the one above it.
 """
 
-_REST = """\
+_REST = f"""\
 Each time the engineer saves in CLICK, ClickNick builds this folder again. The
 build replaces `src/plc/`, `csv/`, `nicknames.csv`, `run.py`,
 `project_to_csv.py`, the two `*.pyrung.md` files and the two `*.clicknick.md`
@@ -139,6 +149,30 @@ The first line says that the input `Clamp_FB` comes from a device named `Clamp`,
 and how long the device takes to answer. The second says that the output
 `Clamp_Out` drives it. `clicknick-cli help` lists the other options of
 `tag set-physical`.
+
+## Where the program stops
+
+A marker in `src/plc/` stands in for a rung of CLICK's program:
+
+- `undecoded(...)` stands where ClickNick could not read the rung.
+
+The scan stops at a marker. In the main program the marker acts as an end, and
+in a subroutine as a return. Nothing after it in the same program runs in the
+simulation. `clicknick-cli check` lists each marker in a `NOTE:` line. Inside a
+For loop, and for a `next()`, the build writes an empty rung instead of a
+marker, and the Simulator refuses to run the program.
+
+Tell the engineer which rung it is, and pass on what the `NOTE:` line says.
+Never move a marker, and never delete one. A paste from Review Changes would
+then delete CLICK's rung. If the engineer asks, replace the marker with the
+rung's logic. The paste then replaces CLICK's rung with that logic.
+
+If a build fails before it replaces `src/plc/` and `csv/`, ClickNick writes
+`{BUILD_FAILED_FILE}` in this folder. The file holds the error that ClickNick's
+Workspace group shows. While the file is there, `src/plc/` and `csv/` are from
+an earlier build, and may not match CLICK's project. Do not edit `src/plc/`, and
+do not run `tag apply` or `rung apply`. Tell the engineer the error. ClickNick
+deletes the file when a build replaces `src/plc/` and `csv/`.
 
 ## Propose changes
 
@@ -268,14 +302,36 @@ _README_REST = """\
 def agents_guide(kind: WorkspaceKind) -> str:
     """Return ``AGENTS.clicknick.md`` for a workspace of *kind*, as Markdown."""
     if kind == "temporary":
-        return f"{_AGENTS_TITLE}\n{_FIRST_TEMPORARY}{_FIRST}\n{_TEMPORARY}\n{_REST}"
-    return f"{_AGENTS_TITLE}\n{_FIRST}\n{_PERSISTENT}\n{_REST}"
+        first = f"{_FIRST_BUILD_FAILED}{_FIRST_TEMPORARY}{_FIRST}"
+        return f"{_AGENTS_TITLE}\n{first}\n{_TEMPORARY}\n{_REST}"
+    return f"{_AGENTS_TITLE}\n{_FIRST_BUILD_FAILED}{_FIRST}\n{_PERSISTENT}\n{_REST}"
 
 
 def readme_guide(kind: WorkspaceKind) -> str:
     """Return ``README.clicknick.md`` for a workspace of *kind*, as Markdown."""
     where = _README_TEMPORARY if kind == "temporary" else _README_PERSISTENT
     return f"{_README_TITLE}\n{where}{_README_REST}"
+
+
+def build_failed_text(error: str) -> str:
+    """Return ``BUILD_FAILED_FILE`` for a build that failed with *error*, as Markdown.
+
+    *error* is the text that the Workspace group shows. It can span lines.
+    """
+    quoted = "\n".join(f"    {line}".rstrip() for line in error.splitlines() or [""])
+    return f"""\
+# The last build failed
+
+ClickNick could not build this folder from CLICK's project. The error was:
+
+{quoted}
+
+`src/plc/` and `csv/` are from an earlier build, and may not match CLICK's
+project. Do not edit `src/plc/`, and do not run `clicknick-cli tag apply` or
+`rung apply`. Tell the engineer the error above.
+
+ClickNick deletes this file when a build replaces `src/plc/` and `csv/`.
+"""
 
 
 def write_guides(folder: Path, kind: WorkspaceKind) -> None:

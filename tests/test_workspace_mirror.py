@@ -27,8 +27,10 @@ from clicknick.services.settings_file import WorkspaceHome
 from clicknick.services.unreadable_file import UnreadableFileError
 from clicknick.services.workspace_guide import (
     AGENTS_GUIDE,
+    BUILD_FAILED_FILE,
     README_GUIDE,
     agents_guide,
+    build_failed_text,
     readme_guide,
     write_guides,
 )
@@ -734,6 +736,72 @@ def test_sync_removes_the_mirrors_record_once_the_workspace_has_none(
     assert not (mirror / record).exists()
     assert (mirror / "csv" / "main.csv").is_file()
     assert (mirror / "csv" / "user.txt").is_file()  # Nothing else is removed.
+
+
+def test_sync_carries_the_failed_build_note_with_csv_and_src_plc(tmp_path: Path) -> None:
+    """The mirror says that its code is old exactly when the code that it took is old."""
+    source = _write_workspace(tmp_path / "active")
+    record_generated_plc_source(source)
+    (source / BUILD_FAILED_FILE).write_text(build_failed_text("ValueError: bridge"), "utf-8")
+    mirror = tmp_path / "Conveyor"
+
+    sync_workspace_to_mirror(source, mirror)
+
+    assert (mirror / BUILD_FAILED_FILE).read_text("utf-8") == build_failed_text(
+        "ValueError: bridge"
+    )
+
+    # The next build of the active workspace succeeded.
+    (source / BUILD_FAILED_FILE).unlink()
+    sync_workspace_to_mirror(source, mirror)
+
+    assert not (mirror / BUILD_FAILED_FILE).exists()
+
+
+def _stop_at_nicknames(monkeypatch) -> None:
+    """Make a sync stop after it copied src/plc and csv/, at the first file of the rest."""
+    from clicknick.services import workspace_mirror
+
+    copy = workspace_mirror._copy_file
+
+    def copy_until_nicknames(source: Path, destination: Path, *, overwrite: bool) -> bool:
+        if source.name == "nicknames.csv":
+            raise PermissionError("nicknames.csv is open in Excel")
+        return copy(source, destination, overwrite=overwrite)
+
+    monkeypatch.setattr(workspace_mirror, "_copy_file", copy_until_nicknames)
+
+
+def test_a_sync_that_stops_early_already_carries_the_failed_build_note(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source = _write_workspace(tmp_path / "active", main="older\n")
+    record_generated_plc_source(source)
+    (source / BUILD_FAILED_FILE).write_text(build_failed_text("ValueError: bridge"), "utf-8")
+    mirror = tmp_path / "Conveyor"
+    _stop_at_nicknames(monkeypatch)
+
+    with pytest.raises(PermissionError):
+        sync_workspace_to_mirror(source, mirror)
+
+    assert (mirror / "src" / "plc" / "main.py").read_text("utf-8") == "older\n"
+    assert (mirror / BUILD_FAILED_FILE).is_file()
+
+
+def test_a_sync_that_stops_early_keeps_the_mirrors_failed_build_note(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source = _write_workspace(tmp_path / "active")
+    record_generated_plc_source(source)
+    mirror = _write_workspace(tmp_path / "Conveyor", main="older\n")
+    record_generated_plc_source(mirror)
+    (mirror / BUILD_FAILED_FILE).write_text(build_failed_text("ValueError: bridge"), "utf-8")
+    _stop_at_nicknames(monkeypatch)
+
+    with pytest.raises(PermissionError):
+        sync_workspace_to_mirror(source, mirror)
+
+    assert (mirror / BUILD_FAILED_FILE).is_file()
 
 
 def test_sync_rejects_overlapping_workspace_paths(tmp_path: Path) -> None:

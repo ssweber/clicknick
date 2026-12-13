@@ -8,11 +8,13 @@ import pytest
 
 from clicknick.services.workspace_guide import (
     AGENTS_GUIDE,
+    BUILD_FAILED_FILE,
     CLICKNICK_CLI_PERMISSION,
     GUIDE_FILES,
     README_GUIDE,
     agents_guide,
     allow_clicknick_cli,
+    build_failed_text,
     readme_guide,
     write_guides,
 )
@@ -103,6 +105,7 @@ def test_each_guide_puts_the_costly_facts_first(kind):
         "## Reach ClickNick",
         "## This folder",
         "## Simulation",
+        "## Where the program stops",
         "## Propose changes",
         "## After the save",
         "## Backups",
@@ -152,6 +155,57 @@ def test_each_guide_says_where_the_saved_states_are_and_to_read_the_note_first(k
         "The kind is `bug`, `startup` or `recipe`. A `.md` with the same name beside it says "
         "what the state is and what the engineer wants. Read it before you use the state."
     ) in simulation
+
+
+@pytest.mark.parametrize("kind", ["temporary", "persistent"])
+def test_each_guide_says_where_the_program_stops_and_that_the_fix_goes_in_click(kind):
+    stops = _words(agents_guide(kind).split("## Where the program stops")[1].split("## Propose")[0])
+
+    assert "- `undecoded(...)` stands where ClickNick could not read the rung." in stops
+    assert "The scan stops at a marker." in stops
+    assert "In the main program the marker acts as an end, and in a subroutine as a return." in (
+        stops
+    )
+    assert "`clicknick-cli check` lists each marker in a `NOTE:` line." in stops
+    assert (
+        "Never move a marker, and never delete one. A paste from Review Changes would then "
+        "delete CLICK's rung. If the engineer asks, replace the marker with the rung's logic. "
+        "The paste then replaces CLICK's rung with that logic."
+    ) in stops
+    assert (
+        "Inside a For loop, and for a `next()`, the build writes an empty rung instead of a "
+        "marker, and the Simulator refuses to run the program."
+    ) in stops
+
+
+@pytest.mark.parametrize("kind", ["temporary", "persistent"])
+def test_each_guide_says_what_the_failed_build_note_means(kind):
+    guide = agents_guide(kind)
+    first = _words(guide.split("## First")[1].split("## Reach ClickNick")[0])
+    stops = _words(guide.split("## Where the program stops")[1].split("## Propose")[0])
+
+    assert first.startswith(f"- If this folder holds `{BUILD_FAILED_FILE}`, read it")
+    assert f"ClickNick writes `{BUILD_FAILED_FILE}` in this folder" in stops
+    assert (
+        "`src/plc/` and `csv/` are from an earlier build, and may not match CLICK's project"
+        in stops
+    )
+    assert "Do not edit `src/plc/`, and do not run `tag apply` or `rung apply`." in stops
+    assert "Tell the engineer the error." in stops
+
+
+def test_the_failed_build_note_quotes_the_error_and_says_the_code_is_older():
+    note = build_failed_text("ValueError: Conveyor rung 3 has a bridge.\n  Fix it in CLICK.")
+
+    assert note.startswith("# The last build failed\n")
+    assert "\n    ValueError: Conveyor rung 3 has a bridge.\n      Fix it in CLICK.\n" in note
+    words = _words(note)
+    assert (
+        "`src/plc/` and `csv/` are from an earlier build, and may not match CLICK's project"
+        in words
+    )
+    assert "Tell the engineer the error above." in words
+    assert "ClickNick deletes this file when a build replaces `src/plc/` and `csv/`." in words
 
 
 @pytest.mark.parametrize("kind", ["temporary", "persistent"])
