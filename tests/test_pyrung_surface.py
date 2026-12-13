@@ -72,12 +72,14 @@ USED_NAMES = {
         "LadderExportError",
         "MIGRATIONS",
         "OldCommentFormError",
+        "QUIET_FLAGS",
         "SkippedAddressesWarning",
         "SystemNicknameRepair",
         "SystemNicknameRepairRequired",
         "TagMap",
         "TagMeta",
         "comment_needs_upgrade",
+        "export_project_nicknames",
         "format_tag_meta",
         "ladder_to_pyrung",
         "ladder_to_pyrung_project",
@@ -119,9 +121,12 @@ _TEXT_IMPORT = re.compile(r"^\s*import\s+(pyrung[\w.]*)", re.MULTILINE)
 _DOTTED = re.compile(r"\bpyrung(?:\.\w+)+")
 
 #: The dotted names in ClickNick's strings that are not pyrung paths. They are the website in
-#: ``https://pyrung.com/...``, the file names ``AGENTS.pyrung.md`` and ``README.pyrung.md``, and
-#: the ``tool.pyrung.check`` table of a pyproject.toml.
-NOT_PYRUNG = frozenset({"pyrung.com", "pyrung.md", "pyrung.check"})
+#: ``https://pyrung.com/...``, the file names ``AGENTS.pyrung.md``, ``README.pyrung.md`` and
+#: ``nicknames.pyrung.csv`` and ``nicknames.pyrung.csv.sha256``, and the ``tool.pyrung.check``
+#: table of a pyproject.toml.
+NOT_PYRUNG = frozenset(
+    {"pyrung.com", "pyrung.md", "pyrung.csv", "pyrung.csv.sha256", "pyrung.check"}
+)
 
 
 def _public_names(module_name: str) -> frozenset[str]:

@@ -26,7 +26,8 @@ class CommentUpgrade:
 
     ``replacement`` is the upgraded comment. ``problem`` says why pyrung still refuses it,
     for example an old token that no migration reads. ClickNick leaves such a comment for
-    the user to fix.
+    the user to fix. ``warning`` names a flag in the replacement that pyrung does not know,
+    such as a misspelt ``readonyl``. pyrung reads the comment, so the rewrite is staged.
     """
 
     addr_key: int
@@ -34,6 +35,7 @@ class CommentUpgrade:
     current: str
     replacement: str
     problem: str = ""
+    warning: str = ""
 
     @property
     def staged(self) -> bool:
@@ -41,18 +43,22 @@ class CommentUpgrade:
         return not self.problem and self.replacement != self.current
 
 
-def _problem(replacement: str) -> str:
-    """Return why pyrung refuses *replacement*, or ``""`` if it reads it."""
+def _check(replacement: str) -> tuple[str, str]:
+    """Return why pyrung refuses *replacement* and a warning about its unknown flags.
+
+    Each is ``""`` when there is nothing to say. A comment that pyrung refuses gets no
+    warning.
+    """
     tokens = old_form_tokens(replacement)
     if tokens:
         if len(tokens) == 1:
-            return f"the old setting {tokens[0]} has no upgrade"
-        return f"the old settings {', '.join(tokens)} have no upgrade"
+            return f"the old setting {tokens[0]} has no upgrade", ""
+        return f"the old settings {', '.join(tokens)} have no upgrade", ""
     try:
-        AnnotationService.decompose_comment(replacement)
+        _block_tag, meta, _free_text = AnnotationService.decompose_comment(replacement)
     except ValueError as exc:
-        return str(exc)
-    return ""
+        return str(exc), ""
+    return "", AnnotationService.unread_warning(meta)
 
 
 def find_comment_upgrades(store: AddressStore) -> tuple[CommentUpgrade, ...]:
@@ -65,13 +71,15 @@ def find_comment_upgrades(store: AddressStore) -> tuple[CommentUpgrade, ...]:
         if "[" not in comment or not comment_needs_upgrade(comment):
             continue
         replacement = upgrade_comment(comment)
+        problem, warning = _check(replacement)
         found.append(
             CommentUpgrade(
                 addr_key=addr_key,
                 display_address=row.display_address,
                 current=comment,
                 replacement=replacement,
-                problem=_problem(replacement),
+                problem=problem,
+                warning=warning,
             )
         )
     return tuple(found)

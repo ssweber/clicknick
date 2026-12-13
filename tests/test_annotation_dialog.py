@@ -125,3 +125,39 @@ def test_a_bad_value_shows_in_the_preview_and_blocks_ok(open_dialog, monkeypatch
     dialog._key_vars["ramp_on"].set("0.8")
     dialog._on_ok()
     assert dialog.result == TagMeta(link="Run", ramp_on="0.8")
+
+
+def _info(dialog: AnnotationDialog) -> list[str]:
+    from tkinter import ttk
+
+    return [
+        str(widget.cget("text"))
+        for widget in dialog.winfo_children()[0].winfo_children()
+        if isinstance(widget, ttk.Label)
+    ]
+
+
+def test_ok_keeps_the_flags_that_pyrung_does_not_read(open_dialog):
+    """The dialog has no widget for lock, and OK used to drop it."""
+    dialog = open_dialog(TagMeta(readonly=True, unread=("lock",)))
+    assert _preview(dialog) == "[readonly, lock]"
+    assert not any("pyrung does not know" in text for text in _info(dialog))
+
+    dialog._public_var.set(True)
+    dialog._on_flag_changed()
+    assert _preview(dialog) == "[readonly, public, lock]"
+    dialog._on_ok()
+
+    assert dialog.result == TagMeta(readonly=True, public=True, unread=("lock",))
+
+
+def test_a_flag_that_pyrung_does_not_know_shows_a_warning_and_is_kept(open_dialog):
+    dialog = open_dialog(TagMeta(readonly=True, unread=("spare",)))
+    assert (
+        "pyrung does not know the flag 'spare'. ClickNick keeps it as it is. Check its spelling."
+        in _info(dialog)
+    )
+
+    dialog._on_ok()
+
+    assert dialog.result == TagMeta(readonly=True, unread=("spare",))

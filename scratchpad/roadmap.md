@@ -100,12 +100,12 @@ steps, and Sync racing a CLICK save.
 
 These are step 4 of the order. They go in small branches that group the items by file.
 
-- **A rule for every pyrung pin (waits on pyrung).** `tag diff`, `tag apply` and `rung diff` build their baseline
-  by running the pinned pyrung over the workspace's csv/ folder (the ladder CSVs and `nicknames.csv`), in
-  `_get_before_files` (`live/rung_commands.py`). A pyrung whose generated tags.py writes a field that an older
-  workspace's tags.py lacks makes that baseline differ from the tags.py on disk, so rows in workspaces built by
-  the older pyrung can show as changed. Until pyrung ships the three-way merge of tags.py that it plans, check
-  each pin for such a field, and take the merge when it ships.
+- The build writes `csv/analog_inputs.json`, and nothing reads it now that tag apply diffs with
+  `nicknames.pyrung.csv`. Only tests call `read_analog_inputs`. Remove both, and the line about the file in
+  `services/AGENTS.md` (nothing).
+- **The tag baseline.** `tag apply` diffs `src/plc` with the `nicknames.pyrung.csv` of the build that wrote it,
+  through `pyrung.click.export_project_nicknames`. At each pyrung pin, run tag apply on a
+  workspace that the previous pin built, with no edits. It must stage nothing.
 - A move of a workspace to another drive (**Move or Rename...**) copies on the Tk thread, so ClickNick does not
   respond until a large workspace is copied. Move the copy to a thread, with a progress notice. The move holds
   the `workspace_writing` lock on both folders for the whole copy, so a build or backup meanwhile raises
@@ -499,6 +499,11 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
 ### Live CLI and workspace
 - `clicknick-cli tag apply` + Sync on a row with block tag + text -> comment text and block tag kept.
 - `tag apply` on an unedited workspace leaves analog inputs alone (no `[external]`).
+- (runner) A retentive DS with Initial Value 5: does a CLICK ever start it at 5? Runner round b44, with the
+  download's default settings, showed that a CLICK keeps the register's value and does not apply the stored
+  Initial Value, at Write Project into PLC and at the STOP to RUN that ends it. Still untested: the option to
+  initialize retentive memory, a STOP to RUN with no download, and a power cycle. If any of them applies it,
+  tell the pyrung session.
 - Workspace setup refuses when both workspaces' src/plc hold edits, naming both.
 - `clicknick-cli get/set` by workspace tag names.
 - **Where New Workspaces Go:** with Documents moved to OneDrive, the dialog's default folder is

@@ -6,9 +6,12 @@ All commands accept a pyrung tag name (preferred) or CLICK display address.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import fields, replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from pyclickplc.blocks import format_block_tag, parse_block_tag
 from pyrung.click import TagMeta, format_tag_meta
 
 from ..models.address_row import initial_values_differ
@@ -21,12 +24,11 @@ from ..services.physical_response import (
     meta_fields,
     response_of,
 )
+from ..services.project_workspace import EXPORT_STAMP_NAME
 from ..services.system_nickname_service import stage_system_nickname_repairs
 from .dispatch import _resolve_identifier, save_command
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from ..data.address_store import AddressStore
     from .dispatch import DispatchContext
 
@@ -69,7 +71,9 @@ def _apply_meta(
         session.set_field(addr_key, "comment", new_comment)
 
     bracket = format_tag_meta(meta)
-    return f"OK: {identifier} -> {bracket or '(no annotations)'} (staged change)"
+    result = f"OK: {identifier} -> {bracket or '(no annotations)'} (staged change)"
+    warning = AnnotationService.unread_warning(meta)
+    return f"{result}\nNOTE: {warning}" if warning else result
 
 
 def _review(store: AddressStore) -> str:
@@ -98,6 +102,9 @@ def _cmd_show(ctx: DispatchContext, parts: list[str]) -> str:
         bracket = format_tag_meta(meta)
         if bracket:
             lines.append(f"annotations: {bracket}")
+        warning = AnnotationService.unread_warning(meta)
+        if warning:
+            lines.append(f"note: {warning}")
     if block_tag:
         lines.append(f"block_tag: {block_tag}")
     if free_text:
@@ -146,6 +153,8 @@ def _cmd_upgrade_project(ctx: DispatchContext, parts: list[str]) -> str:
     lines = [f"OK: {len(staged)} comment upgrade{'s' if len(staged) != 1 else ''} staged"]
     for upgrade in staged:
         lines.append(f"{upgrade.display_address}: {upgrade.current!r} -> {upgrade.replacement!r}")
+        if upgrade.warning:
+            lines.append(f"{upgrade.display_address}: {upgrade.warning}")
     for upgrade in upgrades:
         if upgrade.problem:
             lines.append(
@@ -367,89 +376,121 @@ def _cmd_clear_physical(ctx: DispatchContext, parts: list[str]) -> str:
     )
 
 
-#: Where to change a character that CLICK cannot hold, when it comes from the project's nicknames.
-_FIX_IN_ADDRESS_EDITOR = "Change it in the Address Editor and Sync."
+#: The sentence that starts the note in rung apply's reply when it stages no tags because it
+#: cannot. Review Changes shows the note that starts with it.
+TAGS_NOT_STAGED = "ClickNick staged no tags from src/plc/tags.py."
 
 
-def _export_nicknames(tags_file: Path, out_csv, *, fix: str) -> None:
-    """Run *tags_file*, a ``src/plc/tags.py``, and write its full Click nickname CSV.
+class NoTagBaselineError(ValueError):
+    """The workspace has no ``nicknames.pyrung.csv`` that the stamp in ``src/plc`` names."""
 
-    Passes the ``blocks`` ClickBlockSet so configured-but-unmapped slots (plain
-    nicknames + annotations, the bulk of the table) are written, not just the
-    TagMap ``map_to`` entries. tags.py is generated project code, trusted here.
 
-    *fix* says where to change a character that CLICK cannot hold. pyclickplc refuses the
-    character, and this function raises ``ValueError`` with *fix* added to its message.
+def _no_baseline_message(baseline: Path) -> str:
+    return (
+        f"{TAGS_NOT_STAGED} The workspace has no {baseline.name} from the build that wrote "
+        "src/plc, so ClickNick cannot tell what you changed there. Each build writes that "
+        f"file, and src/plc/{EXPORT_STAMP_NAME} to name it. Code from ClickNick 0.30.0 or "
+        "earlier has neither, and so has a backup of it, even one that this version made. A "
+        "copy or restore that stopped part way can leave another build's file there. "
+        "Make the tag edits in the Address Editor. Or use Workspace > Reload from CLICK. "
+        "It backs up src/plc first and writes both files again. Then make the edits again "
+        "in the new src/plc/tags.py."
+    )
+
+
+def _export_tags(plc_dir: Path, out_csv: Path) -> None:
+    """Write the nickname CSV of *plc_dir*'s tags.py and system_tags.py to *out_csv*.
+
+    pyrung writes ``nicknames.pyrung.csv`` with the same code when it generates the package.
+    main.py does not run, so a rung that does not build yet does not stop the tags.
+    pyclickplc refuses a character that CLICK cannot hold. This function then raises
+    ``ValueError`` and says where to change it.
     """
-    # Run it from its file. pyrung reads a name from the assignment line when a call such as
-    # Timer() names nothing, and only a file holds that line.
-    ns: dict[str, object] = {}
-    exec(compile(tags_file.read_text(encoding="utf-8"), str(tags_file), "exec"), ns)  # noqa: S102
-    mapping = ns.get("mapping")
-    if mapping is None:
-        raise ValueError("tags.py did not define `mapping`")
+    from pyrung.click import export_project_nicknames
+
+    if not (plc_dir / "tags.py").is_file():
+        raise ValueError(
+            f"{plc_dir} holds no tags.py. Use Workspace > Reload from CLICK to write it again."
+        )
     try:
-        mapping.to_nickname_file(out_csv, blocks=ns.get("blocks"))  # type: ignore[attr-defined]
-    except ValueError as exc:  # format_csv refuses a character that CLICK cannot hold
-        raise ValueError(f"{exc} {fix}") from exc
+        export_project_nicknames(plc_dir, out_csv)
+    except ValueError as exc:  # also a character that CLICK cannot hold
+        raise ValueError(f"{exc} Change it in src/plc/tags.py.") from exc
 
 
-def _load_export_rows(project_dir):
+def _load_export_rows(project_dir: Path):
     """Return (baseline_rows, current_rows): addr_key -> AddressRow.
 
-    ``baseline`` is the pristine tags module reconstructed from the persisted ladder
-    CSVs (what the project exported *before* the agent's edits); ``current`` is
-    the tags.py on disk (with edits). Diffing the two exports cancels every
-    systematic round-trip artifact (``[external]`` inference, bank-default
-    retentive/initial on unnamed slots, hex padding, system addresses), leaving
-    only the agent's genuine edits. The baseline uses the analog input channels that were
-    recorded in csv/ when the workspace was generated. pyrung marks them ``external``.
+    ``baseline`` is ``nicknames.pyrung.csv``: pyrung's export of the code as the build
+    generated it, before any edit. ``current`` is the same export of the code on disk
+    (``_export_tags``). Both come from the same kind of code, so their diff holds only the
+    edits, whichever pyrung wrote that code. Raise ``NoTagBaselineError`` if
+    ``nicknames.pyrung.csv`` is missing, or is not the one that the stamp in ``src/plc``
+    names (``export_matches_stamp``). The stamp travels with every copy of ``src/plc``, so
+    a backup, restore or sync that pairs the code with another build's export, or with
+    none, ends here.
     """
     import tempfile
-    from pathlib import Path
 
     from ..data.data_source import CsvDataSource
-    from ..services.analysis_service import check_cp1252, read_analog_inputs
-    from ..services.project_workspace import plc_source_dir
-    from .rung_commands import _get_before_files
-
-    analog_inputs = read_analog_inputs(project_dir / "csv")
-    # A 0.25.0 workspace can hold a character in csv/nicknames.csv that CLICK cannot hold.
-    # pyrung would refuse it with a message that does not say where to change it.
-    nickname_csv = project_dir / "csv" / "nicknames.csv"
-    if nickname_csv.exists():
-        check_cp1252(CsvDataSource(str(nickname_csv)).load_all_addresses().values())
-    baseline_src = _get_before_files(project_dir, analog_inputs=analog_inputs).get(
-        "src/plc/tags.py"
+    from ..ladder.codec_warnings import pass_on, recording_import
+    from ..services.project_workspace import (
+        export_matches_stamp,
+        plc_source_dir,
+        pyrung_export_path,
     )
-    if not baseline_src:
-        raise ValueError(
-            "tag apply: could not rebuild the original tags.py from the workspace's csv folder."
-            " Without it, tag apply cannot tell what you changed."
-        )
+
+    baseline = pyrung_export_path(project_dir)
+    if not export_matches_stamp(project_dir):
+        raise NoTagBaselineError(_no_baseline_message(baseline))
     with tempfile.TemporaryDirectory(prefix="clicknick_tagapply_") as td:
-        base_tags = Path(td) / "baseline_tags.py"
-        base_tags.write_text(baseline_src, encoding="utf-8")
-        base_csv = Path(td) / "baseline.csv"
-        cur_csv = Path(td) / "current.csv"
-        _export_nicknames(base_tags, base_csv, fix=_FIX_IN_ADDRESS_EDITOR)
-        _export_nicknames(
-            plc_source_dir(project_dir) / "tags.py", cur_csv, fix="Change it in src/plc/tags.py."
-        )
+        current = Path(td) / "current.csv"
+        try:
+            with recording_import() as (found, own):
+                _export_tags(plc_source_dir(project_dir), current)
+        finally:
+            pass_on(found)
+            # Edit Annotations, Upgrade Project and tag show name a flag that pyrung does
+            # not know. tag apply does not repeat it.
+            for warning in own:
+                if not str(warning).startswith("pyrung does not know the flag"):
+                    warnings.warn(warning, stacklevel=2)
         return (
-            CsvDataSource(str(base_csv)).load_all_addresses(),
-            CsvDataSource(str(cur_csv)).load_all_addresses(),
+            CsvDataSource(str(baseline)).load_all_addresses(),
+            CsvDataSource(str(current)).load_all_addresses(),
         )
 
 
 def _merge_meta(visible: TagMeta, base: TagMeta, cur: TagMeta) -> TagMeta:
-    """Take each annotation key that tags.py changed. Keep the others as the store holds them."""
+    """Take each annotation key that tags.py changed. Keep the others as the store holds them.
+
+    Take each unread flag (one that pyrung does not know, such as ``lock``) that tags.py
+    adds. Keep each one that tags.py leaves out: a tags.py written without
+    ``comment_extra=`` holds none. Only the Address Editor removes one.
+    """
     changed = {
         f.name: getattr(cur, f.name)
         for f in fields(TagMeta)
-        if getattr(cur, f.name) != getattr(base, f.name)
+        if f.name != "unread" and getattr(cur, f.name) != getattr(base, f.name)
     }
-    return replace(visible, **changed)
+    added = tuple(flag for flag in cur.unread if flag not in visible.unread)
+    return replace(visible, **changed, unread=visible.unread + added)
+
+
+def _merge_block(visible: str | None, base: str | None, cur: str | None) -> str | None:
+    """Take the block tag that tags.py changed, but keep each part that tags.py leaves out.
+
+    A tags.py written without ``comment_extra=`` holds no ``<Cmd.Params ...>`` marker and
+    no ``bg=``. So a block tag that tags.py removes stays, and so does the ``bg=`` of a
+    block tag that tags.py changes without one. Only the Address Editor removes them.
+    """
+    if cur == base or cur is None:
+        return visible
+    if visible is not None:
+        kept, changed = parse_block_tag(visible), parse_block_tag(cur)
+        if kept.bg_color and not changed.bg_color and kept.tag_type == changed.tag_type:
+            return format_block_tag(changed.name, changed.tag_type, kept.bg_color)
+    return cur
 
 
 def _merge_comment(display_address: str, visible: str, base: str, cur: str) -> str:
@@ -471,7 +512,7 @@ def _merge_comment(display_address: str, visible: str, base: str, cur: str) -> s
             f"{visible!r}: {'; '.join(errors)}"
         )
     return AnnotationService.recompose_comment(
-        cur_block if cur_block != base_block else visible_block,
+        _merge_block(visible_block, base_block, cur_block),
         meta,
         cur_text if cur_text != base_text else visible_text,
     )
@@ -568,8 +609,9 @@ def stage_tags_for_rung_apply(ctx: DispatchContext, project_dir) -> str:
     ``rung apply`` calls this, so that the rungs and the tags that they use reach CLICK
     together. Return the sentence of the reply that says what was staged, such as "Staged 2
     tags from src/plc/tags.py (C5, C6).". ``show_staged_tags`` says where to see them. Return
-    an empty string when nothing was left to stage. If ClickNick cannot read tags.py, stage
-    nothing and return a note that says so.
+    an empty string when nothing was left to stage. If the workspace has no baseline for
+    tags.py, or ClickNick cannot read tags.py, stage nothing and return a note that starts
+    with ``TAGS_NOT_STAGED`` and says why.
     """
     if ctx.store is None:
         return ""
@@ -577,9 +619,11 @@ def stage_tags_for_rung_apply(ctx: DispatchContext, project_dir) -> str:
     try:
         base_rows, cur_rows = _load_export_rows(project_dir)
         changes = _compute_tag_changes(base_rows, cur_rows, store)
+    except NoTagBaselineError as exc:
+        return f"NOTE: {exc}"
     except Exception:  # noqa: BLE001 - tag apply reports the same failure with its reason
         return (
-            "NOTE: ClickNick could not read src/plc/tags.py, so it staged no tags. "
+            f"NOTE: {TAGS_NOT_STAGED} It could not read the file. "
             "Run clicknick-cli tag apply to see why."
         )
     left = _not_staged(store, changes)
@@ -609,9 +653,9 @@ def show_staged_tags(ctx: DispatchContext, *, in_review_changes: bool) -> str:
 def _cmd_apply(ctx: DispatchContext, parts: list[str]) -> str:
     """Push the agent's src/plc/tags.py edits into the store, then open the editor.
 
-    Exports both the pristine (baseline) and edited (current) tags.py, diffs
-    them so only real edits survive, lands them as one batched staged change,
-    and pops the Address Editor filtered to "Changed" for review + Sync.
+    Diffs the export of src/plc with ``nicknames.pyrung.csv`` (``_load_export_rows``), so
+    that only the edits survive. Stages them as one change and opens the Address Editor
+    on Changed, for review and Sync.
     """
     from .rung_commands import _get_project_dir
 
@@ -623,7 +667,7 @@ def _cmd_apply(ctx: DispatchContext, parts: list[str]) -> str:
     changes = _compute_tag_changes(base_rows, cur_rows, store)
 
     if not changes:
-        return "tag apply: no changes. tags.py matches the workspace's csv folder."
+        return "tag apply: no changes. src/plc holds no tag edits."
 
     with store.edit_session("AI: tag apply") as session:
         for addr_key, field_name, value in changes:

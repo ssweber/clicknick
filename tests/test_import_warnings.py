@@ -25,7 +25,6 @@ _FILL_WARNING = (
     "pyrung cannot run the Fill into TXT1 with a termination code in main, rung {rung}. "
     "The simulation skips it."
 )
-_BRIDGE_WARNING = "The rung has a bridge, a contact that joins two parallel branches."
 
 
 def _row(marker: str, cells: dict[int, str], instruction: str = "") -> list[str]:
@@ -61,7 +60,7 @@ def _save(monkeypatch, rows: list[list[str]]) -> None:
 
 @pytest.mark.parametrize("persist", [False, True])
 def test_the_build_lists_each_import_warning_once(tmp_path, monkeypatch, persist):
-    rows = [_rung("X001", _RAW_FILL), *_bridge(), _rung("X002", _RAW_FILL)]
+    rows = [_rung("X001", _RAW_FILL), _rung("X003", "out(Y001)"), _rung("X002", _RAW_FILL)]
     _save(monkeypatch, rows)
     found: list[str] = []
 
@@ -72,13 +71,18 @@ def test_the_build_lists_each_import_warning_once(tmp_path, monkeypatch, persist
     assert len(found) == 1
     lines = found[0].split("\n")
     assert lines[0] == "pyrung warned about CLICK's program while it built the workspace:"
-    # pyrung checks every rung for a Fill before it reads the wiring of any rung
-    assert lines[1:3] == [
+    assert lines[1:] == [
         f"- {_FILL_WARNING.format(rung=1)}",
         f"- {_FILL_WARNING.format(rung=3)}",
     ]
-    assert len(lines) == 4
-    assert lines[3].startswith(f"- {_BRIDGE_WARNING}")
+
+
+def test_a_bridge_fails_the_build_as_click_refuses_it(tmp_path, monkeypatch):
+    """CLICK's Syntax Check refuses a bridge with C0001, and so does pyrung's import."""
+    _save(monkeypatch, _bridge())
+
+    with pytest.raises(ValueError, match="rung 1: .*not series-parallel"):
+        _build_graph(tmp_path, None, tmp_path / "workspace", on_warning=lambda _text: None)
 
 
 def test_the_analysis_keeps_the_import_warnings_beside_the_others(tmp_path, monkeypatch):
@@ -95,11 +99,11 @@ def test_the_analysis_keeps_the_import_warnings_beside_the_others(tmp_path, monk
 
 
 def test_a_rung_that_pyrung_refuses_fails_the_build_and_names_the_contact(tmp_path, monkeypatch):
-    """pyrung warns about a contact that reaches no output, then refuses the rung."""
+    """pyrung refuses a rung with a contact that reaches no output."""
     _save(monkeypatch, [_rung("X001", "out(Y001)"), _row("", {0: "X002"})])
     found: list[str] = []
 
-    with pytest.raises(ValueError, match="connect to no output: X002"):
+    with pytest.raises(ValueError, match="row 1 column 0: the contact feeds no box"):
         _build_graph(tmp_path, None, tmp_path / "workspace", on_warning=found.append)
 
     assert found == []

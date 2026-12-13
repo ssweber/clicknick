@@ -68,8 +68,8 @@ workspaces are written to the folders the user chooses.
   step does not run files found in the project folder.
 - **Workspace Python.** Check Program, Review Changes, and the Simulator run
   the user's editable workspace (`src/plc`, `run.py`, `project_to_csv.py`) in a child Python
-  process. The `tag apply` command executes workspace `tags.py` inside ClickNick to export
-  its nickname changes. These are intentional code execution features, with the signed-in
+  process. The `tag apply` command executes workspace `tags.py` and `system_tags.py` inside
+  ClickNick to export their nickname changes. These are intentional code execution features, with the signed-in
   user's permissions. Treat a workspace received from outside like any other script folder.
 - **Documentation links.** Clicking a documentation link opens `github.com` or `pyrung.com`
   in the default browser.

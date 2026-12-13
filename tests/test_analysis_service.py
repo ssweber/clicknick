@@ -25,7 +25,7 @@ from pyrung.click import (
 )
 
 from clicknick.connection_session import no_workspace_reason
-from clicknick.live.tag_commands import _export_nicknames
+from clicknick.live.tag_commands import _export_tags
 from clicknick.models.address_row import AddressRow
 from clicknick.services.analysis_service import (
     AnalysisResult,
@@ -47,6 +47,7 @@ from clicknick.services.project_workspace import (
     generated_source_state_path,
     older_plc_backups,
     plc_source_is_modified,
+    write_export_stamp,
 )
 from clicknick.services.pyrung_pin import installed_pyrung_version, is_release, pin_pyrung
 from clicknick.services.workspace_guide import (
@@ -564,10 +565,11 @@ def test_the_workspace_keeps_each_address_retentive_setting_and_initial_value(tm
     nickname_csv = _write_nicknames_csv(tmp_path, rows)
 
     files = ladder_to_pyrung_project(tmp_path, nickname_csv=nickname_csv, index=True)
-    tags_file = tmp_path / "tags.py"
-    tags_file.write_text(files["src/plc/tags.py"], encoding="utf-8")
+    plc = tmp_path / "plc"
+    plc.mkdir()
+    (plc / "tags.py").write_text(files["src/plc/tags.py"], encoding="utf-8")
     exported = tmp_path / "exported.csv"
-    _export_nicknames(tags_file, exported, fix="")
+    _export_tags(plc, exported)
 
     def kept(path):
         return {
@@ -1219,6 +1221,29 @@ def test_dirty_source_is_snapshotted_before_click_regeneration(tmp_path):
     ) == "unfinished work\n"
 
 
+def test_a_failed_publish_keeps_the_nicknames_that_belong_with_the_code(tmp_path, monkeypatch):
+    from clicknick.services import project_workspace
+
+    persist = tmp_path / "pyrung_project"
+    first = _staged_project(tmp_path / "first", "generated one\n")
+    (first / "nicknames.csv").write_text("first nicknames\n", encoding="utf-8")
+    (first / "nicknames.pyrung.csv").write_text("first export\n", encoding="utf-8")
+    _publish_generated_project(first, persist)
+    second = _staged_project(tmp_path / "second", "generated two\n")
+    (second / "nicknames.csv").write_text("second nicknames\n", encoding="utf-8")
+
+    def refuse(_pairs):
+        raise PermissionError("main.py is open in another program")
+
+    monkeypatch.setattr(project_workspace, "_replace_trees", refuse)
+    with pytest.raises(PermissionError):
+        _publish_generated_project(second, persist)
+
+    assert (persist / "src" / "plc" / "main.py").read_text(encoding="utf-8") == "generated one\n"
+    assert (persist / "nicknames.csv").read_text(encoding="utf-8") == "first nicknames\n"
+    assert (persist / "nicknames.pyrung.csv").read_text(encoding="utf-8") == "first export\n"
+
+
 def test_edits_backed_up_by_one_save_survive_edits_backed_up_by_the_next(tmp_path):
     persist = tmp_path / "pyrung_project"
     _publish_generated_project(_staged_project(tmp_path / "first", "generated one\n"), persist)
@@ -1714,6 +1739,7 @@ def test_a_build_reads_clicks_files_once_and_publishes_every_file(tmp_path, monk
         host_guides=list(GUIDE_FILES),
     )
     allow_clicknick_cli(expected / ".claude" / "settings.json")
+    write_export_stamp(expected)
     # pyrung writes pyrung>=<its version> into pyproject.toml. The build changes that to
     # pyrung==<its version>, unless the installed pyrung is a development version.
     if is_release(installed_pyrung_version()):

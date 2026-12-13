@@ -630,6 +630,25 @@ def test_review_changes_offers_no_backup_when_there_is_nothing_to_put_back(
     app._live_server.dispatch_now.assert_called_once_with("rung apply")
 
 
+def test_review_changes_warns_when_rung_apply_stages_no_tags(tmp_path, monkeypatch):
+    from clicknick import workspace_controller
+    from clicknick.live.tag_commands import TAGS_NOT_STAGED
+
+    app, workspace = _offer_app(tmp_path, modified=True, differs=False, monkeypatch=monkeypatch)
+    note = f"{TAGS_NOT_STAGED} The workspace has no nicknames.pyrung.csv."
+    app._live_server.dispatch_now.return_value = f"OK: wrote ladder CSVs\nNOTE: {note}"
+    shown: list[str] = []
+    monkeypatch.setattr(
+        workspace_controller.messagebox,
+        "showwarning",
+        lambda _title, message, **_kw: shown.append(message),
+    )
+
+    workspace.review_changes()
+
+    assert shown == [note]
+
+
 # -- Review Changes is disabled while there is nothing to review ---------------------
 
 

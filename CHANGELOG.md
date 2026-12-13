@@ -11,6 +11,7 @@
 ### Breaking changes
 
 - **The folder that you pick is the workspace.** In Workspace setup, **Choose Folder...** replaces **Choose Location...**. 0.30.0 made a folder named `CasePacker Workspace` inside the folder that you picked. Pick the workspace folder itself, or make a new folder for it. If the folder holds files and is not a workspace, ClickNick refuses it: "Pick an empty folder or make a new one." 0.30.0 asked whether to use the files in it. The workspaces that 0.30.0 made keep working.
+- **Tag edits made in 0.30.0 do not stage.** The first build in this version backs up the edits to `src/plc` that you made in 0.30.0, as every build does. If you put back that backup, or one that 0.30.0 made, with **Restore Edits from Backup...** or `clicknick-cli restore`, Review Changes, `clicknick-cli rung apply` and `clicknick-cli tag apply` stage no tag edits from it. A message says why. The rung edits still go to Review Changes. Make the tag edits again in the Address Editor. 0.30.0 wrote no `nicknames.pyrung.csv`, and without it ClickNick cannot tell which tags you changed.
 
 ### Added
 
@@ -23,6 +24,7 @@
 
 ### Changed
 
+- **The workspace holds `nicknames.pyrung.csv`.** Each build writes it at the top of the workspace, beside the `nicknames.csv` that the build read. It holds pyrung's export of `src/plc` as the build generated it. `project_to_csv.py`, Review Changes and `clicknick-cli tag apply` compare your code with it to find your edits. Each backup of `src/plc` keeps its own copy, and a restore puts that copy back. The build also writes `src/plc/nicknames.pyrung.csv.sha256`. It names the `nicknames.pyrung.csv` that belongs with that `src/plc`. If the two do not match, Review Changes, `clicknick-cli rung apply` and `clicknick-cli tag apply` stage no tag edits, and a message says why. Do not edit either file.
 - **One Redraw Ladder in CLICK submenu.** **Tools > Redraw Nicknames in CLICK** is now **Tools > Redraw Ladder in CLICK > Now**. **Tools > Redraw Ladder on Sync** is now **Tools > Redraw Ladder in CLICK > Auto on Sync**. It is the same setting, so your choice carries over. The status lines and the notice use the new names.
 - **Workspace setup shows this PLC's workspace and how to set one up.** The window shows the PLC name and the workspace folder. While the PLC has no workspace, **Set up this PLC** offers the ways to make one or pick one. When you pick a folder or a known workspace, ClickNick asks at once whether to use it. If you choose No, Workspace setup forgets the folder. 0.30.0 kept the folder in a form until you applied it with a button. The Workspace group in the main window shows the folder of the project's workspace.
 - **A second project file asks before it shares a workspace.** ClickNick records the project file name, such as `CasePacker.ckp`, in the workspace's `.clicknick.toml`. If you open another project file with the same PLC name, ClickNick asks whether it uses the same workspace. If you choose No, the project uses a temporary workspace until you choose a folder for it. 0.30.0 used the workspace without asking. A workspace that 0.30.0 made gets the name of the first project file that you open with it.
@@ -33,6 +35,8 @@
 ### Fixed
 
 - **The Simulator no longer tells you to edit an old workspace.** When the build fails before it replaces the workspace, the Simulator says that the workspace still holds the code from an earlier build. 0.30.0 told you to open the workspace to inspect and edit the source. That source was from an earlier save.
+- **A flag that pyrung does not know no longer stops the build.** If an Address Comment holds a flag such as `readonyl` in `[readonly, readonyl] Motor`, ClickNick builds the workspace and warns about the flag, so that you can check its spelling. **Edit Annotations**, `clicknick-cli tag show` and **Upgrade Project** show the same warning. Edit Annotations and Upgrade Project keep the flag as it is. 0.30.0 stopped the build with "Unsupported bracket metadata token", and Edit Annotations refused to open.
+- **Edit Annotations keeps `lock`.** If a comment holds `[readonly, lock] Motor`, OK writes the `lock` flag back, and so do the `clicknick-cli tag` commands that change a flag. 0.30.0 removed it.
 - **ClickNick no longer makes a moved workspace folder again.** If the folder of the project's workspace is gone, or has no `.clicknick.toml`, the build stops and names the folder. The Simulator does not save its settings, and **PLC Data...** does not save a Bug, Startup or Recipe state. Each says that it could not save, and why. 0.30.0 made the folder again, without its `.clicknick.toml`, and wrote into it. If the folder's drive is not connected, connect it. If you moved the folder in File Explorer, open Workspace setup and pick it with **Use Another Workspace... > Find Existing...**.
 
 ## v0.30.0 (2026-12-10)
@@ -53,8 +57,8 @@ If you picked a workspace folder, the Simulator now saves each PLC data file tha
 
 - **Review Changes lists the files that need you first.** The files that CLICK already has wait at the bottom, under one **Up to date (N)** line that names them. Click the line to show their cards. When CLICK saves a file that you pasted, its card moves into that group.
 - Updated libraries:
-  - pyrung 0.23.0 to 0.25.0. [Changelog](https://github.com/ssweber/pyrung/blob/v0.25.0/CHANGELOG.md)
-  - laddercodec 0.10.0 to 0.11.0. [Changelog](https://github.com/ssweber/laddercodec/blob/v0.11.0/CHANGELOG.md)
+  - pyrung 0.23.0 to 0.26.0. [Changelog](https://github.com/ssweber/pyrung/blob/v0.26.0/CHANGELOG.md)
+  - laddercodec 0.10.0 to 0.12.0. [Changelog](https://github.com/ssweber/laddercodec/blob/v0.12.0/CHANGELOG.md)
 
 ### Fixed
 

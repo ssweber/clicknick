@@ -108,24 +108,6 @@ def _all_file_stems(project_dir: Path) -> list[str]:
     return stems
 
 
-def _get_before_files(project_dir: Path, *, analog_inputs: frozenset[str]) -> dict[str, str]:
-    """Generate the 'before' state by round-tripping ladder CSVs through pyrung.
-
-    Pass the channels that the workspace was generated with as *analog_inputs*. Otherwise
-    the regenerated tags differ from the workspace's in their ``external`` flags.
-    """
-    from pyrung.click import ladder_to_pyrung_project
-
-    csv_dir = project_dir / "csv"
-    if not csv_dir.is_dir():
-        raise ValueError("The workspace has no csv folder. Use Workspace > Reload from CLICK.")
-
-    nickname_csv = csv_dir / "nicknames.csv" if (csv_dir / "nicknames.csv").exists() else None
-    return ladder_to_pyrung_project(
-        csv_dir, nickname_csv=nickname_csv, analog_inputs=analog_inputs, index=True
-    )
-
-
 def _parse_rung_selection(selection: str) -> list[int]:
     """Parse rung selection: r3, r1..5, r3,r7 -> list of 1-based rung numbers."""
     parts = selection.upper().replace("R", "").split(",")
@@ -867,6 +849,8 @@ def _cmd_apply(ctx: DispatchContext, parts: list[str]) -> str:
         )
     except ValueError as exc:
         if not staged_tags.startswith("Staged"):
+            if staged_tags:
+                raise ValueError(f"{exc}\n{staged_tags}") from exc
             raise
         # No window shows the tags that were staged, so open the Address Editor on them
         where = show_staged_tags(ctx, in_review_changes=False)
