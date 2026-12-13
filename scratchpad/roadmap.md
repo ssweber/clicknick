@@ -21,7 +21,9 @@ How to use it:
 
 Sam set this order on 2026-12-07. The plan numbers its steps 1 to 5, and this list keeps those numbers. Steps 1
 to 3 are done. #242 pinned laddercodec 0.10.0, #243 pinned pyrung 0.23.0, and Sam released ClickNick 0.29.0.
-#259 pinned pyrung 0.24.1, whose generated code declares structures as classes.
+#259 pinned pyrung 0.24.1, whose generated code declares structures as classes. #272 pinned pyrung 0.26.0 and
+laddercodec 0.12.0. With them came the tag baseline (`nicknames.pyrung.csv`) and the `as_drawn`
+marker.
 
 4. The small follow-ups (nothing), and the user checks that a mock can automate (4b, nothing). 4b ends in one
    page of notices for Sam to read.
@@ -243,7 +245,13 @@ decoding stopped at the rung, the comment ends with `; decoding stopped, so this
 to the end`. `encode()` refuses the marker. `write_csv` also writes a marker in place of a rung that no CSV cell
 reads back as CLICK holds it, such as a text compare that reads two ways.
 
-The marker work through #184 is merged (see Shelved). These cases and follow-ups are on the shelf, except the one below.
+The marker work through #184 is merged (see Shelved). These cases and follow-ups are on the shelf, except the ones below.
+
+pyrung 0.26.0 adds a second marker, `as_drawn(...)`, for a rung that CLICK's Syntax Check refuses (#272). ClickNick
+reports both kinds as a `ProgramStop` (`services/analysis_service.py`). Follow-ups:
+- Draw an `as_drawn` rung's rows in the rung picture of Review Changes (waits on laddercodec drawing the marker).
+- Say at build time where the program stops, such as "stops at rung 12" in the Workspace group. Today only the
+  Simulator, Check Program, `clicknick-cli check` and the Address Editor's filters say so.
 
 - Follow-up, which needs no pyrung release: a Simulator write after a CLICK save waits about 0.8 s for the
   read of `src/plc` (`read_program_stops`). The worker's Python start and its import of pyrung take most of
@@ -251,7 +259,7 @@ The marker work through #184 is merged (see Shelved). These cases and follow-ups
   on 2026-11-25. A write skips the read only while `src/plc` has not changed since the last read, and the
   build of a CLICK save writes `src/plc` again. The fix to try: take a snapshot of `src/plc` right after the
   analysis build writes it. While `src/plc` still matches that snapshot, take the stops from that build
-  (`AnalysisService.undecoded_rungs`) and do not read. The coordinator asked for this bullet on 2026-11-25.
+  (`AnalysisService.program_stops`) and do not read. The coordinator asked for this bullet on 2026-11-25.
 
 ## 10. Recording, ClickNick side (waits on pyrung's recording core and console commands for every change)
 
