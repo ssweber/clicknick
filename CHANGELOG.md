@@ -53,6 +53,7 @@ Read Breaking changes before you upgrade.
 
 ### Fixed
 
+- **Review Changes shows the Initial Value and Retentive columns on its Tags step.** 0.29.0 hid them, so a tag whose only change was its initial value or its Retentive setting showed as changed with nothing different on the row.
 - **A subroutine that main never calls goes to CLICK.** 0.29.0 left out a subroutine in `src/plc/subroutines` that main never calls, and `rung apply` said to delete it in CLICK. Now Review Changes walks you through it, as for any other program. `clicknick-cli check` and **Check Program** warn: "AlarmCheck is defined, but main never calls it." A workspace made before this release keeps such a subroutine once the next build rewrites its `main.py`.
 - **`uv sync` in the workspace installs the pyrung that the workspace's code was written for.** Each build now sets the pyrung entry in the workspace's `pyproject.toml` to the exact version that ClickNick runs, such as `pyrung==0.26.0`. The rest of the file stays as it is. 0.29.0 left the entry as pyrung wrote it, such as `pyrung>=0.23.0`. `uv sync` could then install a newer pyrung that the generated code does not run on.
 - **Export Stripped Project.** If an empty rung stands in place of a Next, the message no longer says that the loop runs on when the copy has no For above it. If you minimise ClickNick while a long message opens, the message still shows, and other windows take no input until you close it.

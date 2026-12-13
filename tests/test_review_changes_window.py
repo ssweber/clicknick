@@ -5543,6 +5543,25 @@ def test_the_tags_sheet_is_dropped_when_the_data_is_replaced(tmp_path: Path) -> 
     window._make_tags_sheet.assert_called_with(new)
 
 
+def test_the_tags_sheet_shows_initial_value_and_retentive(tmp_path: Path, tk_root) -> None:
+    """A row whose only change is its initial value or Retentive setting must show that change."""
+    from clicknick.views.address_editor.panel_constants import COL_INIT_VALUE, COL_RETENTIVE
+
+    window = _folder_window(tmp_path)
+    window._tags_frame = ttk.Frame(tk_root)
+
+    panel = ReviewChangesWindow._make_tags_sheet(window, _project_store())
+
+    try:
+        assert not panel.hide_init_ret_var.get()
+        assert panel.sheet.MT.all_columns_displayed or {
+            COL_INIT_VALUE,
+            COL_RETENTIVE,
+        } <= set(panel.sheet.MT.displayed_columns)
+    finally:
+        window._tags_frame.destroy()
+
+
 def test_the_tags_sheet_redraws_the_rows_that_the_store_changed(tmp_path: Path) -> None:
     window, _synced = _tags_window(tmp_path, _TagStore({1}))
     window._tags_panel = Mock()

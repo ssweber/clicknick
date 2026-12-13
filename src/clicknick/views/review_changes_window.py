@@ -1249,6 +1249,9 @@ class ReviewChangesWindow(tk.Toplevel):
         panel.pack(fill=tk.BOTH, expand=True)
         panel.initialize_from_view(view.rows)
         panel.row_filter_var.set("changed")
+        # A changed row may differ only in its Initial Value or Retentive setting, so show both.
+        panel.hide_init_ret_var.set(False)
+        panel._toggle_init_ret_columns()
         store.add_observer(self._on_tags_store_changed)
         self._tags_store = store
         return panel
