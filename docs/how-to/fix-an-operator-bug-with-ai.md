@@ -6,6 +6,12 @@ The agent never touches the PLC or the `.ckp`. It works in the workspace, the sa
 
 These examples use [Claude Code](https://claude.com/claude-code). Any coding agent that runs in a folder and can run commands works the same way.
 
+## The example
+
+The screenshots and the agent's answers on this page come from one real run. The machine is a small conveyor sorter, `ClickConveyor`. A size sensor measures each box, and a diverter pushes the large ones into a separate bin. The operator's report:
+
+> The power blipped while a large box was on the sorter. When it came back, the diverter never fired and the box went straight through. After the power came back, the box was still sitting under the size sensor.
+
 ## What you need
 
 - **At the machine:** the PC that runs CLICK Programming Software, and a USB stick. It does not need internet.
@@ -15,9 +21,12 @@ These examples use [Claude Code](https://claude.com/claude-code). Any coding age
 
 Do this while the machine is still in the state the operator reported, before anyone resets it.
 
-1. **Read the data.** In CLICK, choose **PLC > Read Data from PLC... > All > Save**. This file holds every tag's value at that moment. Later, the Simulator starts from it.
+1. **Read the data.** In CLICK, choose **PLC > Read Data from PLC...**, click **All**, then **Read**. CLICK asks where to save the file. This file holds every tag's value at that moment. Later, the Simulator starts from it.
+
+    ![CLICK's Read Data from PLC dialog with every memory type ticked](../assets/fix-bug-01-read-data.png)
+
 2. **Copy the project.** Copy the `.ckp` that matches the program running in the PLC. If you aren't sure the file on disk matches the PLC, read the project from the PLC first.
-3. **Write down what the operator saw.** Use their words. Note what they did, what they expected and what happened, plus the time, the mode and any alarm on the HMI. A few sentences are enough. "Pressed Reset after the jam cleared, the conveyor restarted but the infeed stayed off. Second Reset fixed it."
+3. **Write down what the operator saw.** Use their words. Note what they did, what they expected and what happened, plus the time, the mode and any alarm on the HMI. A few sentences are enough.
 
 Put all three on the stick.
 
@@ -31,35 +40,47 @@ Put all three on the stick.
 Until you pick a folder, ClickNick uses a temporary workspace inside CLICK's temporary folder. CLICK deletes that folder when it closes, with your tests in it. For this work, make a real one.
 
 1. In the **Workspace** group of ClickNick's main window, open **Options** and choose **View/Setup Workspace...**.
-2. The first time, ClickNick asks where to create workspaces. If you choose **One folder for all my PLCs**, ClickNick asks whether to add this PLC to that folder. Choose **Yes**. ClickNick makes the workspace in a folder named for the PLC, such as `Documents\ClickNick\CasePacker`.
-3. If you choose **Let me choose a folder for each PLC**, click **Choose Folder...** under **Set up this PLC**, and pick an empty folder or make a new one, such as `Documents\CasePacker`. When ClickNick asks whether to create the workspace there, choose **Yes**.
+2. The first time, ClickNick asks where to create workspaces. If you choose **One folder for all my PLCs**, ClickNick asks whether to add this PLC to that folder. Choose **Yes**. ClickNick makes the workspace in a folder named for the PLC, such as `Documents\ClickNick\ClickConveyor`.
+3. If you choose **Let me choose a folder for each PLC**, click **Choose Folder...** under **Set up this PLC**, and pick an empty folder or make a new one, such as `Documents\ClickConveyor`. When ClickNick asks whether to create the workspace there, choose **Yes**.
+
+If the project has no PLC name yet, ClickNick asks for one. With **One folder for all my PLCs**, the question that offers to add the PLC asks for the name too. When you choose **Yes**, ClickNick writes the name to the project. Save the project in CLICK afterwards to keep the name.
+
+![ClickNick asking for a PLC name and where it will make the workspace](../assets/fix-bug-02-add-plc.png)
 
 The workspace's `.clicknick.toml` holds the CLICK PLC name. The next time you open this project, ClickNick connects the same folder, with every test you wrote last time. You only do this once for each project on this machine.
 
 ## 4. Load the stop and save it as a bug
 
 1. In ClickNick, click **Simulate**. In the Simulator, choose **PLC Data... > Browse...** and pick the data file on the stick.
-2. ClickNick asks what this state is. Choose **Bug** and give it a short name, such as "Infeed stuck after jam reset".
+2. ClickNick asks what this state is. Choose **Bug** and give it a short name.
 3. Type the operator's report as the note, in their words. Check the date. It comes from the file, so it's usually when you read the data at the machine.
 4. Click **Save and copy prompt for AI**.
+
+![The Save machine state dialog with Bug selected, a name, the date from the file and the operator's report](../assets/fix-bug-03-save-state.png)
 
 ClickNick copies the data file into the workspace's `tests/data/` folder, with your note beside it and the kind in both names, and the simulation starts from the machine's state at the stop:
 
 ```text
-tests/data/2026-12-09-bug-infeed-stuck-after-jam-reset.csv
-tests/data/2026-12-09-bug-infeed-stuck-after-jam-reset.md
+tests/data/2026-12-13-bug-large-box-not-diverted-after-power-cut.csv
+tests/data/2026-12-13-bug-large-box-not-diverted-after-power-cut.md
 ```
 
 The prompt for the agent is now on your clipboard. **Save** does the same without the prompt. Use it for states you want to keep but don't need to hand off yet.
 
-Before you hand it off, look around yourself for a minute. Right-click the output that misbehaved and choose **Why is it ON?** or **Why is it OFF?**. Sometimes the answer is right there.
+Before you hand it off, look around yourself for a minute. Right-click the output that misbehaved and choose **Why is it ON?** or **Why is it OFF?**, or type `why` and the tag's name in the Console. Sometimes the answer is right there. Here it isn't. The answer says that the diverter is off because the sorter is back in IDLE. The data file holds the state after the sort ended. It does not show what went wrong during the sort. The answer, trimmed:
+
+```text
+>>> why DiverterCmd
+DiverterCmd = False  [why]
+  r13: out(DiverterCmd) -- State(IDLE), IsLarge(False), Manual(False), DiverterBtn(False)
+```
 
 ## 5. Start the agent and paste the prompt
 
 Open a terminal in the workspace folder and start the agent there.
 
 ```text
-cd "C:\Users\you\Documents\ClickNick\CasePacker"
+cd "C:\Users\you\Documents\ClickNick\ClickConveyor"
 claude
 ```
 
@@ -69,7 +90,7 @@ Paste the prompt with <kbd>Ctrl</kbd>+<kbd>V</kbd>. It asks for a reproduction a
 
 ```text
 An operator reported a bug. Their report is in
-tests/data/2026-12-09-bug-infeed-stuck-after-jam-reset.md, and the machine's
+tests/data/2026-12-13-bug-large-box-not-diverted-after-power-cut.md, and the machine's
 state at the stop is the .csv beside it, loaded in the Simulator.
 
 1. Reproduce it in the simulation. Tell me which rungs cause it and why.
@@ -80,13 +101,35 @@ state at the stop is the .csv beside it, loaded in the Simulator.
 4. Open Review Changes with clicknick-cli rung apply. Don't stage anything else.
 ```
 
-The prompt is the whole workflow, so read it before you press <kbd>Enter</kbd>. You can add to it, such as "the infeed motor was replaced last month".
+The prompt is the whole workflow, so read it before you press <kbd>Enter</kbd>. You can add to it, such as "the size sensor was replaced last month".
 
 ## 6. Read the reproduction before you read the fix
 
-The agent works in the Simulator's model of the scan. It uses `why` to trace what holds the output, and steps and forces tags to drive the machine into the bad state. When it reports back, check two things:
+The agent works in the Simulator's model of the scan. It uses `why` to trace what holds the output, and steps and forces tags to drive the machine into the bad state. In this run it sent a large box through, cut the power during the sort, and ended with the same values as the operator's file. Its explanation, trimmed:
 
-- **Its explanation matches the operator's story.** If the operator said "second Reset fixed it", the cause should explain why the first one didn't.
+```text
+- State stayed 2 (SORTING), but IsLarge came back False, and DiverterCmd never
+  turned on.
+
+The cause is that the two values the sort depends on don't survive a power cut
+the same way:
+- State (DS5) is retentive and IsLarge (C2) is not.
+- R8 is the only rung that latches IsLarge, and it only runs in DETECTING, so
+  the box is never measured again.
+- R13 needs IsLarge to drive the diverter, so the diverter stays off.
+```
+
+Its test started from the data file, cut the power, and failed for that reason:
+
+```text
+AssertionError: diverter never fired after the power cut. First scan after power-up:
+ *r8: latch(IsLarge) -- blocked State(SORTING)
+  r13: out(DiverterCmd) -- IsLarge(False), Manual(False), DiverterBtn(False)
+```
+
+When it reports back, check two things:
+
+- **Its explanation matches the operator's story.** The operator said the box sat under the size sensor and the diverter never fired. The cause should explain both.
 - **The test fails for the right reason.** Run it yourself: `uv run pytest`, followed by the path of the test the agent wrote. Read the test. It should set the machine up the way it was at the stop, do what the operator did, and check what the operator expected. A test that fails because of a typo proves nothing.
 
 If either one is off, say so and let it try again. This is the cheap place to catch a misunderstanding. The ladder hasn't changed yet.
@@ -95,16 +138,33 @@ If either one is off, say so and let it try again. This is the cheap place to ca
 
 With a failing test in hand, the agent edits `src/plc/`, runs the tests until the new one passes and the old ones still pass, and runs `clicknick-cli check`. Then `clicknick-cli rung apply` opens **Review Changes** in ClickNick.
 
-If the change needs a new tag, the agent edits `src/plc/tags.py` as well. Review Changes then starts on the **Tags** card.
+In this run the smallest fix was a tag setting, not a rung. The agent made `IsLarge` retentive in `src/plc/tags.py`, like `State`. Its report also explained why the box sat under the size sensor. After a power cut, the conveyor stays stopped until someone presses Start.
+
+It also reported a second problem that it had not fixed. The timer that holds the diverter out for 2 seconds (R10) starts as soon as the power returns. If the operator presses Start late, the diverter fires and retracts before the box moves. The agent asked whether to fix that too. The answer was yes, so it wrote a second failing test and changed one rung:
+
+```python
+with rung(State == SortState.SORTING, Running):  # R10
+```
+
+Ask for the next fix only after the agent has finished the current one. Give each fix its own failing test.
 
 ## 8. Review each rung and paste it into CLICK
 
-Review Changes draws CLICK's rungs on the left (**In CLICK now**) and the agent's on the right (**After the paste**), the way CLICK draws them. Only what changed is marked: red on the left, green on the right.
+Review Changes draws CLICK's rungs on the left (**In CLICK now**) and the agent's on the right (**After the paste**), the way CLICK draws them. Only what changed is marked: red on the left, green on the right. The screenshot of rung 10 stacks the two panes to fit this page.
 
 1. **Tags first.** If the **Tags** card isn't **Synced**, check the new or changed tags and click **Sync**, so the pasted rungs show their nicknames.
+
+    ![The Tags step of Review Changes with IsLarge marked changed and Ret ticked](../assets/fix-bug-04-tags.png)
+
 2. **Read the rung.** If you don't follow a change, right-click it and choose **Copy this difference**, then paste it into the agent's chat and ask about it.
+
+    ![Rung 10 in Review Changes: In CLICK now in red, After the paste in green with the new Running contact marked](../assets/fix-bug-05-rung.png)
+
 3. **Select the rungs in CLICK** that the bold line names. A strip at the top of CLICK's ladder names them too. Click the rung number at the left of the ladder, not the logic.
 4. **Press <kbd>Ctrl</kbd>+<kbd>C</kbd>.** ClickNick compares what you copied with the red rungs. When they match, a green ✓ shows and ClickNick puts the new rungs on the clipboard. When they don't, the bold line says what you copied, and nothing is on the clipboard to paste.
+
+    ![CLICK's ladder with rung 10 selected and ClickNick's strip saying the selection matches](../assets/fix-bug-06-click-strip.png)
+
 5. **Press <kbd>Ctrl</kbd>+<kbd>V</kbd>** in CLICK and wait for the rungs to appear.
 6. Click **Next** and work down the program in order.
 
@@ -114,6 +174,11 @@ To leave a difference out, choose **Keep as is** on the left pane before you cli
 
 1. **Save in CLICK.** Each card moves to **Up to date** as CLICK saves what you pasted. The window closes when all of it is in.
 2. **Ask the agent to run `clicknick-cli rung verify`.** It checks that every staged rung is in CLICK's save, and names any that are missing.
+
+    ```text
+    1 of 1 staged rung is in CLICK (rung apply 15:07).
+    ```
+
 3. **Run the tests again:** `uv run pytest`. The save rebuilt `src/plc/` from CLICK, so this time the tests run against what's in the project, not against the agent's edits.
 
 ## 10. Take it back to the machine
@@ -140,7 +205,7 @@ And underneath all of it: **ClickNick never edits your `.ckp`.** Nothing becomes
 ## Tips
 
 - **Put the workspace under Git.** Every bug fix becomes a commit with its test, its note and the ladder change together.
-- **One bug per session.** A fresh agent session, one note, one test. Small changes are quicker to review.
+- **One bug at a time.** Each change gets its own failing test. Small changes are quicker to review.
 - **Keep a library of states.** Save a **Startup** state the first time you commission a machine, and a **Recipe** state for each product. **PLC Data...** lists every saved state, so restarting the Simulator from one takes one click, and tests can start from them too.
 - **Start smaller if you are new to this.** Ask the agent to explain a rung or trace a tag before you ask it for a fix. See [AI in the workspace](../tour/ai-in-the-workspace.md).
 
