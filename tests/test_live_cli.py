@@ -165,6 +165,7 @@ def test_a_command_line_of_blank_commands_is_refused(monkeypatch, capsys, argv):
 # Each example in the module docstring, as the user types it, with the command it sends.
 _EXAMPLES = {
     "ping": "ping",
+    "hardware": "hardware",
     "get ExampleTag": "get ExampleTag",
     "set ExampleTag nickname RenamedTag": "set ExampleTag nickname RenamedTag",
     'set DS1 comment "Example comment"': "set DS1 comment 'Example comment'",
