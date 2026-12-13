@@ -14,17 +14,19 @@ if TYPE_CHECKING:
     from pyrung import Program
     from pyrung.validation import CheckConfig, ValidationReport
 
-    from .analysis_service import UndecodedRung
+    from .analysis_service import ProgramStop
 
 
-def check_stop_notes(rungs: Iterable[UndecodedRung]) -> list[str]:
-    """Return a line for each rung in *rungs*. The line says that the checks stop at that rung."""
-    from ..ladder.program import paste_again
+def check_stop_notes(rungs: Iterable[ProgramStop]) -> list[str]:
+    """Return a line for each rung in *rungs*. The line says that the checks stop at that rung.
 
-    paste = paste_again(one=True, lead="To include the rest, ")
+    The line also says why the program stops there, and how to fix the rung in CLICK.
+    """
+    from .analysis_service import stop_fixes, stop_reasons
+
     return [
-        f"ClickNick could not read {rung}. In {rung.program}, the checks cover only the rungs "
-        f"before it. {paste}"
+        f"{stop_reasons([rung])} In {rung.program}, the checks cover only the rungs before it. "
+        + stop_fixes([rung], "To include the rest, ")
         for rung in rungs
     ]
 
@@ -128,8 +130,9 @@ def _worker() -> None:
         )
     from pyrung.validation import CheckConfig, load_check_config
 
+    # The worker runs in the workspace folder, beside its csv/
     config = load_check_config(Path.cwd() / "pyproject.toml") or CheckConfig()
-    print(project_check_text(logic, config))
+    print(project_check_text(logic, config, Path.cwd() / "csv"))
 
 
 def check_list_text(config: CheckConfig) -> str:
@@ -154,15 +157,19 @@ def check_list_text(config: CheckConfig) -> str:
     return "\n".join(lines)
 
 
-def project_check_text(logic: Program, config: CheckConfig) -> str:
+def project_check_text(logic: Program, config: CheckConfig, csv_dir: Path | None) -> str:
     """Check *logic* with the checks that *config* selects, and return the report as text.
 
-    The text starts with a ``NOTE:`` line for each rung that pyrung's ``undecoded()`` marker
-    stands in for. The checks stop at that rung.
+    The text starts with a ``NOTE:`` line for each rung that pyrung's ``undecoded()`` or
+    ``as_drawn()`` marker stands in for. The checks stop at that rung. *csv_dir* holds the
+    CSVs that the build read from CLICK, which give CLICK's number for an ``as_drawn()`` rung
+    (``program_stops_in``).
     """
-    from .analysis_service import undecoded_rungs_in
+    from .analysis_service import program_stops_in
 
-    notes = "".join(f"NOTE: {note}\n" for note in check_stop_notes(undecoded_rungs_in(logic)))
+    notes = "".join(
+        f"NOTE: {note}\n" for note in check_stop_notes(program_stops_in(logic, csv_dir))
+    )
     return notes + format_validation_report(logic.check(select=set(config.resolve())))
 
 

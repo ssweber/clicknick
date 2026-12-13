@@ -1956,7 +1956,7 @@ def test_check_program_says_where_the_checks_stop(monkeypatch):
     from clicknick.services.analysis_service import (
         AnalysisResult,
         AnalysisService,
-        undecoded_rungs_in,
+        program_stops_in,
     )
 
     with Program(strict=False) as program:
@@ -1967,7 +1967,7 @@ def test_check_program_says_where_the_checks_stop(monkeypatch):
     app, _prompts = _app(monkeypatch)
     app._session.analysis = AnalysisService()
     app._session.analysis._result = AnalysisResult(
-        dataview=program.dataview(), program=program, undecoded=undecoded_rungs_in(program)
+        dataview=program.dataview(), program=program, stops=program_stops_in(program, None)
     )
 
     data = app._run_program_checks()
@@ -1986,7 +1986,7 @@ def test_check_program_names_the_rungs_of_the_program_that_it_checked(monkeypatc
     from clicknick.services.analysis_service import (
         AnalysisResult,
         AnalysisService,
-        UndecodedRung,
+        ProgramStop,
     )
 
     program = Program(strict=False)
@@ -1994,7 +1994,7 @@ def test_check_program_names_the_rungs_of_the_program_that_it_checked(monkeypatc
     analysis = AnalysisService()
     app._session.analysis = analysis
     later = AnalysisResult(
-        dataview=program.dataview(), program=program, undecoded=(UndecodedRung("Fill", 9),)
+        dataview=program.dataview(), program=program, stops=(ProgramStop("Fill", 9),)
     )
 
     class _Program:
@@ -2005,7 +2005,7 @@ def test_check_program_names_the_rungs_of_the_program_that_it_checked(monkeypatc
     analysis._result = AnalysisResult(
         dataview=program.dataview(),
         program=_Program(),
-        undecoded=(UndecodedRung("Main Program", 2),),
+        stops=(ProgramStop("Main Program", 2),),
     )
 
     data = app._run_program_checks()

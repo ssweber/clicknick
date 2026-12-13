@@ -31,7 +31,7 @@ from clicknick.services.analysis_service import (
     AnalysisResult,
     AnalysisService,
     AnalysisStatus,
-    UndecodedRung,
+    ProgramStop,
     _build_graph,
     _build_tag_addr_key_map,
     _clean_generated,
@@ -430,8 +430,8 @@ class TestUndecodedRungs:
         program = _run_source(_MARKER_PROGRAM)
 
         assert undecoded_rungs_in(program) == (
-            UndecodedRung("Main Program", 3),
-            UndecodedRung("Fill Tank", 2),
+            ProgramStop("Main Program", 3),
+            ProgramStop("Fill Tank", 2),
         )
         # pyrung leaves out the rungs after each marker, so the views stop there
         assert "Late" not in program.dataview().tags
@@ -442,9 +442,9 @@ class TestUndecodedRungs:
 
     def test_the_filter_notice_names_each_rung(self):
         main, sub, other = (
-            UndecodedRung("Main Program", 3),
-            UndecodedRung("Fill Tank", 2),
-            UndecodedRung("Mix", 7),
+            ProgramStop("Main Program", 3),
+            ProgramStop("Fill Tank", 2),
+            ProgramStop("Mix", 7),
         )
 
         assert filter_stop_notice(()) == ""
@@ -468,9 +468,9 @@ class TestUndecodedRungs:
     def test_a_check_takes_its_rungs_from_the_result_that_it_checked(self):
         """A build that finishes during the check does not change which rungs the check reports."""
         program = _run_source(_MARKER_PROGRAM)
-        checked = (UndecodedRung("Main Program", 2),)
+        checked = (ProgramStop("Main Program", 2),)
         later = AnalysisResult(
-            dataview=program.dataview(), program=program, undecoded=(UndecodedRung("Fill", 9),)
+            dataview=program.dataview(), program=program, stops=(ProgramStop("Fill", 9),)
         )
         svc = AnalysisService()
 
@@ -479,15 +479,13 @@ class TestUndecodedRungs:
                 svc._result = later
                 return "the report"
 
-        svc._result = AnalysisResult(
-            dataview=program.dataview(), program=_Program(), undecoded=checked
-        )
+        svc._result = AnalysisResult(dataview=program.dataview(), program=_Program(), stops=checked)
 
         run = svc.run_validation()
 
         assert run is not None
         assert run.report == "the report"
-        assert run.undecoded == checked
+        assert run.stops == checked
 
     def test_the_build_keeps_the_markers_and_pyrungs_notice(self, monkeypatch, tmp_path):
         program = _run_source(_MARKER_PROGRAM)
@@ -497,14 +495,14 @@ class TestUndecodedRungs:
             lambda *_a, **_k: ((p := next(programs)).dataview(), p, tmp_path, ({}, {})),
         )
         svc = AnalysisService()
-        assert svc.undecoded_rungs == ()
+        assert svc.program_stops == ()
         assert svc.undecoded_notice == ""
 
         assert svc.build(tmp_path, None)
 
-        assert svc.undecoded_rungs == (
-            UndecodedRung("Main Program", 3),
-            UndecodedRung("Fill Tank", 2),
+        assert svc.program_stops == (
+            ProgramStop("Main Program", 3),
+            ProgramStop("Fill Tank", 2),
         )
         assert svc.undecoded_notice.splitlines() == [
             "laddercodec could not decode CLICK rung 3 of the main program: bad record. "
@@ -518,7 +516,7 @@ class TestUndecodedRungs:
         # CLICK saved the program again with every rung readable
         assert svc.build(tmp_path, None)
 
-        assert svc.undecoded_rungs == ()
+        assert svc.program_stops == ()
         assert svc.undecoded_notice == ""
 
 
@@ -1669,7 +1667,7 @@ def test_build_with_a_rung_laddercodec_cannot_read_publishes_the_rest(tmp_path, 
     assert 'undecoded("ClickNick cannot read this Compare.", rung=1, stop="end")' in main
     assert "out(C3)" in main
     # The marker names the rung that the finding names
-    assert svc.undecoded_rungs == (UndecodedRung("Main Program", 2),)
+    assert svc.program_stops == (ProgramStop("Main Program", 2),)
 
 
 def _two_programs(tmp_path, monkeypatch):
@@ -1862,7 +1860,7 @@ def test_a_build_that_fails_after_it_replaced_the_workspace_leaves_no_note(
     # The note that an earlier failed build left
     (workspace / BUILD_FAILED_FILE).write_text("ValueError: bridge\n", encoding="utf-8")
     monkeypatch.setattr(
-        "clicknick.services.analysis_service.undecoded_rungs_in",
+        "clicknick.services.analysis_service.program_stops_in",
         MagicMock(side_effect=RuntimeError("could not list the markers")),
     )
 

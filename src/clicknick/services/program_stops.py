@@ -1,7 +1,8 @@
 """Read where the workspace's program stops, from the ``src/plc`` that pyrung loads.
 
 The workspace holds pyrung's ``undecoded()`` marker in place of a rung that ClickNick cannot
-read from CLICK. pyrung leaves out every rung after the marker. The user can edit ``src/plc``,
+read from CLICK, and ``as_drawn()`` in place of a rung that CLICK's Syntax Check refuses.
+pyrung leaves out every rung after a marker. The user can edit ``src/plc``,
 so the Simulator reads the markers from the source that it launches or writes, not from the
 analysis build of CLICK's save. Like ``program_check``, a process of its own imports the
 source, so that the app never imports the workspace's code.
@@ -19,20 +20,21 @@ from typing import TYPE_CHECKING
 from .project_workspace import NO_WINDOW, headless_python, project_environment
 
 if TYPE_CHECKING:
-    from .analysis_service import UndecodedRung
+    from .analysis_service import ProgramStop
 
 #: How long the worker may take, in seconds, before the read fails
 READ_TIMEOUT = 60
 
 
-def read_program_stops(project_dir: Path) -> tuple[UndecodedRung, ...]:
-    """Return the CLICK rungs that ``undecoded()`` markers stand in for in *project_dir*'s source.
+def read_program_stops(project_dir: Path) -> tuple[ProgramStop, ...]:
+    """Return the CLICK rungs where *project_dir*'s source stops (``program_stops_in``).
 
-    Return an empty tuple if the workspace has no ``src/plc/main.py``. Raise ``ValueError``
+    The number of an ``as_drawn()`` rung comes from the workspace's ``csv/``. Return an
+    empty tuple if the workspace has no ``src/plc/main.py``. Raise ``ValueError``
     if the worker fails or takes longer than :data:`READ_TIMEOUT`. The error text is the
     last line of the worker's error output.
     """
-    from .analysis_service import UndecodedRung
+    from .analysis_service import ProgramStop
 
     if not (project_dir / "src" / "plc" / "main.py").is_file():
         return ()
@@ -64,10 +66,10 @@ def read_program_stops(project_dir: Path) -> tuple[UndecodedRung, ...]:
                 lines[-1] if lines else f"the worker exited with code {result.returncode}."
             )
         try:
-            pairs = json.loads(answer.read_text(encoding="utf-8"))
+            stops = json.loads(answer.read_text(encoding="utf-8"))
         except FileNotFoundError:
             raise ValueError("the source ended the worker before it could answer.") from None
-    return tuple(UndecodedRung(program, rung) for program, rung in pairs)
+    return tuple(ProgramStop(*fields) for fields in stops)
 
 
 def _worker(answer: Path) -> None:
@@ -75,15 +77,19 @@ def _worker(answer: Path) -> None:
     from plc.main import logic
     from pyrung import Program
 
-    from .analysis_service import undecoded_rungs_in
+    from .analysis_service import program_stops_in
 
     if not isinstance(logic, Program):
         raise TypeError(
             "src/plc/main.py must define logic as a pyrung Program. It defines a "
             f"{type(logic).__name__}."
         )
-    pairs = [[rung.program, rung.rung] for rung in undecoded_rungs_in(logic)]
-    answer.write_text(json.dumps(pairs), encoding="utf-8")
+    # The worker runs in the workspace folder, beside its csv/
+    stops = [
+        [stop.program, stop.rung, stop.refusal, stop.click_id]
+        for stop in program_stops_in(logic, Path.cwd() / "csv")
+    ]
+    answer.write_text(json.dumps(stops), encoding="utf-8")
 
 
 if __name__ == "__main__":

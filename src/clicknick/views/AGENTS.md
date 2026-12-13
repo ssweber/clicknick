@@ -28,7 +28,10 @@ stages them in the store instead.
   then.
   pyrung's export refuses `undecoded()`. The worker then names CLICK's program and rung for each call
   (`export_stop_refusal`). Its text never tells the user to delete the call, because the whole paste of that
-  program would then delete the rung in CLICK.
+  program would then delete the rung in CLICK. pyrung's export writes an `as_drawn()` rung back with the rows
+  that CLICK saved, so an unchanged one compares equal and is never offered. pyrung still refuses such a rung
+  for a fault that is not in its wiring, such as a comment that is too long. That refusal passes through
+  with pyrung's text.
 - The window is not modal, because the Address Editor's Sync is part of the same workflow.
 
 ## Where the proposal comes from

@@ -160,17 +160,26 @@ and how long the device takes to answer. The second says that the output
 A marker in `src/plc/` stands in for a rung of CLICK's program:
 
 - `undecoded(...)` stands where ClickNick could not read the rung.
+- `as_drawn(...)` stands where CLICK's Syntax Check refuses the rung, such as a
+  rung with a bridge or a missing wire. It holds the rung's rows as CLICK drew
+  them. The `comment(...)` above it says why CLICK refuses the rung.
 
 The scan stops at a marker. In the main program the marker acts as an end, and
 in a subroutine as a return. Nothing after it in the same program runs in the
 simulation. `clicknick-cli check` lists each marker in a `NOTE:` line. Inside a
 For loop, and for a `next()`, the build writes an empty rung instead of a
-marker, and the Simulator refuses to run the program.
+marker, and the Simulator refuses to run the program. A rung inside a For loop
+that CLICK's Syntax Check refuses fails the build.
 
 Tell the engineer which rung it is, and pass on what the `NOTE:` line says.
 Never move a marker, and never delete one. A paste from Review Changes would
 then delete CLICK's rung. If the engineer asks, replace the marker with the
 rung's logic. The paste then replaces CLICK's rung with that logic.
+
+For an `as_drawn(...)` rung, the fix is to redraw the rung in CLICK until its
+Syntax Check passes, and to save. ClickNick then builds the workspace again.
+Until then, `rung apply` writes the rung back as CLICK drew it, so Review
+Changes never offers an unchanged `as_drawn(...)` rung as a change.
 
 If a build fails before it replaces `src/plc/` and `csv/`, ClickNick writes
 `{BUILD_FAILED_FILE}` in this folder. The file holds the error that ClickNick's

@@ -579,7 +579,7 @@ def test_restore_edits_without_a_backup_restores_nothing(tmp_path, monkeypatch) 
 
     workspace.restore_edits()
 
-    assert shown and "no backup of src\plc yet" in shown[0]
+    assert shown and "no backup of src\\plc yet" in shown[0]
     app._live_server.dispatch_now.assert_not_called()
     workspace.review_changes.assert_not_called()
 

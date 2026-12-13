@@ -101,14 +101,22 @@ and the nicknames from its database, and generates the workspace again.
   `AnalysisResult.warning`. A blank line separates two entries. laddercodec's warnings in the same call are
   passed on and stay out of the build warning, because `program_save` already reported those rungs. A warning
   from another thread never reaches the build warning.
-- pyrung leaves every rung after an `undecoded()` marker out of the Program, in the same main program or
-  subroutine. The build stores the CLICK rungs that the markers stand in for
-  (`AnalysisService.undecoded_rungs`) and pyrung's `undecoded_notice()` (`undecoded_notice`) beside the
-  warning, not in it. The Paste Again box already tells the user about these rungs once. Check Program and the
-  Address Editor's filters that read the program name them with every result, because every such result stops
-  at them. `AnalysisService.run_validation()` returns the findings together with the rungs from the same
-  result. If a build finishes during the check, the rungs still describe the program that was checked.
-  `clicknick-cli check` checks `src/plc/main.py`, so it reads the markers from that file.
+- pyrung holds two markers in place of a CLICK rung. `undecoded()` stands in for a rung that laddercodec
+  could not decode. `as_drawn()` holds the rows of a rung that CLICK's Syntax Check refuses, such as a bridge,
+  and the build succeeds. pyrung leaves every rung after either marker out of the Program, in the same main
+  program or subroutine. The build stores the CLICK rungs that the markers stand in for
+  (`program_stops_in`, `AnalysisService.program_stops`) and pyrung's `undecoded_notice()`
+  (`undecoded_notice`) beside the warning, not in it. The Paste Again box already tells the user once about
+  the rungs that ClickNick could not read. Check Program and the Address Editor's filters that read the
+  program name each stop with every result, because every such result stops at them. A stop at `as_drawn()`
+  also gives CLICK's reason and error, such as C0001. `AnalysisService.run_validation()` returns the findings
+  together with the rungs from the same result. If a build finishes during the check, the rungs still describe
+  the program that was checked. `clicknick-cli check` checks `src/plc/main.py`, so it reads the markers from
+  that file.
+- `undecoded()` records CLICK's rung number. `as_drawn()` does not, and pyrung's rung number can differ from
+  CLICK's, because pyrung splits a CLICK rung with several wires into several rungs and holds a For loop as one
+  rung. `click_rung_number` finds the rung with the same rows in the workspace's `csv/`. If it finds none, the
+  stop says "a rung of" its program.
 - pyrung's generated files say nothing about ClickNick. Everything that an AI assistant needs to know about
   ClickNick is in `services/workspace_guide.py`. When ClickNick's commands, menus or workspace rules change,
   change that text too.

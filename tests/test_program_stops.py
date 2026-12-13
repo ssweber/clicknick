@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from clicknick.services.analysis_service import UndecodedRung
+from clicknick.services.analysis_service import ProgramStop
 from clicknick.services.program_stops import read_program_stops
 
 _MAIN = """from pyrung import Program, rung, out, subroutine, call, Bool
@@ -49,8 +49,8 @@ def test_the_markers_in_src_plc_name_their_click_rungs_whatever_it_prints(
     tmp_path: Path,
 ) -> None:
     assert read_program_stops(_workspace(tmp_path, _MAIN)) == (
-        UndecodedRung("Main Program", 2),
-        UndecodedRung("Fill Tank", 2),
+        ProgramStop("Main Program", 2),
+        ProgramStop("Fill Tank", 2),
     )
 
 

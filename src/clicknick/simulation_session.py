@@ -73,7 +73,7 @@ from .services.sim_state import (
 )
 
 if TYPE_CHECKING:
-    from .services.analysis_service import AnalysisService, UndecodedRung
+    from .services.analysis_service import AnalysisService, ProgramStop
     from .services.dap_service import DapService
     from .services.project_workspace import PlcSourceWatch
 
@@ -265,7 +265,7 @@ def _start_thread(target: Callable[[], None], name: str) -> None:
     threading.Thread(target=target, daemon=True, name=name).start()
 
 
-def _default_stops_reader(project_dir: Path) -> tuple[UndecodedRung, ...]:
+def _default_stops_reader(project_dir: Path) -> tuple[ProgramStop, ...]:
     from .services.program_stops import read_program_stops
 
     return read_program_stops(project_dir)
@@ -275,7 +275,7 @@ def _default_stops_reader(project_dir: Path) -> tuple[UndecodedRung, ...]:
 class _StopsReading:
     """Where the program in ``src/plc`` stops, as one read of the source found it."""
 
-    rungs: tuple[UndecodedRung, ...]
+    rungs: tuple[ProgramStop, ...]
     #: A snapshot of ``src/plc`` taken just before the read, or None if the read failed or the
     #: snapshot could not be taken
     source: PlcSourceWatch | None
@@ -294,7 +294,7 @@ class _StopsRead:
 
     def __init__(
         self,
-        reader: Callable[[Path], tuple[UndecodedRung, ...]],
+        reader: Callable[[Path], tuple[ProgramStop, ...]],
         project_dir: Path,
         earlier: _StopsReading | None = None,
     ) -> None:
@@ -306,7 +306,7 @@ class _StopsRead:
 
     def _run(
         self,
-        reader: Callable[[Path], tuple[UndecodedRung, ...]],
+        reader: Callable[[Path], tuple[ProgramStop, ...]],
         project_dir: Path,
         earlier: _StopsReading | None,
     ) -> None:
@@ -593,7 +593,7 @@ class SimulationSession:
         modbus_factory: Callable[..., Any] = _default_modbus_factory,
         layout_reader: Callable[[Path, Iterable[str]], PanelLayout] = _default_layout_reader,
         snapshot_reader: Callable[[Path], Mapping[str, PlcValue]] = _default_snapshot_reader,
-        stops_reader: Callable[[Path], tuple[UndecodedRung, ...]] = _default_stops_reader,
+        stops_reader: Callable[[Path], tuple[ProgramStop, ...]] = _default_stops_reader,
         run_background: Callable[[Callable[[], None], str], None] = _start_thread,
         run_serial: Callable[[Callable[[], None]], None] | None = None,
         send_command: Callable[[str, str], tuple[bool, str]] = _default_send_command,
@@ -640,9 +640,9 @@ class SimulationSession:
         self._program_generation = -1
         self._program_saves: int | None = None
         self._program_names: tuple[Mapping[str, int], Mapping[int, str]] | None = None
-        # The CLICK rungs that the running program holds as pyrung's undecoded() marker. The
-        # program stops at each one (stop_notice).
-        self._program_stops: tuple[UndecodedRung, ...] = ()
+        # The CLICK rungs that the running program holds as pyrung's undecoded() or as_drawn()
+        # marker. The program stops at each one (stop_notice).
+        self._program_stops: tuple[ProgramStop, ...] = ()
         # The last read of src/plc that succeeded. A write does not read again while src/plc
         # still matches the snapshot that this read took.
         self._stops_reading: _StopsReading | None = None
@@ -1027,10 +1027,12 @@ class SimulationSession:
 
     @property
     def stop_notice(self) -> str | None:
-        """The notice that the program stops at a rung that ClickNick could not read, or None.
+        """The notice that the program stops at a marker, or None.
 
-        The workspace holds pyrung's ``undecoded()`` marker in place of such a rung, and
-        pyrung leaves out every rung after it in the same program. The notice names each rung.
+        The workspace holds pyrung's ``undecoded()`` marker in place of a rung that ClickNick
+        could not read, and ``as_drawn()`` in place of a rung that CLICK's Syntax Check
+        refuses. pyrung leaves out every rung after a marker in the same program. The notice
+        names each rung. For an ``as_drawn()`` rung it also gives CLICK's reason and error.
         A launch and a write that goes through read the markers from the ``src/plc`` that
         pyrung loads (``read_program_stops``), so a hand edit of the markers counts. If that
         read fails, the notice names the rungs that ClickNick found before (``_adopt_stops``).
@@ -1777,10 +1779,10 @@ class SimulationSession:
             self._message(notice, "progress")
         return changed
 
-    def _built_stops(self) -> tuple[UndecodedRung, ...]:
+    def _built_stops(self) -> tuple[ProgramStop, ...]:
         """Return the rungs that hold a marker in the latest build of CLICK's save."""
         analysis = self._get_analysis()
-        return analysis.undecoded_rungs if analysis is not None else ()
+        return analysis.program_stops if analysis is not None else ()
 
     def _refuse(self, text: str) -> None:
         """Say why a write or Restart did not happen. The simulation runs on as it was."""

@@ -199,6 +199,14 @@ To fix it, click the rung's number in CLICK to select it. Paste the rung again f
 
 In the workspace, `src/plc/` holds an `undecoded(...)` call in place of the rung. You can also write the rung's logic there in place of the call.
 
+## A rung that CLICK's Syntax Check refuses { #refused-rung }
+
+CLICK can save a rung that its Syntax Check refuses, such as a bridge. Check Program, the Simulator and the Address Editor's filters then work only up to that rung. Each one gives CLICK's reason, and the rung's program and number. If ClickNick cannot find the number, it says "a rung of" the program.
+
+To fix it, redraw the rung in CLICK until its Syntax Check passes, and save.
+
+In the workspace, `src/plc/` holds an `as_drawn(...)` call with the rung's rows in place of the rung. Review Changes writes it back as CLICK drew it.
+
 ## Share a copy without names { #export-stripped-project }
 
 **Help > Export Stripped Project...** saves a copy of the open project that you can share. Choose a parent folder. ClickNick writes the copy to a `stripped_project` folder inside it. That folder must be new or empty.
