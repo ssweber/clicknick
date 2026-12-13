@@ -4,6 +4,7 @@ Usage::
 
     clicknick-cli list                              # show active sessions
     clicknick-cli ping                              # connection state + status
+    clicknick-cli hardware                          # the PLC name, its modules and their I/O addresses
 
     # Inspect / edit (by pyrung tag name or CLICK address)
     clicknick-cli get ExampleTag                    # inspect a row

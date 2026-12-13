@@ -7,6 +7,7 @@ and trigger observer refreshes.
 Grammar (one command per connection)::
 
     ping                               -> liveness + connection state + status
+    hardware                           -> the PLC name, and each module with the addresses of its I/O
     get  <ID>                          -> show current row fields + dirty flag
     set  <ID> <field> <value...>       -> edit a field (appears as a staged change)
     unused <type-or-addr>... [count]   -> free address(es); one per hint
@@ -37,6 +38,8 @@ from ..services.annotation_service import AnnotationService
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    from pyclickplc import Module, ModuleIO
 
     from ..connection_session import ConnectionSession
     from ..data.address_store import AddressStore
@@ -372,6 +375,7 @@ _HELP_TEXT = """\
 connection:
   ping
   help
+  hardware                            -> the PLC name, and each module with the addresses of its I/O
 
 data:
   get <tag-or-addr>
@@ -449,6 +453,121 @@ def _format_help() -> str:
     return _HELP_TEXT.format(physical_options=cli_usage())
 
 
+_LOCATION_ORDER = {"cpu": 0, "slot": 1, "expansion": 2}
+
+
+def _span(addresses: tuple[str, ...]) -> str:
+    """Return "X001-X008" for a run of addresses, or the one address."""
+    return addresses[0] if len(addresses) == 1 else f"{addresses[0]}-{addresses[-1]}"
+
+
+def _channels(noun: str, channels: tuple[str | None, ...]) -> str:
+    """Return the DF address of each analog channel, with "-" for a channel that has none."""
+    plural = noun if len(channels) == 1 else f"{noun}s"
+    if not any(channels):
+        return f"{len(channels)} {plural}, no DF assigned"
+    return f"{plural} " + ", ".join(address or "-" for address in channels)
+
+
+def _io_addresses(io: ModuleIO) -> str:
+    """Return the addresses of *io*'s points, such as "X001-X008; Y001-Y006"."""
+    parts = [_span(points) for points in (io.inputs, io.outputs) if points]
+    if io.analog_inputs:
+        parts.append(_channels("analog input", io.analog_inputs))
+    if io.analog_outputs:
+        parts.append(_channels("analog output", io.analog_outputs))
+    return "; ".join(parts)
+
+
+def _io_counts(module: Module) -> str:
+    """Return the I/O counts of *module*, such as "8 inputs, 6 outputs"."""
+    counts = [
+        (module.discrete_inputs, "input"),
+        (module.discrete_outputs, "output"),
+        (module.analog_inputs, "analog input"),
+        (module.analog_outputs, "analog output"),
+    ]
+    return ", ".join(f"{n} {noun}{'' if n == 1 else 's'}" for n, noun in counts if n)
+
+
+def _position_label(location: str, position: int) -> str:
+    return "CPU" if location == "cpu" else f"{location} {position}"
+
+
+def _cmd_hardware(ctx: DispatchContext) -> str:
+    """Return the PLC name, then each installed module with the addresses of its I/O.
+
+    The modules come from CLICK's Project.ini, in physical order: the CPU, the option slots,
+    then the expansion positions.
+    """
+    from pyclickplc import read_io_layout, read_modules, read_plc_name
+
+    session = ctx.get_session()
+    if session is None:
+        raise ValueError("No CLICK window is connected. Connect ClickNick to the project first.")
+    try:
+        modules = read_modules(session.project_ini)
+        plc_name = read_plc_name(session.project_ini)
+    except (OSError, ValueError) as exc:
+        raise ValueError(
+            f"Could not read CLICK's Project.ini: {exc}. Save the project in CLICK, then run"
+            " hardware again."
+        ) from exc
+    try:
+        layout: tuple[ModuleIO, ...] | None = read_io_layout(session.project_ini)
+        layout_error = None
+    except ValueError as exc:
+        layout, layout_error = None, exc
+
+    entries: list[tuple[tuple[int, int], str]] = []
+    if layout is not None:
+        for io in layout:
+            label = _position_label(io.location, io.position)
+            if io.module.model == "C2-FILL":
+                # CLICK puts this cover in an option slot that holds no module.
+                line = f"{label}: empty (C2-FILL)"
+            else:
+                addresses = _io_addresses(io)
+                line = f"{label}: {io.module.model}" + (f" ({addresses})" if addresses else "")
+            entries.append(((_LOCATION_ORDER[io.location], io.position), line))
+    else:
+        known = [("cpu", 0, modules.cpu)] if modules.cpu else []
+        known += [("slot", n, m) for n, m in modules.slots.items()]
+        known += [("expansion", n, m) for n, m in modules.expansions.items()]
+        for location, position, module in known:
+            label = _position_label(location, position)
+            if module.model == "C2-FILL":
+                line = f"{label}: empty (C2-FILL)"
+            else:
+                counts = _io_counts(module)
+                line = f"{label}: {module.model}" + (f" ({counts})" if counts else "")
+            entries.append(((_LOCATION_ORDER[location], position), line))
+    for unknown in modules.unknown:
+        label = _position_label(unknown.location, unknown.position)
+        entries.append(
+            (
+                (_LOCATION_ORDER[unknown.location], unknown.position),
+                f"{label}: unknown module (ID {unknown.module_id})",
+            )
+        )
+
+    lines = [f"PLC name: {plc_name or '(none)'}"]
+    if modules.cpu is None and not any(u.location == "cpu" for u in modules.unknown):
+        lines.append("CPU: none in Project.ini")
+    lines += [line for _key, line in sorted(entries)]
+    if any(u.location == "cpu" for u in modules.unknown):
+        lines.append(
+            "ClickNick does not know this CPU, so it cannot tell how many option slots it has."
+            " The option slots are not listed."
+        )
+    if layout_error is not None:
+        lines.append(
+            f"Could not read the channel assignments: {layout_error}. These lines give counts,"
+            " not addresses."
+        )
+    return "\n".join(lines)
+
+
 def _no_addresses_reason(ctx: DispatchContext) -> str:
     """Say why ClickNick has no addresses loaded, and what to do.
 
@@ -505,6 +624,9 @@ def dispatch(ctx: DispatchContext, command: str) -> str:
         if project_status is not None:
             lines.append(f"status: {project_status}")
         return "\n".join(lines)
+
+    if verb == "hardware":
+        return _cmd_hardware(ctx)
 
     if verb == "prompt-save":
         if ctx.store is None or not ctx.store.has_unsaved_changes():

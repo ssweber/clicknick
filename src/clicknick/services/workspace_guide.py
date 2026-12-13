@@ -73,6 +73,10 @@ open ClickNick and connect it. Then run the command again.
 `clicknick-cli help` lists every command. ClickNick's help is at
 https://pyrung.com/clicknick/help/.
 
+`clicknick-cli hardware` names the PLC, its CPU, and the module in each option
+slot and expansion position, with the addresses of their inputs and outputs. Run
+it before you reason about which inputs and outputs exist.
+
 ## This folder
 """
 
