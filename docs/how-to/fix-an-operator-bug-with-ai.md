@@ -57,6 +57,10 @@ You do this once for each project. The next time you open the project, ClickNick
 
 ClickNick copies the data file and your note into the workspace's `tests/data/` folder, and puts the prompt for the agent on your clipboard.
 
+![The Simulator's CPU and first I/O card, with the inputs from the PLC data switched on](../assets/fix-bug-03-simulator.png)
+
+*The Simulator, started from the PLC's data.*
+
 ## 5. Start the agent and paste the prompt
 
 Open a terminal in the workspace folder and start the agent there.
