@@ -2,7 +2,7 @@
 
 The Simulator's **PLC Data...** opens this dialog for a file from outside a durable
 workspace. **Save** copies the file into the workspace's ``tests/data/`` with a note beside
-it, then loads the copy. **Save and copy prompt for AI** also puts the kind's prompt on the
+it, then loads the copy. **Save and copy prompt** also puts the kind's prompt on the
 clipboard. **Load without saving**, Esc or closing the window loads the picked file where it is, without
 saving it. ``services/saved_states.py`` holds the file names, the copy, the note and the
 prompts.
@@ -111,7 +111,7 @@ class SaveStateDialog(tk.Toplevel):
             side=tk.RIGHT
         )
         self._prompt_button = ttk.Button(
-            buttons, text="Save and copy prompt for AI", command=lambda: self.save(copy=True)
+            buttons, text="Save and copy prompt", command=lambda: self.save(copy=True)
         )
         self._save_button = ttk.Button(buttons, text="Save", command=self.save)
         self._save_button.pack(side=tk.RIGHT, padx=(0, 6))
@@ -127,7 +127,7 @@ class SaveStateDialog(tk.Toplevel):
 
     @property
     def offers_prompt(self) -> bool:
-        """Whether the dialog shows Save and copy prompt for AI."""
+        """Whether the dialog shows Save and copy prompt."""
         return bool(self._prompt_button.winfo_manager())
 
     def _on_kind_changed(self) -> None:

@@ -51,7 +51,7 @@ You do this once for each project. The next time you open the project, ClickNick
 1. In ClickNick, click **Simulate**. In the Simulator, choose **PLC Data... > Browse...** and pick the data file on the stick.
 2. ClickNick asks what this state is. Choose **Bug** and give it a short name.
 3. Type the operator's report as the note, in their words.
-4. Click **Save and copy prompt for AI**.
+4. Click **Save and copy prompt**.
 
 ![The Save machine state dialog with Bug selected, a name, the date from the file and the operator's report](../assets/fix-bug-03-save-state.png)
 
@@ -73,7 +73,7 @@ Paste the prompt with <kbd>Ctrl</kbd>+<kbd>V</kbd>. It asks the agent to find th
 ```text
 An operator reported a bug. Their report is in
 tests/data/2026-12-13-bug-large-box-not-diverted-after-power-cut.md, and the machine's
-state at the stop is the .csv beside it, loaded in the Simulator.
+state is the .csv beside it, loaded in the Simulator.
 
 1. Reproduce it in the simulation. Tell me which rungs cause it and why.
 2. Write a pytest in tests/ that fails because of this bug. Start it from the
