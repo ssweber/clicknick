@@ -38,7 +38,7 @@ Put all three on the stick.
 ## 2. Open the project at your desk
 
 1. Open the `.ckp` in CLICK Programming Software and save it once.
-2. Start ClickNick. It connects to the open project.
+2. Start ClickNick.
 
 ## 3. Create a permanent workspace
 
@@ -54,8 +54,6 @@ You do this once for each project. The next time you open the project, ClickNick
 4. Click **Save and copy prompt**.
 
 ![The Save machine state dialog with Bug selected, a name, the date from the file and the operator's report](../assets/fix-bug-03-save-state.png)
-
-ClickNick copies the data file and your note into the workspace's `tests/data/` folder, and puts the prompt for the agent on your clipboard.
 
 ![The Simulator's CPU and first I/O card, with the inputs from the PLC data switched on](../assets/fix-bug-03-simulator.png)
 
@@ -115,7 +113,7 @@ Ask for the next fix only after the agent has finished the current one. Give eac
 
 ## 8. Review each rung and paste it into CLICK
 
-**Review Changes** shows CLICK's rungs on the left and the agent's on the right. Changes are red on the left and green on the right.
+**Review Changes** shows CLICK's rungs on the left and the agent's on the right.
 
 1. **Tags first.** If the **Tags** step isn't **Synced**, check the new or changed tags and click **Sync**, so the pasted rungs show their nicknames.
 
@@ -130,16 +128,16 @@ Ask for the next fix only after the agent has finished the current one. Give eac
     *The second fix: a `Running` contact on rung 10, so the diverter timer waits until someone presses Start.*
 
 3. **In CLICK, insert an empty rung, or select the rungs you're replacing** by clicking their numbers on the left.
-4. **Press <kbd>Ctrl</kbd>+<kbd>C</kbd>.** ClickNick checks what you copied. When it matches, ClickNick puts the new rungs on the clipboard. When it doesn't, **Review Changes** says what you copied, and nothing is on the clipboard to paste.
+4. **Press <kbd>Ctrl</kbd>+<kbd>C</kbd>.** ClickNick checks what you copied.
 
     ![CLICK's ladder with rung 10 selected and ClickNick's strip saying the selection matches](../assets/fix-bug-06-click-strip.png)
 
-5. **Press <kbd>Ctrl</kbd>+<kbd>V</kbd>** in CLICK and wait for the rungs to appear.
+5. **Press <kbd>Ctrl</kbd>+<kbd>V</kbd>** in CLICK.
 6. Click **Next** and work down the program in order.
 
-To leave a difference out, choose **Keep as is** on the left pane before you click **Next**. CLICK keeps what it has there.
+To leave a difference out, choose **Keep as is** on the left pane before you click **Next**.
 
-When you've pasted everything, save in CLICK. **Review Changes** closes when the project matches the proposed changes. Then run the tests again with `uv run pytest`. The save rebuilt `src/plc/` from CLICK, so this time the tests check what's in the project.
+When you've pasted everything, save in CLICK. Then run the tests again with `uv run pytest`. The save rebuilt `src/plc/` from CLICK, so this time the tests check what's in the project.
 
 ## 9. Take it back to the machine
 
