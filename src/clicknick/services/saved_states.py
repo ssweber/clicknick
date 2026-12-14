@@ -49,7 +49,7 @@ class StateKind:
 BUG_PROMPT = """\
 An operator reported a bug. Their report is in
 {note}, and the machine's
-state at the stop is the .csv beside it, loaded in the Simulator.
+state is the .csv beside it, loaded in the Simulator.
 
 1. Reproduce it in the simulation. Tell me which rungs cause it and why.
 2. Write a pytest in tests/ that fails because of this bug. Start it from the

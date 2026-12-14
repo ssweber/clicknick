@@ -246,7 +246,7 @@ def test_the_bug_prompt_names_the_note_and_is_the_specs_text(tmp_path):
     assert prompt_for(BUG, workspace, files) == (
         "An operator reported a bug. Their report is in\n"
         "tests/data/2026-12-09-bug-infeed-stuck-after-jam-reset.md, and the machine's\n"
-        "state at the stop is the .csv beside it, loaded in the Simulator.\n"
+        "state is the .csv beside it, loaded in the Simulator.\n"
         "\n"
         "1. Reproduce it in the simulation. Tell me which rungs cause it and why.\n"
         "2. Write a pytest in tests/ that fails because of this bug. Start it from the\n"

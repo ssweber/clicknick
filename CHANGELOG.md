@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **Save machine state's button is now Save and copy prompt.** It was Save and copy prompt for AI. The Bug prompt that it copies now calls the `.csv` "the machine's state". 0.30.0 called it "the machine's state at the stop".
+
 ## v0.30.0 (2026-12-13)
 
 This release is about fixing bugs with ClickNick. [How-to: fix an operator-reported bug with an AI agent](https://pyrung.com/clicknick/how-to/fix-an-operator-bug-with-ai/) walks through the whole loop. What's new for it:
