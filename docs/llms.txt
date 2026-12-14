@@ -15,7 +15,7 @@ ClickNick is a free, local Windows application. It adds nickname autocomplete, p
 - [Product tour: readable history](tour/readable-history/)
 - [Product tour: engineering workspace](tour/engineering-workspace/)
 - [Product tour: AI in a workspace you can check](tour/ai-in-the-workspace/)
-- [How-to: fix an operator-reported bug with an AI agent](how-to/fix-an-operator-bug-with-ai/)
+- [How-to: fix a CLICK PLC bug using AI](how-to/fix-a-click-plc-bug-using-ai/)
 - [Editing tools: Address Editor, Tag Browser, Data View builder](editing/)
 - [Help](help/)
 

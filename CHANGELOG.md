@@ -14,7 +14,7 @@
 
 ## v0.30.0 (2026-12-13)
 
-This release is about fixing bugs with ClickNick. [How-to: fix an operator-reported bug with an AI agent](https://pyrung.com/clicknick/how-to/fix-an-operator-bug-with-ai/) walks through the whole loop. What's new for it:
+This release is about fixing bugs with ClickNick. [How-to: fix a CLICK PLC bug using AI](https://pyrung.com/clicknick/how-to/fix-a-click-plc-bug-using-ai/) walks through the whole loop. What's new for it:
 
 - **Save the stop as a Bug.** The Simulator keeps each PLC data file you load as a Bug, Startup or Recipe state, and copies a prompt that asks your AI assistant for a failing test before a fix.
 - **Workspaces that last.** One folder for the workspaces of all your PLCs, and Move or Rename for each one.
