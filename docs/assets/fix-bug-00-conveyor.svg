@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 270" width="760" height="270" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="13">
+  <title>The ClickConveyor sorter from above, with the large box under the size sensor when the power was cut</title>
+  <rect x="0" y="0" width="760" height="270" fill="#ffffff"/>
+
+  <!-- Belt, top view, running left to right -->
+  <rect x="40" y="110" width="600" height="60" fill="#d9d9d9" stroke="#555" stroke-width="1.5"/>
+  <g fill="none" stroke="#9a9a9a" stroke-width="2">
+    <path d="M70 125 l10 15 l-10 15"/>
+    <path d="M160 125 l10 15 l-10 15"/>
+    <path d="M360 125 l10 15 l-10 15"/>
+    <path d="M540 125 l10 15 l-10 15"/>
+  </g>
+
+  <!-- Entry sensor -->
+  <rect x="112" y="92" width="16" height="16" fill="#555"/>
+  <line x1="120" y1="108" x2="120" y2="172" stroke="#c0392b" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="120" y="82" text-anchor="middle" fill="#222">Entry sensor</text>
+
+  <!-- Size sensor -->
+  <rect x="252" y="92" width="16" height="16" fill="#555"/>
+  <line x1="260" y1="108" x2="260" y2="172" stroke="#c0392b" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="260" y="82" text-anchor="middle" fill="#222">Size sensor</text>
+
+  <!-- The large box, under the size sensor -->
+  <rect x="226" y="117" width="68" height="46" rx="2" fill="#e8a33d" stroke="#8a5a14" stroke-width="1.5"/>
+  <text x="260" y="145" text-anchor="middle" fill="#3b2506" font-weight="600">Large box</text>
+
+  <!-- Power cut -->
+  <path d="M318 18 l-14 26 h11 l-9 24 l22 -32 h-11 l9 -18 z" fill="#f1c40f" stroke="#8a6d00" stroke-width="1.2"/>
+  <text x="340" y="38" fill="#222" font-weight="600">Power cut while the box was here</text>
+
+  <!-- Diverter -->
+  <rect x="430" y="88" width="50" height="20" fill="#7f8c8d" stroke="#444" stroke-width="1.2"/>
+  <text x="455" y="82" text-anchor="middle" fill="#222">Diverter</text>
+  <path d="M455 114 v58" stroke="#444" stroke-width="2" fill="none" stroke-dasharray="5 3"/>
+  <path d="M448 166 l7 10 l7 -10 z" fill="#444"/>
+
+  <!-- Bins -->
+  <rect x="415" y="190" width="80" height="50" fill="#f4f4f4" stroke="#555" stroke-width="1.5"/>
+  <text x="455" y="220" text-anchor="middle" fill="#222">Large boxes</text>
+  <rect x="650" y="110" width="90" height="60" fill="#f4f4f4" stroke="#555" stroke-width="1.5"/>
+  <text x="695" y="137" text-anchor="middle" fill="#222">Small boxes</text>
+  <text x="695" y="154" text-anchor="middle" fill="#222">(straight on)</text>
+</svg>
