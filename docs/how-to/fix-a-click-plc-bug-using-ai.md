@@ -1,11 +1,11 @@
-# Fix an operator-reported bug with an AI agent
+# Fix a CLICK PLC bug using AI
 
-An operator reports the machine doing something it shouldn't. With this workflow, you find and fix the bug faster, and with more confidence that you got it right. This page takes one such bug from the machine to a fix in CLICK:
+A step-by-step how-to, from an operator's report to a tested fix in CLICK. With this workflow, you find and fix the bug faster, and with more confidence that you got it right:
 
 - [Save the PLC's data and the project at the machine](#1-save-the-plcs-data-and-the-project-at-the-machine)
 - [Open the project at your desk](#2-open-the-project-at-your-desk) and [create a permanent workspace](#3-create-a-permanent-workspace)
 - [Load the PLC's data in the Simulator and save it as a bug](#4-load-the-plcs-data-and-save-it-as-a-bug)
-- [Give the agent the prompt](#5-start-the-agent-and-paste-the-prompt), [check that it found the cause](#6-check-the-cause-before-you-look-at-the-fix) and [let it propose a fix](#7-let-it-propose-the-fix)
+- [Give the agent the prompt](#5-start-the-agent-and-paste-the-prompt), [check how it traced the bug](#6-check-how-the-agent-traced-the-bug) and [let it fix the logic](#7-let-it-fix-the-logic)
 - [Review each changed rung and paste it into CLICK](#8-review-each-rung-and-paste-it-into-click)
 - [Load the fixed project into the PLC](#9-take-it-back-to-the-machine)
 
@@ -89,16 +89,14 @@ state is the .csv beside it, loaded in the Simulator.
 
 The prompt is the whole workflow, so read it before you press <kbd>Enter</kbd>.
 
-## 6. Check the cause before you look at the fix
+## 6. Check how the agent traced the bug
 
-The agent makes the bug happen in the Simulator, finds the rungs that cause it, and writes a test that fails. When it reports back, check two things:
+The agent simulates the bug. It runs the program from the PLC's data, does what the operator did, and traces the logic back to the rungs that cause it. Then it writes a test that fails the same way. A test is a short script that sets up the machine, runs scans and checks an output. When the agent reports back, check two things:
 
 - **The cause fits what the operator saw.** Here, it should explain why the diverter didn't fire.
-- **The test fails for the right reason.** Run it yourself with `uv run pytest`. Read the test. It should start from the PLC's data, do what the operator did, and check what the operator expected.
+- **The test fails for the right reason.** Run it yourself with `uv run pytest`. It should start from the PLC's data, do what the operator did, and check what the operator expected.
 
-If either one is off, say so and let it try again.
-
-In our run, the agent's explanation, trimmed:
+In our example, the agent's trace, trimmed:
 
 ```text
 - State (DS5) is retentive and IsLarge (C2) is not.
@@ -107,11 +105,11 @@ In our run, the agent's explanation, trimmed:
 - R13 needs IsLarge to drive the diverter, so the diverter stays off.
 ```
 
-## 7. Let it propose the fix
+## 7. Let it fix the logic
 
-The agent changes the program until the new test passes and the old ones still pass. Then it opens **Review Changes** in ClickNick.
+The agent changes the ladder until the new test passes and every earlier test still passes. Then it opens **Review Changes** in ClickNick.
 
-In our run, the fix was a tag setting, not a rung. The agent made `IsLarge` retentive, like `State`. It also found a problem with the diverter timer and asked before it fixed that one.
+In our example, the fix wasn't a rung at all. The agent made `IsLarge` retentive, like `State`. It also found a problem with the diverter timer and asked before it fixed that one.
 
 Ask for the next fix only after the agent has finished the current one. Give each fix its own failing test.
 
