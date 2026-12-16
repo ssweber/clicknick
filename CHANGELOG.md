@@ -10,7 +10,7 @@
 
 ### Changed
 
-- **Do each Review Changes step from CLICK.** The strip on CLICK's ladder shows every step that you do in CLICK: a replace, an add or a delete. It always says the step, such as `2/3 · Main Program · R4–R6 · Click R4's number, Shift+Down to R6 · Ctrl+V`, and ends with a **Next ▸** button. In 0.30.0, the strip showed only while a step waited for <kbd>Ctrl</kbd>+<kbd>C</kbd>, and it had no buttons.
+- **Do each Review Changes step from CLICK.** The strip on CLICK's ladder shows every step that you do in CLICK: a replace, an add or a delete. It always says the step, such as `2/3 · Main Program · Select [4]–[6] · [Ctrl+V]`, and ends with a **Next ▸** button. In 0.30.0, the strip showed only while a step waited for <kbd>Ctrl</kbd>+<kbd>C</kbd>, and it had no buttons.
 - **A step puts its new rungs on the clipboard as it opens.** Select the rungs in CLICK and press <kbd>Ctrl</kbd>+<kbd>V</kbd>. The <kbd>Ctrl</kbd>+<kbd>C</kbd> check is still there if you want it. A step whose paste would erase a comment that ClickNick could not read still asks first.
 - **Copy is now Load rungs**, on the card and on the strip. It reads **Load rung** when the step pastes one rung. It puts the new rungs on the clipboard again, after you copied something else. It turns blue once the clipboard no longer holds them. "Copy" now means only <kbd>Ctrl</kbd>+<kbd>C</kbd> in CLICK. **Copy Diff** keeps its name.
 - **Save machine state's button is now Save and copy prompt.** It was Save and copy prompt for AI. The Bug prompt that it copies now calls the `.csv` "the machine's state". 0.30.0 called it "the machine's state at the stop".

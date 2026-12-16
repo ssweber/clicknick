@@ -9,6 +9,7 @@ place.
 
 from __future__ import annotations
 
+import re
 import tkinter as tk
 from collections.abc import Callable
 from dataclasses import replace
@@ -25,6 +26,10 @@ from ..detection.ladder_grid import (
     find_ladder_grids,
 )
 from ..services.review_strip import (
+    KEY_CLOSE,
+    KEY_OPEN,
+    RUNG_CLOSE,
+    RUNG_OPEN,
     ClickStep,
     GridMeasure,
     Room,
@@ -52,6 +57,15 @@ _PAD = 6
 # The space beside a button's label, and between two buttons, in pixels at 96 DPI
 _BUTTON_PAD = 6
 _BUTTON_GAP = 3
+# The space beside a key or a rung number in its box, in pixels at 96 DPI
+_BOX_PAD = 2
+# A key or a rung number in a text of the strip, such as ⟦Ctrl+V⟧ or ⟪19⟫
+_MARKED = re.compile(
+    f"({KEY_OPEN}[^{KEY_CLOSE}]*{KEY_CLOSE}|{RUNG_OPEN}[^{RUNG_CLOSE}]*{RUNG_CLOSE})"
+)
+# The outline of a key. A key is flat and not bold, so that it does not look like the strip's
+# buttons, which a user can click.
+_KEY_LINE = "#8c959f"
 _SMALLEST_FONT = 6
 # The background, the text and the border of the main button and the second button
 _MAIN_BUTTON = ("#2f6fd0", "#ffffff", "#2b5fa8")
@@ -117,7 +131,8 @@ class ClickStrip:
         self._top: tk.Toplevel | None = None
         self._frame: tk.Frame | None = None
         self._mark: tk.Label | None = None
-        self._text: tk.Label | None = None
+        # Holds the text: a label for each run of words, and a box for each rung number
+        self._text: tk.Frame | None = None
         self._font: tkfont.Font | None = None
         # The buttons' font: the strip's font in bold
         self._bold: tkfont.Font | None = None
@@ -285,7 +300,21 @@ class ClickStrip:
         """Return the width of the strip that shows *mark* and *text*, with its border."""
         pad = round(_PAD * self._scale())
         marked = font.measure(f"{mark} ") if mark else 0
-        return 2 + 2 * pad + marked + font.measure(text)
+        return 2 + 2 * pad + marked + self._text_width(font, text)
+
+    def _text_width(self, font: tkfont.Font, text: str) -> int:
+        """Return the width of *text*, with each key and rung number in its box."""
+        assert self._bold is not None
+        pad = round(_BOX_PAD * self._scale())
+        width = 0
+        for part in _MARKED.split(text):
+            if part[:1] == KEY_OPEN:
+                width += 2 + 2 * pad + font.measure(part[1:-1])
+            elif part[:1] == RUNG_OPEN:
+                width += 2 + 2 * pad + self._bold.measure(part[1:-1])
+            elif part:
+                width += font.measure(part)
+        return width
 
     def _button_widths(self, buttons: tuple[StripButton, ...]) -> list[int]:
         """Return the width of each of *buttons*, with its border."""
@@ -389,7 +418,7 @@ class ClickStrip:
         self._frame = tk.Frame(top)
         self._frame.pack(fill=tk.BOTH, expand=True, padx=1, pady=1)
         self._mark = tk.Label(self._frame, padx=0, pady=0, borderwidth=0)
-        self._text = tk.Label(self._frame, padx=0, pady=0, borderwidth=0, foreground=_TEXT)
+        self._text = tk.Frame(self._frame, borderwidth=0)
         self._top = top
         return top
 
@@ -481,7 +510,8 @@ class ClickStrip:
         top.configure(background=border)
         self._frame.configure(background=background, padx=pad)
         self._mark.configure(text=mark, foreground=colour, background=background, font=font)
-        self._text.configure(text=text, background=background, font=font)
+        self._text.configure(background=background)
+        self._fill(text, font, background, border)
         self._mark.pack_forget()
         self._text.pack_forget()
         if mark:
@@ -496,6 +526,57 @@ class ClickStrip:
         top.update_idletasks()
         self._put_buttons(buttons, place, background)
         self._shown = (check, text, place)
+
+    def _fill(self, text: str, font: tkfont.Font, background: str, border: str) -> None:
+        """Show *text* in the strip.
+
+        Each key shows flat in a grey outline, so that it does not look like a button. Each rung
+        number shows in bold, in a box drawn in *border*.
+        """
+        assert self._text is not None and self._bold is not None
+        for child in self._text.winfo_children():
+            child.destroy()
+        pad = round(_BOX_PAD * self._scale())
+        for part in _MARKED.split(text):
+            if part[:1] == KEY_OPEN:
+                tk.Label(
+                    self._text,
+                    text=part[1:-1],
+                    font=font,
+                    foreground=_TEXT,
+                    background=background,
+                    borderwidth=0,
+                    padx=pad,
+                    pady=0,
+                    highlightthickness=1,
+                    highlightbackground=_KEY_LINE,
+                    highlightcolor=_KEY_LINE,
+                ).pack(side=tk.LEFT, fill=tk.Y)
+            elif part[:1] == RUNG_OPEN:
+                tk.Label(
+                    self._text,
+                    text=part[1:-1],
+                    font=self._bold,
+                    foreground=_TEXT,
+                    background=background,
+                    borderwidth=0,
+                    padx=pad,
+                    pady=0,
+                    highlightthickness=1,
+                    highlightbackground=border,
+                    highlightcolor=border,
+                ).pack(side=tk.LEFT, fill=tk.Y)
+            elif part:
+                tk.Label(
+                    self._text,
+                    text=part,
+                    font=font,
+                    foreground=_TEXT,
+                    background=background,
+                    borderwidth=0,
+                    padx=0,
+                    pady=0,
+                ).pack(side=tk.LEFT)
 
     def _hide(self) -> None:
         if self._shown is None:

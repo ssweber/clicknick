@@ -50,7 +50,16 @@ from ..ladder.program import (
 from ..models.address_row import AddressRow
 from ..services.copy_check import Outcome, check_copy
 from ..services.nickname_staging import NicknamePlan, plan_nicknames, stage_nicknames
-from ..services.review_strip import ClickStep, First, Load, StepKind, click_program, load_label
+from ..services.review_strip import (
+    ClickStep,
+    First,
+    Load,
+    StepKind,
+    click_program,
+    key,
+    load_label,
+    rung,
+)
 from ..services.rung_diff import (
     IGNORE_COMMENT_SPACING,
     WORKSPACE_SOURCE,
@@ -95,8 +104,6 @@ from .review_step_card import (
     StepCard,
     StepCardView,
     first_sentence,
-    key,
-    rung,
 )
 from .rung_panes import KEEP_AS_IS, USE_CHANGE, PanesContent, RungPanesView
 

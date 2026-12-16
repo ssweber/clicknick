@@ -7,7 +7,7 @@ from collections.abc import Callable, Sequence
 
 from ..ladder.clipboard import clipboard_sequence, holds_click_rungs, holds_own_copy
 from ..services.copy_check import CopyCheck, Outcome
-from .review_step_card import key, rung
+from ..services.review_strip import key, rung
 
 # How often the watch reads the clipboard's change count while a step waits
 _INTERVAL_MS = 200

@@ -44,6 +44,14 @@ LETTER_ROW = 18
 AF_COLUMN = 121
 # The gap that the strip leaves before the AF column
 _AF_GAP = 4
+# A text of the strip or the card marks a key as ⟦Ctrl+V⟧ and a rung number as ⟪19⟫. Each draws
+# a key as a key, and a rung number as a box like the rung's number in CLICK's rung-number column.
+KEY_OPEN, KEY_CLOSE = "⟦", "⟧"
+RUNG_OPEN, RUNG_CLOSE = "⟪", "⟫"
+# The strip starts this many pixels right of the rung-number column. GridMeasure finds the column's
+# edge by reading the pixel just right of the rail, and the screen capture shows the strip, though it
+# is a layered window. On that pixel, the strip would move the edge that it is placed by.
+_NUMBER_GAP = 1
 
 # A pixel is as dark as CLICK's lines when its blue, green and red add up to less than this
 _DARK = 600
@@ -214,42 +222,59 @@ def _short(program: str) -> str:
     return program
 
 
-def _rungs(step: ClickStep) -> str:
-    """Name the rungs of the step as CLICK numbers them, such as ``R5–R8`` or ``R5``."""
+def key(name: str) -> str:
+    """Return *name*, such as ``Ctrl+V``, marked to show as a key."""
+    return f"{KEY_OPEN}{name}{KEY_CLOSE}"
+
+
+def rung(number: int) -> str:
+    """Return *number* marked to show as a box, like CLICK's rung number."""
+    return f"{RUNG_OPEN}{number}{RUNG_CLOSE}"
+
+
+def _boxes(step: ClickStep) -> str:
+    """Return the step's rung numbers as boxes: ``⟪5⟫``, ``⟪5⟫⟪6⟫``, or ``⟪5⟫–⟪8⟫`` for more."""
     if step.first == step.last:
-        return f"R{step.first}"
-    return f"R{step.first}–R{step.last}"
+        return rung(step.first)
+    if step.last == step.first + 1:
+        return f"{rung(step.first)}{rung(step.last)}"
+    return f"{rung(step.first)}–{rung(step.last)}"
 
 
 def _key(step: ClickStep) -> str:
     """Return the key that does the step in CLICK."""
-    return "Delete" if step.kind == "delete" else "Ctrl+V"
+    return key("Delete" if step.kind == "delete" else "Ctrl+V")
 
 
 def _select(step: ClickStep) -> str:
-    """Say how to select the step's rungs in CLICK, or how to add the empty rung to paste over.
+    """Say which rungs to select in CLICK, and for a step that adds rungs, where to insert.
 
-    The words follow the card's lines: a click on the rung's number, Shift+Down to the last
-    rung, and Insert with Before Cursor or After Cursor.
+    Each rung shows once. Select stands for the card's lines: a click on the rung's number,
+    Shift+Down to the last rung, and Insert with Before Cursor or After Cursor.
     """
-    if step.kind == "add":
-        if step.insert_at is None:
-            return f"Click R{step.first}'s number"
+    select = f"Select {_boxes(step)}"
+    if step.kind == "add" and step.insert_at is not None:
         where = "after" if step.insert_after else "before"
-        return f"Insert {where} R{step.insert_at}, click R{step.first}"
-    if step.first == step.last:
-        return f"Click R{step.first}'s number"
-    return f"Click R{step.first}'s number, Shift+Down to R{step.last}"
+        return f"Insert {where} {rung(step.insert_at)}{_SEP}{select}"
+    return select
+
+
+def _join(*parts: str) -> str:
+    return _SEP.join(part for part in parts if part)
 
 
 def _action(step: ClickStep) -> tuple[str, str]:
-    """Return what to do for *step*, in full and as a short key."""
+    """Return what to do for *step*, in full and as a short key.
+
+    A paste step names Ctrl+V only while the clipboard holds its rungs. Until then, the strip
+    says what to select, and Load rungs is its main button. The key is then empty.
+    """
     if step.first_in_clicknick == "delete":
         return "Click Delete… in ClickNick first", "Delete… in ClickNick"
+    if step.kind != "delete" and step.load == "main":
+        return _select(step), ""
     key = _key(step)
-    if step.first_in_clicknick == "load":
-        key = f"{load_label(step.new)}, then Ctrl+V"
-    return f"{_select(step)}{_SEP}{key}", key
+    return _join(_select(step), key), key
 
 
 def _unique(texts: Sequence[str]) -> tuple[str, ...]:
@@ -259,12 +284,13 @@ def _unique(texts: Sequence[str]) -> tuple[str, ...]:
 def strip_texts(step: ClickStep, *, check: str, result: str, shown: str) -> StripText:
     """Return what the strip says for *step*.
 
-    The strip always names the step, the program and the rungs. *check* and *result* are the
-    state of the Ctrl+C check and the short line that says what it found, with each box as its
-    word alone. *result* is empty until the check has a result, and after a match. A message of
-    ClickNick's never shows on the strip. *shown* is the title of the program window that
-    CLICK shows. If it is another program, the strip asks the user to open the step's program
-    first. The shorter texts leave out what to do first, and keep the rungs.
+    The strip names the step and its program, then says what to do, with each rung once.
+    *check* and *result* are the state of the Ctrl+C check and the short line that says what it
+    found, with each box as its word alone. *result* is empty until the check has a result, and
+    after a match. A message of ClickNick's never shows on the strip. *shown* is the title of
+    the program window that CLICK shows. If it is another program, the strip asks the user to
+    open the step's program first. The shorter texts drop the program's name, then the words,
+    and keep the rungs and the key.
     """
     head = f"{step.number}/{step.total}"
     program = step.program
@@ -281,18 +307,20 @@ def strip_texts(step: ClickStep, *, check: str, result: str, shown: str) -> Stri
             "",
         )
     action, key = _action(step)
+    boxes = _boxes(step)
     mark = check if check not in ("", "wait") else ""
     if mark == "match":
-        action = f"Selection matches{_SEP}{key}"
+        action = _join(f"{boxes} match", key)
     elif mark and result:
         action, key = result, "see ClickNick"
-    rungs = _rungs(step)
+    elif step.first_in_clicknick == "delete":
+        action = _join(boxes, action)
     texts = [
-        _SEP.join([head, program, rungs, action]),
-        _SEP.join([head, program, rungs, key]),
-        _SEP.join([head, program, rungs]),
-        _SEP.join([head, short, rungs]),
-        rungs,
+        _join(head, program, action),
+        _join(head, short, action),
+        _join(head, action),
+        _join(head, boxes, key),
+        _join(boxes, key),
     ]
     return StripText(_unique(texts), mark)
 
@@ -583,7 +611,7 @@ def strip_room(left: int, top: int, right: int, parts: GridParts) -> Room | None
     says where the grid's parts lie. The strip goes in the row of column letters, right of the
     rung-number column, and ends before the AF column.
     """
-    x = left + parts.number
+    x = left + parts.number + _NUMBER_GAP
     end = right - parts.af - _AF_GAP
     if end <= x:
         return None

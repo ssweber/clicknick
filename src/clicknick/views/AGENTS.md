@@ -561,13 +561,17 @@ stages them in the store instead.
   heading line draws, so the two always say the same thing. `strip_texts` in `services/review_strip.py`
   returns the texts that the strip can show, from the longest to the shortest. The strip shows the first one
   that fits left of its buttons. If none does, it shows only the buttons, and if they do not fit, it hides.
-- The strip always names the step: its number, the program, the rungs and what to do, such as
-  `2/3 · Main Program · R4–R6 · Click R4's number, Shift+Down to R6 · Ctrl+V`. A step that adds rungs names the
-  Insert, such as `Insert after R9, click R10`. A program with no rungs needs none. The shorter texts drop what
-  to do first, then the key, and always keep the rungs. A message of ClickNick's never takes the step's place.
-  A result of the Ctrl+C check shows as a mark and a short phrase in place of what to do. A step that must
-  first go through ClickNick says so: Load rungs when the load asks about a comment, and Delete… when the
-  delete asks (`ClickStep.first_in_clicknick`).
+- The strip names the step and the program, then says what to do with each rung once, such as
+  `2/3 · Main Program · Select [4]–[6] · [Ctrl+V]`. "Select" stands for the card's click on the rung's number
+  and Shift+Down. A step that adds rungs names the Insert first, such as `Insert after [9] · Select [10]`. A
+  program with no rungs needs none. The texts mark each rung number and key (`rung`, `key`), and the strip
+  draws them as boxes. A key is flat, in a grey outline and not bold, so that it does not look like
+  one of the strip's buttons. The shorter texts drop the program's name, then the words, and
+  always keep the rungs and the key. A message of ClickNick's never takes the step's place. A result of the
+  Ctrl+C check shows as a mark and a short phrase in place of what to do. A step that pastes
+  names Ctrl+V only while the clipboard holds its rungs. Until then, it names what to select, and Load rungs
+  is the main button. That includes a load that asks about a comment first. A delete that asks first says
+  to click Delete… in ClickNick (`ClickStep.first_in_clicknick`).
 - The buttons are **Next ▸** on every step while the card's Next is enabled, and **Load rungs** before it on a
   step that pastes (`strip_buttons`). Load rungs is white while the clipboard holds the step's rungs, and blue,
   the main button, once it does not. Next is then white. A press does what the card's button does now

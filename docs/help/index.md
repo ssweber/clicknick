@@ -122,7 +122,7 @@ While the Workspace group says **Clean** or **Unavailable**, **Review Changes** 
 
 - **The list** on the left shows each file as a card, with a grey line such as **15 rungs · 4 changed**. Click a card, or use the arrow keys, to choose a file. Drag the divider beside the list to make it wider or narrower.
 - **The bold line** at the top says what to do in CLICK at the current step. It starts with the mark of the <kbd>Ctrl</kbd>+<kbd>C</kbd> check.
-- **A strip on CLICK's ladder**, in the row of column letters, shows each step, such as `2/3 · Main Program · R4–R6 · Click R4's number, Shift+Down to R6 · Ctrl+V`. Its **Next ▸** button does what **Next** does, so you can do a whole step in CLICK. On a step that pastes, **Load rungs** puts the new rungs on the clipboard again.
+- **A strip on CLICK's ladder**, in the row of column letters, shows each step, such as `2/3 · Main Program · Select [4]–[6] · [Ctrl+V]`. Its **Next ▸** button does what **Next** does, so you can do a whole step in CLICK. On a step that pastes, **Load rungs** puts the new rungs on the clipboard again.
 - **The panes** sit under the bold line, side by side. **In CLICK now** on the left shows CLICK's rungs, with CLICK's nicknames. **After the paste** on the right shows the rungs that replace them, with the nicknames that you have after the paste. Each rung has the number that CLICK shows at that step.
 - **The toolbar** at the bottom holds **◀ Difference 1 of 3 ▶**, **Copy Diff** and the step's buttons. The blue button, at the bottom right, does the step.
 - **The full card** opens above the toolbar when you click **Steps ▴** or press <kbd>F1</kbd>. It says what to do as numbered lines.

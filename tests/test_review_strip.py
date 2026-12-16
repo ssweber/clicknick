@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import struct
 import zlib
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -32,13 +33,15 @@ from clicknick.services.review_strip import (
     strip_texts,
 )
 from clicknick.views.click_strip import ClickStrip
-from clicknick.views.review_step_card import StepCard
+from clicknick.views.review_step_card import StepCard, plain
 
 MAIN = ClickStep("Main Program", 2, 5, 5, 8)
 
 
 def _texts(step: ClickStep = MAIN, *, check: str = "wait", result: str = "", shown: str = ""):
-    return strip_texts(step, check=check, result=result, shown=shown or step.program)
+    """Return what the strip says, with each rung number's box as the number in brackets."""
+    said = strip_texts(step, check=check, result=result, shown=shown or step.program)
+    return replace(said, texts=tuple(plain(text) for text in said.texts))
 
 
 # ---------------------------------------------------------------------------
@@ -88,32 +91,35 @@ def test_a_title_that_is_the_program_comes_before_a_title_whose_stem_is() -> Non
     assert step_window(["Main Program", "Fill?"], "Fill") == 1
 
 
-def test_a_step_that_replaces_rungs_says_how_to_select_them_and_paste() -> None:
+def test_a_step_that_replaces_rungs_says_to_select_them_and_paste() -> None:
     said = _texts()
 
     assert said.check == ""
     assert said.texts == (
-        "2/5 · Main Program · R5–R8 · Click R5's number, Shift+Down to R8 · Ctrl+V",
-        "2/5 · Main Program · R5–R8 · Ctrl+V",
-        "2/5 · Main Program · R5–R8",
-        "2/5 · Main · R5–R8",
-        "R5–R8",
+        "2/5 · Main Program · Select [5]–[8] · [Ctrl+V]",
+        "2/5 · Main · Select [5]–[8] · [Ctrl+V]",
+        "2/5 · Select [5]–[8] · [Ctrl+V]",
+        "2/5 · [5]–[8] · [Ctrl+V]",
+        "[5]–[8] · [Ctrl+V]",
     )
 
 
-def test_one_rung_is_named_alone() -> None:
-    said = _texts(ClickStep("Main Program", 1, 1, 3, 3))
+@pytest.mark.parametrize(
+    ("first", "last", "boxes"),
+    [(3, 3, "[3]"), (15, 16, "[15][16]"), (5, 8, "[5]–[8]")],
+)
+def test_the_strip_names_each_rung_once(first: int, last: int, boxes: str) -> None:
+    said = _texts(ClickStep("Main Program", 1, 1, first, last))
 
-    assert said.texts[0] == "1/1 · Main Program · R3 · Click R3's number · Ctrl+V"
-    assert said.texts[-1] == "R3"
+    assert said.texts[0] == f"1/1 · Main Program · Select {boxes} · [Ctrl+V]"
 
 
 @pytest.mark.parametrize(
     ("insert_at", "after", "select"),
     [
-        (9, True, "Insert after R9, click R10"),
-        (10, False, "Insert before R10, click R10"),
-        (None, True, "Click R10's number"),  # A program with no rungs has one empty rung
+        (9, True, "Insert after [9] · Select [10]"),
+        (10, False, "Insert before [10] · Select [10]"),
+        (None, True, "Select [10]"),  # A program with no rungs has one empty rung
     ],
 )
 def test_a_step_that_adds_rungs_says_where_to_insert_the_empty_rung(
@@ -123,68 +129,63 @@ def test_a_step_that_adds_rungs_says_where_to_insert_the_empty_rung(
         "Main Program", 2, 3, 10, 10, kind="add", insert_at=insert_at, insert_after=after
     )
 
-    assert _texts(step).texts[0] == f"2/3 · Main Program · R10 · {select} · Ctrl+V"
+    assert _texts(step).texts[0] == f"2/3 · Main Program · {select} · [Ctrl+V]"
 
 
 def test_a_step_that_deletes_rungs_ends_with_the_delete() -> None:
     said = _texts(ClickStep("Main Program", 3, 3, 14, 16, kind="delete"))
 
-    assert said.texts[:2] == (
-        "3/3 · Main Program · R14–R16 · Click R14's number, Shift+Down to R16 · Delete",
-        "3/3 · Main Program · R14–R16 · Delete",
-    )
+    assert said.texts[0] == "3/3 · Main Program · Select [14]–[16] · [Delete]"
+    assert said.texts[-1] == "[14]–[16] · [Delete]"
 
 
-def test_a_load_that_asks_first_says_to_load_the_rungs_before_the_paste() -> None:
-    said = _texts(ClickStep("Main Program", 2, 5, 5, 8, first_in_clicknick="load", load="main"))
+def test_a_paste_step_names_ctrl_v_only_while_its_rungs_are_loaded() -> None:
+    loaded = _texts(ClickStep("Main Program", 2, 5, 5, 8, load="alt"))
+    not_loaded = _texts(ClickStep("Main Program", 2, 5, 5, 8, load="main"))
 
-    assert said.texts[:2] == (
-        "2/5 · Main Program · R5–R8 · Click R5's number, Shift+Down to R8 · "
-        "Load rungs, then Ctrl+V",
-        "2/5 · Main Program · R5–R8 · Load rungs, then Ctrl+V",
-    )
+    assert loaded.texts[0] == "2/5 · Main Program · Select [5]–[8] · [Ctrl+V]"
+    assert not_loaded.texts[0] == "2/5 · Main Program · Select [5]–[8]"
+    assert not_loaded.texts[-1] == "[5]–[8]"
 
 
-def test_a_load_of_one_rung_names_the_rung_alone() -> None:
+def test_a_load_that_asks_first_names_no_ctrl_v() -> None:
     step = ClickStep("Main Program", 2, 5, 5, 5, first_in_clicknick="load", load="main", new=1)
 
-    assert _texts(step).texts[1] == "2/5 · Main Program · R5 · Load rung, then Ctrl+V"
+    assert not any("Ctrl+V" in text for text in _texts(step).texts)
 
 
 def test_a_delete_that_asks_first_sends_the_user_to_clicknick() -> None:
     step = ClickStep("Main Program", 2, 5, 5, 8, kind="delete", first_in_clicknick="delete")
 
-    assert _texts(step).texts[:2] == (
-        "2/5 · Main Program · R5–R8 · Click Delete… in ClickNick first",
-        "2/5 · Main Program · R5–R8 · Delete… in ClickNick",
-    )
+    said = _texts(step)
+
+    assert said.texts[0] == "2/5 · Main Program · [5]–[8] · Click Delete… in ClickNick first"
+    assert said.texts[-1] == "[5]–[8] · Delete… in ClickNick"
 
 
-@pytest.mark.parametrize(("kind", "key"), [("replace", "Ctrl+V"), ("delete", "Delete")])
+@pytest.mark.parametrize(("kind", "key"), [("replace", "[Ctrl+V]"), ("delete", "[Delete]")])
 def test_a_match_says_what_to_press(kind: str, key: str) -> None:
     step = ClickStep("Main Program", 2, 5, 5, 8, kind=kind)  # type: ignore[arg-type]
 
     said = _texts(step, check="match")
 
     assert said.check == "match"
-    assert said.texts[:2] == (
-        f"2/5 · Main Program · R5–R8 · Selection matches · {key}",
-        f"2/5 · Main Program · R5–R8 · {key}",
-    )
+    assert said.texts[0] == f"2/5 · Main Program · [5]–[8] match · {key}"
+    assert said.texts[-1] == f"[5]–[8] · {key}"
 
 
-def test_a_copy_that_differs_shows_the_result_after_the_step() -> None:
+def test_a_copy_that_differs_shows_the_result_in_place_of_what_to_do() -> None:
     result = "You copied rungs 4 to 8: one rung too many. Select rungs 5 to 8."
 
     said = _texts(check="differs", result=result)
 
     assert said.check == "differs"
     assert said.texts == (
-        f"2/5 · Main Program · R5–R8 · {result}",
-        "2/5 · Main Program · R5–R8 · see ClickNick",
-        "2/5 · Main Program · R5–R8",
-        "2/5 · Main · R5–R8",
-        "R5–R8",
+        f"2/5 · Main Program · {result}",
+        f"2/5 · Main · {result}",
+        f"2/5 · {result}",
+        "2/5 · [5]–[8] · see ClickNick",
+        "[5]–[8] · see ClickNick",
     )
 
 
@@ -195,7 +196,7 @@ def test_a_result_to_read_in_clicknick_sends_the_user_there_when_it_does_not_fit
     said = _texts(check=check, result="ClickNick cannot read this copy.")
 
     assert said.check == check
-    assert said.texts[1] == "2/5 · Main Program · R5–R8 · see ClickNick"
+    assert said.texts[-1] == "[5]–[8] · see ClickNick"
 
 
 def test_the_strip_marks_no_check_until_it_has_a_result() -> None:
@@ -218,8 +219,10 @@ def test_a_long_subroutine_name_is_cut_in_the_shorter_texts() -> None:
 
     said = _texts(step)
 
-    assert said.texts[2] == "1/1 · Fill_Tank_Sequence · R2"
-    assert said.texts[3] == "1/1 · Fill_Tank_S… · R2"
+    assert said.texts[:2] == (
+        "1/1 · Fill_Tank_Sequence · Select [2] · [Ctrl+V]",
+        "1/1 · Fill_Tank_S… · Select [2] · [Ctrl+V]",
+    )
 
 
 @pytest.mark.parametrize(
@@ -264,14 +267,16 @@ def test_the_first_text_that_fits_is_shown() -> None:
 def test_the_strip_goes_in_the_row_of_column_letters_right_of_the_rung_numbers() -> None:
     room = strip_room(293, 232, 293 + 1148, parts_at(1.0))
 
-    assert room == Room(293 + NUMBER_COLUMN, 232, 1148 - NUMBER_COLUMN - AF_COLUMN - 4, LETTER_ROW)
+    assert room == Room(
+        293 + NUMBER_COLUMN + 1, 232, 1148 - NUMBER_COLUMN - 1 - AF_COLUMN - 4, LETTER_ROW
+    )
 
 
 def test_the_place_of_the_strip_grows_with_the_display_scale() -> None:
     room = strip_room(0, 0, 1000, parts_at(1.5))
 
     assert room is not None
-    assert (room.x, room.height) == (round(NUMBER_COLUMN * 1.5), round(LETTER_ROW * 1.5))
+    assert (room.x, room.height) == (round(NUMBER_COLUMN * 1.5) + 1, round(LETTER_ROW * 1.5))
     assert room.x + room.width == 1000 - round(AF_COLUMN * 1.5) - 4
 
 
@@ -671,8 +676,8 @@ def test_the_strip_shows_the_longest_text_that_fits_on_the_connected_window(
     assert strip.shown is not None
     check, text, place = strip.shown
     assert check == ""
-    assert text == "2/5 · Main Program · R5–R8 · Click R5's number, Shift+Down to R8 · Ctrl+V"
-    assert (place.x, place.y) == (300 + NUMBER_COLUMN, 200)
+    assert plain(text) == "2/5 · Main Program · Select [5]–[8] · [Ctrl+V]"
+    assert (place.x, place.y) == (300 + NUMBER_COLUMN + 1, 200)
     assert desktop.asked == [CLICK]
 
 
@@ -687,7 +692,7 @@ def test_a_narrow_grid_shortens_the_strip_rather_than_cover_the_af_column(
 
     assert strip.shown is not None
     _check, text, place = strip.shown
-    assert text != "2/5 · Main Program · R5–R8 · Click R5's number, Shift+Down to R8 · Ctrl+V"
+    assert plain(text) != "2/5 · Main Program · Select [5]–[8] · [Ctrl+V]"
     assert place.x + place.width <= desktop.grid.right - AF_COLUMN
 
 
@@ -695,7 +700,7 @@ def test_the_strip_follows_the_zoom_of_the_grid(strip, desktop: _Desktop) -> Non
     desktop.zoom = AT_100
     strip.show(CARD)
     assert strip.shown is not None
-    assert strip.shown[2].x == 300 + AT_100.number
+    assert strip.shown[2].x == 300 + AT_100.number + 1
 
     desktop.zoom = AT_150
     # The strip reads the grid's pixels at one tick in five
@@ -704,7 +709,7 @@ def test_the_strip_follows_the_zoom_of_the_grid(strip, desktop: _Desktop) -> Non
 
     assert strip.shown is not None
     _check, _text, place = strip.shown
-    assert (place.x, place.y, place.height) == (300 + AT_150.number, 200, AT_150.letters)
+    assert (place.x, place.y, place.height) == (300 + AT_150.number + 1, 200, AT_150.letters)
     assert place.x + place.width <= desktop.grid.right - AT_150.af - 4
 
 
@@ -715,7 +720,7 @@ def test_at_a_small_zoom_the_strip_is_taller_than_the_letter_row(strip, desktop:
 
     assert strip.shown is not None
     _check, _text, place = strip.shown
-    assert (place.x, place.y) == (300 + AT_50.number, 200)
+    assert (place.x, place.y) == (300 + AT_50.number + 1, 200)
     # The smallest font is taller than 7 pixels, the room inside the border
     assert place.height > AT_50.letters
     assert place.x + place.width <= desktop.grid.right - AT_50.af - 4
@@ -728,7 +733,7 @@ def test_the_strip_follows_the_grid(strip, desktop: _Desktop) -> None:
     strip.update()
 
     assert strip.shown is not None
-    assert (strip.shown[2].x, strip.shown[2].y) == (500 + NUMBER_COLUMN, 260)
+    assert (strip.shown[2].x, strip.shown[2].y) == (500 + NUMBER_COLUMN + 1, 260)
 
 
 def test_the_strip_goes_on_the_grid_of_the_steps_program_in_tiled_windows(
@@ -744,13 +749,13 @@ def test_the_strip_goes_on_the_grid_of_the_steps_program_in_tiled_windows(
 
     assert strip.shown is not None
     _check, text, place = strip.shown
-    assert text == "1/1 · sub1 · R3 · Click R3's number · Ctrl+V"
-    assert (place.x, place.y) == (301 + NUMBER_COLUMN, 263)
+    assert plain(text) == "1/1 · sub1 · Select [3] · [Ctrl+V]"
+    assert (place.x, place.y) == (301 + NUMBER_COLUMN + 1, 263)
 
     strip.show(CARD)
 
     assert strip.shown is not None
-    assert (strip.shown[2].x, strip.shown[2].y) == (301 + NUMBER_COLUMN, 610)
+    assert (strip.shown[2].x, strip.shown[2].y) == (301 + NUMBER_COLUMN + 1, 610)
 
 
 def test_with_no_window_of_the_steps_program_the_strip_asks_on_the_active_grid(
@@ -766,7 +771,7 @@ def test_with_no_window_of_the_steps_program_the_strip_asks_on_the_active_grid(
     assert strip.shown is not None
     check, text, place = strip.shown
     assert (check, text) == ("", "2/5 · Open Main Program first")
-    assert (place.x, place.y) == (301 + NUMBER_COLUMN, 263)
+    assert (place.x, place.y) == (301 + NUMBER_COLUMN + 1, 263)
 
 
 def test_a_program_behind_a_maximised_program_window_is_asked_for_on_the_shown_grid(
@@ -784,7 +789,7 @@ def test_a_program_behind_a_maximised_program_window_is_asked_for_on_the_shown_g
     assert strip.shown is not None
     check, text, place = strip.shown
     assert (check, text) == ("", "1/1 · Open sub1 first")
-    assert (place.x, place.y) == (301 + NUMBER_COLUMN, 263)
+    assert (place.x, place.y) == (301 + NUMBER_COLUMN + 1, 263)
 
 
 def test_a_cascaded_window_over_the_steps_grid_makes_the_strip_ask_on_the_active_grid(
@@ -801,7 +806,7 @@ def test_a_cascaded_window_over_the_steps_grid_makes_the_strip_ask_on_the_active
     assert strip.shown is not None
     _check, text, place = strip.shown
     assert text == "2/5 · Open Main Program first"
-    assert (place.x, place.y) == (330 + NUMBER_COLUMN, 290)
+    assert (place.x, place.y) == (330 + NUMBER_COLUMN + 1, 290)
 
 
 def test_the_strip_hides_when_another_program_covers_the_grid_of_the_steps_program(
@@ -945,7 +950,7 @@ def test_a_message_of_clicknicks_never_takes_the_place_of_the_step(strip) -> Non
     )
 
     assert strip.shown is not None
-    assert strip.shown[1].startswith("2/5 · Main Program · R5–R8 · Click R5's number")
+    assert plain(strip.shown[1]).startswith("2/5 · Main Program · Select [5]–[8]")
 
 
 def test_the_buttons_take_clicks_and_never_activate(strip) -> None:
