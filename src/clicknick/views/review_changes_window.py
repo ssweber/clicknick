@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import os
 import tkinter as tk
-from collections.abc import Callable, Hashable, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -695,6 +695,11 @@ def _what_skipping_keeps(change: ProgramChange, block: int, above: int) -> str:
     if i1 == i2:
         return "Skipped: the new rungs are not added"
     return f"Skipped: CLICK keeps its {_rungs_in_click(range(above + 1, above + 1 + i2 - i1))}"
+
+
+def _named_addresses(rows: Mapping[int, AddressRow]) -> dict[str, str]:
+    """Return the nickname of each row that has one, keyed as ``click_nicknames`` keys them."""
+    return {row.display_address: row.nickname for row in rows.values() if row.nickname}
 
 
 def _csv_files(folder: Path) -> dict[Path, tuple[int, int]]:
@@ -2066,23 +2071,37 @@ class ReviewChangesWindow(tk.Toplevel):
         return self._before_sources
 
     def _nicknames(self) -> dict[str, str]:
-        """Return the nickname of each address in CLICK's last save.
+        """Return the nickname of each address in CLICK's database.
 
         The first pane draws these nicknames above the addresses. A rung of that pane without
-        source also shows them in its text.
+        source also shows them in its text. They come from the store's base layer, which
+        holds what CLICK's database holds after every Sync. So they match CLICK's ladder
+        before CLICK saves. With no store, they come from the nicknames.csv of CLICK's last
+        save.
         """
-        csv_dir = self._saved_program.csv_dir
-        if self._click_nicknames is None and csv_dir is not None:
-            self._click_nicknames = click_nicknames(csv_dir)
+        store = self._nicknames_store()
+        if self._click_nicknames is None:
+            csv_dir = self._saved_program.csv_dir
+            if store is not None:
+                self._click_nicknames = _named_addresses(store.base_state)
+            elif csv_dir is not None:
+                self._click_nicknames = click_nicknames(csv_dir)
         return self._click_nicknames or {}
 
     def _after_nicknames(self) -> dict[str, str]:
-        """Return the nickname of each address once the folder's nicknames are synced.
+        """Return the nickname of each address once the paste is done.
 
-        The second pane draws these. The folder's nicknames.csv sets the addresses it lists,
-        and an empty nickname there clears one. CLICK's last save names the other addresses.
-        If the nicknames are skipped, or the file has no nickname column, CLICK keeps its own.
+        The second pane draws these. For the workspace, they are the store's visible rows,
+        which hold the Tags that are not synced yet. For a folder, its nicknames.csv sets the
+        addresses it lists, and an empty nickname there clears one. CLICK's database names the
+        other addresses (_nicknames). If the nicknames are skipped, or the file has no
+        nickname column, CLICK keeps its own.
         """
+        store = self._nicknames_store()
+        if store is not None and self._has_tags_row():
+            if self._tags_nicknames is None:
+                self._tags_nicknames = _named_addresses(store.visible_state)
+            return self._tags_nicknames
         names = dict(self._nicknames())
         rows = self._nickname_rows
         if rows is None or self._nicknames_skipped or "nickname" not in self._nickname_fields:
@@ -2109,6 +2128,40 @@ class ReviewChangesWindow(tk.Toplevel):
                 sources = BundleSources(error=_FILES_CHANGED if left else _FILES_GONE)
             self._after_sources = sources
         return self._after_sources
+
+    def _nicknames_store(self) -> AddressStore | None:
+        """Return the store that the panes take their nicknames from, or None.
+
+        Observe a store that the window has not seen, and stop observing the one before.
+        """
+        store = self._get_project_store()
+        if store is not self._names_store:
+            if self._names_store is not None:
+                self._names_store.remove_observer(self._on_names_changed)
+            if store is not None:
+                store.add_observer(self._on_names_changed)
+            self._names_store = store
+            self._on_names_changed()
+        return store
+
+    def _on_names_changed(self, _sender: object = None, _affected: set[int] | None = None) -> None:
+        """Read the nicknames again after a Sync, an edit or a discard, and redraw the panes.
+
+        The redraw waits for the timer, so a run of changes draws the panes once.
+        """
+        self._click_nicknames = self._tags_nicknames = None
+        self._names_timer.start()
+
+    def _redraw_nicknames(self) -> None:
+        """Draw the panes again if their nicknames changed.
+
+        The scroll, the bars that the user pressed and the step stay as they are.
+        """
+        if not self.winfo_exists() or self._view_name in (None, _TAGS_NAME):
+            return
+        content = self._describe_view()
+        if content != self._panes.content:
+            self._panes.show(content, keep_scroll=True)
 
     def _describe_view(self) -> PanesContent:
         """Return what the panes show for the viewed row."""
@@ -4381,6 +4434,8 @@ class ReviewChangesWindow(tk.Toplevel):
 
     def _follow_saved_program(self) -> None:
         """Bring the window up to date if CLICK's last save, the nicknames or the tags changed."""
+        # Follow the data that the Address Editor loads in place of the store before
+        self._nicknames_store()
         # Pick up nicknames that the user staged, Synced or discarded in the Address Editor
         was_pending = self._click_compared and not self._settled()
         nicknames = self._refresh_nicknames()
@@ -4862,6 +4917,10 @@ class ReviewChangesWindow(tk.Toplevel):
 
     def destroy(self) -> None:
         self._drop_tags_sheet()
+        if self._names_store is not None:
+            self._names_store.remove_observer(self._on_names_changed)
+            self._names_store = None
+        self._names_timer.cancel()
         self._fit_timer.cancel()
         self._copy_watch.stop()
         if self._step_timer:
@@ -5105,6 +5164,8 @@ class ReviewChangesWindow(tk.Toplevel):
         # The width that the user dragged the list to, or None to fit the files
         self._list_width: int | None = None
         self._fit_timer = LayoutTimer(self, self._fit)
+        # Draws the panes again once the nicknames in CLICK's data change (_on_names_changed)
+        self._names_timer = LayoutTimer(self, self._redraw_nicknames)
         # Watches for a copy in CLICK while the card asks the user to check with Ctrl+C
         self._copy_watch = CopyWatch(self, self._on_click_copy)
         # Shows the step on CLICK's ladder grid at each step that the user does in CLICK
@@ -5199,8 +5260,12 @@ class ReviewChangesWindow(tk.Toplevel):
         # pyrung source of CLICK's program and the folder's, generated when first shown
         self._before_sources: BundleSources | None = None
         self._after_sources: BundleSources | None = None
-        # The nickname of each address in CLICK's last save, read when the panes first show rungs
+        # The nickname of each address in CLICK's database, and the nicknames that the
+        # workspace's Tags leave there (_nicknames, _after_nicknames). The window reads them
+        # when the panes first show rungs. The window observes the store that they come from.
         self._click_nicknames: dict[str, str] | None = None
+        self._tags_nicknames: dict[str, str] | None = None
+        self._names_store: AddressStore | None = None
         self._saved_program = SavedProgram()
         # CLICK's save count as last seen (SavedProgram.save_count). A different count means
         # that CLICK saved.

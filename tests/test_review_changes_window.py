@@ -134,6 +134,9 @@ def _bare_window(folder_names: list[str] = NAMES):
     window.after_cancel = Mock()
     window._copy_whole_shown = False
     window._click_nicknames = None
+    window._tags_nicknames = None
+    window._names_store = None
+    window._names_timer = Mock()
     window.winfo_exists = lambda: True
     window._skipped = {}
     window._pasted = {}
@@ -2096,17 +2099,86 @@ def test_plain_folder_starts_with_its_nicknames(tmp_path: Path) -> None:
 
 
 def test_the_after_pane_shows_the_nicknames_that_the_paste_leaves(tmp_path: Path) -> None:
-    window = _nicknames_window(tmp_path, _project_store())
+    store = _project_store()
+    with store.edit_session("Name X002") as session:
+        session.set_field(get_addr_key("X", 2), "nickname", "Stop")
+    store.save_all_changes()  # A Sync: CLICK's database names X002, and CLICK has not saved
+    window = _nicknames_window(tmp_path, store)
     window._start()
-    window._click_nicknames = {"X001": "Start", "X002": "Stop"}
 
-    # The folder renames X001 and names X003. CLICK names the rest.
+    # The folder renames X001 and names X003. CLICK's database names the rest.
     assert window._nicknames() == {"X001": "Start", "X002": "Stop"}
     assert window._after_nicknames() == {"X001": "Start_PB", "X002": "Stop", "X003": "Jog"}
 
     # Skipped nicknames leave CLICK's in place
     window._nicknames_skipped = True
     assert window._after_nicknames() == {"X001": "Start", "X002": "Stop"}
+
+
+def test_the_workspace_panes_name_synced_tags_and_the_tags_left_to_sync(tmp_path: Path) -> None:
+    store = _project_store()
+    source_dir = tmp_path / "src" / "plc"
+    source_dir.mkdir(parents=True)
+    window = _folder_window(tmp_path, source_dir)
+    window._get_project_store = lambda: store
+    window._saved_program = SavedProgram(csv_dir=tmp_path / "csv")  # Its nicknames.csv is gone
+    with store.edit_session("Name X002") as session:
+        session.set_field(get_addr_key("X", 2), "nickname", "Stop")
+    store.save_all_changes()
+    with store.edit_session("Rename X001") as session:
+        session.set_field(get_addr_key("X", 1), "nickname", "Start_PB")
+
+    # The first pane names what the Sync wrote, and the second adds the Tags left to Sync
+    assert window._nicknames() == {"X001": "Start", "X002": "Stop"}
+    assert window._after_nicknames() == {"X001": "Start_PB", "X002": "Stop"}
+
+
+def test_the_panes_name_the_addresses_from_the_file_without_a_store(
+    monkeypatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(f"{MODULE}.click_nicknames", lambda _dir: {"X001": "Saved"})
+    for source_dir in (None, tmp_path / "src" / "plc"):
+        window = _folder_window(tmp_path, source_dir)
+        window._saved_program = SavedProgram(csv_dir=tmp_path / "csv")
+
+        assert window._nicknames() == {"X001": "Saved"}
+        assert window._after_nicknames() == {"X001": "Saved"}
+
+
+def test_a_change_in_the_store_draws_the_panes_again(tmp_path: Path) -> None:
+    store = _project_store()
+    window = _nicknames_window(tmp_path, store)
+    assert window._nicknames() == {"X001": "Start"}
+    window._names_timer.reset_mock()
+
+    with store.edit_session("Rename X001") as session:
+        session.set_field(get_addr_key("X", 1), "nickname", "Go")
+    store.save_all_changes()
+
+    window._names_timer.start.assert_called()
+    assert window._nicknames() == {"X001": "Go"}
+    window._view_name = "main.csv"
+    window._describe_view = Mock(return_value=PanesContent("now"))
+    window._panes.content = PanesContent()
+    window._redraw_nicknames()
+    window._panes.show.assert_called_once_with(PanesContent("now"), keep_scroll=True)
+
+    # Drawn already, so the next change that leaves the panes as they are draws nothing
+    window._panes.content = PanesContent("now")
+    window._redraw_nicknames()
+    window._panes.show.assert_called_once()
+
+
+def test_the_window_stops_observing_a_replaced_store(tmp_path: Path) -> None:
+    old, new = _project_store(), _project_store()
+    window = _nicknames_window(tmp_path, old)
+    window._nicknames()
+    window._get_project_store = lambda: new
+
+    window._follow_saved_program()
+
+    assert window._on_names_changed not in old._observers
+    assert window._on_names_changed in new._observers
 
 
 def test_nicknames_wait_for_clicks_database(tmp_path: Path) -> None:
@@ -5366,6 +5438,14 @@ class _TagStore:
     def __init__(self, dirty: set[int], *, errors: bool = False) -> None:
         self.dirty = set(dirty)
         self.errors = errors
+        self.base_state: dict[int, AddressRow] = {}
+        self.visible_state: dict[int, AddressRow] = {}
+
+    def add_observer(self, _callback) -> None:
+        pass
+
+    def remove_observer(self, _callback) -> None:
+        pass
 
     def get_dirty_keys(self) -> set[int]:
         return set(self.dirty)

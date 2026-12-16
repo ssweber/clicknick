@@ -421,10 +421,20 @@ stages them in the store instead.
   there keeps the empty rungs above it. CLICK 4.00 was observed to do all of this, with keys and clicks that the
   runner sent.
 - A step that replaces rungs or deletes rungs says not to paste or delete if the selection does not match the red
-  rungs in the first pane. The first pane draws the nicknames in the `nicknames.csv` of CLICK's last save
-  (`click_nicknames`). pyrung reads the same file for its source. The second pane draws the nicknames that the
-  user has after the paste (`_after_nicknames`). Those are the folder's `nicknames.csv` laid over CLICK's, unless
-  the user skipped the nicknames. A rung without pyrung source shows its pane's nicknames in its tooltip too.
+  rungs in the first pane. The first pane draws the nicknames in CLICK's database (`_nicknames`). It reads them
+  from the store's `base_state`, which a Sync updates before CLICK saves. CLICK's ladder grid shows the same
+  names, because a nickname belongs to the address. With no store, the pane reads the `nicknames.csv` of CLICK's
+  last save (`click_nicknames`). The second pane draws the nicknames that the user has after the paste
+  (`_after_nicknames`). For the workspace, those are the store's `visible_state`, with the Tags that are not
+  synced yet. For a folder, they are the folder's `nicknames.csv` laid over the first pane's, unless the user
+  skipped the nicknames. A rung without pyrung source shows its pane's nicknames in its tooltip too. pyrung's
+  source in the tooltips keeps the names of the build's `nicknames.csv` until CLICK saves. ClickNick does not
+  rewrite that file on a Sync, because it belongs with `src/plc`.
+- The window observes the store that the panes take their nicknames from (`_nicknames_store`). Each change to
+  the store, such as a Sync, an edit or a discard, clears the nicknames that the window read. Then
+  `_names_timer` draws the panes once with `keep_scroll`, and only if they differ (`_redraw_nicknames`). So the
+  scroll, the pressed bars and the step stay. The watch tick picks up a store that replaced the one before. The
+  window stops observing the old store then, and when it closes.
 - A selected End or Return goes away if the paste does not bring it back (`lost_ends`). ClickNick counts those with
   a condition and those without one separately. `_end_notes` warns before a step and before a whole copy if the
   paste has fewer of one kind. pyrung's export always ends a program with one, so this takes a folder of edited

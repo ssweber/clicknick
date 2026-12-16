@@ -15,6 +15,10 @@
 - **Copy is now Load rungs**, on the card and on the strip. It reads **Load rung** when the step pastes one rung. It puts the new rungs on the clipboard again, after you copied something else. It turns blue once the clipboard no longer holds them. "Copy" now means only <kbd>Ctrl</kbd>+<kbd>C</kbd> in CLICK. **Copy Diff** keeps its name.
 - **Save machine state's button is now Save and copy prompt.** It was Save and copy prompt for AI. The Bug prompt that it copies now calls the `.csv` "the machine's state". 0.30.0 called it "the machine's state at the stop".
 
+### Fixed
+
+- **Review Changes shows the nicknames from a Sync before CLICK saves.** After you Sync in the Address Editor, both panes draw the new nicknames at once. Earlier versions drew the nicknames of CLICK's last save until CLICK saved again, so a tag that you had just named showed as a bare address. From the workspace, the second pane also draws the Tags that you have not synced yet.
+
 ## v0.30.0 (2026-12-13)
 
 This release is about fixing bugs with ClickNick. [How-to: fix a CLICK PLC bug using AI](https://pyrung.com/clicknick/how-to/fix-a-click-plc-bug-using-ai/) walks through the whole loop. What's new for it:
