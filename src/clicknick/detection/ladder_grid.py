@@ -14,6 +14,7 @@ The lookup of the grids sends CLICK no message, so a CLICK that hangs cannot han
 from __future__ import annotations
 
 import ctypes
+from collections.abc import Collection
 from ctypes import wintypes
 from dataclasses import dataclass
 from functools import cache
@@ -98,7 +99,9 @@ def find_ladder_grids(click_hwnd: int) -> list[LadderGrid]:
         return []
 
 
-def cover(grid_hwnd: int, left: int, top: int, right: int, bottom: int) -> Cover:
+def cover(
+    grid_hwnd: int, left: int, top: int, right: int, bottom: int, *, skip: Collection[int] = ()
+) -> Cover:
     """Return what lies over the rectangle on the grid *grid_hwnd*.
 
     Return "" if the grid shows at every point, "click" if another of CLICK's windows lies over
@@ -107,7 +110,8 @@ def cover(grid_hwnd: int, left: int, top: int, right: int, bottom: int) -> Cover
 
     It checks six points: the left end, the middle and the right end of the rectangle, near
     its top and near its bottom. Windows skips a window that the mouse passes through, so the
-    strip itself never counts.
+    strip itself never counts. The strip's buttons take clicks, so Windows finds them. A point
+    where a top-level window in *skip* lies counts as a point where the grid shows.
     """
     found: Cover = ""
     xs = (left + 1, (left + right) // 2, right - 2)
@@ -119,7 +123,10 @@ def cover(grid_hwnd: int, left: int, top: int, right: int, bottom: int) -> Cover
                 hit = win32gui.WindowFromPoint((x, y))
                 if hit == grid_hwnd or (hit and win32gui.IsChild(grid_hwnd, hit)):
                     continue
-                if not hit or win32gui.GetAncestor(hit, win32con.GA_ROOT) != click:
+                root = win32gui.GetAncestor(hit, win32con.GA_ROOT) if hit else 0
+                if root and root in skip:
+                    continue
+                if root != click:
                     return "other"
                 found = "click"
     except win32gui.error:

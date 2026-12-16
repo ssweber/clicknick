@@ -1738,12 +1738,12 @@ def test_the_list_takes_less_room_so_that_the_panes_have_theirs(review) -> None:
 
 def test_a_step_after_next_is_drawn_again(review, monkeypatch) -> None:
     """The button that the user clicks is drawn again while its click runs."""
-    monkeypatch.setattr(ReviewChangesWindow, "_copy_rungs", lambda self, *_a: True)
+    monkeypatch.setattr(ReviewChangesWindow, "_copy_rungs", lambda self, *_a, **_k: True)
     click = _coils(1, 6)
     window = review("900x720", click, [_coil("C40"), *click[:3], _coil("C41"), *click[3:]])
     first = window._card_view._title.cget("text")
 
-    window._card_view._buttons["action"].invoke()
+    window._card_view._buttons["load"].invoke()
     _settle(window)
     window._copied = True
     window._update_card()

@@ -11,8 +11,9 @@ from laddercodec import Coil, CompareContact, End, Return, Rung, UndecodedCommen
 from clicknick.ladder import clipboard
 from clicknick.ladder.program import CopiedRungs, decode_copied, empty_rung
 from clicknick.services.copy_check import CopyCheck, Outcome, check_copy
+from clicknick.services.review_strip import key, rung
 from clicknick.views.review_copy_check import CopyWatch, check_text, short_check_text
-from clicknick.views.review_step_card import CardLine, StepCard, StepCardView, key, plain, rung
+from clicknick.views.review_step_card import CardLine, StepCard, StepCardView, plain
 
 
 def _rung(coil: str, comment: str | None = None) -> Rung:

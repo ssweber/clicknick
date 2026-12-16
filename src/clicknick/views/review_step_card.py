@@ -10,13 +10,13 @@ from tkinter import font as tkfont
 from tkinter import ttk
 from typing import Literal
 
-from ..services.review_strip import ClickStep
+from ..services.review_strip import KEY_CLOSE, KEY_OPEN, RUNG_CLOSE, RUNG_OPEN, ClickStep
 from ..widgets.tooltip import bind_tooltip
 from .fit_text import ShortLabel
 from .review_notice import bind_scroll_keys
 
 # What a line's button does. The window maps each one to a method.
-CardCommand = Literal["", "action", "new_subroutine", "step_through", "go", "skip_tags"]
+CardCommand = Literal["", "action", "load", "new_subroutine", "step_through", "go", "skip_tags"]
 # The state of the Ctrl+C check. Empty for a step that has no check.
 CheckMark = Literal["", "wait", "match", "differs", "elsewhere", "pasted", "unknown"]
 
@@ -51,47 +51,40 @@ _NOTE_ROWS_MIN = 1
 _STEPS_CLOSED = "Steps ▴"
 _STEPS_OPEN = "Hide steps ▾"
 
-# A card's text marks a key as ⟦Ctrl+V⟧ and a rung number as ⟪19⟫. The card draws each one
-# as a small box.
-_KEY_OPEN, _KEY_CLOSE = "⟦", "⟧"
-_RUNG_OPEN, _RUNG_CLOSE = "⟪", "⟫"
+# A card's text marks a key as ⟦Ctrl+V⟧ (``key``) and a rung number as ⟪19⟫ (``rung``). The
+# card draws each one as a small box.
 _MARKED = re.compile(
-    f"({_KEY_OPEN}[^{_KEY_CLOSE}]*{_KEY_CLOSE}|{_RUNG_OPEN}[^{_RUNG_CLOSE}]*{_RUNG_CLOSE})"
+    f"({KEY_OPEN}[^{KEY_CLOSE}]*{KEY_CLOSE}|{RUNG_OPEN}[^{RUNG_CLOSE}]*{RUNG_CLOSE})"
 )
 # A space on each side keeps the text off the box's edge. Tk never breaks a line at this space.
 _PAD = " "
 # While a step waits for a check, this line sums up the step by its kind. The numbered lines
 # say how. The check's message takes its place.
-_CTRL_C = f"{_KEY_OPEN}Ctrl+C{_KEY_CLOSE}"
+_CTRL_C = f"{KEY_OPEN}Ctrl+C{KEY_CLOSE}"
+_CTRL_V = f"{KEY_OPEN}Ctrl+V{KEY_CLOSE}"
+_DELETE = f"{KEY_OPEN}Delete{KEY_CLOSE}"
 _WAIT_HINTS = {
     "replace": (
-        f"Paste over rungs: {_CTRL_C} the red rungs in CLICK, and ClickNick puts the new "
-        "rungs on your clipboard."
+        f"Paste over rungs: select the red rungs in CLICK and press {_CTRL_V}. To have "
+        f"ClickNick check the selection first, press {_CTRL_C}."
     ),
     "add": (
-        f"Add rungs: {_CTRL_C} a new empty rung in CLICK, and ClickNick puts the new rungs "
-        "on your clipboard."
+        f"Add rungs: add a new empty rung in CLICK, select it and press {_CTRL_V}. To have "
+        f"ClickNick check the selection first, press {_CTRL_C}."
     ),
-    "delete": f"Delete rungs: {_CTRL_C} the red rungs in CLICK, and ClickNick checks them.",
+    "delete": (
+        f"Delete rungs: select the red rungs in CLICK and press {_DELETE}. To have ClickNick "
+        f"check the selection first, press {_CTRL_C}."
+    ),
 }
-_WAIT_HINT = f"{_CTRL_C} the rungs in CLICK, and ClickNick checks them."
-
-
-def key(name: str) -> str:
-    """Return *name*, such as ``Ctrl+V``, marked to show as a key on the card."""
-    return f"{_KEY_OPEN}{name}{_KEY_CLOSE}"
-
-
-def rung(number: int) -> str:
-    """Return *number* marked to show as a box on the card, like CLICK's rung number."""
-    return f"{_RUNG_OPEN}{number}{_RUNG_CLOSE}"
+_WAIT_HINT = f"To have ClickNick check the selection in CLICK, press {_CTRL_C}."
 
 
 def plain(text: str) -> str:
     """Return *text* with each box as the word in square brackets, such as ``[Ctrl+V]``."""
-    for mark in (_KEY_OPEN, _RUNG_OPEN):
+    for mark in (KEY_OPEN, RUNG_OPEN):
         text = text.replace(mark, "[")
-    for mark in (_KEY_CLOSE, _RUNG_CLOSE):
+    for mark in (KEY_CLOSE, RUNG_CLOSE):
         text = text.replace(mark, "]")
     return text
 
@@ -118,9 +111,9 @@ def _insert_marked(text: tk.Text, content: str, *tags: str) -> None:
     for part in _MARKED.split(content):
         if not part:
             continue
-        if part[0] == _KEY_OPEN:
+        if part[0] == KEY_OPEN:
             text.insert(tk.END, f"{_PAD}{part[1:-1]}{_PAD}", (*tags, "key"))
-        elif part[0] == _RUNG_OPEN:
+        elif part[0] == RUNG_OPEN:
             text.insert(tk.END, f"{_PAD}{part[1:-1]}{_PAD}", (*tags, "rung"))
         else:
             text.insert(tk.END, part, tags)
@@ -185,8 +178,7 @@ class StepCard:
     kind: str = ""
     # Whether a note asks the user to decide something, so the full card shows
     decision: bool = False
-    # The step that the user carries out in CLICK, while the card asks for the Ctrl+C check.
-    # The strip on CLICK's ladder grid shows it.
+    # The step that the user carries out in CLICK. The strip on CLICK's ladder grid shows it.
     click: ClickStep | None = None
 
     @property

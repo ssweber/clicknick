@@ -144,7 +144,8 @@ stages them in the store instead.
 - `_save_preferences` reads `guided-paste.json` and writes it back with the new values, so each choice keeps the
   others.
 - If the panes show another row or difference than the current step, the window shows `_look_card` instead. That
-  card has no Copy and no Next, so the user cannot click Copy or Next while the panes show another step.
+  card has no Load rungs and no Next, so the user cannot click either while the panes show another step. The
+  strip on CLICK's ladder grid hides then too.
 - A rung number on the card, in a pane heading or beside a rung is the number that CLICK shows when the user
   reaches the step. A rung that CLICK has no number for shows none. A note that counts rungs of CLICK's last save
   says so when CLICK may hold pastes. The refusals for a folder that holds an empty rung or an UNDECODED marker
@@ -354,8 +355,8 @@ stages them in the store instead.
   (`_least_wide` by `_LEAST_HIGH`, about 834 by 480 at 96 DPI, scaled for the screen). A size grip sits in the
   bottom-right corner (`_grip`). The padding at the right and bottom edges is at least as wide as the grip
   (`_pad_end`), so the grip covers none of the list or the panes.
-- After a plain folder's files change, the After pane shows no source from them, because Copy uses the rungs that
-  the window read (`_proposed_sources`).
+- After a plain folder's files change, the After pane shows no source from them, because Load rungs uses the
+  rungs that the window read (`_proposed_sources`).
 - `tests/test_review_layout.py` measures all of this with real widgets that the user does not see.
 
 ## Steps
@@ -372,17 +373,35 @@ stages them in the store instead.
   - A paste over several rungs erases the comment of each one.
   - A paste over every rung of a program leaves only the pasted rungs.
   - A selected End, or a subroutine's selected Return, is gone if the paste has none.
+- The button that puts a step's new rungs on the clipboard reads "Load rung" when the step pastes one rung,
+  and "Load rungs" otherwise, on the card and the strip alike (`load_label`). In the text that a user reads, "copy" means only Ctrl+C in CLICK. The code keeps its old names
+  (`_copy_rungs`, `_copied`).
+- When a step that pastes opens, ClickNick loads its new rungs (`_load_on_open`). The load waits for idle, so
+  the card shows first. It says nothing if it fails or if no CLICK is connected. The card's Load rungs is then
+  the main button, and a click on it says why. A step whose load asks about a comment that ClickNick could not
+  read loads nothing until the user clicks Load rungs (`_loads_on_open`). A question box must not open while
+  the user works in CLICK.
+- `_copy_seq` is the clipboard's count after the step's load. While the count is the same, the clipboard holds
+  the step's rungs (`_holds_step_copy`), and Next is the main button. Once it changes, Load rungs is. The count
+  is the window's own, so a load in another Review Changes window does not count as this step's. While the step
+  is loaded, `_watch_step` reads the count every 200 ms (`_STEP_WATCH_MS`).
 - If the user repeats a paste or a delete of several rungs, CLICK can lose good rungs. So the window does not
-  forget that a step was copied (`_maybe_pasted`):
+  forget that a step may be pasted (`_maybe_pasted`). A step counts once the user clicks Load rungs, once a
+  Ctrl+C check loads the rungs, or once the user agrees to a delete. Rungs that ClickNick loaded as the step
+  opened count only once CLICK has been the foreground window while they were on the clipboard
+  (`_seen_in_click`, `_load_unused`). Before that, the user cannot have pasted them. `_click_in_front`
+  compares the process of the foreground window with CLICK's, and sends CLICK no message. A load that was not
+  used is dropped when the user leaves the step, so the next visit loads again. While a step may be pasted:
   - If the user leaves the step without **Next**, ask whether its work is in CLICK (`_settle_copy`).
-  - If a choice or a new comparison leaves the step the same, it stays copied.
+  - If a choice or a new comparison leaves the step the same, it stays loaded, with the same clipboard count.
   - If the step changes, copy the program whole until CLICK saves (`_note_unplaced`). That happens when the
     folder is read again, when CLICK saves before the paste, when the workspace build fails, or when nothing is
     connected for a moment. If CLICK's save clearly holds a paste (`_save_holds`), go on with what is left.
   - If `rung apply` asks for other rungs and the copied step is still there, stay on the step and say why
     (`_say_why_kept`).
   - Closing the window does not ask. The window then forgets the copy.
-- A plain delete step has no copy, so only the check against the red rungs warns the user.
+- A plain delete step loads nothing, so it counts only after the user agrees to a delete. Nothing warns
+  the user before a second delete except the check against the red rungs.
 - A click on a rung's number selects the rung, and CLICK shades it. If the user only clicks into the rung's
   logic, CLICK inserts the paste above that rung and keeps the rung. Insert Rung After Cursor leaves the cursor
   on the new empty rung without selecting it, so a paste there also goes above the empty rung. CLICK 4.00 was
@@ -402,10 +421,20 @@ stages them in the store instead.
   there keeps the empty rungs above it. CLICK 4.00 was observed to do all of this, with keys and clicks that the
   runner sent.
 - A step that replaces rungs or deletes rungs says not to paste or delete if the selection does not match the red
-  rungs in the first pane. The first pane draws the nicknames in the `nicknames.csv` of CLICK's last save
-  (`click_nicknames`). pyrung reads the same file for its source. The second pane draws the nicknames that the
-  user has after the paste (`_after_nicknames`). Those are the folder's `nicknames.csv` laid over CLICK's, unless
-  the user skipped the nicknames. A rung without pyrung source shows its pane's nicknames in its tooltip too.
+  rungs in the first pane. The first pane draws the nicknames in CLICK's database (`_nicknames`). It reads them
+  from the store's `base_state`, which a Sync updates before CLICK saves. CLICK's ladder grid shows the same
+  names, because a nickname belongs to the address. With no store, the pane reads the `nicknames.csv` of CLICK's
+  last save (`click_nicknames`). The second pane draws the nicknames that the user has after the paste
+  (`_after_nicknames`). For the workspace, those are the store's `visible_state`, with the Tags that are not
+  synced yet. For a folder, they are the folder's `nicknames.csv` laid over the first pane's, unless the user
+  skipped the nicknames. A rung without pyrung source shows its pane's nicknames in its tooltip too. pyrung's
+  source in the tooltips keeps the names of the build's `nicknames.csv` until CLICK saves. ClickNick does not
+  rewrite that file on a Sync, because it belongs with `src/plc`.
+- The window observes the store that the panes take their nicknames from (`_nicknames_store`). Each change to
+  the store, such as a Sync, an edit or a discard, clears the nicknames that the window read. Then
+  `_names_timer` draws the panes once with `keep_scroll`, and only if they differ (`_redraw_nicknames`). So the
+  scroll, the pressed bars and the step stay. The watch tick picks up a store that replaced the one before. The
+  window stops observing the old store then, and when it closes.
 - A selected End or Return goes away if the paste does not bring it back (`lost_ends`). ClickNick counts those with
   a condition and those without one separately. `_end_notes` warns before a step and before a whole copy if the
   paste has fewer of one kind. pyrung's export always ends a program with one, so this takes a folder of edited
@@ -473,8 +502,8 @@ stages them in the store instead.
 
 ## The Ctrl+C check
 
-- The user selects rungs in CLICK and presses Ctrl+C. ClickNick then compares CLICK's copy with the step's red
-  rungs. In a step that adds rungs, it compares the copy with one empty rung. The code is in
+- The check is optional. The user can select rungs in CLICK and press Ctrl+C. ClickNick then compares CLICK's
+  copy with the step's red rungs. In a step that adds rungs, it compares the copy with one empty rung. The code is in
   `services/copy_check.py`. Rungs compare by `compare_key`, as in the rest of the window, and follow the
   **Ignore comment spacing** option. If laddercodec cannot read a copied rung's comment, only the logic counts.
 - `CopyWatch` in `review_copy_check.py` notices the copy. It runs only while `_check_step` returns a step. Every
@@ -501,21 +530,22 @@ stages them in the store instead.
   rungs must go into `_in_click`.
 - Until the check finds something, the card's notes say what to select and copy for the step's kind, and
   what the check then does (`_WAIT_HINTS` in `review_step_card.py`).
-- On a match, a step that pastes copies its new rungs through `_copy_rungs`, as Copy does. That sets `_copied`.
-  So the window still asks before the user leaves the step, and before Restart. One case does not copy: a step
-  whose Copy asks about a comment that ClickNick could not read. A question box must not open while the user
-  works in CLICK, so the card tells the user to click Copy. On a match, a delete step only says to press Delete.
+- On a match, a step that pastes loads its new rungs again through `_copy_rungs`, as Load rungs does,
+  because the user's Ctrl+C replaced them. That sets `_copied`. So the window asks before the user leaves the
+  step, and before Restart. One case does not load: a step whose Load rungs asks about a comment that
+  ClickNick could not read. A question box must not open while the user works in CLICK, so the card tells the
+  user to click Load rungs. On a match, a delete step only says to press Delete.
 - Every other result leaves CLICK's copy on the clipboard:
   - The copy may come from another place too (`SAME_ELSEWHERE`). The card says that the content matches. It
     names the other places, and each program whose rungs ClickNick does not know. Then it asks the user to
-    check the rung numbers and click Copy.
+    check the rung numbers and click Load rungs.
   - The copy is the step's new rungs, and CLICK holds them nowhere (`PASTED`). The paste may already be in
     CLICK, so the card says not to paste again, and Next turns on. A rung that CLICK holds somewhere, such as
     a moved rung, is never `PASTED`. Nor is a copy while a program's rungs are unknown.
   - ClickNick cannot read a copied rung (`decode_copied` returns None). The card says to compare by eye.
   - Anything else does not match. The card says what was copied.
-- If the step was copied and then the user's copy replaced it, the Copy line says so (`_replaced_at`). Only that
-  step's card says it.
+- If the step was loaded and then the user's copy replaced it, the Load rungs line says so (`_replaced_at`).
+  Only that step's card says it.
 - A program that ClickNick copies whole has no check. It replaces every rung, so there is no selection to check.
 - Tests never use the real clipboard. For every test, `tests/conftest.py` replaces `_user32` in
   `ladder/clipboard.py` and `win32clipboard.OpenClipboard`. A call that reaches them fails the test through
@@ -523,18 +553,33 @@ stages them in the store instead.
 
 ## The strip on CLICK's ladder grid
 
-- While the card asks for the Ctrl+C check (`_check_step`), a strip of one line shows the step on the
-  connected CLICK window's ladder grid. It sits in the row of column letters, right of the rung-number
-  column. `ClickStrip` in `views/click_strip.py` draws it. The window's attribute is `_click_strip`, so that
-  it is not confused with the panes' yellow strip.
-- `_toolbar_card` sets `StepCard.click` only while `_check_step` returns a step. `_update_card` gives the
-  strip the card that the heading line draws, so the two always say the same thing. `strip_texts` in
-  `services/review_strip.py` returns the texts that the strip can show, from the longest to the shortest.
-  The strip shows the first one that ends before the AF column. If none does, it hides.
-- Until the check finds something, the strip names the step, the program, the rungs to select and Ctrl+C.
-  After a match, it names the next key: Ctrl+V, Delete, or Copy in ClickNick when Copy first asks about a
-  comment that ClickNick could not read (`ClickStep.after`). After any other result, and after a message,
-  it shows the card's `status`.
+- Every step of a difference shows a strip of one line on the connected CLICK window's ladder grid, so the
+  user can do the whole step from CLICK. A whole program and the tags row have no strip. It sits in the row of
+  column letters, from the rung-number column to the AF column. `ClickStrip` in `views/click_strip.py` draws
+  it. The window's attribute is `_click_strip`, so that it is not confused with the panes' yellow strip.
+- `_toolbar_card` sets `StepCard.click` (`_click_step`). `_update_card` gives the strip the card that the
+  heading line draws, so the two always say the same thing. `strip_texts` in `services/review_strip.py`
+  returns the texts that the strip can show, from the longest to the shortest. The strip shows the first one
+  that fits left of its buttons. If none does, it shows only the buttons, and if they do not fit, it hides.
+- The strip names the step and the program, then says what to do with each rung once, such as
+  `2/3 · Main Program · Select [4]–[6] · [Ctrl+V]`. "Select" stands for the card's click on the rung's number
+  and Shift+Down. A step that adds rungs names the Insert first, such as `Insert after [9] · Select [10]`. A
+  program with no rungs needs none. The texts mark each rung number and key (`rung`, `key`), and the strip
+  draws them as boxes. A key is flat, in a grey outline and not bold, so that it does not look like
+  one of the strip's buttons. The shorter texts drop the program's name, then the words, and
+  always keep the rungs and the key. A message of ClickNick's never takes the step's place. A result of the
+  Ctrl+C check shows as a mark and a short phrase in place of what to do. A step that pastes
+  names Ctrl+V only while the clipboard holds its rungs. Until then, it names what to select, and Load rungs
+  is the main button. That includes a load that asks about a comment first. A delete that asks first says
+  to click Delete… in ClickNick (`ClickStep.first_in_clicknick`).
+- The buttons are **Next ▸** on every step while the card's Next is enabled, and **Load rungs** before it on a
+  step that pastes (`strip_buttons`). Load rungs is white while the clipboard holds the step's rungs, and blue,
+  the main button, once it does not. Next is then white. A press does what the card's button does now
+  (`_on_strip_press`), and does nothing while a message box is open. Its question boxes open through `_ask`.
+- The buttons are a second window (`_button_top`) without `WS_EX_TRANSPARENT`, so they take the mouse. It
+  has `WS_EX_NOACTIVATE`, `WS_EX_TOOLWINDOW` and `WS_EX_TOPMOST`, so a click leaves CLICK the active window.
+  The buttons are labels, which react on the button's release (`ClickStrip.press`). No one has checked in
+  CLICK that the grid keeps its keyboard focus after a click on them.
 - `detection/ladder_grid.py` finds the grids and sends CLICK no message. Each open program has a window
   in CLICK's MDIClient, and the window's title is CLICK's name for the program. The user can tile or
   cascade them, so several grids can show at once. In CLICK 2.60, 3.71 and 4.00, the MDIClient's first
@@ -596,9 +641,10 @@ stages them in the store instead.
   on top.
 - The strip never activates, and the mouse passes through it to CLICK (`WS_EX_NOACTIVATE`,
   `WS_EX_LAYERED` and `WS_EX_TRANSPARENT`). `WindowFromPoint` skips it for the same reason, so `cover`
-  never finds the strip itself.
-- While a message box is open (`_ask`), the strip hides, because the Ctrl+C check does nothing then. It
-  shows again at its next tick. The caller can change the step before then.
+  never finds the strip itself. `WindowFromPoint` does find the window of the buttons, so the strip passes
+  it to `cover` (`skip`), and a point under it counts as a point where the grid shows.
+- While a message box is open (`_ask`), the strip hides, because the Ctrl+C check and the buttons do nothing
+  then. It shows again at its next tick. The caller can change the step before then.
 - Only one strip shows at a time, though each Review Changes window has its own. A window that gets the
   focus claims the strip (`ClickStrip.claim`). The strip of the window claimed last that has a step for
   CLICK shows. Two strips in one place would draw over each other, and `cover` cannot see either of them.
@@ -627,7 +673,7 @@ stages them in the store instead.
   Cancel as the default. The question names each rung. For CLICK's rung, it says that CLICK loses the
   comment. For a proposed rung, it says that the rung arrives without the comment from the proposal's
   source. Each question also says how to keep what CLICK has.
-- A delete copies nothing, so there is no Copy to ask at (`_deleted_unread`). The button reads "Delete
+- A delete loads nothing, so there is no Load rungs to ask at (`_deleted_unread`). The button reads "Delete
   rung N…", "Delete all rungs…" or "Delete program…" until the user clicks OK (`_asks_before_delete`). The
   question says that the user deletes the rungs in CLICK and then clicks "Next". It also says that a moved or
   renamed copy has no comment. After OK, the button reads "Next".
@@ -665,7 +711,7 @@ stages them in the store instead.
   main's row forgets the user's OK, so an OK given sooner would be asked for again. A CLICK save can change
   whether main has steps to do. So after a save, the window works out the current row's button and step again
   (`_refresh_step`), unless the user has copied or clicked OK in that row. It keeps any other message in the
-  status line, such as an error from a Copy. When main differs, `rung apply` says to paste main's changes first.
+  status line, such as an error from Load rungs. When main differs, `rung apply` says to paste main's changes first.
   A change to CLICK's main program by hand would move the rungs that main's steps name.
 - If the folder's main still calls a subroutine that the folder lacks, Review Changes refuses nothing. It pastes
   main with the call and offers to delete the subroutine. For a folder that is not the workspace's, pyrung
