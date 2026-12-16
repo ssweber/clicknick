@@ -720,12 +720,19 @@ def _publish_generated_project(
     on_warning: Callable[[str], None] | None = None,
     paired: bool = False,
     on_published: Callable[[], None] | None = None,
+    replace_edits: bool = False,
 ) -> None:
     """Copy a fully generated project from *staged_dir* into the workspace *persist_dir*.
 
-    If the user edited the workspace's src/plc, back it up first so that the edits are not
-    lost. Wait for any backup or restore of the workspace that is under way. Hold the
-    workspace's lock from that backup until the new source is recorded as generated.
+    If the user edited the workspace's src/plc and the staged src/plc is the same as the last
+    generation, leave src/plc, ``nicknames.pyrung.csv`` and csv_output/ as they are and take
+    no backup. CLICK's program and nicknames have then not changed since that generation.
+    Copy everything else. If *replace_edits* is True, as for Reload from CLICK,
+    replace the edits anyway.
+
+    If the edits are to be replaced, back them up first so that they are not lost. Wait for
+    any backup or restore of the workspace that is under way. Hold the workspace's lock from
+    that backup until the new source is recorded as generated.
 
     *user_seeds* is what ``_stage_user_seeds`` returned (``_publish_user_seed``).
 
@@ -746,7 +753,9 @@ def _publish_generated_project(
         _replace_tree,
         _replace_trees,
         backup_modified_plc_source,
+        is_last_generation,
         plc_source_dir,
+        plc_source_is_modified,
         record_generated_plc_source,
         workspace_writing,
     )
@@ -760,7 +769,13 @@ def _publish_generated_project(
     with workspace_writing(persist_dir, wait=True):
         if paired:
             check_workspace_exists(persist_dir)
-        backup_modified_plc_source(persist_dir)
+        keep_edits = (
+            not replace_edits
+            and plc_source_is_modified(persist_dir)
+            and is_last_generation(persist_dir, staged_source)
+        )
+        if not keep_edits:
+            backup_modified_plc_source(persist_dir)
 
         # Copy the support files first. Replace csv/ and src/plc last, and together, so that a
         # failure such as a file open in Excel never leaves csv/ from one save beside src/plc
@@ -773,6 +788,10 @@ def _publish_generated_project(
                 if child.name in {"src", "csv"}:
                     continue
                 destination = persist_dir / child.name
+                if keep_edits and child.name == PYRUNG_EXPORT_NAME:
+                    # The kept src/plc names its own export in its stamp. After a restore,
+                    # that export is from an older build than this one.
+                    continue
                 if child.name in _GENERATED_DIR_NAMES:
                     _replace_tree(child, destination)
                 elif child.name in _GENERATED_FILE_NAMES:
@@ -781,12 +800,14 @@ def _publish_generated_project(
                     _publish_user_seed(child, destination, user_seeds.get(child.name))
                 else:
                     _copy_missing(child, destination)
-            # Remove outputs that this generation does not write, such as csv_output/.
-            _clean_generated(
-                persist_dir, keep=frozenset(child.name for child in staged_dir.iterdir())
-            )
+            # Remove outputs that this generation does not write, such as csv_output/. Kept
+            # edits keep their export in csv_output/, because CLICK's program is the same.
+            keep = {child.name for child in staged_dir.iterdir()}
+            if keep_edits:
+                keep.add("csv_output")
+            _clean_generated(persist_dir, keep=frozenset(keep))
 
-            pairs = [(staged_source, plc_source_dir(persist_dir))]
+            pairs = [] if keep_edits else [(staged_source, plc_source_dir(persist_dir))]
             if (staged_dir / "csv").is_dir():
                 pairs.insert(0, (staged_dir / "csv", persist_dir / "csv"))
             _replace_trees(pairs)
@@ -794,7 +815,10 @@ def _publish_generated_project(
             for name, content in earlier.items():
                 _put_back(persist_dir / name, content)
             raise
-        record_generated_plc_source(persist_dir)
+        if not keep_edits:
+            # Kept edits are not generated source. The record already matches the src/plc
+            # that this build generated.
+            record_generated_plc_source(persist_dir)
         if on_published is not None:
             on_published()
         # src/plc and csv/ are from this save, so delete the note that calls them older.
@@ -930,6 +954,7 @@ def _regenerate_persisted_project(
     import_warnings: list[str] | None = None,
     on_warning: Callable[[str], None] | None = None,
     on_published: Callable[[], None] | None = None,
+    replace_edits: bool = False,
 ) -> Path:
     """Generate the pyrung project in a temporary folder beside *persist_dir*, then copy it in.
 
@@ -948,7 +973,8 @@ def _regenerate_persisted_project(
     calls *on_warning* with the reason and goes on (``pin_workspace_pyrung``).
 
     The publish step calls *on_published* once the workspace holds the new project
-    (``_publish_generated_project``).
+    (``_publish_generated_project``). That step keeps an edited src/plc if CLICK's program
+    has not changed since the last generation, unless *replace_edits* is True.
 
     A *workspace_kind* of ``"persistent"`` means that *persist_dir* is the paired workspace.
     If it has no ``.clicknick.toml``, the function raises WorkspaceMissingError before it
@@ -992,6 +1018,7 @@ def _regenerate_persisted_project(
             on_warning=on_warning,
             paired=paired,
             on_published=on_published,
+            replace_edits=replace_edits,
         )
     return persist_dir
 
@@ -1004,6 +1031,7 @@ def _build_graph(
     workspace_kind: WorkspaceKind = "temporary",
     on_project_generated: Callable[[Path, _TagMaps], None] | None = None,
     on_warning: Callable[[str], None] | None = None,
+    replace_edits: bool = False,
 ) -> tuple[DataView, Program, Path | None, _TagMaps]:
     """Run the full pipeline: Scr*.tmp -> CSV -> pyrung code -> exec -> DataView.
 
@@ -1018,6 +1046,8 @@ def _build_graph(
     *on_warning* receives a message when the build goes on without something it could not read.
     It also receives one message that lists the warnings of pyrung's importer, each once, and
     a message when ClickNick cannot set the pyrung entry in the workspace's pyproject.toml.
+
+    *replace_edits* goes to ``_regenerate_persisted_project``.
     """
     from pyrung.click import ladder_to_pyrung
 
@@ -1061,6 +1091,7 @@ def _build_graph(
                 import_warnings=import_warnings,
                 on_warning=on_warning,
                 on_published=published,
+                replace_edits=replace_edits,
             )
             if on_project_generated is not None:
                 on_project_generated(project_dir, tag_maps)
@@ -1441,6 +1472,7 @@ class AnalysisService:
         workspace_kind: WorkspaceKind = "temporary",
         *,
         serves: int | None = None,
+        replace_edits: bool = False,
     ) -> bool:
         """Run the analysis pipeline and cache the result.
 
@@ -1453,6 +1485,9 @@ class AnalysisService:
         Call it from a background thread. The main thread reads the results that it stores.
         When *persist_dir* is given, the pyrung project is also written to disk.
         *workspace_kind* picks the text about where the folder lives in ClickNick's guide.
+        If CLICK's program has not changed since the last generation, the build keeps an
+        edited ``src/plc``. If *replace_edits* is True, it backs up the edits and replaces
+        them anyway.
 
         If the pipeline raises, the status becomes FAILED and the reason is recorded, unless
         a newer build or request has taken over. Either way, the exception is raised again.
@@ -1493,6 +1528,7 @@ class AnalysisService:
                 workspace_kind=workspace_kind,
                 on_project_generated=_project_generated,
                 on_warning=warnings.append,
+                replace_edits=replace_edits,
             )
             from pyrung.click import undecoded_notice
 

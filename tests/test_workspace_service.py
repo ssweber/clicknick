@@ -139,6 +139,7 @@ def test_connection_session_reload_uses_saved_click_project(tmp_path, monkeypatc
         db_path,
         root=root,
         on_complete=callback,
+        replace_edits=True,
     )
 
 
@@ -202,6 +203,7 @@ def test_connection_session_builds_into_configured_workspace(tmp_path, monkeypat
         persist_dir=workspace.resolve(),
         workspace_kind="persistent",
         serves=session.analysis.mark_building.return_value,
+        replace_edits=False,
     )
 
 
@@ -229,6 +231,7 @@ def test_connection_session_labels_click_folder_as_temporary(tmp_path, monkeypat
         persist_dir=scr_folder / "pyrung_project",
         workspace_kind="temporary",
         serves=session.analysis.mark_building.return_value,
+        replace_edits=False,
     )
 
 
@@ -238,6 +241,45 @@ class _InlineThread:
 
     def start(self):
         self.target()
+
+
+@pytest.mark.parametrize("reload_first", [True, False])
+def test_a_build_that_serves_a_reload_replaces_the_edits(
+    tmp_path, monkeypatch, reload_first
+) -> None:
+    """Reload from CLICK replaces edits, also when its request merges with a save's."""
+
+    class _NotStarted(_InlineThread):
+        def start(self):
+            pass
+
+    monkeypatch.setattr("clicknick.connection_session.threading.Thread", _NotStarted)
+    session = ConnectionSession(ClickConnection("1", 2, "Example.ckp"), has_database=True)
+    session.analysis = MagicMock()
+
+    for replace_edits in (reload_first, not reload_first):
+        session._start_analysis_thread(tmp_path, tmp_path / "db", replace_edits=replace_edits)
+
+    assert session._next_build is not None
+    assert session._next_build.replace_edits is True
+
+
+def test_a_build_for_a_save_or_a_connect_does_not_ask_to_replace_edits(
+    tmp_path, monkeypatch
+) -> None:
+    class _NotStarted(_InlineThread):
+        def start(self):
+            pass
+
+    monkeypatch.setattr("clicknick.connection_session.threading.Thread", _NotStarted)
+    session = ConnectionSession(ClickConnection("1", 2, "Example.ckp"), has_database=True)
+    session.analysis = MagicMock()
+
+    session._start_analysis_thread(tmp_path, tmp_path / "db")
+    session._start_analysis_thread(tmp_path, tmp_path / "db")
+
+    assert session._next_build is not None
+    assert session._next_build.replace_edits is False
 
 
 def test_queued_build_reads_as_preparing_before_its_thread_runs(tmp_path, monkeypatch) -> None:

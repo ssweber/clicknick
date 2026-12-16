@@ -52,8 +52,9 @@ _BUILD_REPLACES = (
     "ClickNick will replace the files in src/plc and csv, and the files nicknames.csv, "
     "nicknames.pyrung.csv, project_to_csv.py, run.py, AGENTS.pyrung.md, README.pyrung.md, "
     "AGENTS.clicknick.md and README.clicknick.md. It will not delete other files, and it will not replace your tests, "
-    "documentation or editor settings. If you edited src/plc there, ClickNick first copies it "
-    "to backup/src/plc."
+    "documentation or editor settings. If you edited src/plc there, ClickNick keeps your edits, "
+    "and nicknames.pyrung.csv beside them, if CLICK's program and nicknames have not changed "
+    "since that workspace's last build. Otherwise it copies them to backup/src/plc first."
 )
 
 

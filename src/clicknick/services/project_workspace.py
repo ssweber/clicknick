@@ -352,6 +352,21 @@ def plc_source_is_modified(project_dir: Path) -> bool:
     return _source_fingerprint(source) != recorded
 
 
+def is_last_generation(project_dir: Path, source: Path) -> bool:
+    """Return whether *source* holds the same files as the last source generated from CLICK.
+
+    *source* is a ``src/plc`` folder, such as the one that a build has just generated.
+    Return False if no generation was recorded in *project_dir*, or if the record cannot be
+    read.
+    """
+    try:
+        state = json.loads(generated_source_state_path(project_dir).read_text(encoding="utf-8"))
+        recorded = state["files"]
+    except (OSError, KeyError, TypeError, ValueError):
+        return False
+    return isinstance(recorded, dict) and _source_fingerprint(source) == recorded
+
+
 def exported_source_state_path(project_dir: Path) -> Path:
     """Return the path of the record of the source that the last export to ``csv_output/`` read."""
     return project_dir / "csv_output" / "source_state.json"

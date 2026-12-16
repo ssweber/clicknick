@@ -79,8 +79,11 @@ class _Analysis:
         self.project_dir = project_dir
 
 
-def _build(tmp_path, monkeypatch, rows):
-    """Build the workspace from *rows* as a CLICK save does. Return the build's program."""
+def _build(tmp_path, monkeypatch, rows, *, replace_edits=False):
+    """Build the workspace from *rows* as a CLICK save does. Return the build's program.
+
+    If *replace_edits* is True, build as Reload from CLICK does.
+    """
     from pyrung import Program, copy, out, rung
     from pyrung.click import ClickBlocks, TagMap, pyrung_to_ladder
 
@@ -103,7 +106,7 @@ def _build(tmp_path, monkeypatch, rows):
     click_folder = tmp_path / "click"
     click_folder.mkdir(exist_ok=True)
     _dataview, built, project, _tag_maps = analysis_service._build_graph(
-        click_folder, click_folder / "SC_.mdb", tmp_path / "workspace"
+        click_folder, click_folder / "SC_.mdb", tmp_path / "workspace", replace_edits=replace_edits
     )
     return built, project
 
@@ -305,6 +308,48 @@ def test_a_retentive_address_starts_at_zero_in_the_simulation(tmp_path, monkeypa
     assert tags["Speed_Start"] == 7
 
 
+def test_a_build_of_the_same_program_keeps_the_edits_in_tags_py(workspace, tmp_path, monkeypatch):
+    """A build when ClickNick connects, or after a save that changed nothing, keeps the edit."""
+    from clicknick.services.project_workspace import plc_backup_dir
+
+    _store, ctx = workspace
+    project = ctx.analysis.project_dir
+    _edit_tags_py(project, "name='Motor',", "name='Motor', public=True,")
+    edited = (project / "src" / "plc" / "tags.py").read_bytes()
+
+    with pytest.warns(UserWarning):
+        _build(tmp_path, monkeypatch, _address_rows())
+
+    assert (project / "src" / "plc" / "tags.py").read_bytes() == edited
+    assert not plc_backup_dir(project).exists()
+    assert "1 tag changed" in dispatch(ctx, "tag apply")
+
+
+def test_a_build_that_keeps_restored_edits_keeps_their_export(workspace, tmp_path, monkeypatch):
+    """The kept src/plc names the export of an older build, so that export stays beside it."""
+    from clicknick.services.project_workspace import export_matches_stamp, restore_plc_source
+
+    store, ctx = workspace
+    project = ctx.analysis.project_dir
+    _edit_tags_py(project, "name='Motor',", "name='Motor', public=True,")
+    pump = get_addr_key("C", 2)
+    rows = _address_rows()
+    rows[pump] = replace(rows[pump], comment="[readonly, spare] Pump two")
+    # CLICK saves another nickname comment. The build backs up the edit and replaces it.
+    with pytest.warns(UserWarning):
+        _build(tmp_path, monkeypatch, rows)
+    restore_plc_source(project)
+
+    # ClickNick connects again. CLICK's program and nicknames are those of the last build.
+    with pytest.warns(UserWarning):
+        _build(tmp_path, monkeypatch, rows)
+
+    assert "public=True" in (project / "src" / "plc" / "tags.py").read_text(encoding="utf-8")
+    assert export_matches_stamp(project)
+    assert "1 tag changed" in dispatch(ctx, "tag apply")
+    assert _comment(store, "C", 1) == "[readonly, public, lock] Motor"
+
+
 def test_a_restored_backup_keeps_the_parts_that_pyrung_does_not_read(
     workspace, tmp_path, monkeypatch
 ):
@@ -313,9 +358,9 @@ def test_a_restored_backup_keeps_the_parts_that_pyrung_does_not_read(
     store, ctx = workspace
     project = ctx.analysis.project_dir
     _edit_tags_py(project, "name='Motor',", "name='Motor', public=True,")
-    # The next save backs up the edit and generates src/plc again.
+    # Reload from CLICK backs up the edit and generates src/plc again.
     with pytest.warns(UserWarning):
-        _build(tmp_path, monkeypatch, _address_rows())
+        _build(tmp_path, monkeypatch, _address_rows(), replace_edits=True)
     assert "no changes" in dispatch(ctx, "tag apply")
 
     restore_plc_source(project)

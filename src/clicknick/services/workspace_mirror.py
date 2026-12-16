@@ -1407,8 +1407,9 @@ def sync_workspace_to_mirror(source: Path, mirror: Path) -> MirrorSyncResult:
 
     A mirror whose ``src/plc`` holds work beyond its last generation keeps that tree, and its
     own ``nicknames.pyrung.csv``. The tree is snapshotted to the mirror's ``backup/src/plc``
-    (the backup there moves to ``backup/older``) and left in place, and the next build
-    regenerates it. A mirror that took the active workspace's unedited ``src/plc`` is
+    (the backup there moves to ``backup/older``) and left in place. The next build
+    regenerates it, unless CLICK's program is the same as at the mirror's last generation.
+    A mirror that took the active workspace's unedited ``src/plc`` is
     recorded as that generation. If the active workspace's ``src/plc``
     holds edits too, nothing changes and ValueError says so, because one of the two would
     be left behind.
