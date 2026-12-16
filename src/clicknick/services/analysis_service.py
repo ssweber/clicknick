@@ -725,9 +725,9 @@ def _publish_generated_project(
     """Copy a fully generated project from *staged_dir* into the workspace *persist_dir*.
 
     If the user edited the workspace's src/plc and the staged src/plc is the same as the last
-    generation, leave src/plc and csv_output/ as they are and take no backup. CLICK's
-    program has then not changed since that generation, so the edits are still the only
-    change. Copy everything else. If *replace_edits* is True, as for Reload from CLICK,
+    generation, leave src/plc, ``nicknames.pyrung.csv`` and csv_output/ as they are and take
+    no backup. CLICK's program and nicknames have then not changed since that generation.
+    Copy everything else. If *replace_edits* is True, as for Reload from CLICK,
     replace the edits anyway.
 
     If the edits are to be replaced, back them up first so that they are not lost. Wait for
@@ -788,6 +788,10 @@ def _publish_generated_project(
                 if child.name in {"src", "csv"}:
                     continue
                 destination = persist_dir / child.name
+                if keep_edits and child.name == PYRUNG_EXPORT_NAME:
+                    # The kept src/plc names its own export in its stamp. After a restore,
+                    # that export is from an older build than this one.
+                    continue
                 if child.name in _GENERATED_DIR_NAMES:
                     _replace_tree(child, destination)
                 elif child.name in _GENERATED_FILE_NAMES:
@@ -812,8 +816,8 @@ def _publish_generated_project(
                 _put_back(persist_dir / name, content)
             raise
         if not keep_edits:
-            # Kept edits are not generated source. The record of the last generation already
-            # matches this build's src/plc.
+            # Kept edits are not generated source. The record already matches the src/plc
+            # that this build generated.
             record_generated_plc_source(persist_dir)
         if on_published is not None:
             on_published()

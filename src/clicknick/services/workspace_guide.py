@@ -58,10 +58,12 @@ _FIRST_TEMPORARY = """\
 _FIRST = """\
 - Each time the engineer saves in CLICK, ClickNick builds this folder again.
   ClickNick also builds it when it connects to the CLICK project. If you edited
-  `src/plc/` and CLICK's program has not changed since the last build, the build
-  keeps your edits. Otherwise the build replaces `src/plc/`, and your edits are
-  in `backup/src/plc/`. `clicknick-cli restore` puts them back. Then
-  `clicknick-cli rung diff` shows the rungs that they change.
+  `src/plc/` and CLICK's program and nicknames have not changed since the last
+  build, the build keeps your edits. Otherwise the build replaces `src/plc/`,
+  and your edits are in `backup/src/plc/`. `clicknick-cli restore` puts them
+  back. Then `clicknick-cli rung diff` shows the rungs that they change. A Sync
+  and a save after `tag apply` change the nicknames, so the build after that
+  save replaces your edits.
 - To run the program, ask the engineer to click **Simulate** in ClickNick.
 - To change the program, edit `src/plc/`. Then propose the change with
   `clicknick-cli tag apply` and `clicknick-cli rung apply`. The engineer takes it
@@ -104,9 +106,9 @@ The folder above this one may hold the workspaces of several PLCs. Run `uv` and
 """
 
 _REST = f"""\
-Each build replaces `csv/`, `nicknames.csv`, `nicknames.pyrung.csv`, `run.py`,
-`project_to_csv.py`, the two `*.pyrung.md` files and the two `*.clicknick.md`
-files. It also replaces `src/plc/` and deletes `csv_output/`, unless it keeps
+Each build replaces `csv/`, `nicknames.csv`, `run.py`, `project_to_csv.py`, the
+two `*.pyrung.md` files and the two `*.clicknick.md` files. It also replaces
+`src/plc/` and `nicknames.pyrung.csv` and deletes `csv_output/`, unless it keeps
 your edits in `src/plc/`. Before it replaces your edits, it backs them up. See
 "Backups" at the end of this file. The build keeps your other files, such as
 `backup/`, `tests/`, `pyproject.toml`, `uv.lock` and `.venv/`.

@@ -29,10 +29,11 @@ and the nicknames from its database, and generates the workspace again.
 - When a build finishes, it replaces `csv/` and `src/plc` as a pair and records the generation last. So a
   workspace never holds `csv/` from one save and `src/plc` from another.
 - A build keeps an edited `src/plc` when the `src/plc` that it generated is the same as the last generation
-  (`is_last_generation`). CLICK's program has then not changed, so the new `csv/` holds the program that the
-  edits started from.
-  The build then takes no backup, keeps `csv_output/`, does not write the generation record, and replaces
-  everything else. This covers the build when ClickNick connects and the build after a save. Reload from CLICK
+  (`is_last_generation`). CLICK's program and nicknames have then not changed since the last generation.
+  Edits that the user restored from an older backup may have started from an earlier generation.
+  The build then takes no backup and does not write the generation record. It keeps `nicknames.pyrung.csv`,
+  because the stamp in the kept `src/plc` names that export. It keeps `csv_output/` too. It replaces the
+  other generated files. This covers the build when ClickNick connects and the build after a save. Reload from CLICK
   passes `replace_edits=True`, and that build backs up and replaces the edits as before. When builds merge,
   the merged build replaces the edits if any of its requests asked.
 - If a build fails before it replaces them, `project_dir` stays at an earlier save (`project_is_current` is

@@ -325,6 +325,31 @@ def test_a_build_of_the_same_program_keeps_the_edits_in_tags_py(workspace, tmp_p
     assert "1 tag changed" in dispatch(ctx, "tag apply")
 
 
+def test_a_build_that_keeps_restored_edits_keeps_their_export(workspace, tmp_path, monkeypatch):
+    """The kept src/plc names the export of an older build, so that export stays beside it."""
+    from clicknick.services.project_workspace import export_matches_stamp, restore_plc_source
+
+    store, ctx = workspace
+    project = ctx.analysis.project_dir
+    _edit_tags_py(project, "name='Motor',", "name='Motor', public=True,")
+    pump = get_addr_key("C", 2)
+    rows = _address_rows()
+    rows[pump] = replace(rows[pump], comment="[readonly, spare] Pump two")
+    # CLICK saves another nickname comment. The build backs up the edit and replaces it.
+    with pytest.warns(UserWarning):
+        _build(tmp_path, monkeypatch, rows)
+    restore_plc_source(project)
+
+    # ClickNick connects again. CLICK's program and nicknames are those of the last build.
+    with pytest.warns(UserWarning):
+        _build(tmp_path, monkeypatch, rows)
+
+    assert "public=True" in (project / "src" / "plc" / "tags.py").read_text(encoding="utf-8")
+    assert export_matches_stamp(project)
+    assert "1 tag changed" in dispatch(ctx, "tag apply")
+    assert _comment(store, "C", 1) == "[readonly, public, lock] Motor"
+
+
 def test_a_restored_backup_keeps_the_parts_that_pyrung_does_not_read(
     workspace, tmp_path, monkeypatch
 ):

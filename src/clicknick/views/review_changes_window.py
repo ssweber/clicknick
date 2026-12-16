@@ -3687,14 +3687,15 @@ class ReviewChangesWindow(tk.Toplevel):
         )
 
     def _skipped_edits_line(self) -> str:
-        """Return a warning that a CLICK save leaves skipped workspace edits only in the backup."""
+        """Return a warning that a CLICK save can leave skipped workspace edits only in the backup."""
         skipped = self._skipped_count()
         if self._source_dir is None or not skipped:
             return ""
         what = "difference is an edit" if skipped == 1 else "differences are edits"
         return (
-            f"{skipped} skipped {what} in the workspace source. When CLICK saves, the "
-            "workspace goes back to CLICK's version. Skipped edits then stay only in "
+            f"{skipped} skipped {what} in the workspace source. If a CLICK save changes "
+            "CLICK's program or nicknames, the workspace goes back to CLICK's version. "
+            "Skipped edits then stay only in "
             f"backup/src/plc, and Options > {_RESTORE_EDITS.rstrip('.')} puts them back. "
             "For older backups, run clicknick-cli restore list."
         )

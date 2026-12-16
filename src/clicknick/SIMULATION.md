@@ -212,7 +212,7 @@ rung inside a For loop fails the build.
   pyrung's own start. A write waits for it, and pyrung's reload alone takes a few hundredths of a second. So a
   write does not read again while `src/plc` and `run.py` match the snapshot that the last good read took
   (`_stops_reading`, `PlcSourceWatch.same`). It keeps those stops. A launch always reads. A build of a CLICK
-  save writes `src/plc` again, so the write after it still waits for the read.
+  save that replaces `src/plc` makes the write after it wait for the read.
 - If the read fails or times out, the session keeps the stops that the program had. If it had none, it uses
   the markers of the latest build (`AnalysisService.program_stops`). It sends the failure as an error, and
   the Simulator shows that as a banner. pyrung imports the same source, so its launch or write usually fails

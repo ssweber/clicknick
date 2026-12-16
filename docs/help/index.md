@@ -105,7 +105,7 @@ The first time you open Workspace setup, ClickNick asks where to create workspac
 
 If you open another project file with the same PLC name, ClickNick asks whether it uses the same workspace. If you choose No, that project uses a temporary workspace until you pick a folder for it in Workspace setup.
 
-On every CLICK save, and each time ClickNick connects to the project, ClickNick refreshes `src/plc/` (your ladder as Python), `csv/` (the CLICK snapshot it was built from), nickname data, and its generation scripts. Files you add are left alone. If you edited `src/plc/` and CLICK's program has not changed since the last build, ClickNick keeps your edits.
+On every CLICK save, and each time ClickNick connects to the project, ClickNick refreshes `src/plc/` (your ladder as Python), `csv/` (the CLICK snapshot it was built from), nickname data, and its generation scripts. Files you add are left alone. If you edited `src/plc/` and CLICK's program and nicknames have not changed since the last build, ClickNick keeps your edits.
 
 ### Backups and Reload from CLICK
 

@@ -1507,8 +1507,15 @@ def test_a_build_of_the_same_program_keeps_the_edits_and_takes_no_backup(tmp_pat
     unchanged = _save(tmp_path / "again", "save 1")
     (unchanged / "nicknames.csv").write_text("nicknames read again\n", encoding="utf-8")
     (unchanged / "run.py").write_text("# runner\n", encoding="utf-8")
+    (persist / "nicknames.pyrung.csv").write_text("export of an older build\n", encoding="utf-8")
+    (unchanged / "nicknames.pyrung.csv").write_text("export of this build\n", encoding="utf-8")
 
     _publish_generated_project(unchanged, persist)
+
+    # The stamp in the kept src/plc names its own export
+    assert (persist / "nicknames.pyrung.csv").read_text(
+        encoding="utf-8"
+    ) == "export of an older build\n"
 
     assert (persist / "src" / "plc" / "main.py").read_text(encoding="utf-8") == "edits\n"
     assert not plc_backup_dir(persist).exists()

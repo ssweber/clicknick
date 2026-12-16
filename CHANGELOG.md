@@ -8,10 +8,6 @@
 
 ## Unreleased
 
-### Fixed
-
-- **ClickNick keeps your edits to the workspace's `src/plc` when CLICK's program has not changed.** ClickNick builds the workspace each time it connects to a CLICK project, for example after you restart ClickNick, and after each save in CLICK. In 0.30.0 every such build replaced edited `src/plc` with the code generated from CLICK, after it backed up the edits to `backup/src/plc`. To get them back you had to run `clicknick-cli restore`. Now the build leaves `src/plc` as it is when the program that it generates is the same as the last build's. When CLICK's program has changed, the build still backs up your edits and replaces them. **Reload from CLICK** always replaces them.
-
 ### Changed
 
 - **Do each Review Changes step from CLICK.** The strip on CLICK's ladder shows every step that you do in CLICK: a replace, an add or a delete. It always says the step, such as `2/3 · Main Program · Select [4]–[6] · [Ctrl+V]`, and ends with a **Next ▸** button. In 0.30.0, the strip showed only while a step waited for <kbd>Ctrl</kbd>+<kbd>C</kbd>, and it had no buttons.
@@ -22,6 +18,7 @@
 ### Fixed
 
 - **Review Changes shows the nicknames from a Sync before CLICK saves.** After you Sync in the Address Editor, both panes draw the new nicknames at once. Earlier versions drew the nicknames of CLICK's last save until CLICK saved again, so a tag that you had just named showed as a bare address. From the workspace, the second pane also draws the Tags that you have not synced yet.
+- **ClickNick keeps your edits to the workspace's `src/plc` when CLICK's program and nicknames have not changed.** ClickNick builds the workspace each time it connects to a CLICK project, for example after you restart ClickNick, and after each save in CLICK. In 0.30.0 every such build replaced edited `src/plc` with the code generated from CLICK, after it backed up the edits to `backup/src/plc`. To get them back you had to restore the backup. Now the build leaves `src/plc` as it is when the code that it generates is the same as the last build's. When CLICK's program or nicknames have changed, for example after a Sync and a save, the build still backs up your edits and replaces them. **Reload from CLICK** always replaces them.
 
 ## v0.30.0 (2026-12-13)
 
