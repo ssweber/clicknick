@@ -122,7 +122,7 @@ While the Workspace group says **Clean** or **Unavailable**, **Review Changes** 
 
 - **The list** on the left shows each file as a card, with a grey line such as **15 rungs · 4 changed**. Click a card, or use the arrow keys, to choose a file. Drag the divider beside the list to make it wider or narrower.
 - **The bold line** at the top says what to do in CLICK at the current step. It starts with the mark of the <kbd>Ctrl</kbd>+<kbd>C</kbd> check.
-- **A strip on CLICK's ladder**, in the row of column letters, shows the step and the result of the check while the step asks for <kbd>Ctrl</kbd>+<kbd>C</kbd>.
+- **A strip on CLICK's ladder**, in the row of column letters, shows each step, such as `2/3 · Main Program · R4–R6 · Click R4's number, Shift+Down to R6 · Ctrl+V`. Its **Next ▸** button does what **Next** does, so you can do a whole step in CLICK. On a step that pastes, **Load rungs** puts the new rungs on the clipboard again.
 - **The panes** sit under the bold line, side by side. **In CLICK now** on the left shows CLICK's rungs, with CLICK's nicknames. **After the paste** on the right shows the rungs that replace them, with the nicknames that you have after the paste. Each rung has the number that CLICK shows at that step.
 - **The toolbar** at the bottom holds **◀ Difference 1 of 3 ▶**, **Copy Diff** and the step's buttons. The blue button, at the bottom right, does the step.
 - **The full card** opens above the toolbar when you click **Steps ▴** or press <kbd>F1</kbd>. It says what to do as numbered lines.
@@ -140,17 +140,18 @@ To paste your edits into CLICK:
 
 1. Click **Review Changes** in the main window (or **Workspace > Review Changes**). ClickNick first stages your edits to `src/plc/tags.py` in the Address Editor.
 2. If the **Tags** card is not **Synced**, Review Changes starts there. Click **Sync** before you paste, so that the pasted rungs show their nicknames.
-3. Select a program. The card tells you which rungs to select and paste over in CLICK's ladder editor. For new rungs, it tells you which rung's number to click and what to choose when you press <kbd>Insert</kbd>. If your text only removes rungs, the card tells you which rungs to delete.
+3. Select a program. ClickNick puts the step's new rungs on the clipboard. The card and the strip tell you which rungs to select and paste over in CLICK's ladder editor. For new rungs, it tells you which rung's number to click and what to choose when you press <kbd>Insert</kbd>. If your text only removes rungs, the card tells you which rungs to delete.
 
     - **Select one rung:** click its number at the left of the ladder. CLICK shades the rung. If you only click into the rung's logic, CLICK pastes above the rung and keeps the old rung below. The program then holds both rungs.
     - **Select several rungs:** click the first rung's number and press <kbd>Shift</kbd>+<kbd>Down</kbd> until the last rung is shaded too. Select all the rungs that the step names.
-    - **Check the selection with <kbd>Ctrl</kbd>+<kbd>C</kbd>:** after you select the rungs in CLICK, press <kbd>Ctrl</kbd>+<kbd>C</kbd>. For new rungs, copy the new empty rung. If the copy matches the red rungs, a green ✓ shows and ClickNick puts the new rungs on the clipboard. Then press <kbd>Ctrl</kbd>+<kbd>V</kbd>, or <kbd>Delete</kbd> in a step that deletes rungs. If it does not match, the bold line says what you copied.
-    - **Check by eye:** **Copy** puts the new rungs on the clipboard with no check. Then check that the rungs you selected match the red rungs. If they do not match, do not paste or delete. The change may already be in CLICK.
+    - **Check the selection with <kbd>Ctrl</kbd>+<kbd>C</kbd>, if you want:** after you select the rungs in CLICK, press <kbd>Ctrl</kbd>+<kbd>C</kbd>. For new rungs, copy the new empty rung. If the copy matches the red rungs, a green ✓ shows and ClickNick puts the new rungs back on the clipboard. Then press <kbd>Ctrl</kbd>+<kbd>V</kbd>, or <kbd>Delete</kbd> in a step that deletes rungs. If it does not match, the bold line says what you copied.
+    - **Check by eye:** check that the rungs you selected match the red rungs. If they do not match, do not paste or delete. The change may already be in CLICK.
+    - **Load rungs** puts the new rungs on the clipboard again, after you copied something else. It turns blue once the clipboard no longer holds them.
     - **Delete rungs:** select them and press <kbd>Delete</kbd>. If you only click into a rung's logic, <kbd>Delete</kbd> removes the instruction under the cursor, and the rung stays.
     - **Paste into an empty program:** click rung 1's number before you paste. If you click lower down the empty ladder, CLICK can keep empty rungs above the pasted ones.
 
 4. Paste in CLICK with <kbd>Ctrl</kbd>+<kbd>V</kbd> and wait for the rungs to appear.
-5. Click **Next** and work down the program in order, so each step's rung numbers match what CLICK shows.
+5. Click **Next**, in ClickNick or on the strip, and work down the program in order, so each step's rung numbers match what CLICK shows.
 6. Save in CLICK. As CLICK saves what you pasted, each card moves into the **Up to date** group at the bottom of the list. The window closes once CLICK has saved all of it.
 
 ### Take or skip a difference

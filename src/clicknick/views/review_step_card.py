@@ -16,7 +16,7 @@ from .fit_text import ShortLabel
 from .review_notice import bind_scroll_keys
 
 # What a line's button does. The window maps each one to a method.
-CardCommand = Literal["", "action", "new_subroutine", "step_through", "go", "skip_tags"]
+CardCommand = Literal["", "action", "load", "new_subroutine", "step_through", "go", "skip_tags"]
 # The state of the Ctrl+C check. Empty for a step that has no check.
 CheckMark = Literal["", "wait", "match", "differs", "elsewhere", "pasted", "unknown"]
 
@@ -63,18 +63,23 @@ _PAD = " "
 # While a step waits for a check, this line sums up the step by its kind. The numbered lines
 # say how. The check's message takes its place.
 _CTRL_C = f"{_KEY_OPEN}Ctrl+C{_KEY_CLOSE}"
+_CTRL_V = f"{_KEY_OPEN}Ctrl+V{_KEY_CLOSE}"
+_DELETE = f"{_KEY_OPEN}Delete{_KEY_CLOSE}"
 _WAIT_HINTS = {
     "replace": (
-        f"Paste over rungs: {_CTRL_C} the red rungs in CLICK, and ClickNick puts the new "
-        "rungs on your clipboard."
+        f"Paste over rungs: select the red rungs in CLICK and press {_CTRL_V}. To have "
+        f"ClickNick check the selection first, press {_CTRL_C}."
     ),
     "add": (
-        f"Add rungs: {_CTRL_C} a new empty rung in CLICK, and ClickNick puts the new rungs "
-        "on your clipboard."
+        f"Add rungs: add a new empty rung in CLICK, select it and press {_CTRL_V}. To have "
+        f"ClickNick check the selection first, press {_CTRL_C}."
     ),
-    "delete": f"Delete rungs: {_CTRL_C} the red rungs in CLICK, and ClickNick checks them.",
+    "delete": (
+        f"Delete rungs: select the red rungs in CLICK and press {_DELETE}. To have ClickNick "
+        f"check the selection first, press {_CTRL_C}."
+    ),
 }
-_WAIT_HINT = f"{_CTRL_C} the rungs in CLICK, and ClickNick checks them."
+_WAIT_HINT = f"To have ClickNick check the selection in CLICK, press {_CTRL_C}."
 
 
 def key(name: str) -> str:
@@ -185,8 +190,7 @@ class StepCard:
     kind: str = ""
     # Whether a note asks the user to decide something, so the full card shows
     decision: bool = False
-    # The step that the user carries out in CLICK, while the card asks for the Ctrl+C check.
-    # The strip on CLICK's ladder grid shows it.
+    # The step that the user carries out in CLICK. The strip on CLICK's ladder grid shows it.
     click: ClickStep | None = None
 
     @property

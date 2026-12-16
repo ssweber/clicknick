@@ -1,14 +1,17 @@
 """The strip on CLICK's ladder grid that says what the current step of Review Changes asks.
 
 The strip is a window of one line in the row of column letters of the connected CLICK window's
-ladder grid. It never takes the focus, and the mouse passes through it to CLICK.
-``services/review_strip.py`` chooses its text and its place.
+ladder grid. It never takes the focus, and the mouse passes through it to CLICK. Its buttons
+lie in a second small window at its right end. That window takes clicks, but it never becomes
+the active window either. ``services/review_strip.py`` chooses the text, the buttons and the
+place.
 """
 
 from __future__ import annotations
 
 import tkinter as tk
 from collections.abc import Callable
+from dataclasses import replace
 from tkinter import font as tkfont
 
 import win32con
@@ -25,9 +28,11 @@ from ..services.review_strip import (
     ClickStep,
     GridMeasure,
     Room,
+    StripButton,
     fit_text,
     shows_program,
     step_window,
+    strip_buttons,
     strip_room,
     strip_texts,
 )
@@ -44,7 +49,13 @@ _WAITING = ("#fff8c5", "#9a6700")
 _TEXT = "#000000"
 # The space between the border and the text, in pixels at 96 DPI
 _PAD = 6
+# The space beside a button's label, and between two buttons, in pixels at 96 DPI
+_BUTTON_PAD = 6
+_BUTTON_GAP = 3
 _SMALLEST_FONT = 6
+# The background, the text and the border of the main button and the second button
+_MAIN_BUTTON = ("#2f6fd0", "#ffffff", "#2b5fa8")
+_ALT_BUTTON = ("#ffffff", "#2b5fa8", "#2b5fa8")
 # The strip never becomes the active window, shows in no taskbar, and lets the mouse through
 _EX_STYLE = (
     win32con.WS_EX_NOACTIVATE
@@ -53,22 +64,27 @@ _EX_STYLE = (
     | win32con.WS_EX_LAYERED
     | win32con.WS_EX_TRANSPARENT
 )
+# The window of the buttons takes clicks. A click on it leaves CLICK the active window, so
+# Ctrl+V still goes to CLICK's grid.
+_BUTTONS_EX_STYLE = win32con.WS_EX_NOACTIVATE | win32con.WS_EX_TOOLWINDOW | win32con.WS_EX_TOPMOST
 
 
-def _style(top: tk.Toplevel) -> int:
-    """Make *top* a window that never activates and lets the mouse through. Return its handle."""
+def _style(top: tk.Toplevel, ex_style: int = _EX_STYLE) -> int:
+    """Give *top* the extended styles *ex_style*. Return its handle."""
     hwnd = int(top.wm_frame(), 16)
     style = win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE)
-    win32gui.SetWindowLong(hwnd, win32con.GWL_EXSTYLE, style | _EX_STYLE)
-    # A layered window shows nothing until it has its alpha
-    win32gui.SetLayeredWindowAttributes(hwnd, 0, 255, win32con.LWA_ALPHA)
+    win32gui.SetWindowLong(hwnd, win32con.GWL_EXSTYLE, style | ex_style)
+    if ex_style & win32con.WS_EX_LAYERED:
+        # A layered window shows nothing until it has its alpha
+        win32gui.SetLayeredWindowAttributes(hwnd, 0, 255, win32con.LWA_ALPHA)
     return hwnd
 
 
 class ClickStrip:
     """Shows the step of a ``StepCard`` on the ladder grid of the connected CLICK window.
 
-    *get_click_hwnd* returns the connected CLICK window, or None. *find_grids*, *find_cover*
+    *get_click_hwnd* returns the connected CLICK window, or None. *on_press* is called with
+    the command of a button that the user clicked: "load" or "next". *find_grids*, *find_cover*
     and *capture* look at the desktop. A test can pass fakes for them.
 
     Only one strip shows at a time. Each Review Changes window has its own strip, and the
@@ -84,12 +100,14 @@ class ClickStrip:
         master: tk.Misc,
         get_click_hwnd: Callable[[], int | None],
         *,
+        on_press: Callable[[str], None] = lambda _command: None,
         find_grids: Callable[[int], list[LadderGrid]] = find_ladder_grids,
-        find_cover: Callable[[int, int, int, int, int], Cover] = cover,
+        find_cover: Callable[..., Cover] = cover,
         capture: Callable[[int, int, int, int], bytes | None] = capture_screen,
     ) -> None:
         self._master = master
         self._get_click_hwnd = get_click_hwnd
+        self._on_press = on_press
         self._find_grids = find_grids
         self._find_cover = find_cover
         # Finds where the grid's parts lie at the zoom that CLICK shows
@@ -101,6 +119,13 @@ class ClickStrip:
         self._mark: tk.Label | None = None
         self._text: tk.Label | None = None
         self._font: tkfont.Font | None = None
+        # The buttons' font: the strip's font in bold
+        self._bold: tkfont.Font | None = None
+        # The window of the buttons, and its handle once it has shown
+        self._button_top: tk.Toplevel | None = None
+        self._button_hwnd = 0
+        # The buttons that show, or () while none shows
+        self._buttons: tuple[StripButton, ...] = ()
         # The height that the font was chosen for
         self._font_height = 0
         # The height of a strip in the smallest font, once it is known
@@ -117,6 +142,16 @@ class ClickStrip:
     def shown(self) -> tuple[str, str, Room] | None:
         """The state of the check, the text and the place of the strip, or None while hidden."""
         return self._shown
+
+    @property
+    def buttons(self) -> tuple[StripButton, ...]:
+        """The buttons that show at the right end of the strip, from the left."""
+        return self._buttons if self._shown is not None else ()
+
+    def press(self, command: str) -> None:
+        """Do what the strip's button with *command* does, if that button shows."""
+        if any(button.command == command for button in self.buttons):
+            self._on_press(command)
 
     def show(self, card: StepCard) -> None:
         """Show the step of *card* on CLICK's ladder grid, and follow the grid while it has one.
@@ -165,12 +200,15 @@ class ClickStrip:
         self._stop()
         self._shown = None
         self._hwnd = 0
-        if self._top is not None:
-            top, self._top = self._top, None
+        self._button_hwnd = 0
+        for top in (self._top, self._button_top):
+            if top is None:
+                continue
             try:
                 top.destroy()
             except tk.TclError:
                 pass  # Tk is shutting down, or the window is already gone
+        self._top = self._button_top = None
         if self in self._claims:
             self._claims.remove(self)
             self._update_all()
@@ -224,7 +262,9 @@ class ClickStrip:
         while abs(size) > _SMALLEST_FONT and font.metrics("linespace") > height - 2:
             size += smaller
             font.configure(size=size)
-        self._font, self._font_height = font, height
+        bold = self._bold or font.copy()
+        bold.configure(size=size, weight="bold")
+        self._font, self._bold, self._font_height = font, bold, height
         return font
 
     def _height(self, row: int) -> int:
@@ -247,8 +287,26 @@ class ClickStrip:
         marked = font.measure(f"{mark} ") if mark else 0
         return 2 + 2 * pad + marked + font.measure(text)
 
-    def _where(self) -> tuple[str, str, Room] | None:
-        """Return the state of the check, the text and the place of the strip, or None."""
+    def _button_widths(self, buttons: tuple[StripButton, ...]) -> list[int]:
+        """Return the width of each of *buttons*, with its border."""
+        assert self._bold is not None
+        pad = round(_BUTTON_PAD * self._scale())
+        return [2 + 2 * pad + self._bold.measure(button.label) for button in buttons]
+
+    def _buttons_width(self, buttons: tuple[StripButton, ...]) -> int:
+        """Return the width that *buttons* take at the right end of the strip."""
+        if not buttons:
+            return 0
+        gap = round(_BUTTON_GAP * self._scale())
+        return sum(self._button_widths(buttons)) + gap * len(buttons)
+
+    def _cover(self, grid: int, left: int, top: int, right: int, bottom: int) -> Cover:
+        """Return what lies over the rectangle on *grid*, not counting the strip's buttons."""
+        skip = (self._button_hwnd,) if self._button_hwnd else ()
+        return self._find_cover(grid, left, top, right, bottom, skip=skip)
+
+    def _where(self) -> tuple[str, str, Room, tuple[StripButton, ...]] | None:
+        """Return the state of the check, the text, the place and the buttons, or None."""
         card = self._card
         if card is None or card.click is None or self._paused or not self._in_front():
             return None
@@ -279,34 +337,45 @@ class ClickStrip:
 
     def _on(
         self, grid: LadderGrid, step: ClickStep, card: StepCard
-    ) -> tuple[tuple[str, str, Room], Cover] | None:
+    ) -> tuple[tuple[str, str, Room, tuple[StripButton, ...]], Cover] | None:
         """Return what the strip shows on *grid* and what lies over that place, or None.
 
-        Return None if no text fits on the grid.
+        The strip reaches from the rung-number column to the AF column, with its buttons at
+        the right end. Return None if the buttons do not fit on the grid. If no text fits
+        beside them, the strip shows only the buttons.
         """
         parts = self._measure.parts(
             grid.hwnd,
             (grid.left, grid.top, grid.right, grid.bottom),
             self._scale(),
-            lambda left, top, right, bottom: (
-                not self._find_cover(grid.hwnd, left, top, right, bottom)
-            ),
+            lambda left, top, right, bottom: not self._cover(grid.hwnd, left, top, right, bottom),
         )
         room = strip_room(grid.left, grid.top, grid.right, parts)
         if room is None:
             return None
-        said = strip_texts(step, check=card.check, status=unmarked(card.status), shown=grid.title)
+        # A message of ClickNick's never shows on the strip. Only the check's result does.
+        checked = card.check not in ("", "wait")
+        said = strip_texts(
+            step,
+            check=card.check,
+            result=unmarked(card.status) if checked else "",
+            shown=grid.title,
+        )
         mark, _colour = check_mark(said.check)
         height = self._height(room.height)
         font = self._font_for(height)
-        text = fit_text(said.texts, room.width, lambda text: self._width(font, mark, text))
+        buttons = strip_buttons(step)
+        free = room.width - self._buttons_width(buttons)
+        text = fit_text(said.texts, free, lambda text: self._width(font, mark, text))
         if text is None:
-            return None
-        place = Room(room.x, room.y, self._width(font, mark, text), height)
-        over = self._find_cover(
+            if not buttons or self._width(font, "", "") > free:
+                return None
+            text, said = "", replace(said, check="")
+        place = Room(room.x, room.y, room.width, height)
+        over = self._cover(
             grid.hwnd, place.x, place.y, place.x + place.width, place.y + place.height
         )
-        return (said.check, text, place), over
+        return (said.check, text, place, buttons), over
 
     def _build(self) -> tk.Toplevel:
         """Make the strip's window, hidden."""
@@ -324,9 +393,84 @@ class ClickStrip:
         self._top = top
         return top
 
-    def _put(self, check: str, text: str, place: Room) -> None:
-        """Show *text* at *place*, marked and coloured for the state *check* of the check."""
-        if self._shown == (check, text, place):
+    def _build_buttons(self) -> tk.Toplevel:
+        """Make the window of the buttons, hidden."""
+        top = tk.Toplevel(self._master)
+        top.withdraw()
+        top.overrideredirect(True)
+        top.attributes("-topmost", True)
+        self._button_top = top
+        return top
+
+    def _put_buttons(self, buttons: tuple[StripButton, ...], place: Room, background: str) -> None:
+        """Show *buttons* at the right end of the strip at *place*, or hide them if none."""
+        if not buttons:
+            self._hide_buttons()
+            return
+        top = self._button_top or self._build_buttons()
+        top.configure(background=background)
+        if buttons != self._buttons or self._shown is None or self._shown[2] != place:
+            assert self._bold is not None
+            for child in top.winfo_children():
+                child.destroy()
+            gap = round(_BUTTON_GAP * self._scale())
+            widths = self._button_widths(buttons)
+            x = 0
+            # Labels, not buttons, so that a click never moves the focus
+            for button, width in zip(buttons, widths, strict=True):
+                colours = _MAIN_BUTTON if button.main else _ALT_BUTTON
+                label = tk.Label(
+                    top,
+                    text=button.label,
+                    font=self._bold,
+                    background=colours[0],
+                    foreground=colours[1],
+                    highlightthickness=1,
+                    highlightbackground=colours[2],
+                    highlightcolor=colours[2],
+                    padx=0,
+                    pady=0,
+                    borderwidth=0,
+                    cursor="hand2",
+                )
+                label.place(x=x, y=0, width=width, relheight=1.0)
+                label.bind(
+                    "<ButtonRelease-1>",
+                    lambda _event, command=button.command: self._master.after_idle(
+                        lambda: self.press(command)
+                    ),
+                )
+                x += width + gap
+            total = self._buttons_width(buttons) - gap
+            # Inside the strip's border, at its right end
+            left = place.x + place.width - 1 - gap - total
+            top.geometry(f"{total}x{max(place.height - 2, 1)}+{left}+{place.y + 1}")
+        self._buttons = buttons
+        if not top.winfo_viewable():
+            top.deiconify()
+            top.update_idletasks()
+            if not self._button_hwnd:
+                self._button_hwnd = _style(top, _BUTTONS_EX_STYLE)
+        # Over the strip, which showed first
+        top.lift()
+        top.update_idletasks()
+
+    def _hide_buttons(self) -> None:
+        self._buttons = ()
+        if self._button_top is not None:
+            try:
+                self._button_top.withdraw()
+            except tk.TclError:
+                pass  # The window is already gone
+
+    def _put(
+        self, check: str, text: str, place: Room, buttons: tuple[StripButton, ...] = ()
+    ) -> None:
+        """Show *text* at *place*, marked and coloured for the state *check* of the check.
+
+        Show *buttons* at the right end.
+        """
+        if self._shown == (check, text, place) and self._buttons == buttons:
             return
         top = self._top or self._build()
         assert self._frame is not None and self._mark is not None and self._text is not None
@@ -350,12 +494,14 @@ class ClickStrip:
             if not self._hwnd:
                 self._hwnd = _style(top)
         top.update_idletasks()
+        self._put_buttons(buttons, place, background)
         self._shown = (check, text, place)
 
     def _hide(self) -> None:
         if self._shown is None:
             return
         self._shown = None
+        self._hide_buttons()
         if self._top is not None:
             try:
                 self._top.withdraw()
