@@ -156,6 +156,9 @@ class _BuildRequest:
     # The count that AnalysisService.mark_building returned when this request was made. The
     # build for this request answers every request made up to and including this one.
     serves: int = 0
+    # True if a request that this build serves is Reload from CLICK. The build then replaces
+    # an edited src/plc even when CLICK's program has not changed.
+    replace_edits: bool = False
 
 
 class ConnectionSession:
@@ -488,6 +491,7 @@ class ConnectionSession:
                     persist_dir=persist,
                     workspace_kind="persistent" if persistent_workspace else "temporary",
                     serves=request.serves,
+                    replace_edits=request.replace_edits,
                 )
                 if published:
                     try:
@@ -548,6 +552,7 @@ class ConnectionSession:
         *,
         root: tk.Tk | None = None,
         on_complete: Callable[[bool, str | None], None] | None = None,
+        replace_edits: bool = False,
     ) -> None:
         """Queue an analysis build and optionally report completion on the Tk thread.
 
@@ -555,6 +560,9 @@ class ConnectionSession:
         project folder. Requests made while a build runs merge into a single follow-up build
         of the latest inputs. Every caller's on_complete receives the result of the build
         that served it.
+
+        If *replace_edits* is True, the build replaces an edited src/plc even when CLICK's
+        program has not changed. A merged build does so if any of its requests asked.
         """
         analysis = self.analysis
         assert analysis is not None
@@ -564,7 +572,11 @@ class ConnectionSession:
             callbacks = pending.callbacks if pending is not None else []
             if on_complete is not None:
                 callbacks.append((root, on_complete))
-            self._next_build = _BuildRequest(scr_folder, db_path, callbacks, serves)
+            if pending is not None:
+                replace_edits = replace_edits or pending.replace_edits
+            self._next_build = _BuildRequest(
+                scr_folder, db_path, callbacks, serves, replace_edits=replace_edits
+            )
             if self._build_running:
                 return
             self._build_running = True
@@ -820,7 +832,11 @@ class ConnectionSession:
         root: tk.Tk,
         on_complete: Callable[[bool, str | None], None] | None = None,
     ) -> bool:
-        """Explicitly regenerate the workspace from the saved CLICK project."""
+        """Explicitly regenerate the workspace from the saved CLICK project.
+
+        The build backs up and replaces an edited src/plc, even when CLICK's program has not
+        changed since the last generation.
+        """
         if not self.has_database:
             if on_complete is not None:
                 root.after(0, lambda: on_complete(False, NO_DATABASE))
@@ -831,7 +847,7 @@ class ConnectionSession:
                 error = self.analysis.error if self.analysis is not None else None
                 root.after(0, lambda: on_complete(False, error))
             return False
-        self._start_analysis_thread(*paths, root=root, on_complete=on_complete)
+        self._start_analysis_thread(*paths, root=root, on_complete=on_complete, replace_edits=True)
         return True
 
     # -- Analysis and ScrWatcher -------------------------------------------

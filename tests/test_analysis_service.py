@@ -46,6 +46,7 @@ from clicknick.services.project_workspace import (
     backup_plc_source,
     generated_source_state_path,
     older_plc_backups,
+    plc_backup_dir,
     plc_source_is_modified,
     write_export_stamp,
 )
@@ -1487,6 +1488,82 @@ def _assert_workspace_holds(persist: Path, label: str) -> None:
     assert (persist / "csv" / "main.csv").read_text(encoding="utf-8") == f"{label}\n"
     assert (persist / "src" / "plc" / "main.py").read_text(encoding="utf-8") == f"{label}\n"
     assert not plc_source_is_modified(persist)
+
+
+def _edit_after_save_1(tmp_path: Path) -> Path:
+    """Return a workspace that save 1 built, with edits in src/plc and an export of them."""
+    persist = tmp_path / "pyrung_project"
+    _publish_generated_project(_save(tmp_path / "first", "save 1"), persist)
+    (persist / "src" / "plc" / "main.py").write_text("edits\n", encoding="utf-8")
+    (persist / "csv_output").mkdir()
+    (persist / "csv_output" / "main.csv").write_text("exported edits\n", encoding="utf-8")
+    (persist / BUILD_FAILED_FILE).write_text("an earlier build failed\n", encoding="utf-8")
+    return persist
+
+
+def test_a_build_of_the_same_program_keeps_the_edits_and_takes_no_backup(tmp_path):
+    persist = _edit_after_save_1(tmp_path)
+    record = generated_source_state_path(persist).read_bytes()
+    unchanged = _save(tmp_path / "again", "save 1")
+    (unchanged / "nicknames.csv").write_text("nicknames read again\n", encoding="utf-8")
+    (unchanged / "run.py").write_text("# runner\n", encoding="utf-8")
+
+    _publish_generated_project(unchanged, persist)
+
+    assert (persist / "src" / "plc" / "main.py").read_text(encoding="utf-8") == "edits\n"
+    assert not plc_backup_dir(persist).exists()
+    assert generated_source_state_path(persist).read_bytes() == record
+    assert plc_source_is_modified(persist)
+    # The export of the edits still matches CLICK's program, so it stays.
+    assert (persist / "csv_output" / "main.csv").read_text(encoding="utf-8") == "exported edits\n"
+    # The rest of the build still lands.
+    assert (persist / "csv" / "main.csv").read_text(encoding="utf-8") == "save 1\n"
+    assert (persist / "nicknames.csv").read_text(encoding="utf-8") == "nicknames read again\n"
+    assert (persist / "run.py").read_text(encoding="utf-8") == "# runner\n"
+    assert not (persist / BUILD_FAILED_FILE).exists()
+
+
+def test_a_build_of_a_changed_program_backs_up_the_edits_and_replaces_them(tmp_path):
+    persist = _edit_after_save_1(tmp_path)
+
+    _publish_generated_project(_save(tmp_path / "second", "save 2"), persist)
+
+    _assert_workspace_holds(persist, "save 2")
+    assert (persist / "backup" / "src" / "plc" / "main.py").read_text(encoding="utf-8") == "edits\n"
+    assert not (persist / "csv_output").exists()
+
+
+def test_reload_from_click_replaces_edits_to_the_same_program(tmp_path):
+    persist = _edit_after_save_1(tmp_path)
+
+    _publish_generated_project(_save(tmp_path / "again", "save 1"), persist, replace_edits=True)
+
+    _assert_workspace_holds(persist, "save 1")
+    assert (persist / "backup" / "src" / "plc" / "main.py").read_text(encoding="utf-8") == "edits\n"
+    assert not (persist / "csv_output").exists()
+
+
+@pytest.mark.parametrize("label", ["save 1", "save 2"])
+def test_a_build_replaces_unedited_source_without_a_backup(tmp_path, label):
+    persist = tmp_path / "pyrung_project"
+    _publish_generated_project(_save(tmp_path / "first", "save 1"), persist)
+    (persist / "csv_output").mkdir()
+
+    _publish_generated_project(_save(tmp_path / "second", label), persist)
+
+    _assert_workspace_holds(persist, label)
+    assert not plc_backup_dir(persist).exists()
+    assert not (persist / "csv_output").exists()
+
+
+def test_edits_without_a_generation_record_are_backed_up_and_replaced(tmp_path):
+    persist = _edit_after_save_1(tmp_path)
+    generated_source_state_path(persist).unlink()
+
+    _publish_generated_project(_save(tmp_path / "again", "save 1"), persist)
+
+    _assert_workspace_holds(persist, "save 1")
+    assert (persist / "backup" / "src" / "plc" / "main.py").read_text(encoding="utf-8") == "edits\n"
 
 
 def test_a_locked_nicknames_csv_leaves_csv_and_source_from_one_save(tmp_path, monkeypatch):

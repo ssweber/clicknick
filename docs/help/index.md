@@ -105,11 +105,11 @@ The first time you open Workspace setup, ClickNick asks where to create workspac
 
 If you open another project file with the same PLC name, ClickNick asks whether it uses the same workspace. If you choose No, that project uses a temporary workspace until you pick a folder for it in Workspace setup.
 
-On every CLICK save, ClickNick refreshes `src/plc/` (your ladder as Python), `csv/` (the CLICK snapshot it was built from), nickname data, and its generation scripts. Files you add are left alone.
+On every CLICK save, and each time ClickNick connects to the project, ClickNick refreshes `src/plc/` (your ladder as Python), `csv/` (the CLICK snapshot it was built from), nickname data, and its generation scripts. Files you add are left alone. If you edited `src/plc/` and CLICK's program has not changed since the last build, ClickNick keeps your edits.
 
 ### Backups and Reload from CLICK
 
-If you edited `src/plc/` and a CLICK save is about to replace it, ClickNick copies it to `backup/src/plc/` first. It keeps the last 5 backups.
+If you edited `src/plc/` and a build is about to replace it, ClickNick copies it to `backup/src/plc/` first. It keeps the last 5 backups.
 
 - **Restore Edits from Backup...**, in the Workspace's **Options** menu, puts back the newest backup. `clicknick-cli restore list` and `clicknick-cli restore <time>` reach the older ones.
 - **Reload from CLICK** throws the workspace's edits away and restores the saved CLICK version. It takes the same backup first.

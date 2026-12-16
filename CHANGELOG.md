@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **ClickNick keeps your edits to the workspace's `src/plc` when CLICK's program has not changed.** ClickNick builds the workspace each time it connects to a CLICK project, for example after you restart ClickNick, and after each save in CLICK. In 0.30.0 every such build replaced edited `src/plc` with the code generated from CLICK, after it backed up the edits to `backup/src/plc`. To get them back you had to run `clicknick-cli restore`. Now the build leaves `src/plc` as it is when the program that it generates is the same as the last build's. When CLICK's program has changed, the build still backs up your edits and replaces them. **Reload from CLICK** always replaces them.
+
 ### Changed
 
 - **Do each Review Changes step from CLICK.** The strip on CLICK's ladder shows every step that you do in CLICK: a replace, an add or a delete. It always says the step, such as `2/3 · Main Program · Select [4]–[6] · [Ctrl+V]`, and ends with a **Next ▸** button. In 0.30.0, the strip showed only while a step waited for <kbd>Ctrl</kbd>+<kbd>C</kbd>, and it had no buttons.

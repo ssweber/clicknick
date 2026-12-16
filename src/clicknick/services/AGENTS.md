@@ -28,6 +28,13 @@ and the nicknames from its database, and generates the workspace again.
   unchanged.
 - When a build finishes, it replaces `csv/` and `src/plc` as a pair and records the generation last. So a
   workspace never holds `csv/` from one save and `src/plc` from another.
+- A build keeps an edited `src/plc` when the `src/plc` that it generated is the same as the last generation
+  (`is_last_generation`). CLICK's program has then not changed, so the new `csv/` holds the program that the
+  edits started from.
+  The build then takes no backup, keeps `csv_output/`, does not write the generation record, and replaces
+  everything else. This covers the build when ClickNick connects and the build after a save. Reload from CLICK
+  passes `replace_edits=True`, and that build backs up and replaces the edits as before. When builds merge,
+  the merged build replaces the edits if any of its requests asked.
 - If a build fails before it replaces them, `project_dir` stays at an earlier save (`project_is_current` is
   False). Review Changes then has nothing to compare with.
 - That build also writes `BUILD_FAILED.clicknick.md` (`BUILD_FAILED_FILE`) at the workspace root, with the error
@@ -202,7 +209,8 @@ a window that scrolls when the text is long.
 ## Backups of src/plc
 
 - `backup/src/plc` is the newest backup of `src/plc`. ClickNick takes a backup before a build replaces edited
-  source, on `clicknick-cli backup`, and when the user keeps a chosen workspace's edits.
+  source, on `clicknick-cli backup`, and when the user keeps a chosen workspace's edits. A build that keeps
+  the edits takes no backup.
 - Each new backup first moves the current one to `backup/older/<YYYYMMDDTHHMMSSZ>/src/plc`. The folder is
   named in UTC by the time that the backup was taken (`backup/backup-time.txt`). When that file cannot be
   written, the backup's files are dated to that time instead.
