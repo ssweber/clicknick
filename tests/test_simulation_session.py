@@ -4243,7 +4243,7 @@ runner = PLC(prog, dt=0.010)
 
 
 @pytest.fixture()
-def pyrung_dap():
+def pyrung_dap(tk_garbage_collected):
     """Return a DapService class that runs ``python -m pyrung.dap`` in a subprocess, as the app does.
 
     pyrung scans only when the test calls ``scan()``. Teardown stops every process that the

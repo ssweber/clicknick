@@ -29,6 +29,8 @@ from clicknick.services.dap_service import (
 )
 from clicknick.services.tag_names import name_word, tag_names
 
+pytestmark = pytest.mark.usefixtures("tk_garbage_collected")
+
 
 class _Scripted(DapService):
     """Answers each request from *answers*. None means no answer arrived in time."""
