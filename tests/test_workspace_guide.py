@@ -109,7 +109,9 @@ def test_each_guide_puts_the_costly_facts_first(kind):
         "## Propose changes",
         "## After the save",
         "## Backups",
+        "## A C-more panel",
     ]
+    assert "https://pyrung.com/pycmore/" in guide
     first = _words(guide.split("## First")[1].split("## Reach ClickNick")[0])
     facts = [
         "When CLICK closes, it deletes this whole folder",
