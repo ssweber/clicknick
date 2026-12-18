@@ -16,6 +16,7 @@
 ### Added
 
 - **Export the tags that a filter shows with `clicknick-cli tag export`.** `clicknick-cli tag export --file hmi.csv ^Hmi_ --flag public` writes the tags with a nickname that match the Address Editor's filter text to a nickname CSV, the same file as **File > Export to CSV**. `--flag` keeps the tags with that flag and may repeat, and `--regex` matches a pattern against the address, nickname and comment. The file holds your unsaved edits, and the reply says how many of the tags have them.
+- **Your AI assistant can learn more from a C-more panel.** The `AGENTS.clicknick.md` file in every workspace now tells the assistant to ask whether a C-more panel goes with the PLC. If one does, [pycmore](https://pyrung.com/pycmore/) reads the panel project's tags, messages and alarm events.
 
 ### Added
 

@@ -300,6 +300,17 @@ older ones, and `restore <time>` puts one back. Before a restore replaces
 backup's `nicknames.pyrung.csv` too. A backup that ClickNick 0.30.0 made has
 none, so `tag apply` refuses its tags. Edit and apply from `src/plc/`, never
 from `backup/`.
+
+## A C-more panel
+
+Ask the engineer whether a C-more panel goes with this PLC. The panel's project
+can tell you more about the program: its tags, its messages and its alarm
+events. pycmore, a command that reads a C-more project, reads them while the
+engineer has the project open in C-more Programming Software. pycmore's
+documentation, at https://pyrung.com/pycmore/, says how to install it and which
+C-more versions it supports. `pycmore status` names the C-more version that is
+open and its project. Ask the engineer before you run `pycmore push`, which
+changes the panel's project.
 """
 
 
