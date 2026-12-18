@@ -675,6 +675,7 @@ class ClickNickApp:
             filter_func=self._apply_active_filter,
             on_destroy=lambda: setattr(session, "simulator", None),
             title_suffix=session.click.filename,
+            open_workspace_setup=self._workspace.open_setup_window,
         )
         simulation.turn_on()
 

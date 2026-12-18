@@ -17,6 +17,10 @@
 
 - **Export the tags that a filter shows with `clicknick-cli tag export`.** `clicknick-cli tag export --file hmi.csv ^Hmi_ --flag public` writes the tags with a nickname that match the Address Editor's filter text to a nickname CSV, the same file as **File > Export to CSV**. `--flag` keeps the tags with that flag and may repeat, and `--regex` matches a pattern against the address, nickname and comment. The file holds your unsaved edits, and the reply says how many of the tags have them.
 
+### Added
+
+- **Record what you do in the Simulator, and replay it as a test.** Click **Record** on the Simulator's toolbar. Flip switches, set values, force, step and run, or type in the Console. Click **Stop recording**, and ClickNick saves the recording as a `.rec` file in the workspace's `tests` folder. To replay every recording there, run `uv run pytest` in the workspace. A replay starts from the switches, values and forces that the Simulator had when you clicked **Record**. To check values, add lines such as `assert Motor_Run == true` to the file. Recording needs a workspace that you set up. The Console's `record` works too. 0.30.0 refused it.
+
 ### Changed
 
 - **Do each Review Changes step from CLICK.** The strip on CLICK's ladder shows every step that you do in CLICK: a replace, an add or a delete. It always says the step, such as `2/3 · Main Program · Select [4]–[6] · [Ctrl+V]`, and ends with a **Next ▸** button. In 0.30.0, the strip showed only while a step waited for <kbd>Ctrl</kbd>+<kbd>C</kbd>, and it had no buttons.
@@ -26,7 +30,7 @@
 - **The Simulator marks a bench link that waits on its input.** A bench link waits while no rung uses its input or the address that drives it. While it waits, the input's switch has a grey dashed ring, and its tooltip says which address no rung uses yet. 0.30.0 named a waiting link in a notice after each write. That notice is gone.
 - **A bench link works on an input that a rung reaches through a range.** Link X005 when a rung has `pack_bits(X003..X010, DS1)`, and the link works at once. 0.30.0 kept such a link waiting until a rung named X005.
 - Updated libraries:
-  - pyrung 0.26.0 to 0.27.0. [Changelog](https://github.com/ssweber/pyrung/blob/v0.27.0/CHANGELOG.md)
+  - pyrung 0.26.0 to 0.27.1. [Changelog](https://github.com/ssweber/pyrung/blob/v0.27.1/CHANGELOG.md)
 
 ### Fixed
 

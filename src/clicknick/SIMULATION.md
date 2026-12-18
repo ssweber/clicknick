@@ -4,7 +4,7 @@ Nothing loads this file automatically. The table in the root `AGENTS.md` says wh
 
 These notes cover `simulation_session.py` and the code that it drives: the simulation services
 (`services/dap_service.py`, `services/sim_state.py`, `services/saved_states.py`, `services/program_carry.py`,
-`services/link_annotation.py`, `services/program_stops.py`), the Simulator (`views/simulator_window.py`, `views/console_panel.py`,
+`services/link_annotation.py`, `services/program_stops.py`, `services/recordings.py`), the Simulator (`views/simulator_window.py`, `views/console_panel.py`,
 `views/plc_data_dialog.py`) and the Dataview Editor's link to the simulation.
 
 ## Rules
@@ -57,9 +57,9 @@ line changes nothing in pyrung, and `console` raises `DapRequestError` with pyru
 force or a patch also carries a code: `unknown`, `unreached`, `duplicate`, `word image`, `bad value`,
 `read only` or `bad link`. `DapRequestError.code` holds it, and `targets` holds the points that it names.
 A refused `link` or `unlink` line has the code `unknown`, `invalid`, `read only` or `bad value`. ClickNick
-undoes a refused link change whatever the code, and it reads no text. While a Console `record` runs, pyrung
+undoes a refused link change whatever the code, and it reads no text. While a recording runs, pyrung
 records the lines as if the user had typed them. It leaves out `continue` and `pause`, and it refuses
-`reload`.
+`reload`. "Recording what the user does" below says how the Simulator starts and saves a recording.
 
 - The session builds each line once, sends it and echoes that same string (`_send`). The lines are `patch`,
   `force`, `unforce`, `clear_forces`, `mode stop`, `mode run` with its patches as JSON, `continue`, `pause`,
@@ -404,6 +404,89 @@ is reported. An unanswered link listing is asked for again on the next frame.
 A failed DAP request undoes the user's action only when the simulation that was asked refused it. It does not
 undo the action when the simulation has since stopped or restarted (the token check) or never answered
 (`DapUnavailableError`).
+
+## Recording what the user does
+
+pyrung records the console lines that it gets between `record <action>` and `record stop`, and the scans
+between them as `run N` lines. `record save [file]` writes the recording as a `.rec` file. With no file, it
+writes `<action>.rec` in the program's folder, which is the workspace root. pyrung reads a relative file from
+the program's folder too, and it replaces a file that is there. A recording lives only in the pyrung process.
+
+A recording starts with lines that pyrung writes at `record`: the mode, `clear_forces`, a `start: patch` line
+with each tag that differs from its power-on value, the queued patches, the forces and the bench links. When
+the bench wiring is off, the last of these lines is `links bench off`. A replay sets those first. So a
+recording holds the switches, analog values, PLC data file values, forces, bench links and CPU mode that the
+Simulator had at Record. The answer to `record save` ends with a line "The replay cannot restore ..." when
+pyrung cannot write some of that state, such as a counter's last input.
+
+- A recording goes only in a durable workspace, in its `tests` folder. A build never replaces `tests`, and
+  ClickNick deletes the temporary workspace when CLICK closes. `recording_refusal` says why a recording
+  cannot start: CLICK never saved the project, so it has no Project.ini (`project_saved`), or the project is
+  on the temporary workspace. A saved project with no PLC name is on the temporary workspace too.
+- The Simulator's **Record** button calls `SimulationSession.start_recording`, which sends
+  `record recording` (`RECORDING_NAME`). The button then reads **Stop recording**. On the temporary
+  workspace of a saved project, Record opens Workspace setup instead, through the `open_workspace_setup`
+  callback that the app passes to the window. Workspace setup asks for a PLC name if the project has none.
+  Record records nothing, and a note says to click Record again once the PLC has a workspace. On a project
+  that CLICK never saved, `start_recording` refuses with an error message.
+- Stop recording calls `stop_recording`, which sends `record save "<path>"`. That line stops the recording
+  and writes it. `recording_path` is the path: `services/recordings.py` picks a free name in the `tests`
+  folder of the workspace that the recording started in (`_recording_dir`), such as `recording-2.rec`, so a
+  later recording never replaces an earlier one. The pairing may change while the recording runs, and the
+  recording still goes with the program that it ran. `recordings.py` replaces each character that Windows
+  refuses in a file name, because a Console `record <action>` may use any, and it adds `_` to a device name
+  such as `con.x`, with the check that `workspace_mirror.py` uses for folders.
+  pyrung's answer names the file and says what the replay cannot restore. The answer becomes the notice, so
+  it reaches a user whose Console is hidden. If the notice changed after the save was asked for, the answer
+  is only a message, so it does not replace the newer notice (`_show_saved`). If pyrung refuses the save,
+  it still holds the recording, and the session's message says to type `record save "<file>"` in the
+  Console.
+- The Console pane refuses a `record <action>` line with the text of `recording_refusal`. It does not open
+  Workspace setup. It sends `record stop` and `record save` to pyrung. ClickNick does not check the file of
+  a `record save <file>` that the user types, because the user chose it.
+- pyrung's frames do not say whether it records. So `SimulationSession.recording` follows the lines that it
+  sees: the session's own lines, and the Console's lines through the function that `follow_console`
+  returns. The Console pane gets that function when it sends a command, so an answer that comes after a
+  Restart changes nothing. A Console line that pyrung answered as a success sets the name from
+  `record <action>`, and clears it on `record stop` or `record save`. After a Console `record stop`, pyrung
+  holds the recording unsaved, and its answer says that `record save` writes it. The session does not see a
+  recording that `pyrung live` starts from outside ClickNick.
+- The session refuses to write the program while a recording runs, as pyrung refuses `reload`.
+  `program_change` says so.
+- When the simulation stops while a recording runs, for a Restart, Turn Off, a relaunch or the end of the
+  connection, `_stop_dap` saves the recording to `recording_path` before it ends the process. Nothing waits
+  for pyrung on the Tk thread, because DapService's reader posts each frame through `scheduler.after()`,
+  which waits for the Tk thread. So `_stop_dap` works in this order:
+  1. It sends pyrung's `stop` line with no wait. pyrung answers `stop` on its reader thread and ends a
+     `step N` or `run` that holds its answers. The scans that ran stay in the recording. With nothing
+     running, `stop` changes nothing, and a recording does not hold it.
+  2. It queues one job on the action worker. The job sends `record save "<path>"`, which waits at most
+     `RECORDING_SAVE_TIMEOUT` (5 s), and then terminates the process. Of the lines that the worker holds for
+     that process, it sends only the `record` lines first (`keep=True`). `_submit` skips every other line
+     whose simulation has stopped, so a switch flipped just before Restart is not in the recording. Record
+     or Stop recording followed at once by Restart still ends with the recording saved, or with a message
+     that says why not.
+  3. The answer becomes the notice, after the text "The recording ended with its simulation."
+
+  The next launch calls `_wait_for_stop` before it starts pyrung, because the old process holds the Modbus
+  port until it ends. It waits at most `STOP_WAIT_S` (16 s), then terminates the old process itself, and a
+  save still in progress fails with a message. A launch that a Turn Off, a close or another Restart made stale
+  during the wait starts nothing. `close` returns at once. It starts a thread that is not a daemon and runs
+  `_wait_for_stop`, so Python waits for the save before it exits, at most about 19 s (16 s, then up to 3 s
+  for the process to end). A Console `record` line goes over the live socket, outside the worker, so one
+  sent just before Restart can reach pyrung after the save and be lost. After a crash, or when the recording
+  started without a durable workspace, the recording is lost, and the session's message says so.
+- The workspace's `tests/conftest.py` loads pyrung's pytest plugin, which replays every `.rec` file that
+  pytest collects. A replay loads the program afresh, then runs the recording's first lines. So a recording
+  in `tests` is a test of the workspace, and a build never removes `tests`. A plain `uv run pytest` in the
+  workspace also collects a `.rec` at the root, such as the one that a Console `record save` with no file
+  writes.
+  pyrung writes the `# program:` line relative to the recording's folder, so a recording that the user moves
+  to another folder fails to find its program. `tests/test_simulation_recording.py` replays a saved recording
+  in a real workspace.
+- A recording holds tag names, because the session's lines name a point by its tag name when the program has
+  one. Nothing rewrites a recording when a nickname changes. After the next build, its replay fails at the
+  first line that names the old nickname, such as `Unknown tag 'Old_Name'.`
 
 ## Saved states and the remembered PLC data file
 

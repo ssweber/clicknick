@@ -20,6 +20,7 @@ from test_simulation_session import pyrung_dap as pyrung_dap_fixture  # noqa: E4
 from clicknick.services.analysis_service import AnalysisService  # noqa: E402
 from clicknick.services.physical_response import response  # noqa: E402
 from clicknick.simulation_session import SimStatus  # noqa: E402
+from clicknick.views.simulator_window import RECORD_LABEL, STOP_RECORDING_LABEL  # noqa: E402
 
 
 @pytest.fixture()
@@ -37,13 +38,14 @@ def simulator(tk_root, monkeypatch):
     monkeypatch.setattr(ConsolePanel, "_start_background", lambda _self, _t, *, name: None)
     built = []
 
-    def make(harness, store=None, *, turn_on=True):
+    def make(harness, store=None, *, turn_on=True, open_workspace_setup=None):
         win = SimulatorWindow(
             tk_root,
             simulation=harness.sim,
             get_store=lambda: store,
             get_analysis=lambda: harness.analysis,
             open_dataview=lambda: None,
+            open_workspace_setup=open_workspace_setup,
         )
         if turn_on:  # what the app does after opening the window
             harness.sim.turn_on()
@@ -2037,25 +2039,148 @@ def test_restart_starts_the_simulation_over(simulator, ready):
     assert str(win._restart_btn.cget("state")) == "disabled"
 
 
-def test_the_console_refuses_record_and_replay_and_sends_nothing(simulator, ready):
+def test_the_console_refuses_replay_and_sends_nothing(simulator, ready):
     win = simulator(ready)
     sent: list[str] = []
     win._console._send = lambda command, **_kw: (sent.append(command), (True, ""))[1]
 
-    for line in (
-        "record x",
-        "step 1; record x",
-        "record stop",
-        "replay x.txt",
-        "step 1; replay x.txt",
-    ):
+    for line in ("replay x.rec", "step 1; replay x.rec", "record x; replay x.rec"):
         win._console._submit_command_text(line)
     ready.scheduler.run_ready()
 
-    assert (
-        _output(win._console).count("Recording and replay aren't available in ClickNick yet.") == 5
-    )
+    assert _output(win._console).count("ClickNick cannot replay a recording.") == 3
+    assert "run `uv run pytest` in the workspace folder" in _output(win._console)
     assert sent == []
+    assert ready.sim.recording is None
+
+
+def _durable(harness) -> Path:
+    """Pair *harness*'s project with a durable workspace, so the simulation can record."""
+    workspace = harness.analysis.project_dir
+    (workspace / "tests").mkdir(exist_ok=True)
+    harness.workspace, harness.plc_name = workspace, "CasePacker"
+    return workspace
+
+
+def test_a_console_record_line_shows_on_the_record_button(simulator, ready):
+    """The Console sends record lines to pyrung, and the Record button follows them."""
+    _durable(ready)
+    win = simulator(ready)
+    sent: list[str] = []
+    win._console._send = lambda command, **_kw: (sent.append(command), (True, ""))[1]
+    assert win._record_btn.cget("text") == RECORD_LABEL
+
+    win._console._submit_command_text("record fill_tank; step 1")
+    ready.scheduler.run_ready()
+    assert sent == ["record fill_tank", "step 1"]
+    assert ready.sim.recording == "fill_tank"
+    assert win._record_btn.cget("text") == STOP_RECORDING_LABEL
+
+    win._console._submit_command_text("record stop")
+    ready.scheduler.run_ready()
+    assert ready.sim.recording is None
+    assert win._record_btn.cget("text") == RECORD_LABEL
+
+
+def _banner_texts(win) -> list[str]:
+    return [text for text, _labels in win._banner_key]
+
+
+def test_record_then_stop_saves_in_the_workspace_tests_folder(simulator, ready):
+    workspace = _durable(ready)
+    win = simulator(ready, open_workspace_setup=lambda: pytest.fail("no setup"))
+
+    win._record_btn.invoke()
+    ready.scheduler.run_ready()
+    assert ready.dap.lines[-1] == "record recording"
+    assert win._record_btn.cget("text") == STOP_RECORDING_LABEL
+
+    win._record_btn.invoke()
+    ready.scheduler.run_ready()
+
+    saved = workspace / "tests" / "recording.rec"
+    assert ready.dap.lines[-1] == f'record save "{saved}"'
+    assert win._record_btn.cget("text") == RECORD_LABEL
+    assert f"Recording stopped. Saved 'recording' (0 command(s)) to {saved}" in _banner_texts(win)
+
+
+@pytest.mark.parametrize("plc_name", ["CasePacker", None])
+def test_record_on_a_temporary_workspace_opens_workspace_setup(simulator, ready, plc_name):
+    """Record opens Workspace setup and records nothing. The next click records.
+
+    A saved project with no PLC name is on the temporary workspace too. Workspace setup asks
+    for the name, and a save in CLICK would not give it one.
+    """
+    ready.plc_name = plc_name
+    setups: list[str] = []
+    win = simulator(ready, open_workspace_setup=lambda: setups.append("setup"))
+    lines = list(ready.dap.lines)
+
+    win._record_btn.invoke()
+    ready.scheduler.run_ready()
+
+    assert setups == ["setup"]
+    assert ready.dap.lines == lines
+    assert ready.sim.recording is None
+    assert any("Click Record again" in text for text in _banner_texts(win))
+
+    _durable(ready)  # the user made a workspace in Workspace setup
+    win._record_btn.invoke()
+    ready.scheduler.run_ready()
+    assert setups == ["setup"]
+    assert ready.dap.lines[-1] == "record recording"
+    assert not any("Click Record again" in text for text in _banner_texts(win))
+
+
+def test_record_on_a_project_that_click_never_saved_says_to_save_it(simulator, ready):
+    ready.sim._get_project_ini = lambda: None  # CLICK never wrote Project.ini
+    setups: list[str] = []
+    win = simulator(ready, open_workspace_setup=lambda: setups.append("setup"))
+    lines = list(ready.dap.lines)
+
+    win._record_btn.invoke()
+    ready.scheduler.run_ready()
+
+    assert setups == []
+    assert ready.dap.lines == lines
+    assert "Save the project in CLICK first." in ready.messages("error")
+
+
+@pytest.mark.parametrize(
+    ("saved", "plc_name", "says"),
+    [
+        (False, None, "Save the project in CLICK first."),
+        (True, None, "Set up a workspace"),
+        (True, "CasePacker", "Set up a workspace"),
+    ],
+)
+def test_the_console_refuses_a_recording_without_a_durable_workspace(
+    simulator, ready, saved, plc_name, says
+):
+    if not saved:
+        ready.sim._get_project_ini = lambda: None
+    ready.plc_name = plc_name
+    setups: list[str] = []
+    win = simulator(ready, open_workspace_setup=lambda: setups.append("setup"))
+    sent: list[str] = []
+    win._console._send = lambda command, **_kw: (sent.append(command), (True, ""))[1]
+
+    win._console._submit_command_text("step 1; record fill_tank")
+    win._console._submit_command_text("record stop")
+    ready.scheduler.run_ready()
+
+    assert says in _output(win._console)
+    assert sent == ["record stop"], "a stop goes to pyrung, which answers it"
+    assert setups == []
+    assert ready.sim.recording is None
+
+
+def test_the_record_button_is_disabled_while_the_simulation_is_off(simulator, ready):
+    win = simulator(ready)
+    assert str(win._record_btn.cget("state")) == "normal"
+    ready.sim.turn_off()
+    win._refresh_toolbar()
+    assert str(win._record_btn.cget("state")) == "disabled"
 
 
 def test_a_console_reload_writes_the_program_and_autoreload_is_refused(simulator, ready):
