@@ -408,13 +408,14 @@ def test_saving_the_plc_data_file_during_a_run_time_edit_restarts_after_the_writ
     # pyrung answers a reload in a few hundredths of a second. Hold its answer back, so that the
     # write is still in flight when the next watch tick (every 2 s) looks at the data file.
     dap = rig.sim._dap
-    reload_now = dap.planned_reload
+    console_now = dap.console
 
-    def slow_reload(plan):
-        time.sleep(5.0)
-        return reload_now(plan)
+    def slow_reload(line, **kwargs):
+        if line.startswith("reload"):
+            time.sleep(5.0)
+        return console_now(line, **kwargs)
 
-    dap.planned_reload = slow_reload
+    dap.console = slow_reload
     rig.press_banner_button("RUN Time Edit")
     rig.wait(lambda: rig.sim.writing, "the write to start", 5)
 

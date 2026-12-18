@@ -37,7 +37,6 @@ __all__ = [
     "Response",
     "cli_option",
     "cli_usage",
-    "dap_arguments",
     "kinds_for",
     "meta_fields",
     "meta_response",
@@ -168,13 +167,8 @@ def meta_response(meta: TagMeta | None) -> Response:
     return () if meta is None else response_of(meta.physical_values())
 
 
-def dap_arguments(values: Response) -> dict[str, str | bool]:
-    """Return the ``pyrungLink`` request fields for *values*: ``{"onDelay": "2s"}``."""
-    return {PHYSICAL_KEYS[name].dap_field: value for name, value in values if name in PHYSICAL_KEYS}
-
-
 def response_from_dap(row: Mapping[str, Any]) -> Response:
-    """Return the response in a ``pyrungListLinks`` row, which uses the request field names."""
+    """Return the response in a ``pyrungListLinks`` row, which names each key by its DAP field."""
     return response_of({name: row.get(key.dap_field) for name, key in PHYSICAL_KEYS.items()})
 
 

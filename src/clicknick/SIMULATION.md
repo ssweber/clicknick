@@ -9,7 +9,8 @@ These notes cover `simulation_session.py` and the code that it drives: the simul
 
 ## Rules
 
-- Add no new structured DAP request for a panel change. See "Commands".
+- Send every change to the simulation's state as a console line (`DapService.console`). Add no structured DAP
+  request for one. See "Commands".
 - Desired state is what the user chose for the simulation: the switches, the forces and the bench links. Key
   it by CLICK address. It never holds a tag name.
 
@@ -29,27 +30,88 @@ These notes cover `simulation_session.py` and the code that it drives: the simul
 ## How ClickNick talks to it
 
 - The session launches pyrung with `keepForcesOnRun`, so forces survive STOP -> RUN. The switch and analog
-  patches go with `set_mode("run")`.
-- ClickNick reads values over Modbus. Inputs (switch and analog patches), mode, speed, stepping, forces and
-  links go over DAP.
+  patches go in the `mode run` line.
+- ClickNick reads values over Modbus. Inputs (switch and analog patches), mode, speed, stepping, forces,
+  links and program writes go over DAP, as console lines.
 - The Data View reads and writes values over Modbus, with the same client as for a real CLICK. That client
   refuses an X write. The Simulator's Modbus server accepts one, as a CLICK does, so a client outside
   ClickNick can change an input. The Data View's Force column goes through the simulation.
+- pyrung refuses every force on a system point (SC or SD), because the PLC writes it every scan. Only a patch
+  writes there, where CLICK allows a write. So no panel offers Force on an SC or SD address
+  (`sim_state.can_force`). The Data View makes that row's Force cell read-only. The I/O panel shows no SC or
+  SD point.
 - A frame is an update that pyrung sends about the mode, the scan, the forces and the links. Mode, speed and
   forces follow the frames, because the Console and agents can drive the same simulation. The last command
   takes effect.
-- When the user acts on the panel, the session emits an `echo` event with the equivalent console command. It
-  writes the tag names with `to_tag()`. The console pane shows the command as a comment. Only actions that
-  reach a running simulation echo. Analog values echo once they settle.
+- When the user acts on the panel, the session emits an `echo` event with the console line that it sent. The
+  console pane shows the line as a comment. Only actions that reach a running simulation echo. Analog values
+  echo once they settle. A button press does not echo.
 
 ## Commands
 
-Panel changes (switches, analog values, forces, mode, step, speed, links) go as structured DAP requests today.
-Add no new one. The design that replaces them is in `scratchpad/visual-simulator-design.md`, in the section
-"Commands and recording".
+Every change that ClickNick makes to the simulation's state goes to pyrung as a console line:
+`DapService.console(line)` sends a DAP `evaluate` request with the context `"repl"`. pyrung answers with a body
+that holds the console's text in `result`, plus the same fields as the matching structured request, such as
+`carried` for `reload` and `unreached` for `patch`. ClickNick reads those fields and parses no text. A refused
+line changes nothing in pyrung, and `console` raises `DapRequestError` with pyrung's text. A refusal of a
+force or a patch also carries a code: `unknown`, `unreached`, `duplicate`, `word image`, `bad value`,
+`read only` or `bad link`. `DapRequestError.code` holds it, and `targets` holds the points that it names.
+A refused `link` or `unlink` line has the code `unknown`, `invalid`, `read only` or `bad value`. ClickNick
+undoes a refused link change whatever the code, and it reads no text. While a Console `record` runs, pyrung
+records the lines as if the user had typed them. It leaves out `continue` and `pause`, and it refuses
+`reload`.
 
-The Console pane splits a line on `;` (`ConsolePanel._submit_command_text`). Its `autoreload` and `reload`
-refusals rely on that split.
+- The session builds each line once, sends it and echoes that same string (`_send`). The lines are `patch`,
+  `force`, `unforce`, `clear_forces`, `mode stop`, `mode run` with its patches as JSON, `continue`, `pause`,
+  `step`, `step N`, `run <time>`, `speed`, `link`, `unlink`, `restore`, `links bench on|off`,
+  `links enable|disable` and `reload` with the write's plan as JSON.
+- The console pane shows the echoes in the order that pyrung gets the lines. `_echo` queues each echo on the
+  action worker, just before the job that sends the line, and the worker posts it to the UI thread. The worker
+  posts the echo of the `reload` line itself, because it builds that line from pyrung's listing.
+  `_change_links` posts the echoes of its link lines from the worker too, just before it sends them. A move of
+  the switch from STOP to RUN or STEP posts the echo of each line as the worker sends it: `mode run` with the
+  patches, a plain `mode run` if pyrung refused the patches, and `continue`.
+- `_target` names a point in a line. It uses the tag name when the latest frame lists that name
+  (`program_tags`), or the system tag's name on an SC or SD address. It uses the CLICK address otherwise.
+  pyrung refuses a TagMap name that no rung names, but it resolves that name's address. The lines that the
+  session sends on its own, after a launch (`_reapply`) and during a write, name every point by address.
+- CLICK allows a space inside a nickname, and pyrung keeps it in the tag name. pyrung's console splits a line
+  at every character for which `str.isspace()` is true. It does not split inside quotes, and it reads
+  `"Start PB"` as the tag `Start PB`. `_target` returns the bare name. The session passes each tag name or
+  address in a line through `name_word` (`services/tag_names.py`). `name_word` puts a name that holds whitespace
+  in double quotes. pyrung's `quote_name` writes a name the same way. A link's enable keeps its `~` and its
+  trigger outside the quotes: `~"Motor Run"` and `"Motor Run":2`. The JSON of a `mode run` line holds the bare
+  name. CLICK forbids both quote characters in a nickname.
+- The Simulator's right-click menu sends `why`, `simplified`, `how` and `how ~` lines to the Console. The
+  `why` and `simplified` lines quote a name through `name_word`. A `how` line reads an expression, and
+  pyrung's expression parser reads a bare tag name only if it starts with a letter or `_`. A bare name also
+  ends at an operator such as `&` or `(`. So the `how` lines quote a name through `expression_word`.
+  `expression_word` also quotes names such as `2ndPump` and `Fill(1)`.
+- Console autocomplete (`services/console_completer.py`) writes each tag name through `expression_word` in an
+  expression slot, and through `name_word` in a tag slot. If the user starts a name with a quote, autocomplete
+  matches the text after the quote. The candidate that the user picks replaces the quote.
+- `_command_value` writes a value as pyrung's console reads it back: `true`, `false`, a number, or text in
+  quotes. A `link` line drops the spaces inside each response value, because the console splits a line at
+  spaces. pyrung reads `2 s` and `2s` alike.
+- All requests and lines go over the one DAP connection, and pyrung answers them in order. A `step N` or
+  `run <time>` line waits with no time limit. pyrung answers nothing else until its scans end, so the session
+  does not ask for the Modbus info meanwhile (`_scanning`). If pyrung exits, every request that waits fails
+  with `DapUnavailableError`.
+- A `stop` typed in the Console ends a panel `step N` or `run <time>`. The Console sends `stop` over the live
+  socket, and pyrung answers it without waiting for the running line. The line then ends after its current
+  scan. pyrung answers the line as a success whose text ends with ` (stopped)`, so the panel shows no error.
+  The Console shows pyrung's answer to the stop, such as `Stop requested (step 1000).` If pyrung reads the stop
+  before the line starts, it answers `Nothing running.`, and the line runs to its end.
+- RUN -> STEP sends `pause`. pyrung finishes the running scan first, so the PLC stops between scans, as a CLICK
+  does. A plain DAP `pause` request stops partway through a scan.
+- `continue`, `pause` and a single `step` go without waiting for the answer, so a refusal such as
+  `Already running` shows nothing.
+- The requests that only read stay structured: `pyrungListForces`, `pyrungListLinks`, `pyrungModbusInfo`,
+  `pyrungCausal`, the tag reads, `launch` and `disconnect`.
+
+The Console pane sends its own lines through pyrung's live socket (`pyrung.live.send_command`), not over DAP.
+It splits a line on `;` (`ConsolePanel._submit_command_text`). Its `autoreload` and `reload` refusals rely on
+that split.
 
 ## Bench links and names
 
@@ -67,76 +129,105 @@ refusals rely on that split.
   address, and each bench link whose key is not an address or whose value does not parse. The session reports
   each one as an error.
 
-## Bench links on an address that no rung names
+## Bench links on an address that no rung uses
 
-- pyrung knows the tags that a rung names (`_known_tags_by_name`). Its `link_problem` refuses a link whose
-  feedback or enable is any other tag, with `cannot link X001: unknown tag: X001`. From pyrung PR #119
-  (after 0.18.0), pyrung words the refusal differently when the project's TagMap or bank blocks give the
-  address a tag: `cannot link X001: no rung uses X001, so the program has no tag for it`. If the TagMap names
-  the address `Start`, the text is `cannot link Start: no rung uses Start (X001), so the program has no tag
-  for it`. After "no rung uses", the text names the end that pyrung refused, which can be the enable. A slot
-  that a rung reaches only through a range is not known. With pyrung 0.18.0, `pack_bits(X003..X010, DS1)`, in
-  the form that ClickNick generates, was observed to make pyrung know none of X003 to X010.
-- pyrung was observed to accept a force or a patch on such a slot. A patch on X005 moved DS1. It refuses a
-  force or a patch on an address that no rung names or reaches and that the project's TagMap does not map,
-  with `Unknown tag 'X002' (address X002 is not mapped to a tag)`. The Console's `why` answers for any
-  address. `simplified` and `how` answer for a slot that a rung reaches, and refuse any other address that
-  pyrung does not know.
 - The Simulator draws every point the same way, and every action works on every point. A link drag can start
-  and end on any point. Only a bench link depends on the named addresses.
-- Each frame lists the tags that pyrung knows (`tagTypes`). `DapService.program_tags` holds them. The session
-  maps them to addresses with the running program's tag names (`named_addresses`, read in `_on_frame` and
-  after a write). The set is `None` while the simulation is off, from a launch until its first frame, and
-  from a write's reload until the frame after it.
-- A bench link waits when ClickNick holds it back because pyrung would refuse it (`link_waits`). ClickNick
-  keeps it in the desired state and saves it. `links` lists it with `waiting=True`, the **Wiring** menu shows
-  it as `bench, waiting`, and the frame that adopts pyrung's links keeps it. No error is shown.
-- While ClickNick holds the named set, it decides from the set whether a link waits, and sends nothing for a
-  link that waits. `link()` does this, and so does a write once the frame with the new tags has arrived.
-  While the set is `None`, the session sends the link. Whenever pyrung refuses a link with "unknown tag" or
-  "no rung uses", the link waits (`_held`). The match ignores case. A link leaves `_held` when pyrung lists it
-  as a bench link, when the user changes it, and when the simulation stops. If the user only disables or
-  enables a held link, the link stays in `_held`.
-- A link that waits is not in the simulation, so the simulation runs the program's own wiring on its
-  feedback. `_change_links` keeps the two in agreement. When a change in ClickNick makes a link wait, or
-  drops a link that waited, it restores the program's wiring on that feedback (`_restore_bench`) if pyrung
-  lists a bench link or cut there. That covers a waiting link that replaces a running link or a cut, and
-  `restore_link`, `set_link_enabled` and `discard_bench_links` on a link that waits. When pyrung refuses a
-  link for an unknown tag, `link()` restores the feedback too. pyrung checks a link before it replaces
-  anything, so the link that the refused one was to replace still runs. `links` lists one bench row for
-  each feedback. A link that waits hides a bench row that pyrung still lists there until the next listing.
+  and end on any point.
+- pyrung reaches a slot that a rung reaches only through a range. With pyrung 6f1a009, X005 in
+  `pack_bits(X003..X010, DS1)`, in the form that ClickNick generates, takes a patch, a force and a bench link.
+- pyrung refuses a force or a link on an address with the code `unknown` in two cases. One is a program with
+  no TagMap: `Unknown tag 'X002' (address X002 is not mapped to a tag)`. The other is an SC or SD address
+  that pyrung does not model. The Console's `why` answers for any address. `simplified` and `how` answer for
+  a slot that a rung reaches, and refuse any other address that pyrung does not know.
+- pyrung keeps a bench link or cut with an end that no rung uses in its table of waiting links, keyed by the
+  feedback's address. The link does nothing, and the program's own wiring runs on the feedback. pyrung
+  applies a bench link when a reload brings in rungs that use both ends. It applies a cut only when the new
+  program links the feedback. When a rung of the new program uses the feedback and the program does not link
+  it, pyrung drops the cut as `unlinked`, and the notice says so. It answers the `link` or `unlink` line
+  with `waiting` set, the code `unreached`, `end` (`feedback`, `enable` or `both`) and the feedback's
+  `address`. A waiting link is a success, so ClickNick shows no error. A link line that makes a waiting link
+  run answers with `waiting` false. A `restore` line removes a waiting link, and `links enable|disable`
+  switches one.
+- Every frame lists the waiting links in `waiting.links`, as `{feedback, address, end}`. The link listing
+  (`pyrungListLinks`) has a bench row for each, with `waiting` set, the enable as a CLICK address and
+  `active` false. Every row gives its feedback's address in `address`. The answer to a reload has a `carried`
+  entry with `waiting` set for each link or cut that waits after it.
+- `DapService.waiting_links` is the one copy of that table in ClickNick, keyed by address. The thread that
+  reads pyrung's messages updates it from each frame, each listing, each reload answer and each answer to a
+  `link`, `unlink` or `restore` line, in the order that pyrung sent them. So the marks always match pyrung's
+  last word. The session's `waiting_links` maps each address that is also in its bench links to the end that
+  waits.
+- The session keeps a waiting link in its bench links like any other link. It sends every link line, makes
+  no decision about which link waits, and keeps no copy of its own. `_on_links` adopts the waiting rows with
+  the rest, so a listing keeps a waiting link. `links` marks a bench row `waiting=True` when its feedback is
+  in `DapService.waiting_links`. Saving, restoring and undo after a refused change treat a waiting link like
+  any other link. After a launch, `_reapply` sends each saved link again by address, and pyrung makes it
+  wait again.
+- The I/O panel draws a grey dashed ring around the switch of an input whose bench link or cut waits. Like
+  the ring of a cut, it does not show while bench wiring is off. An analog input says `waiting` beside its
+  value. The **Wiring** menu shows the link as `bench, waiting`. The tooltips and the link dialog say which
+  end no rung uses yet (`sim_state.waiting_link_text`).
 - A listing can predate a link change. pyrung answers it, and the user changes a link before ClickNick
   reads the answer. `_change_links` counts the changes (`_links_edits`), and `_fetch_links` passes the count
   from when it asked to `_on_links`. If the count has moved, `_on_links` only shows the rows. It does not
   copy them into the settings, and the next frame asks for the links again.
-- A write sends each waiting link again after the reload, unless the frame with the new tags shows that a
-  rung still does not name both ends. If pyrung drops a link or a force as `gone`, the new program does not
-  have one of its tags, either end of a link. The link then waits, and the notice says so. The force goes
-  again by address to where the plan put it. Every other drop reason, such as `conflict`, `in program`,
-  `invalid` or `unlinked`, loses the entry as before.
-- The notice that an earlier write showed may name a link that no longer waits. A write with nothing new
-  to report replaces that notice with one that names only the links that still wait. If no link waits, it
-  clears the notice.
-- The texts never say that the program does not use an address, because a range can reach it. They say that
-  no rung in the simulation names it.
+- A write plans only the links that run. pyrung keeps each waiting link at its feedback's address. When the
+  new program does not use an end of a running link, pyrung keeps that link waiting at its address too.
+  ClickNick adopts each one by address from `carried` and sends no link line. A feedback keeps one link: when
+  a waiting link and another link reach the same feedback, pyrung drops one as `conflict`, and the notice
+  shows pyrung's note.
 
-## A switch on an address that pyrung cannot resolve
+## A switch on an address that no rung reaches
 
-- Switch and analog values stay in the desired state on any address and go with every patch. pyrung 0.18.0
-  was observed to refuse a whole `patch` or `set_mode` request when it cannot resolve one address in it. The
-  refusal names that address as an unknown tag.
-- Every patch that the session sends goes through `_send_patches`. That covers a switch, a button, an analog
-  value, the switch to RUN, the settings after a launch and the inputs after a write. When pyrung refuses
-  the request with "unknown tag" and names an address in the patch, `_send_patches` sends the request again
-  without that address. The match ignores case. Each retry leaves out one more address, so the loop ends.
-  No error is shown for a left-out address. Any other refusal raises, and its error is shown as before.
-- The switch, its shown position and the saved setting stay. The session remembers no left-out address, so
-  the next patch sends it again. After a write whose program resolves it, the next patch applies it. In RUN
+- Switch and analog values stay in the desired state on any address and go with every patch. pyrung patches
+  the points that a rung reaches and lists the rest in the answer's `unreached`. That includes an address
+  that the TagMap does not map. pyrung also lists a point that it does not know, such as a typo, in
+  `unknown`. pyrung refuses a `patch` or `mode run` line only when no rung reaches any point in it. The code
+  is then `unreached`, or `unknown` when pyrung knows none of the points.
+- `_patch_inputs` sends the patch of a switch, a button or an analog value, and the inputs after a write. It
+  shows no error for a refusal with the code `unreached` or `unknown` (`_reached_none`). Any other refusal
+  raises, and its error is shown.
+- The switch to RUN, a launch in RUN or STEP, and Stop and Write send `mode run` with the patches
+  (`_enter_run`). When pyrung refuses that line with `unreached` or `unknown`, `_enter_run` sends a plain
+  `mode run`. When the user moves the switch, the console pane echoes both lines.
+- The switch, its shown position and the saved setting stay. The session remembers no skipped address, so
+  the next patch sends it again. After a write whose program reaches it, the next patch applies it. In RUN
   and STEP, that is the patch that the write sends after the reload.
-- In a workspace that ClickNick generates, pyrung 0.18.0 was observed to resolve every CLICK address that
-  was tried through the workspace's TagMap. With a CPU and no rungs, X001, X101, X816 and DF5 resolved. With
-  one rung on X001, X002 resolved. An address goes unresolved when the workspace's TagMap does not map it
-  and no rung names or reaches it, as with a hand-written `TagMap({})`.
+
+## Waiting forces
+
+- pyrung keeps a force on an address that no rung reaches in a table of waiting forces. The force holds
+  nothing. It applies when a reload brings in a rung that reaches the address. pyrung answers the `force`
+  line with `waiting` set and the code `unreached`, and ClickNick shows no error.
+- Every frame lists the waiting forces in `waiting.forces`, as `{address, tag, value}`. `trace.forces` never
+  lists them. The answers to `force`, `unforce`, `clear_forces` and `mode` list them all in
+  `waitingForces`, and the answer to `pyrungListForces` lists them in `waiting`. The answer to a reload has
+  a `carried` entry with `waiting` set for each force that waits after it.
+- `DapService.waiting_forces` is the one copy of that table in ClickNick. It is keyed by address, or by tag
+  name for a tag with no address. The thread that reads pyrung's messages updates it from each frame and
+  each such answer, in the order that pyrung sent them. So it is right after a write in STOP too. There
+  pyrung sends the reload's frame while the write is in flight, `_on_frame` skips that frame, and no other
+  frame follows. `list_forces` returns the held forces and the waiting ones apart
+  (`ForceListing`).
+- The session keeps a waiting force in its desired forces like any other force. `_on_frame` adopts the held
+  forces and the waiting ones together, so a frame keeps a waiting force. The session's `waiting_forces`
+  reads `DapService.waiting_forces` and lists the addresses that are also in its forces. Saving, restoring
+  and undo after a refused change treat a waiting force like any other force. After a launch, `_reapply`
+  forces it again by address, and pyrung makes it wait again.
+- The I/O panel draws the padlock of a waiting force as a dashed outline, filled with the card's color so
+  that a click anywhere on it releases the force. The Forces menu adds `waiting` to its entry, and the
+  Forces button shows how many forces wait, as `Forces (2, 1 waiting)`. In the Data View, the Force cell
+  ends in `(waiting)` in grey, and the row gets no force color. The tooltips and the cell's note say that no
+  rung in the simulation uses the address yet.
+- When pyrung's answer to a `force` line has `waiting` set, the session emits `desired`, so the views mark
+  the force before the next frame. The marks go once pyrung reports that the force applies.
+- A write plans only the held forces. pyrung keeps each waiting force at its address. When the new program
+  does not have a forced tag, or no rung of the new program reaches it, pyrung keeps the force waiting at
+  the tag's address. `carried` reports that force with `waiting` set. ClickNick adopts it by address and
+  does not force the address again. When a rung of the new program reaches a waiting force's address, the
+  force applies, and `carried` reports it with `waited` set.
+- STOP -> RUN keeps the waiting forces, because the session launches pyrung with `keepForcesOnRun`. A launch
+  starts with none, and `_reapply` sends them again.
 
 ## Restoring saved settings
 
@@ -231,7 +322,7 @@ rung inside a For loop fails the build.
 
 The write reads pyrung's force and link listing. That listing is the truth, whatever the Console did since the
 last frame. `plan_carry` (`services/program_carry.py`) decides each entry's name in the new program. One
-`pyrungReload` (`DapService.planned_reload`, pyrung 0.16) takes the plan (`CarryPlan.as_dap()`). pyrung first
+`reload` line takes the plan (`CarryPlan.as_dap()`) as JSON, and leaves out each empty table. pyrung first
 pauses a running continue, keeps the mode, and places each entry. An entry that the plan leaves out keeps its
 name. That is an entry that the Console added after the listing.
 
@@ -261,7 +352,6 @@ The switch shows the position that it had until the write is answered.
 
 - A reload that fails changes nothing in pyrung. The old program keeps running with its forces and links. A
   write made in RUN sends continue again, because pyrung may have paused. **Restart** is added to the offer.
-- A pyrung without `pyrungReload` refuses the write the same way, with a notice that it needs pyrung 0.16.0.
   Nothing falls back to releasing and sending entries again around a plain reload.
 - Suppose pyrung never answers a reload. ClickNick then sends nothing by name, because nobody knows which
   program runs, and it offers Restart. Its notice says that the simulation may be paused, and it names what the

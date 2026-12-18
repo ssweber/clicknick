@@ -7,6 +7,7 @@ subprocess and a fake ModbusService for the Modbus client.
 from __future__ import annotations
 
 import ast
+import json
 import re
 import shutil
 import uuid
@@ -34,11 +35,17 @@ from clicknick.services.analysis_service import (
     ProgramStop,
     simulation_stop_notice,
 )
-from clicknick.services.dap_service import DapRequestError
+from clicknick.services.dap_service import DapRequestError, ForceListing, WaitingLink
 from clicknick.services.physical_response import response
 from clicknick.services.sim_hardware import build_panel_layout
-from clicknick.services.sim_state import BenchLink, SimulatorState, load_state, save_state
-from clicknick.services.tag_names import tag_names
+from clicknick.services.sim_state import (
+    BenchLink,
+    SimulatorState,
+    can_force,
+    load_state,
+    save_state,
+)
+from clicknick.services.tag_names import name_word, tag_names
 from clicknick.simulation_session import (
     ANALYSIS_POLL_MS,
     ANALYSIS_TIMEOUT_MS,
@@ -97,6 +104,61 @@ def _dap_fields(values):
     }
 
 
+def _literal(text):
+    """Read a console value as pyrung's ``_parse_literal`` does."""
+    if text.lower() in ("true", "false"):
+        return text.lower() == "true"
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
+        return text[1:-1]
+    for kind in (int, float):
+        try:
+            return kind(text)
+        except ValueError:
+            pass
+    return text
+
+
+def _words(text):
+    """Split a ``patch`` line's arguments at spaces, keeping a quoted word as one word.
+
+    A quote opens a word only if its closing quote ends the word, as in pyrung's
+    ``_split_words``.
+    """
+    return re.findall(r"""'[^']*'(?=\s|$)|"[^"]*"(?=\s|$)|\S+""", text)
+
+
+def _name_words(text):
+    """Split *text* at spaces as pyrung's ``name_words`` does.
+
+    A quote at the start of a word, or after a ``~``, runs to the matching quote, whatever
+    lies between. The word then goes on to the next space, as in ``"Motor Run":2``.
+    """
+    return re.findall(r"""~?(?:"[^"]*"|'[^']*')\S*|\S+""", text)
+
+
+def _unquote(word):
+    """Return the tag name that *word* names, as pyrung's ``unquote_name`` does."""
+    if len(word) >= 2 and word[0] in "'\"":
+        close = word.find(word[0], 1)
+        if close == len(word) - 1:
+            return word[1:-1]
+    return word
+
+
+def _enable_spec(word):
+    """Return a link's enable *word* without the quotes around its name, as pyrung reads it.
+
+    ``~"Motor Run"`` becomes ``~Motor Run``, and ``"Motor Run":2`` becomes ``Motor Run:2``.
+    """
+    prefix = "~" if word.startswith("~") else ""
+    body = word[len(prefix) :]
+    if body[:1] in ("'", '"'):
+        close = body.find(body[0], 1)
+        if close != -1 and body[close + 1 : close + 2] in ("", ":"):
+            return f"{prefix}{body[1:close]}{body[close + 1 :]}"
+    return word
+
+
 class FakeDap:
     """Models a small part of pyrung's adapter.
 
@@ -106,22 +168,38 @@ class FakeDap:
     by name.
 
     Like pyrung, it knows only the tags that a rung names (*program_known*, read at launch and
-    at each reload). It refuses a link on any other tag. A reload drops a link with such a tag,
-    and a force on a named tag that the new program does not have, as ``gone``. A frame lists
-    the known tags (``program_tags``), and a reload clears that list until the next frame. If
-    *frame_after_reload* is set, that frame arrives before the reload's caller sends anything
-    more.
+    at each reload). A frame lists the known tags (``program_tags``), and a reload clears that
+    list until the next frame.
 
-    pyrung 0.18.0 refuses a link to an address that no rung names with ``unknown tag: X001``.
-    From pyrung PR #119 (after 0.18.0), pyrung says ``no rung uses X001, so the program has no
-    tag for it``. If the TagMap names the address ``Start``, the text is ``cannot link Start:
-    no rung uses Start (X001), so the program has no tag for it``. After "no rung uses", it
-    names the end that pyrung refused, which can be the enable. The fake writes this text if
-    *no_rung_uses* is set. The fake looks the name up in its program's names (``names``).
+    Like pyrung 983a8d2, it holds a force on an address that no rung reaches (*unreached*) as a
+    waiting force, keyed by address (*waiting_forces*). The force body says so with
+    ``waiting``. A reload applies each waiting force whose address a rung now reaches. A force
+    whose address no rung reaches after a reload waits there, and so does a force on a named
+    tag that the new program does not have. ``carried`` marks each such entry with ``waited``
+    and ``waiting``.
 
-    Like pyrung, it refuses a whole patch or ``set_mode`` request when it cannot resolve one
-    address in the patches (*unresolved*). It records the patches of every such request in
-    *patch_attempts*, and records only the requests that it accepts in *calls*.
+    Like pyrung 6f1a009, it keeps a bench link or cut with an end that no rung uses as a
+    waiting link, keyed by its feedback's address (*waiting*, read by the session as
+    ``waiting_links``). The answer to ``link`` and ``unlink`` says ``waiting``, and a waiting
+    one has the code ``unreached``, its ``end`` and its ``address``. It refuses a link to a
+    name that is no tag and no address with the code ``unknown``. The link listing has a row
+    for each waiting link, with its enable as a CLICK address. ``restore`` removes a waiting
+    link, and ``links enable|disable`` switches one. A reload applies each waiting link whose
+    ends a rung now uses, at the tags that its addresses have in the new program. It applies
+    a waiting cut only if the program links the feedback (*project*), and drops it as
+    ``unlinked`` if not. A bench change with an end that the new program does not use waits
+    at its feedback's address, or under its tag name when the tag has no address. A feedback
+    keeps one link. Another link that goes to the same feedback is dropped as ``conflict``.
+
+    Like pyrung 983a8d2, a ``patch`` or ``mode`` line applies the patches that a rung reaches.
+    It lists the rest in ``unreached``. It refuses the whole line with the code ``unreached``
+    only when no rung reaches any of them. It records the patches of every such line in
+    *patch_attempts*. It records the lines that it accepts in *calls*, with the patches that it
+    applied.
+
+    The session changes the simulation only with console lines (:meth:`console`). The fake
+    records each line in *lines*, reads it as pyrung does, and records the change in *calls*
+    as a tuple such as ``("force", "X001", True)``.
     """
 
     def __init__(self, **callbacks) -> None:
@@ -130,9 +208,10 @@ class FakeDap:
         self.program_known = frozenset  # () -> the tags that a rung in the workspace names
         self.knows: frozenset[str] = frozenset()
         self.program_tags: frozenset[str] | None = None
-        self.frame_after_reload = False
         self.names: dict[str, str] = {}
         self.calls: list[tuple] = []
+        self.lines: list[str] = []  # every console line, as sent
+        self.waits: dict[str, tuple[float | None, bool]] = {}  # line -> (timeout, wait)
         self.launch_error: Exception | None = None
         self.launch_hook = None
         self.mode = "stop"
@@ -141,6 +220,7 @@ class FakeDap:
         self.actual_speed: float | None = None
         self.source: dict[str, str] = {}
         self.forces: dict = {}
+        self.waiting_forces: dict = {}  # address -> value
         self.pending_patches: dict = {}
         self.scan_id: int | None = 0
         self.known_tags = frozenset()
@@ -153,21 +233,28 @@ class FakeDap:
         self.project: dict[str, str] = {}  # program links: feedback -> enable
         self.bench: dict[str, dict] = {}
         self.bench_on = True
+        # Waiting links by feedback address: {name, enable, trigger, response, enabled, end}.
+        # The enable is a CLICK address, or None for a cut.
+        self.waiting: dict[str, dict] = {}
         self.refuse_links: dict[str, str] = {}
-        self.no_rung_uses = False
-        self.unresolved: set[str] = set()  # addresses that the fake cannot resolve
-        self.refuse_patches: str | None = (
-            None  # refuse every request with patches, with this reason
-        )
+        self.unreached: set[str] = set()  # addresses that no rung reaches
+        self.refuse_forces: dict[str, DapRequestError] = {}  # target -> the refusal of a force
+        # Refuse every request with patches with this error.
+        self.refuse_patches: DapRequestError | None = None
         self.patch_attempts: list[dict] = []  # the patches of each patch or set_mode request
         self.reload_error: Exception | None = None
-        self.plans: list[dict] = []  # each pyrungReload's plan
+        self.plans: list[dict] = []  # each reload line's plan
         self.reload_drops: dict[str, tuple[str, str]] = {}  # tag -> (reason, detail)
 
     def _tag(self, tag):
         """Return the name pyrung keys *tag* by. An address resolves to its name in the program."""
         address = normalize_address(tag) if isinstance(tag, str) else None
         return tag if address is None else self.names.get(address, address)
+
+    def _address(self, tag, names=None):
+        """Return the CLICK address of *tag*, a tag name or an address, in *names* or the program's."""
+        names = self.names if names is None else names
+        return normalize_address(tag) or next((a for a, n in names.items() if n == tag), None)
 
     def launch(self, project_dir, **kwargs):
         self.calls.append(("launch", project_dir, kwargs))
@@ -181,8 +268,130 @@ class FakeDap:
     def terminate(self):
         self.calls.append(("terminate",))
 
-    def planned_reload(self, plan):
-        """Handle pyrungReload. Move each entry that *plan* names to where the plan says.
+    # Console lines: the fake reads each one as pyrung's console does.
+    def console(self, line, *, timeout=10.0, wait=True):
+        """Run *line* as pyrung's console would, and return the answer's body.
+
+        With *wait* False, the caller never sees a refusal, so the fake drops it.
+        """
+        self.lines.append(line)
+        self.waits[line] = (timeout, wait)
+        verb, _, rest = line.partition(" ")
+        handler = getattr(self, f"_line_{verb}", None)
+        assert handler is not None, f"the fake does not know the console line {line!r}"
+        try:
+            body = handler(rest.strip())
+        except Exception:
+            if wait:
+                raise
+            return {}
+        return {} if body is None else body
+
+    # Each handler splits its line as pyrung's console does, and reads a tag name in quotes as
+    # the name without them. ``force`` takes the first word as the tag and the rest as the
+    # value. ``unforce``, ``unlink``, ``restore`` and ``links`` take an exact count of words.
+    # ``link`` reads each word after the enable as a key.
+    @staticmethod
+    def _exact(rest, count, usage):
+        words = _name_words(rest)
+        if len(words) != count:
+            raise DapRequestError(f"Usage: {usage}")
+        return [_unquote(word) for word in words]
+
+    def _line_force(self, rest):
+        words = _name_words(rest)
+        value = rest[len(words[0]) :].strip() if words else ""
+        if not value:
+            raise DapRequestError("Usage: force <tag> <value>")
+        return self._force(_unquote(words[0]), _literal(value))
+
+    def _line_unforce(self, rest):
+        (tag,) = self._exact(rest, 1, "unforce <tag>")
+        self._unforce(tag)
+
+    def _line_clear_forces(self, _rest):
+        self._clear_forces()
+
+    def _line_patch(self, rest):
+        words = _words(rest)
+        if not words or len(words) % 2:
+            raise DapRequestError("Usage: patch <tag> <value> [<tag> <value> ...]")
+        return self._patch(
+            {
+                _unquote(tag): _literal(value)
+                for tag, value in zip(words[::2], words[1::2], strict=True)
+            }
+        )
+
+    def _line_mode(self, rest):
+        mode, _, raw = rest.partition(" ")
+        plan = json.loads(raw) if raw else {}
+        patches = plan.get("patches")
+        return self._set_mode(
+            mode, {} if patches is None and mode == "run" else patches, plan.get("forces")
+        )
+
+    def _line_continue(self, _rest):
+        self.calls.append(("continue",))
+
+    def _line_pause(self, _rest):
+        self.calls.append(("pause",))
+
+    def _line_step(self, rest):
+        self.calls.append(("step", int(rest)) if rest else ("step",))
+
+    def _line_run(self, rest):
+        self.calls.append(("run", rest))
+
+    def _line_speed(self, rest):
+        self.calls.append(("set_speed", 0.0 if rest == "max" else float(rest)))
+
+    def _line_link(self, rest):
+        words = _name_words(rest)
+        if len(words) < 3:
+            raise DapRequestError("Usage: link <feedback> <[~]enable[:trigger]> key=value ...")
+        feedback, spec, *tokens = _unquote(words[0]), _enable_spec(words[1]), *words[2:]
+        for token in tokens:
+            key, sep, value = token.partition("=")
+            flag = not sep and key in PHYSICAL_KEYS and PHYSICAL_KEYS[key].is_flag
+            if not flag and (not sep or not key or not value):
+                raise DapRequestError(f"expected key=value, got {token!r}")
+        trigger = None
+        if spec.startswith("~"):
+            enable, trigger = spec[1:], 0
+        else:
+            enable, colon, raw = spec.partition(":")
+            if colon:
+                trigger = _literal(raw)
+        values = tuple(
+            (name, value if sep else True)
+            for name, sep, value in (token.partition("=") for token in tokens)
+        )
+        return self._link(feedback, enable, trigger=trigger, response=values)
+
+    def _line_unlink(self, rest):
+        (feedback,) = self._exact(rest, 1, "unlink <tag>")
+        return self._unlink(feedback)
+
+    def _line_restore(self, rest):
+        (feedback,) = self._exact(rest, 1, "restore <tag>")
+        self._restore_link(feedback)
+
+    def _line_links(self, rest):
+        usage = "links [bench on|off | enable <tag> | disable <tag>]"
+        action, target = self._exact(rest, 2, usage)
+        if action not in ("bench", "enable", "disable"):
+            raise DapRequestError(f"Usage: {usage}")
+        if action == "bench":
+            self._set_links(bench=target == "on")
+        else:
+            self._set_links(enabled={target: action == "enable"})
+
+    def _line_reload(self, rest):
+        return self._reload({"forces": {}, "links": {}, "declared": {}, **json.loads(rest)})
+
+    def _reload(self, plan):
+        """Move each entry that *plan* names to where the plan says.
 
         Every other entry keeps its name.
         """
@@ -193,21 +402,8 @@ class FakeDap:
         carried: list[dict] = []
         knows = frozenset(self.program_known())
 
-        def gone(*tags) -> tuple[str, str] | None:
-            for tag in tags:
-                if tag is not None and tag not in knows:
-                    return ("gone", f"{tag} is not in the new program")
-            return None
-
         def report(tag, kind, to, *, planned, enable=None, **fields):
-            if kind == "force":
-                # pyrung reaches an address by itself, so only a named tag can be gone.
-                missing = None if to is None or normalize_address(to) else gone(to)
-            elif kind in ("link", "cut"):
-                missing = None if to is None else gone(to, enable)
-            else:
-                missing = None
-            reason = self.reload_drops.get(tag) or missing
+            reason = self.reload_drops.get(tag)
             if kind != "force":
                 fields["enable"] = None if reason and kind != "declared" else enable
             entry = {
@@ -224,142 +420,339 @@ class FakeDap:
             carried.append(entry)
             return entry["to"]  # fmt: skip
 
-        forces, planned_forces = {}, plan.get("forces") or {}
+        old_names, new_names = self.names, dict(self.program_names())
+        forces, waiting, planned_forces = {}, {}, plan.get("forces") or {}
+
+        def reached(address, name):
+            # A rung of the new program reaches *address* under *name*. A named tag that the
+            # new program does not have is not reached.
+            return address not in self.unreached and (
+                bool(normalize_address(name)) or name in knows
+            )
+
+        def wait_at(address, tag, value, *, old, planned, waited):
+            # No rung of the new program reaches *address*, so the force waits there.
+            waiting[address] = value
+            carried.append(
+                {"tag": tag, "kind": "force", "to": new_names.get(address, address), "old": old,
+                 "new": address, "planned": planned, "released": False, "dropped": False,
+                 "waited": waited, "waiting": True, "value": value}
+            )  # fmt: skip
+
         for tag, value in self.forces.items():
-            to = report(tag, "force", planned_forces.get(tag, tag),
-                        planned=tag in planned_forces, value=value)  # fmt: skip
+            target, planned = planned_forces.get(tag, tag), tag in planned_forces
+            old = self._address(tag, old_names)
+            if target is not None and tag not in self.reload_drops:
+                address = self._address(target, new_names) or old
+                if address is not None and not reached(address, target):
+                    wait_at(address, tag, value, old=old, planned=planned, waited=False)
+                    continue
+            to = report(tag, "force", target, planned=planned, value=value, waited=False,
+                        waiting=False)  # fmt: skip
             if to is not None:
                 forces[to] = value
-        bench, planned_links = {}, plan.get("links") or {}
+        for address, value in self.waiting_forces.items():
+            tag = old_names.get(address)
+            if not reached(address, new_names.get(address, address)):
+                wait_at(address, tag, value, old=address, planned=False, waited=True)
+                continue
+            to = new_names.get(address, address)
+            forces[to] = value
+            carried.append(
+                {"tag": tag, "kind": "force", "to": to, "old": address, "new": address,
+                 "planned": False, "released": False, "dropped": False, "waited": True,
+                 "waiting": False, "value": value}
+            )  # fmt: skip
+        bench, waiting_links, planned_links = {}, {}, plan.get("links") or {}
+
+        def settle(tag, kind, ends, entry, *, planned, waited, old):
+            # Run the link at the tags that its addresses have in the new program, or keep it
+            # waiting at its feedback's address, or at its feedback's name when that has no
+            # address. A feedback keeps one link. *ends* holds the feedback and the enable,
+            # each as (address, name). An end with no address keeps its name.
+            (fb_at, fb_name), (en_at, en_name) = ends
+            to = new_names.get(fb_at, fb_at) if fb_at else fb_name
+            enable = new_names.get(en_at, en_at) if en_at else en_name
+            unused = (to not in knows, enable is not None and enable not in knows)
+            end = {(True, False): "feedback", (False, True): "enable", (True, True): "both"}.get(
+                unused
+            )
+            key = fb_at or to
+            fields = {"tag": tag, "kind": kind, "old": old, "new": fb_at, "planned": planned,
+                      "released": False, "feedback": tag, "enabled": entry["enabled"],
+                      "waited": waited}  # fmt: skip
+            drop = self.reload_drops.get(tag)
+            if drop is None and (to in bench or key in waiting_links):
+                drop = ("conflict", f"another bench change also goes to {to}")
+            if drop is None and waited and kind == "cut" and end is None and to not in self.project:
+                # pyrung applies a waiting cut only in a program that links its feedback.
+                drop = ("unlinked", f"the new program does not link {to}")
+            if drop is not None:
+                reason, detail = drop
+                carried.append({**fields, "to": None, "new": None, "dropped": True,
+                                "waiting": False, "enable": None, "reason": reason,
+                                "detail": detail})  # fmt: skip
+                return
+            if end is None:
+                bench[to] = {**entry, "enable": enable}
+                carried.append({**fields, "to": to, "dropped": False, "waiting": False,
+                                "enable": enable})  # fmt: skip
+                return
+            name = new_names.get(fb_at) if fb_at else to
+            waiting_links[key] = {**entry, "name": name, "address": fb_at, "enable": en_at or enable,
+                                  "end": end}  # fmt: skip
+            carried.append({**fields, "to": name or fb_at, "dropped": False, "waiting": True,
+                            "end": end, "enable": en_at or enable})  # fmt: skip
+
         for fb, entry in self.bench.items():
             target = planned_links.get(fb, {"fb": fb, "en": entry["enable"]})
             kind = "cut" if entry["enable"] is None else "link"
-            to = None if target is None else target["fb"]
-            enable = None if target is None else target.get("en")
-            to = report(fb, kind, to, planned=fb in planned_links, feedback=fb,
-                        enable=enable if to else None, enabled=entry["enabled"])  # fmt: skip
-            if to is not None:
-                bench[to] = {**entry, "enable": enable}
+            if target is None:
+                report(fb, kind, None, planned=True, feedback=fb, enabled=entry["enabled"])
+                continue
+            en = target.get("en")
+            ends = (
+                (self._address(target["fb"], new_names) or self._address(fb, old_names),
+                 target["fb"]),
+                (None if en is None else
+                 self._address(en, new_names) or self._address(entry["enable"], old_names), en),
+            )  # fmt: skip
+            settle(fb, kind, ends, entry, planned=fb in planned_links, waited=False,
+                   old=self._address(fb, old_names))  # fmt: skip
+        for key, entry in self.waiting.items():
+            kind = "cut" if entry["enable"] is None else "link"
+            address, en = entry.get("address", key), entry["enable"]
+            en_at = None if en is None else normalize_address(en)
+            ends = ((address, entry["name"]), (en_at, en))
+            settle(entry["name"] or key, kind, ends, entry, planned=False, waited=True,
+                   old=address)  # fmt: skip
         for fb, to in (plan.get("declared") or {}).items():
             report(fb, "declared", to, planned=True, feedback=fb, enable=self.project.get(fb))
-        self.forces, self.bench = forces, bench
-        self.names = dict(self.program_names())
+        self.forces, self.waiting_forces, self.bench = forces, waiting, bench
+        self.waiting = waiting_links
+        self.names = new_names
         self.knows = knows
-        # pyrung lists no tags until the frame after the reload. With frame_after_reload set,
-        # that frame has already come.
-        self.program_tags = knows if self.frame_after_reload else None
+        self.program_tags = None  # pyrung lists no tags until the frame after the reload.
         self.links_revision += 1
         return {"result": "Reloaded at scan 7 (3 tag(s))", "carried": carried}
 
-    def _check_patches(self, patches) -> None:
-        """Refuse the whole request, as pyrung does, if one address in *patches* is unresolved."""
+    def _check_patches(self, patches) -> list[str]:
+        """Return the targets in *patches* that no rung reaches.
+
+        Refuse the whole request, as pyrung does, when no rung reaches any of them.
+        """
         if patches and self.refuse_patches is not None:
-            raise DapRequestError(self.refuse_patches)
-        for address in patches or ():
-            if address in self.unresolved:
-                raise DapRequestError(f"Unknown tag '{address}'.")
+            raise self.refuse_patches
+        unreached = [t for t in patches or () if self._address(t) in self.unreached]
+        if patches and len(unreached) == len(patches):
+            raise DapRequestError(
+                f"No rung uses {', '.join(unreached)}. Nothing was patched.",
+                code="unreached",
+                targets=tuple(unreached),
+            )
+        return unreached
 
-    def set_mode(self, mode, patches=None, forces=None):
+    def _set_mode(self, mode, patches=None, forces=None):
         self.patch_attempts.append(dict(patches or {}))
-        self._check_patches(patches)
+        unreached = self._check_patches(patches)
+        if patches is not None:
+            patches = {t: v for t, v in patches.items() if t not in unreached}
         self.calls.append(("set_mode", mode, patches, forces))
+        return {
+            "mode": mode,
+            "forces": dict(self.forces),
+            "waitingForces": self._waiting_body(),
+            "pendingPatches": {},
+            "unreached": unreached,
+            "unknown": [],
+        }
 
-    def continue_(self):
-        self.calls.append(("continue",))
-
-    def pause(self):
-        self.calls.append(("pause",))
-
-    def step_scan(self):
-        self.calls.append(("step",))
-
-    def set_speed(self, speed):
-        self.calls.append(("set_speed", speed))
+    def _waiting_body(self):
+        return [
+            {"address": a, "tag": self.names.get(a), "value": v}
+            for a, v in self.waiting_forces.items()
+        ]
 
     def modbus_info(self):
         return dict(self.info)
 
-    def force(self, tag, value):
+    def _force(self, tag, value):
         self.calls.append(("force", tag, value))
         if tag == "BAD1":
-            raise RuntimeError("unknown tag: BAD1")
-        self.forces = {**self.forces, self._tag(tag): value}
+            raise DapRequestError("Unknown tag 'BAD1'.", code="unknown", targets=("BAD1",))
+        if tag in self.refuse_forces:
+            raise self.refuse_forces[tag]
+        address = self._address(tag)
+        if address is not None and not can_force(address):
+            # pyrung #218: the PLC writes a system point every scan.
+            raise DapRequestError(
+                f"cannot force: Tag '{self._tag(tag)}' is a system tag. You cannot force it. "
+                "Patch it instead.",
+                code="read only",
+                targets=(tag,),
+            )
+        name = self._tag(tag)
+        waits = address in self.unreached and name not in self.forces
+        if waits:
+            self.waiting_forces = {**self.waiting_forces, address: value}
+        else:
+            self.forces = {**self.forces, name: value}
+        body = {
+            "tag": self.names.get(address) if waits else name,
+            "address": address,
+            "value": value,
+            "waiting": waits,
+            "forces": dict(self.forces),
+            "waitingForces": self._waiting_body(),
+        }
+        if waits:
+            body["code"] = "unreached"
+        return body
 
-    def unforce(self, tag):
+    def _unforce(self, tag):
         self.calls.append(("unforce", tag))
+        address = self._address(tag)
+        if address in self.waiting_forces:
+            self.waiting_forces = {a: v for a, v in self.waiting_forces.items() if a != address}
+            return
         self.forces = {k: v for k, v in self.forces.items() if k != self._tag(tag)}
 
     def list_forces(self):
-        return dict(self.forces)
+        return ForceListing(dict(self.forces), dict(self.waiting_forces))
 
-    def clear_forces(self):
+    def _clear_forces(self):
         self.calls.append(("clear_forces",))
+        self.forces, self.waiting_forces = {}, {}
 
-    def patch(self, patches):
-        if not patches:
-            return  # DapService sends no request for an empty patch
+    def _patch(self, patches):
         self.patch_attempts.append(dict(patches))
-        self._check_patches(patches)
-        self.calls.append(("patch", dict(patches)))
+        unreached = self._check_patches(patches)
+        patched = {t: v for t, v in patches.items() if t not in unreached}
+        self.calls.append(("patch", patched))
+        return {"patched": patched, "unreached": unreached, "unknown": [], "pendingPatches": {}}
 
-    # Bench links: a small model of pyrung's overlay, keyed by tag name.
-    def link(self, feedback, enable, *, trigger=None, response=()):
+    # Bench links: a small model of pyrung's overlay, keyed by tag name, and of its waiting
+    # links, keyed by the feedback's address.
+    @property
+    def waiting_links(self) -> dict[str, WaitingLink]:
+        """Return the waiting links as ``DapService.waiting_links`` holds them."""
+        return {
+            key: WaitingLink(entry["name"] or key, entry.get("address", key), entry["end"])
+            for key, entry in self.waiting.items()
+        }
+
+    def _end(self, feedback, enable) -> str | None:
+        """Return the end of a link that no rung uses, or None if a rung uses both.
+
+        Refuse, as pyrung does, a name that is no tag and no CLICK address.
+        """
+        unused = []
+        for tag in (feedback, enable):
+            if tag is None:
+                continue
+            if self._tag(tag) in self.knows:
+                unused.append(False)
+            elif self._address(tag) is None:
+                raise DapRequestError(f"Unknown tag '{tag}'.", code="unknown", targets=(tag,))
+            else:
+                unused.append(True)
+        if len(unused) == 1:
+            unused.append(False)
+        return {(True, False): "feedback", (False, True): "enable", (True, True): "both"}.get(
+            tuple(unused)
+        )
+
+    def _wait(self, feedback, enable, end, **fields) -> dict:
+        """Keep the link on *feedback* waiting, in place of any bench change there."""
+        address = self._address(feedback)
+        self.bench.pop(self._tag(feedback), None)
+        self.waiting[address] = {
+            "name": self.names.get(address),
+            "address": address,
+            "enable": None if enable is None else self._address(enable) or self._tag(enable),
+            "end": end,
+            "enabled": True,
+            **fields,
+        }
+        self.links_revision += 1
+        return {"text": "", "waiting": True, "code": "unreached", "end": end, "address": address}
+
+    def _link(self, feedback, enable, *, trigger=None, response=()):
         self.calls.append(("link", feedback, enable, {"trigger": trigger, "response": response}))
         if feedback in self.refuse_links:
-            raise RuntimeError(f"cannot link {feedback}: {self.refuse_links[feedback]}")
-        for tag in (feedback, enable):
-            name = self._tag(tag)
-            if name in self.knows:
-                continue
-            address = normalize_address(tag)
-            if not self.no_rung_uses or address is None:
-                raise RuntimeError(f"cannot link {feedback}: unknown tag: {name}")
-            where = address if name == address else f"{name} ({address})"
-            raise RuntimeError(
-                f"cannot link {self._tag(feedback)}: no rung uses {where}, "
-                "so the program has no tag for it"
+            raise DapRequestError(
+                f"cannot link {feedback}: {self.refuse_links[feedback]}",
+                code="invalid",
+                targets=(feedback,),
             )
+        end = self._end(feedback, enable)
+        if end is not None:
+            return self._wait(feedback, enable, end, trigger=trigger, response=dict(response))
+        self.waiting.pop(self._address(feedback), None)
         self.bench[self._tag(feedback)] = {
             "enable": self._tag(enable), "enabled": True, "trigger": trigger,
             "response": dict(response),
         }  # fmt: skip
         self.links_revision += 1
+        return {"text": "", "waiting": False}
 
-    def unlink(self, feedback):
+    def _unlink(self, feedback):
         self.calls.append(("unlink", feedback))
+        address = self._address(feedback)
+        if self._end(feedback, None) is not None:
+            entry = self.waiting.get(address)
+            if entry is not None and entry["enable"] is None:
+                return {"text": "", "waiting": True, "code": "unreached", "end": "feedback",
+                        "address": address}  # fmt: skip
+            if entry is not None:
+                del self.waiting[address]
+                self.links_revision += 1
+                return {"text": "", "waiting": False}
+            return self._wait(feedback, None, "feedback")
+        had_waiting = self.waiting.pop(address, None) is not None
         feedback = self._tag(feedback)
         if feedback in self.project:
             self.bench[feedback] = {"enable": None, "enabled": True}
-        elif self.bench.pop(feedback, None) is None:
-            raise RuntimeError(f"{feedback} has no link")
+        elif self.bench.pop(feedback, None) is None and not had_waiting:
+            raise DapRequestError(f"{feedback} has no link")
         self.links_revision += 1
+        return {"text": "", "waiting": False}
 
-    def restore_link(self, feedback):
+    def _restore_link(self, feedback):
         self.calls.append(("restore_link", feedback))
+        if self.waiting.pop(self._address(feedback), None) is not None:
+            self.links_revision += 1
+            return
         if self.bench.pop(self._tag(feedback), None) is None:
-            # pyrung also refuses to restore a link that has no bench change.
+            # pyrung also refuses to restore a link that has no bench change. It gives no code.
             raise DapRequestError(f"{self._tag(feedback)} has no bench change")
         self.links_revision += 1
 
-    def set_links(self, *, bench=None, enabled=None):
+    def _set_links(self, *, bench=None, enabled=None):
         self.calls.append(("set_links", bench, dict(enabled or {})))
         if bench is not None:
             self.bench_on = bench
         for feedback, on in (enabled or {}).items():
-            self.bench[self._tag(feedback)]["enabled"] = on
+            waiting = self.waiting.get(self._address(feedback))
+            if waiting is not None:
+                waiting["enabled"] = on
+            else:
+                self.bench[self._tag(feedback)]["enabled"] = on
         self.links_revision += 1
 
     def list_links(self):
         rows = [
             {"feedback": fb, "enable": en, "source": "project", "kind": "delay",
-             **_dap_fields({"on_delay": "1s"}),
-             "trigger": None, "active": fb not in self.bench, "pending": False}
+             **_dap_fields({"on_delay": "1s"}), "address": self._address(fb),
+             "trigger": None, "active": fb not in self.bench, "pending": False,
+             "waiting": False, "end": None}
             for fb, en in self.project.items()
         ]  # fmt: skip
         for fb, entry in self.bench.items():
             rows.append(
                 {
                     "feedback": fb,
+                    "address": self._address(fb),
                     "enable": entry["enable"],
                     "source": "bench",
                     "cut": entry["enable"] is None,
@@ -368,6 +761,25 @@ class FakeDap:
                     "enabled": entry["enabled"],
                     "active": self.bench_on and entry["enabled"],
                     "pending": False,
+                    "waiting": False,
+                    "end": None,
+                }
+            )
+        for key, entry in self.waiting.items():
+            rows.append(
+                {
+                    "feedback": entry["name"] or key,
+                    "address": entry.get("address", key),
+                    "enable": entry["enable"],
+                    "source": "bench",
+                    "cut": entry["enable"] is None,
+                    "trigger": entry.get("trigger"),
+                    **_dap_fields(entry.get("response", {})),
+                    "enabled": entry["enabled"],
+                    "active": False,
+                    "pending": False,
+                    "waiting": True,
+                    "end": entry["end"],
                 }
             )
         return {"bench": self.bench_on, "revision": self.links_revision, "links": rows}
@@ -456,7 +868,6 @@ class Harness:
         self.modbus: list[FakeModbus] = []
         self.retries: list[str] = []
         self.events: list = []
-        self.live_commands: list[str] = []
         # What the connection session would answer for the paired workspace and the PLC name
         self.workspace: Path | None = None
         self.plc_name: str | None = None
@@ -471,7 +882,6 @@ class Harness:
             if self.next_launch_error is not None:
                 dap.launch_error = self.next_launch_error
             dap.launch_hook = self.launch_hook
-            dap.no_rung_uses = self.no_rung_uses
             self.daps.append(dap)
             return dap
 
@@ -480,14 +890,8 @@ class Harness:
             self.modbus.append(service)
             return service
 
-        def send_command(_session, command):
-            self.live_commands.append(command)
-            return True, ""
-
         self.next_launch_error: Exception | None = None
         self.launch_hook = None
-        # If set, each FakeDap words a refused link as pyrung does from PR #119.
-        self.no_rung_uses = False
         self.saves = 0
         self.snapshot: dict = {}
         self.read_snapshot = lambda _path: dict(self.snapshot)
@@ -514,7 +918,6 @@ class Harness:
             stops_reader=read_stops,
             run_background=lambda target, _name: target(),
             run_serial=lambda job: job(),
-            send_command=send_command,
             app_data_root=tmp_path / "app",
             get_save_count=lambda: self.saves,
             get_workspace_dir=lambda: self.workspace,
@@ -1153,13 +1556,39 @@ def test_run_to_step_pauses_and_step_to_stop_stops(ready):
     assert ready.dap.calls == [("set_mode", "stop", None, None)]
 
 
-def test_step_n_and_run_for_use_the_live_console_verbs(ready):
+def test_step_n_and_run_for_go_over_dap_and_wait_for_their_scans(ready):
     ready.open()
     ready.sim.step()
     ready.sim.step(10)
     ready.sim.run_for("500ms")
-    assert ("step",) in ready.dap.calls
-    assert ready.live_commands == ["step 10", "run 500ms"]
+    assert ready.dap.calls[-3:] == [("step",), ("step", 10), ("run", "500ms")]
+    # A single step goes as it did, with no wait. The scans of the others take as long as
+    # they take.
+    assert ready.dap.waits["step"] == (10.0, False)
+    assert ready.dap.waits["step 10"] == (None, True)
+    assert ready.dap.waits["run 500ms"] == (None, True)
+    ready.scheduler.run_ready()
+    assert _echoes(ready)[-3:] == ["step", "step 10", "run 500ms"]
+
+
+def test_the_modbus_info_is_not_asked_for_while_scans_run(ready):
+    """pyrung answers nothing on its DAP connection until a ``run`` or ``step N`` ends."""
+    ready.open()
+    asked = []
+    ready.dap.modbus_info = lambda: asked.append(1) or dict(ready.dap.info)
+
+    def run(line, **_kwargs):
+        # The poll comes due while the scans run.
+        ready.scheduler.fire(MODBUS_INFO_MS)
+        return {}
+
+    ready.dap.console = run
+    ready.sim.run_for("2s")
+    assert asked == []
+    assert ready.scheduler.has(MODBUS_INFO_MS), "the poll goes on after the scans"
+    assert ready.sim.modbus_available
+    ready.scheduler.fire(MODBUS_INFO_MS)
+    assert asked == [1]
 
 
 def test_speed_follows_frames_and_shows_when_behind(ready):
@@ -1216,8 +1645,12 @@ def test_forces_set_elsewhere_are_followed(ready):
     assert ready.sim.forces == {}
 
 
-def test_a_force_on_a_system_point_is_followed(ready):
-    """pyrung lists a force on SD31 as ``rtc.new_month``, the name of the system tag."""
+def test_a_force_on_a_system_point_is_refused_and_undone(ready):
+    """pyrung refuses every force on a system point (SC or SD), as Sam ruled in pyrung #218.
+
+    The PLC writes a system point every scan. The line names SD31 by its system tag,
+    ``rtc.new_month``, and pyrung refuses it by that name.
+    """
     key = get_addr_key("SD", 31)
     names = tag_names(None, [key])
     ready.analysis._project_tags |= {names[key]: key}
@@ -1225,24 +1658,41 @@ def test_a_force_on_a_system_point_is_followed(ready):
     ready.open()
     ready.dap.frame(forces={})
     ready.scheduler.run_ready()
-    ready.sim.force("SD31", 7)
-    ready.dap.frame(forces={"rtc.new_month": 7})
+    errors: list[str] = []
+    ready.sim.force("SD31", 7, on_error=errors.append)
     ready.scheduler.run_ready()
 
-    assert ready.sim.forces == {"SD31": 7}
     assert ready.sim.to_tag("SD31") == "rtc.new_month"
     assert ready.sim.to_address("rtc.new_month") == "SD31"
-    assert "force rtc.new_month 7" in _echoes(ready)
+    assert ready.dap.lines[-1] == "force rtc.new_month 7"
+    assert ready.sim.forces == {}
+    assert ready.dap.forces == {}
+    assert errors == [
+        "Forcing SD31 failed: cannot force: Tag 'rtc.new_month' is a system tag. You cannot "
+        "force it. Patch it instead."
+    ]
 
-    # The Console changes the force, releases it and sets it again.
-    for forces, kept in (
-        ({"rtc.new_month": 9}, {"SD31": 9}),
-        ({}, {}),
-        ({"rtc.new_month": 5}, {"SD31": 5}),
-    ):
-        ready.dap.frame(forces=forces)
-        ready.scheduler.run_ready()
-        assert ready.sim.forces == kept
+    errors.clear()
+    ready.sim.force("SC50", True, on_error=errors.append)
+    ready.scheduler.run_ready()
+    assert ready.sim.forces == {}
+    assert len(errors) == 1 and "is a system tag" in errors[0]
+
+
+def test_a_saved_force_on_a_system_point_is_released_at_launch(ready, tmp_path):
+    """An older ClickNick could save a force on SD31. pyrung refuses it when the simulation starts."""
+    path = tmp_path / "app" / "Line1.toml"
+    save_state(path, SimulatorState(forces={"SD31": 7, "Y001": True}))
+    ready.sim.set_state_location("Line1", None)
+    ready.open()
+    ready.scheduler.run_ready()
+
+    assert "force SD31 7" in ready.dap.lines
+    assert ready.dap.forces == {"Y001": True}
+    assert ready.sim.forces == {"Y001": True}
+    assert ready.messages("error") == "Could not restore forces on SD31. They were released."
+    ready.scheduler.fire(SAVE_DELAY_MS)
+    assert dict(load_state(path).forces) == {"Y001": True}
 
 
 def test_first_frame_after_launch_does_not_clear_desired_forces(ready):
@@ -1259,7 +1709,7 @@ def test_refused_force_is_undone_and_reported(ready):
     ready.sim.force("BAD1", 1, on_error=errors.append)
     ready.scheduler.run_ready()
     assert "BAD1" not in ready.sim.forces
-    assert errors and "unknown tag" in errors[0]
+    assert errors == ["Forcing BAD1 failed: Unknown tag 'BAD1'."]
 
 
 def test_release_all(ready):
@@ -1268,6 +1718,234 @@ def test_release_all(ready):
     ready.sim.release_all_forces()
     assert ready.sim.forces == {}
     assert ("clear_forces",) in ready.dap.calls
+
+
+# ----------------------------------------------------------------------
+# Forces that wait for a rung
+# ----------------------------------------------------------------------
+
+
+def _waiting_on(ready, address: str, value) -> None:
+    """Open the simulation and force *address*, which no rung reaches, so the force waits."""
+    ready.open()
+    ready.dap.unreached.add(address)
+    _frame(ready)
+    ready.sim.force(address, value)
+    _frame(ready)
+
+
+def test_a_force_that_no_rung_reaches_waits_and_stays_the_users(ready):
+    _waiting_on(ready, "X005", True)
+
+    assert ready.dap.lines[-1] == "force X005 true"
+    assert ready.dap.forces == {}
+    assert ready.dap.waiting_forces == {"X005": True}
+    assert ready.sim.forces == {"X005": True}
+    assert ready.sim.waiting_forces == {"X005"}
+    assert ready.messages("error") == ""
+    _frame(ready)
+    assert ready.sim.forces == {"X005": True}, "a frame keeps the waiting force"
+
+
+def test_pyrung_s_answer_marks_a_waiting_force_before_the_next_frame(ready):
+    ready.open()
+    _frame(ready)
+    ready.dap.unreached.add("X005")
+    ready.events.clear()
+
+    ready.sim.force("X005", True)
+    ready.scheduler.run_ready()
+
+    assert ready.sim.waiting_forces == {"X005"}, "no frame yet"
+    kinds = [event.kind for event in ready.events]
+    assert kinds.count("desired") == 2, "the answer redraws the views"
+    assert kinds.index("echo") < len(kinds) - 1 - kinds[::-1].index("desired")
+
+
+def _frame_during_reload(harness: Harness) -> None:
+    """Make pyrung send its frame after the reload's answer, while the session still writes."""
+    dap = harness.dap
+    reload = dap._reload
+
+    def reload_then_frame(plan):
+        body = reload(plan)
+        dap.frame()
+        return body
+
+    dap._reload = reload_then_frame
+
+
+def test_a_write_in_stop_that_applies_a_waiting_force_drops_its_mark_with_no_later_frame(ready):
+    _waiting_on(ready, "X005", True)
+    _frame_during_reload(ready)
+    ready.dap.unreached.clear()
+    _rebuild(ready, uses=("X005",))
+
+    ready.sim.write_program()
+    ready.scheduler.run_ready()
+
+    assert (ready.dap.forces, ready.dap.waiting_forces) == ({"X005": True}, {})
+    assert ready.sim.forces == {"X005": True}
+    assert ready.sim.waiting_forces == frozenset()
+
+
+def test_a_write_in_stop_that_makes_a_held_force_wait_marks_it_with_no_later_frame(ready):
+    ready.open()
+    _frame(ready)
+    ready.sim.force("X005", True)
+    ready.scheduler.run_ready()
+    _frame(ready)
+    assert ready.sim.waiting_forces == frozenset()
+    _frame_during_reload(ready)
+    ready.dap.unreached.add("X005")
+    _rebuild(ready)
+
+    ready.sim.write_program()
+    ready.scheduler.run_ready()
+
+    assert (ready.dap.forces, ready.dap.waiting_forces) == ({}, {"X005": True})
+    assert ready.sim.forces == {"X005": True}
+    assert ready.sim.waiting_forces == {"X005"}
+
+
+def test_a_waiting_force_from_the_console_is_followed(ready):
+    ready.open()
+    _frame(ready)
+    ready.dap.frame(waiting_forces={"DS5": 3})
+    ready.scheduler.run_ready()
+    assert ready.sim.forces == {"DS5": 3}
+    assert ready.sim.waiting_forces == {"DS5"}
+
+    ready.dap.frame(waiting_forces={})
+    ready.scheduler.run_ready()
+    assert ready.sim.forces == {}
+    assert ready.sim.waiting_forces == frozenset()
+
+
+def test_a_waiting_force_that_starts_to_apply_loses_its_mark_on_the_next_frame(ready):
+    _waiting_on(ready, "X005", True)
+
+    ready.dap.frame(forces={"X005": True}, waiting_forces={})
+    ready.scheduler.run_ready()
+
+    assert ready.sim.forces == {"X005": True}
+    assert ready.sim.waiting_forces == frozenset()
+
+
+def test_releasing_a_waiting_force_unforces_its_address(ready):
+    _waiting_on(ready, "X005", True)
+
+    ready.sim.release_force("X005")
+    ready.scheduler.run_ready()
+    _frame(ready)
+
+    assert ready.dap.lines[-1] == "unforce X005"
+    assert ready.dap.waiting_forces == {}
+    assert ready.sim.forces == {}
+    assert ready.sim.waiting_forces == frozenset()
+
+
+def test_release_all_releases_the_waiting_forces_too(ready):
+    _waiting_on(ready, "X005", True)
+    ready.sim.force("Y001", True)
+    ready.scheduler.run_ready()
+
+    ready.sim.release_all_forces()
+    ready.scheduler.run_ready()
+    _frame(ready)
+
+    assert (ready.dap.forces, ready.dap.waiting_forces) == ({}, {})
+    assert ready.sim.forces == {}
+
+
+def test_a_refused_change_of_a_waiting_force_restores_its_value(ready):
+    _waiting_on(ready, "DS5", 3)
+    ready.dap.refuse_forces["DS5"] = DapRequestError(
+        "cannot force: DS5 cannot hold 70000", code="bad value", targets=("DS5",)
+    )
+    errors: list[str] = []
+
+    ready.sim.force("DS5", 70000, on_error=errors.append)
+    ready.scheduler.run_ready()
+    _frame(ready)
+
+    assert errors == ["Forcing DS5 failed: cannot force: DS5 cannot hold 70000"]
+    assert ready.sim.forces == {"DS5": 3}
+    assert ready.sim.waiting_forces == {"DS5"}
+
+
+def test_stop_to_run_keeps_a_waiting_force(ready):
+    _waiting_on(ready, "X005", True)
+
+    ready.sim.set_switch_position("run")
+    ready.scheduler.run_ready()
+    ready.dap.frame(mode="run", running=True)
+    ready.scheduler.run_ready()
+
+    assert ready.dap.calls[-2:] == [("set_mode", "run", {}, None), ("continue",)]
+    assert ready.sim.forces == {"X005": True}
+    assert ready.sim.waiting_forces == {"X005"}
+
+
+def test_a_waiting_force_is_saved_and_forced_again_at_a_relaunch(ready, tmp_path):
+    path = tmp_path / "app" / "Line1.toml"
+    ready.sim.set_state_location("Line1", None)
+    _waiting_on(ready, "X005", True)
+    ready.scheduler.fire(SAVE_DELAY_MS)
+    assert dict(load_state(path).forces) == {"X005": True}
+
+    ready.launch_hook = lambda: ready.daps[-1].unreached.add("X005")
+    ready.sim.restart()
+    ready.scheduler.run_ready()
+    _frame(ready)
+
+    assert len(ready.daps) == 2
+    assert ready.dap.lines == ["force X005 true"]
+    assert ready.dap.waiting_forces == {"X005": True}
+    assert ready.sim.forces == {"X005": True}
+    assert ready.sim.waiting_forces == {"X005"}
+    assert ready.messages("error") == ""
+
+
+def test_a_write_applies_a_waiting_force_once_a_rung_uses_its_address(ready):
+    _waiting_on(ready, "X005", True)
+    _rebuild(ready)
+    ready.sim.write_program()
+    ready.scheduler.run_ready()
+    _frame(ready)
+
+    # The plan leaves the waiting force out, and pyrung keeps it waiting at X005.
+    assert ready.dap.plans[-1]["forces"] == {}
+    assert ready.dap.waiting_forces == {"X005": True}
+    assert ready.sim.forces == {"X005": True}
+    assert ready.sim.waiting_forces == {"X005"}
+
+    ready.dap.unreached.clear()
+    _rebuild(ready, uses=("X005",))
+    mark = len(ready.dap.calls)
+    ready.sim.write_program()
+    ready.scheduler.run_ready()
+    _frame(ready)
+
+    assert "force" not in [call[0] for call in ready.dap.calls[mark:]]
+    assert (ready.dap.forces, ready.dap.waiting_forces) == ({"X005": True}, {})
+    assert ready.sim.forces == {"X005": True}
+    assert ready.sim.waiting_forces == frozenset()
+    assert ready.messages("error") == ""
+
+
+def test_a_failed_write_keeps_a_waiting_force(ready):
+    _waiting_on(ready, "X005", True)
+    _rebuild(ready)
+    ready.dap.reload_error = DapRequestError("Reload failed: invalid syntax")
+
+    ready.sim.write_program()
+    ready.scheduler.run_ready()
+    _frame(ready)
+
+    assert "invalid syntax" in ready.messages("error")
+    assert ready.sim.forces == {"X005": True}
+    assert ready.sim.waiting_forces == {"X005"}
 
 
 # ----------------------------------------------------------------------
@@ -1910,7 +2588,7 @@ def test_restore_failure_drops_the_link_with_a_message(tmp_path):
 def test_changes_made_from_the_console_are_adopted(ready):
     ready.open()
     ready.dap.project["X002"] = "Y001"
-    ready.dap.unlink("X002")  # someone typed `unlink X002` in the Console
+    ready.dap.console("unlink X002")  # someone typed it in the Console
     _frame(ready)
     assert ready.sim.bench_links == {"X002": BenchLink(None)}
     project = ready.sim.project_link("X002")
@@ -1971,11 +2649,14 @@ def test_to_tag_uses_the_running_programs_names(ready):
     assert ready.sim.to_tag("x2") == "X002", "unnamed points go by their address"
 
 
-def test_panel_actions_echo_as_console_commands(ready):
+def test_panel_actions_echo_the_console_lines_that_they_send(ready):
     _name(ready, "X001", "Start_PB")
     _name(ready, "Y001", "Motor_Run")
     ready.open()
+    ready.dap.frame()  # it lists the tags that a rung names
+    ready.scheduler.run_ready()
     ready.events.clear()
+    mark = len(ready.dap.lines)
 
     ready.sim.toggle_switch("X001")
     ready.sim.force("Y001", False)
@@ -1991,12 +2672,13 @@ def test_panel_actions_echo_as_console_commands(ready):
     ready.sim.cut_link("X003")
     ready.sim.restore_link("X003")
     ready.sim.set_bench_wiring(False)
+    ready.scheduler.run_ready()
 
     assert _echoes(ready) == [
         "patch Start_PB true",
         "force Motor_Run false",
         "unforce Motor_Run",
-        "mode run",
+        'mode run {"patches": {"Start_PB": true}}',
         "continue",
         "pause",
         "step 10",
@@ -2007,6 +2689,145 @@ def test_panel_actions_echo_as_console_commands(ready):
         "restore X003",
         "links bench off",
     ]
+    assert ready.dap.lines[mark:] == _echoes(ready)
+
+
+def test_a_line_names_a_point_by_address_when_no_rung_names_its_tag(ready):
+    """pyrung refuses a TagMap name that no rung names, but it takes that name's address."""
+    _name(ready, "X001", "Start_PB")
+    ready.open()
+    ready.dap.frame(program_tags=frozenset({"X002", "Y001"}))
+    ready.scheduler.run_ready()
+    ready.events.clear()
+
+    ready.sim.toggle_switch("X001")
+    ready.sim.force("X001", True)
+    ready.scheduler.run_ready()
+    assert _echoes(ready) == ["patch X001 true", "force X001 true"]
+    assert ready.dap.lines[-2:] == _echoes(ready)
+
+
+def test_a_name_that_holds_whitespace_goes_in_quotes_in_every_line(ready):
+    """CLICK allows a space in a nickname, and pyrung keeps it in the tag name.
+
+    Each line that a panel action sends puts such a tag name in quotes. A pyrung recording of
+    the line then shows the name that the user gave the point. The JSON of a ``mode run``
+    line holds the bare name. The fake splits each line as pyrung's console does. Without the
+    quotes, the fake would refuse the name or act on the wrong tag. The names hold a space, a
+    tab and a non-breaking space. ``str.isspace()`` is True for each of them.
+    """
+    from clicknick.simulation_session import ECHO_SETTLE_MS
+
+    eye = "Prox\u00a0Eye"
+    named = {"X001": "Start PB", "X002": eye, "Y001": "Motor Run", "DF1": "Level\tIn"}
+    for address, tag in named.items():
+        _name(ready, address, tag)
+    ready.open()
+    ready.dap.project[eye] = "Motor Run"  # the program declares a link to cut
+    ready.dap.frame(program_tags=frozenset({*named.values(), "X003"}))
+    ready.scheduler.run_ready()
+    ready.events.clear()
+    mark = len(ready.dap.lines)
+
+    ready.sim.toggle_switch("X001")
+    ready.sim.set_analog("DF1", 2.5)
+    ready.scheduler.run_ready()
+    ready.scheduler.fire(ECHO_SETTLE_MS)
+    assert ready.dap.calls[-2:] == [
+        ("patch", {"Start PB": True}),
+        ("patch", {"Level\tIn": 2.5}),
+    ]
+    ready.sim.force("Y001", True)
+    assert ready.dap.forces == {"Motor Run": True}
+    ready.sim.release_force("Y001")
+    assert ready.dap.forces == {}
+    ready.sim.link("X002", ON_DELAY_LINK)
+    assert ready.dap.bench[eye]["enable"] == "Motor Run"
+    ready.sim.set_link_enabled("X002", False)
+    assert ready.dap.bench[eye]["enabled"] is False
+    ready.sim.set_link_enabled("X002", True)
+    ready.sim.restore_link("X002")
+    assert eye not in ready.dap.bench
+    ready.sim.cut_link("X002")
+    assert ready.dap.bench[eye]["enable"] is None
+    # An enable in quotes keeps its ~ before the quotes and its trigger after them.
+    ready.sim.link("X003", BenchLink("Y001", trigger=0, response=response(toggle=True)))
+    assert (ready.dap.bench["X003"]["enable"], ready.dap.bench["X003"]["trigger"]) == (
+        "Motor Run",
+        0,
+    )
+    ready.sim.link("X003", BenchLink("DF1", trigger=2, response=response(on_delay="2 s")))
+    assert ready.dap.bench["X003"]["enable"] == "Level\tIn"
+    assert ready.dap.bench["X003"]["trigger"] == 2
+    ready.sim.discard_bench_links()
+    assert ready.dap.bench == {}
+    ready.sim.set_switch_position("run")
+    ready.scheduler.run_ready()
+    assert ready.dap.calls[-2] == ("set_mode", "run", {"Start PB": True, "Level\tIn": 2.5}, None)
+
+    # No rung uses Y002, so pyrung keeps the second link waiting in place of the first.
+    ready.sim.link("X002", ON_DELAY_LINK)
+    ready.sim.link("X002", BenchLink("Y002", response=response(on_delay="1s")))
+    ready.scheduler.run_ready()
+    assert eye not in ready.dap.bench
+    assert ready.sim.waiting_links == {"X002": "enable"}
+
+    assert ready.messages("error") == ""
+    sent = ready.dap.lines[mark:]
+    assert sent == [
+        'patch "Start PB" true',
+        'patch "Level\tIn" 2.5',
+        'force "Motor Run" true',
+        'unforce "Motor Run"',
+        'link "Prox\u00a0Eye" "Motor Run" on_delay=1s',
+        'links disable "Prox\u00a0Eye"',
+        'links enable "Prox\u00a0Eye"',
+        'restore "Prox\u00a0Eye"',
+        'unlink "Prox\u00a0Eye"',
+        'link X003 ~"Motor Run" toggle',
+        'link X003 "Level\tIn":2 on_delay=2s',
+        'restore "Prox\u00a0Eye"',
+        "restore X003",
+        'mode run {"patches": {"Start PB": true, "Level\\tIn": 2.5}}',
+        "continue",
+        'link "Prox\u00a0Eye" "Motor Run" on_delay=1s',
+        'link "Prox\u00a0Eye" Y002 on_delay=1s',
+    ]
+    assert _echoes(ready) == sent, "each line echoes in the order that pyrung got it"
+
+
+def test_a_link_line_writes_flags_triggers_and_times_as_the_console_reads_them(ready):
+    ready.open()
+    ready.dap.frame()
+    ready.scheduler.run_ready()
+    ready.events.clear()
+
+    ready.sim.link("X002", BenchLink("Y001", trigger=0, response=response(toggle=True)))
+    ready.sim.link("X003", BenchLink("DF1", trigger=2, response=response(on_delay="2 s")))
+    ready.scheduler.run_ready()
+    # The console splits a line at spaces, and pyrung reads "2s" as it reads "2 s".
+    assert _echoes(ready) == ["link X002 ~Y001 toggle", "link X003 DF1:2 on_delay=2s"]
+    assert ready.dap.calls[-2:] == [
+        ("link", "X002", "Y001", {"trigger": 0, "response": (("toggle", True),)}),
+        ("link", "X003", "DF1", {"trigger": 2, "response": (("on_delay", "2s"),)}),
+    ]
+
+
+def test_console_values_read_back_as_the_values_sent():
+    from clicknick.simulation_session import _command_value, _patch_line, _reload_line
+
+    assert _command_value(True) == "true"
+    assert _command_value(3) == "3"
+    assert _command_value(2.0) == "2", "pyrung stores an integer in a REAL tag as 2.0"
+    assert _command_value(0.1) == "0.1"
+    assert _command_value(1234567.25) == "1234567.25", "the short form would round it"
+    assert _command_value("5") == '"5"', "quoted, so it stays text"
+    assert _command_value('"') == "'\"'"
+    assert _patch_line({"DF1": 2.5, "TXT1": "A"}) == 'patch DF1 2.5 TXT1 "A"'
+    assert _reload_line({"forces": {}, "links": {}, "declared": {}}) == "reload {}"
+    assert _reload_line({"forces": {"Old": "New"}, "links": {}}) == (
+        'reload {"forces": {"Old": "New"}}'
+    )
 
 
 def test_pushbuttons_do_not_echo_and_a_dragged_value_echoes_once_settled(ready):
@@ -2024,8 +2845,36 @@ def test_pushbuttons_do_not_echo_and_a_dragged_value_echoes_once_settled(ready):
     assert _echoes(ready) == ["patch DF1 42.5"]
 
 
+def test_a_dragged_value_echoes_the_name_that_its_queued_write_sends(ready):
+    """A frame that names DF1 arrives while a write waits. That write still sends DF1."""
+    from clicknick.simulation_session import ECHO_SETTLE_MS
+
+    _name(ready, "DF1", "Level")
+    ready.open()
+    ready.events.clear()
+    jobs: list = []
+    ready.sim._run_serial = jobs.append  # the worker is busy
+    ready.sim.set_analog("DF1", 10.0)  # no frame yet, so the line names the address
+    ready.dap.program_tags = frozenset({"Level"})
+    ready.sim.set_analog("DF1", 42.5)  # updates the queued write
+    ready.sim._run_serial = lambda job: job()
+    for job in jobs:
+        job()
+    ready.scheduler.run_ready()
+    ready.scheduler.fire(ECHO_SETTLE_MS)
+    assert ready.dap.lines[-1] == "patch DF1 42.5"
+    assert _echoes(ready) == ["patch DF1 42.5"]
+
+    ready.sim.set_analog("DF1", 7.0)  # a new write, which goes by the name
+    ready.scheduler.run_ready()
+    ready.scheduler.fire(ECHO_SETTLE_MS)
+    assert ready.dap.lines[-1] == "patch Level 7"
+    assert _echoes(ready)[-1] == "patch Level 7"
+
+
 def test_nothing_echoes_while_the_simulation_is_off(ready):
     ready.sim.toggle_switch("X001")
+    ready.scheduler.run_ready()
     assert _echoes(ready) == []
 
 
@@ -2272,7 +3121,9 @@ def test_run_time_edit_reloads_in_place_and_keeps_running(ready):
     assert "Reloaded at scan 7" in ready.messages()
     assert ready.sim.forces == {"Y001": True}
     assert ready.sim.bench_links == {"X002": ON_DELAY_LINK}
-    assert _echoes(ready)[-1] == "reload"
+    line = 'reload {"forces": {"Y001": "Y001"}, "links": {"X002": {"en": "Y001", "fb": "X002"}}}'
+    assert _echoes(ready)[-1] == line
+    assert line in ready.dap.lines
 
 
 def _motor_running(ready) -> None:
@@ -2435,21 +3286,9 @@ class _GoneAfterTerminate(FakeDap):
         if self.gone:
             raise RuntimeError(f"{name}: simulation is not running")
 
-    def force(self, tag, value):
-        self._check("pyrungForce")
-        return super().force(tag, value)
-
-    def link(self, feedback, enable, **kwargs):
-        self._check("pyrungLink")
-        return super().link(feedback, enable, **kwargs)
-
-    def unlink(self, feedback):
-        self._check("pyrungUnlink")
-        return super().unlink(feedback)
-
-    def set_links(self, **kwargs):
-        self._check("pyrungSetLinks")
-        return super().set_links(**kwargs)
+    def console(self, line, **kwargs):
+        self._check("evaluate")
+        return super().console(line, **kwargs)
 
     def list_links(self):
         self._check("pyrungListLinks")
@@ -2834,12 +3673,14 @@ def test_only_writes_from_the_simulator_echo_reload(ready):
     _rebuild(ready)
     ready.sim.reload()  # the Console's own `reload`
     ready.scheduler.run_ready()
-    assert "reload" not in _echoes(ready)
+    assert ready.dap.lines[-1] == "reload {}"
+    assert not [text for text in _echoes(ready) if text.startswith("reload")]
 
     _rebuild(ready)
     ready.sim.write_program()
     ready.scheduler.run_ready()
-    assert _echoes(ready)[-1] == "reload"
+    assert _echoes(ready)[-1] == "reload {}"
+    assert ready.dap.lines[-1] == "reload {}"
 
 
 def test_while_writing_there_is_nothing_to_click_and_the_switch_stays(ready):
@@ -3058,7 +3899,7 @@ def test_console_releases_while_click_saves_are_kept(ready):
     ready.analysis._generation += 1
     ready.analysis._status = AnalysisStatus.BUILDING
 
-    ready.dap.restore_link("X002")
+    ready.dap.console("restore X002")
     ready.dap.frame(forces={})
     ready.scheduler.run_ready()
     assert ready.sim.forces == {}
@@ -3214,12 +4055,12 @@ def test_a_restore_request_that_goes_unanswered_does_not_stop_the_rest(ready):
 
     def hang() -> None:
         dap = ready.dap
-        real_force, real_list = dap.force, dap.list_links
+        real_force, real_list = dap._force, dap.list_links
         listed: list[int] = []
 
         def force(tag, value):
             if tag == "Y001":
-                raise DapUnavailableError("pyrungForce: no response from simulation")
+                raise DapUnavailableError("evaluate: no response from simulation")
             real_force(tag, value)
 
         def list_links():
@@ -3228,7 +4069,7 @@ def test_a_restore_request_that_goes_unanswered_does_not_stop_the_rest(ready):
                 raise DapUnavailableError("pyrungListLinks: no response from simulation")
             return real_list()
 
-        dap.force = force
+        dap._force = force
         dap.list_links = list_links
 
     ready.launch_hook = hang
@@ -3242,7 +4083,7 @@ def test_a_restore_request_that_goes_unanswered_does_not_stop_the_rest(ready):
     assert ready.sim.bench_links == {"X002": ON_DELAY_LINK}
 
     _frame(ready)  # reads the links again
-    ready.dap.unlink("X002")  # `unlink X002` in the Console
+    ready.dap.console("unlink X002")  # typed in the Console
     _frame(ready)
     assert ready.sim.bench_links == {}
 
@@ -3307,9 +4148,9 @@ def test_a_force_the_simulation_never_answered_is_kept(ready):
     errors: list[str] = []
 
     def hung(tag, value):
-        raise DapUnavailableError("pyrungForce: no response from simulation")
+        raise DapUnavailableError("evaluate: no response from simulation")
 
-    ready.dap.force = hung
+    ready.dap._force = hung
     ready.sim.force("Y001", True, on_error=errors.append)
     ready.scheduler.run_ready()
     assert ready.sim.forces == {"Y001": True}, "only a refusal undoes it"
@@ -3402,7 +4243,7 @@ runner = PLC(prog, dt=0.010)
 
 
 @pytest.fixture()
-def pyrung_dap():
+def pyrung_dap(tk_garbage_collected):
     """Return a DapService class that runs ``python -m pyrung.dap`` in a subprocess, as the app does.
 
     pyrung scans only when the test calls ``scan()``. Teardown stops every process that the
@@ -3419,6 +4260,7 @@ def pyrung_dap():
             super().__init__()
             self._session_frame = on_frame
             self._test_session = f"clicknick-test-{uuid.uuid4().hex}"
+            self.lines: list[str] = []  # every console line, as sent
             started.append(self)
 
         def launch(self, project_dir, *, snapshot_path=None, **_kwargs):
@@ -3437,16 +4279,17 @@ def pyrung_dap():
             # pyrung never scans on its own here, and its frames say so. The test scans for it.
             self._running = running
 
-        # In RUN, pyrung only records that it runs. The test scans.
-        def continue_(self):
-            self._running = True
-
-        def pause(self):
-            self._running = False
+        def console(self, line, **kwargs):
+            self.lines.append(line)
+            if line in ("continue", "pause"):
+                # In RUN, pyrung only records that it runs. The test scans.
+                self._running = line == "continue"
+                return {}
+            return super().console(line, **kwargs)
 
         def scan(self, count: int = 1) -> None:
-            for _ in range(count):
-                self._request("pyrungStepScan")
+            # Bypass the line log: the tests check only the lines that the session sends.
+            super().console(f"step {count}", timeout=None)
 
         def frame(self) -> None:
             # pyrung answers a request only after it sends the frames that earlier requests
@@ -3456,21 +4299,28 @@ def pyrung_dap():
                 self._session_frame()
 
         def tag(self, name):
-            """Return the value of the tag *name*, as the console's ``get`` reads it."""
+            """Return the value of the tag *name*, as the console's ``get`` reads it.
+
+            ``name_word`` puts a name that holds whitespace in quotes, as pyrung's
+            ``quote_name`` does.
+            """
             from pyrung.live import send_command
 
-            ok, text = send_command(self._test_session, f"get {name}")
+            ok, text = send_command(self._test_session, f"get {name_word(name)}")
             assert ok, text
             shown, _, value = text.partition(" = ")
             assert shown == name, text
             return ast.literal_eval(value)
 
-        def bench_links(self) -> dict[str, str]:
-            """Return the enable of each bench link, keyed by its feedback."""
+        def bench_links(self, *, waiting: bool = False) -> dict[str, str]:
+            """Return the enable of each bench link, keyed by its feedback.
+
+            Return the links that run, or with *waiting* the links that wait.
+            """
             return {
                 link["feedback"]: link["enable"]
                 for link in self.list_links()["links"]
-                if link["source"] == "bench"
+                if link["source"] == "bench" and link["waiting"] is waiting
             }
 
     yield SubprocessDap
@@ -3502,7 +4352,7 @@ def on_pyrung(tmp_path, pyrung_dap):
     harness.sim.set_switch_position("run")
     harness.scheduler.run_ready()
     dap.scan(5)
-    dap.force("Light", True)  # `force Light 1` in the Console
+    dap.console("force Light true")  # typed in the Console
     dap.scan(1)
     dap.frame()
     harness.scheduler.run_ready()
@@ -3629,8 +4479,8 @@ def _on_pyrung_at(home: Path, project: Path, pyrung_dap, files: dict[str, str]) 
 def _assert_x001_unmapped(dap) -> None:
     """Assert that pyrung refuses a force on X001, because no TagMap maps it."""
     with pytest.raises(DapRequestError, match=r"X001 is not mapped to a tag"):
-        dap.force("X001", True)
-    assert dap.list_forces() == {}
+        dap.console("force X001 true")
+    assert dap.list_forces() == ForceListing({}, {})
 
 
 def _on_pyrung_built(tmp_path, pyrung_dap, monkeypatch, *, unreadable: bool) -> Harness:
@@ -3703,8 +4553,8 @@ def test_pyrung_runs_a_built_program_up_to_its_marker(tmp_path, pyrung_dap, monk
     dap = harness.dap
     harness.sim.set_switch_position("run")
     harness.scheduler.run_ready()
-    dap.force("X001", True)
-    dap.force("X002", True)
+    dap.console("force X001 true")
+    dap.console("force X002 true")
     dap.scan(2)
     assert dap.tag("C1") is True
     # The program that pyrung runs has no rung 3, so nothing in it names C3
@@ -3733,7 +4583,7 @@ def test_a_write_without_the_marker_clears_the_stop_notice(tmp_path, pyrung_dap,
     dap = harness.dap
     harness.sim.set_switch_position("run")
     harness.scheduler.run_ready()
-    dap.force("X002", True)
+    dap.console("force X002 true")
     dap.scan(2)
     assert dap.tag("C3") is True, "rung 3 runs"
 
@@ -3786,9 +4636,9 @@ def test_a_restart_on_another_project_starts_a_process_without_its_tags(tmp_path
     harness.open()
     assert harness.sim.is_ready, harness.messages()
     first = harness.dap
-    first.force("X001", True)
-    assert first.list_forces() == {"OldName": True}, "A's TagMap puts OldName on X001"
-    first.unforce("X001")
+    first.console("force X001 true")
+    assert first.list_forces().forces == {"OldName": True}, "A's TagMap puts OldName on X001"
+    first.console("unforce X001")
     process = first._proc
 
     project_b = tmp_path / "b"
@@ -3824,9 +4674,11 @@ def test_a_write_drops_the_tags_module_that_the_old_program_imported(tmp_path, p
     harness.open()
     assert harness.sim.is_ready, harness.messages()
     dap = harness.dap
-    dap.force("X001", True)
-    assert dap.list_forces() == {"OldName": True}, "the old program's TagMap puts OldName on X001"
-    dap.unforce("X001")
+    dap.console("force X001 true")
+    assert dap.list_forces().forces == {"OldName": True}, (
+        "the old program's TagMap puts OldName on X001"
+    )
+    dap.console("unforce X001")
 
     (project / "run.py").write_text(_NO_TAGMAP_PROGRAM, encoding="utf-8")
     _rebuild(harness)
@@ -3850,7 +4702,7 @@ def test_run_time_edit_keeps_every_value_and_the_force(on_pyrung):
     # Both counters read 6 before the write, and the program adds 1 each scan.
     # RUN Time Edit keeps every value, so both read 7 after one scan.
     assert (dap.tag("Ret"), dap.tag("NonRet"), dap.tag("Light")) == (7, 7, True)
-    assert dap.list_forces() == {"Light": True}
+    assert dap.list_forces().forces == {"Light": True}
     assert on_pyrung.sim.program_change is None
 
 
@@ -3864,34 +4716,243 @@ def test_stop_and_write_clears_non_retentive_values_and_keeps_the_force(on_pyrun
     # Stop and Write clears non-retentive values. NonRet starts again from 0 and reads 1
     # after the scan, while Ret reads 7. The Light force survives.
     assert (dap.tag("Ret"), dap.tag("NonRet"), dap.tag("Light")) == (7, 1, True)
-    assert dap.list_forces() == {"Light": True}
+    assert dap.list_forces().forces == {"Light": True}
     assert dap.mode == "run"
 
 
-def test_the_named_addresses_come_from_pyrung_and_follow_a_write(on_pyrung):
-    """pyrung's frames list the tags that the program knows, and the frame after a write too."""
-    sim, dap = on_pyrung.sim, on_pyrung.dap
-    assert {"X001", "Y001", "DS1", "DS2"} <= sim.named_addresses
-    assert not sim.is_named("X002")
+def test_panel_actions_reach_pyrung_as_the_lines_that_they_echo(on_pyrung):
+    """Each panel action goes to pyrung as a console line, and pyrung's state changes with it."""
+    sim, dap, scheduler = on_pyrung.sim, on_pyrung.dap, on_pyrung.scheduler
+    on_pyrung.events.clear()
+    mark = len(dap.lines)
 
-    # The program starts to use X002, as Aux.
-    _name(on_pyrung, "X002", "Aux")
-    run = on_pyrung.analysis.project_dir / "run.py"
-    run.write_text(
-        _VALUES_PROGRAM.replace(
-            "with rung(start):",
-            'with rung(Bool("Aux")):\n        out(Bool("Lamp"))\n    with rung(start):',
-        ),
-        encoding="utf-8",
-    )
-    _rebuild(on_pyrung)
-    sim.run_time_edit()
-    on_pyrung.scheduler.run_ready()
+    sim.release_force("Y001")
+    sim.toggle_switch("X001")
+    sim.force("DS2", 40)
+    scheduler.run_ready()
+    dap.scan(1)
+    assert dap.list_forces().forces == {"NonRet": 40}
+    assert (dap.tag("Start"), dap.tag("Light"), dap.tag("NonRet")) == (True, True, 40)
+
+    # STOP, then STEP: pyrung enters RUN with the switch patched in before scan 1.
+    sim.set_switch_position("stop")
+    scheduler.run_ready()
     dap.frame()
+    scheduler.run_ready()
+    sim.set_switch_position("step")
+    scheduler.run_ready()
+    dap.scan(1)
+    assert (dap.mode, dap.tag("Light")) == ("run", True)
 
-    assert "Aux" in dap.program_tags
-    assert sim.is_named("X002")
+    sim.set_speed(0.5)
+    sim.release_all_forces()
+    scheduler.run_ready()
+    assert dap.list_forces() == ForceListing({}, {})
     assert on_pyrung.messages("error") == ""
+    assert _echoes(on_pyrung) == [
+        "unforce Light",
+        "patch Start true",
+        "force NonRet 40",
+        "mode stop",
+        'mode run {"patches": {"Start": true}}',
+        "speed 0.5",
+        "clear_forces",
+    ]
+    assert dap.lines[mark:] == _echoes(on_pyrung)
+
+
+#: A program whose tag names hold a space, a no-break space and a tab.
+_SPACED_PROGRAM = """\
+import warnings
+warnings.simplefilter("ignore")
+from pyrung import Bool, PLC, Program, Real, out, rung
+start = Bool("Start PB")
+eye = Bool("Prox\u00a0Eye")
+motor = Bool("Motor Run")
+level = Real("Level\tIn")
+with Program(strict=False) as prog:
+    with rung(start):
+        out(motor)
+    with rung(eye):
+        out(Bool("Lamp"))
+    with rung(level > 1.0):
+        out(Bool("High"))
+runner = PLC(prog, dt=0.010)
+"""
+
+
+def test_panel_lines_reach_pyrung_by_a_name_that_holds_whitespace(tmp_path, pyrung_dap):
+    """pyrung acts on each panel action on a point whose tag name holds whitespace.
+
+    The line that each action sends puts the tag name in quotes. The ``mode run`` line keys
+    its JSON by the bare names.
+    """
+    eye = "Prox\u00a0Eye"
+    harness = _on_pyrung_at(
+        tmp_path / "home", tmp_path / "project", pyrung_dap, {"run.py": _SPACED_PROGRAM}
+    )
+    named = {"X001": "Start PB", "X002": eye, "Y001": "Motor Run", "DF1": "Level\tIn"}
+    for address, tag in named.items():
+        _name(harness, address, tag)
+    harness.open()
+    sim, scheduler = harness.sim, harness.scheduler
+    assert sim.is_ready, harness.messages()
+    dap = harness.dap
+    dap.frame()
+    scheduler.run_ready()
+    assert set(named.values()) <= dap.program_tags
+    sim.set_switch_position("run")
+    scheduler.run_ready()
+    mark = len(dap.lines)
+
+    sim.toggle_switch("X001")
+    sim.set_analog("DF1", 2.5)
+    scheduler.run_ready()
+    dap.scan(1)
+    assert (dap.tag("Start PB"), dap.tag("Motor Run"), dap.tag("Level\tIn")) == (True, True, 2.5)
+    sim.force("Y001", False)
+    assert dap.list_forces() == ForceListing({"Motor Run": False}, {})
+    sim.release_force("Y001")
+    assert dap.list_forces() == ForceListing({}, {})
+
+    def bench_row() -> dict | None:
+        rows = [row for row in dap.list_links()["links"] if row["source"] == "bench"]
+        assert len(rows) <= 1, rows
+        return rows[0] if rows else None
+
+    sim.link("X002", ON_DELAY_LINK)
+    assert dap.bench_links() == {eye: "Motor Run"}
+    sim.set_link_enabled("X002", False)
+    assert bench_row()["enabled"] is False
+    sim.set_link_enabled("X002", True)
+    assert bench_row()["enabled"] is True
+    sim.restore_link("X002")
+    assert bench_row() is None
+    sim.link("X002", BenchLink("Y001", trigger=0, response=response(toggle=True)))
+    row = bench_row()
+    assert (row["feedback"], row["enable"], row["trigger"]) == (eye, "Motor Run", 0)
+    sim.discard_bench_links()
+    assert bench_row() is None
+    sim.link("X002", ON_DELAY_LINK)
+    # The program declares no link on X002, so pyrung removes the bench link at the cut.
+    sim.cut_link("X002")
+    assert bench_row() is None
+
+    # STOP, then RUN: pyrung patches the switch and the analog value in by their names.
+    sim.set_switch_position("stop")
+    scheduler.run_ready()
+    dap.frame()
+    scheduler.run_ready()
+    sim.set_switch_position("run")
+    scheduler.run_ready()
+    dap.scan(1)
+    assert (dap.tag("Start PB"), dap.tag("Level\tIn")) == (True, 2.5)
+
+    assert harness.messages("error") == ""
+    assert dap.lines[mark:] == [
+        'patch "Start PB" true',
+        'patch "Level\tIn" 2.5',
+        'force "Motor Run" false',
+        'unforce "Motor Run"',
+        'link "Prox\u00a0Eye" "Motor Run" on_delay=1s',
+        'links disable "Prox\u00a0Eye"',
+        'links enable "Prox\u00a0Eye"',
+        'restore "Prox\u00a0Eye"',
+        'link "Prox\u00a0Eye" ~"Motor Run" toggle',
+        'restore "Prox\u00a0Eye"',
+        'link "Prox\u00a0Eye" "Motor Run" on_delay=1s',
+        'unlink "Prox\u00a0Eye"',
+        "mode stop",
+        'mode run {"patches": {"Start PB": true, "Level\\tIn": 2.5}}',
+        "continue",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("action", "argument", "line"),
+    [("step", 10**9, "step 1000000000"), ("run_for", "1000000s", "run 1000000s")],
+    ids=["step", "run-for"],
+)
+def test_a_console_stop_ends_a_panel_step_or_run_for(
+    on_pyrung, monkeypatch, action, argument, line
+):
+    """The user types ``stop`` in the Console while a Step N or Run for from the panel runs.
+
+    The Console sends ``stop`` over pyrung's live socket, through the session's
+    ``run_console_command``. The panel's line came in over DAP, and pyrung ends it. pyrung's
+    answer to the stop names the line, and the Console shows that answer. The panel shows no
+    error and works again.
+    """
+    import threading
+    import time
+
+    from pyrung.live import send_command
+
+    sim, dap, scheduler = on_pyrung.sim, on_pyrung.dap, on_pyrung.scheduler
+    sim.set_switch_position("step")
+    scheduler.run_ready()
+    on_pyrung.events.clear()
+    dap.frame()
+    scan = dap.scan_id
+    assert scan is not None
+
+    # Both the action's jobs and the test thread post callbacks while pyrung scans.
+    lock = threading.Lock()
+    after = scheduler.after
+
+    def locked_after(ms, func):
+        with lock:
+            return after(ms, func)
+
+    monkeypatch.setattr(scheduler, "after", locked_after)
+
+    # The app runs each action on a worker thread. Here each job of the action gets a thread
+    # of its own, so that the test can send the Console's stop while pyrung scans. The test
+    # thread runs nothing that the scheduler holds until every job has ended.
+    jobs: list[threading.Thread] = []
+
+    def run_serial(job) -> None:
+        thread = threading.Thread(target=job, daemon=True)
+        jobs.append(thread)
+        thread.start()
+
+    sim._run_serial = run_serial
+    getattr(sim, action)(argument)
+    sim._run_serial = lambda job: job()
+    # The harness runs the Console's command on the test thread, and posts its answer.
+    answers: list[tuple[bool, str]] = []
+    shown: list[tuple[bool, str]] = []
+
+    def stop() -> tuple[bool, str]:
+        answers.append(send_command(dap._test_session, "stop"))
+        return answers[-1]
+
+    # pyrung answers "Nothing running." to a stop that it reads before the line starts, and
+    # that stop ends nothing. So the Console's stop is sent until pyrung names the line.
+    deadline = time.monotonic() + 30
+    while True:
+        sim.run_console_command(stop, shown.append)
+        ok, text = answers[-1]
+        assert ok, text
+        if text != "Nothing running.":
+            break
+        assert time.monotonic() < deadline, "the panel's line never started"
+        time.sleep(0.05)
+    assert text == f"Stop requested ({line})."
+    for thread in jobs:
+        thread.join(timeout=30)
+        assert not thread.is_alive(), "the stop did not end the panel's line"
+    scheduler.run_ready()
+    assert shown == answers
+    assert not sim.console_busy
+
+    dap.frame()
+    assert dap.scan_id > scan, "the line ran no scan before the stop ended it"
+    sim.force("DS2", 40)
+    scheduler.run_ready()
+    assert dap.list_forces() == ForceListing({"Light": True, "NonRet": 40}, {})
+    assert on_pyrung.messages("error") == ""
+    assert _echoes(on_pyrung) == [line, "force NonRet 40"]
 
 
 def test_a_link_that_lands_where_a_followed_name_went_is_dropped(ready):
@@ -3902,7 +4963,7 @@ def test_a_link_that_lands_where_a_followed_name_went_is_dropped(ready):
     _name(ready, "X001", "Start")
     _name(ready, "Y001", "Motor")
     ready.open()
-    ready.sim.link("X001", BenchLink("Y001"))
+    ready.sim.link("X001", ON_DELAY_LINK)
     ready.dap.bench["X002"] = {"enable": None, "enabled": True}  # `unlink X002` in the Console
     ready.dap.links_revision += 1
     _frame(ready)
@@ -3918,8 +4979,8 @@ def test_a_link_that_lands_where_a_followed_name_went_is_dropped(ready):
     assert _calls_since(ready.dap, mark) == [("reload",)]
     assert ready.dap.plans[-1]["links"] == {"Start": {"en": "Motor", "fb": "Start"}, "X002": None}
     assert ready.dap.bench == {"Start": {"enable": "Motor", "enabled": True, "trigger": None,
-                                         "response": {}}}  # fmt: skip
-    assert ready.sim.bench_links == {"X002": BenchLink("Y001")}
+                                         "response": {"on_delay": "1s"}}}  # fmt: skip
+    assert ready.sim.bench_links == {"X002": ON_DELAY_LINK}
     assert "The cut on X002 is removed" in (ready.sim.notice or "")
 
 
@@ -4291,30 +5352,15 @@ def test_a_plc_data_change_during_a_console_command_relaunches_at_once(ready, tm
 
 
 # ----------------------------------------------------------------------
-# The write is one planned reload (pyrungReload)
+# The write is one planned reload (a ``reload`` line with its plan)
 # ----------------------------------------------------------------------
 
 
-def _refused_by_an_older_pyrung() -> DapRequestError:
-    """Return the error that DapService raises when pyrung has no pyrungReload (before 0.16)."""
-    from clicknick.services.dap_service import DapService
-
-    class OlderPyrung(DapService):
-        def _send_and_wait(self, command, arguments=None, timeout=10.0):
-            return {"success": False, "message": f"Unsupported command: {command}"}
-
-    dap = OlderPyrung()
-    dap._proc = object()
-    with pytest.raises(DapRequestError) as refused:
-        dap.planned_reload({"forces": {}, "links": {}, "declared": {}})
-    return refused.value
-
-
-def test_a_pyrung_without_the_planned_reload_refuses_the_write_and_nothing_changes(ready):
+def test_a_refused_reload_line_changes_nothing(ready):
     _name(ready, "X001", "Start")
     _motor_running(ready)
     _rebuild(ready, {"X001": "StartPB", "Y001": "MotorRun"})
-    ready.dap.reload_error = _refused_by_an_older_pyrung()
+    ready.dap.reload_error = DapRequestError("Cannot reload while recording")
     mark = len(ready.dap.calls)
 
     ready.sim.run_time_edit()
@@ -4329,9 +5375,10 @@ def test_a_pyrung_without_the_planned_reload_refuses_the_write_and_nothing_chang
     assert ready.sim.bench_links == {"X002": ON_DELAY_LINK}
     assert ready.sim.to_tag("X001") == "Start", "the old program runs on"
     change = ready.sim.program_change
-    assert "older than 0.16.0" in change.text
+    assert "Cannot reload while recording" in change.text
     assert (
-        "Use Restart to run the new program. The simulation still runs the previous one."
+        "Writing the program failed: Cannot reload while recording. The simulation still runs "
+        "the previous one."
     ) in ready.messages("error")
     assert change.actions == ("run_time_edit", "stop_and_write", "restart")
 
@@ -4375,13 +5422,13 @@ def test_what_pyrung_could_not_keep_is_in_the_notice_and_is_not_kept(ready):
 def test_a_console_force_pyrung_carried_without_a_plan_is_kept_by_its_name(ready):
     _running_with_settings(ready)
     _rebuild(ready)
-    real = ready.dap.planned_reload
+    real = ready.dap._reload
 
     def late_force(plan):
         ready.dap.forces = {**ready.dap.forces, "C1": True}  # `force C1 1` just before
         return real(plan)
 
-    ready.dap.planned_reload = late_force
+    ready.dap._reload = late_force
     ready.sim.run_time_edit()
     ready.scheduler.run_ready()
 
@@ -4391,13 +5438,13 @@ def test_a_console_force_pyrung_carried_without_a_plan_is_kept_by_its_name(ready
 def test_a_force_changed_just_before_the_reload_keeps_the_value_pyrung_reports(ready):
     _running_with_settings(ready)
     _rebuild(ready)
-    real = ready.dap.planned_reload
+    real = ready.dap._reload
 
     def late_force(plan):
         ready.dap.forces = {**ready.dap.forces, "Y001": False}  # `force Y001 0` just before
         return real(plan)
 
-    ready.dap.planned_reload = late_force
+    ready.dap._reload = late_force
     ready.sim.run_time_edit()
     ready.scheduler.run_ready()
 
@@ -4469,8 +5516,8 @@ def _timing_on_pyrung(tmp_path, dap_class, *, declared: bool):
     harness.sim.set_switch_position("run")
     harness.scheduler.run_ready()
     if not declared:
-        dap.link("Prox", "Cmd", response=(("timed", "100ms"),))  # `link Prox Cmd timed=100ms`
-    dap.force("Cmd", True)
+        dap.console("link Prox Cmd timed=100ms")  # typed in the Console
+    dap.console("force Cmd true")
     dap.scan(3)
     dap.frame()
     harness.scheduler.run_ready()
@@ -4499,7 +5546,7 @@ def test_renaming_a_linked_input_while_it_times_keeps_its_timing(
 
     assert harness.sim.program_change is None
     assert dap.tag("__tmd_on__ProxSensor") == count + 10, "one 10 ms scan on, not from 0"
-    assert dap.list_forces() == {enable: True}, "X001's force, on its new name"
+    assert dap.list_forces().forces == {enable: True}, "X001's force, on its new name"
     assert harness.sim.forces == {"X001": True}
     if declared:
         return
@@ -4559,9 +5606,9 @@ def test_declared_links_whose_nicknames_and_comments_swap_keep_their_own_timing(
     harness.scheduler.run_ready()
     harness.sim.set_switch_position("run")
     harness.scheduler.run_ready()
-    dap.force("Cmd", True)
+    dap.console("force Cmd true")
     dap.scan(3)
-    dap.force("Go", True)
+    dap.console("force Go true")
     dap.scan(2)
     dap.frame()
     harness.scheduler.run_ready()
@@ -4605,79 +5652,192 @@ def test_the_console_runs_assert_and_run_until_on_pyrung(on_pyrung):
 
 
 # ----------------------------------------------------------------------
-# Bench links on an address that no rung names
+# Bench links on an address that no rung uses
 # ----------------------------------------------------------------------
 
 #: A program in which a rung names every point of :data:`CPU` except X003.
 WITHOUT_X003 = ("X001", "X002", "Y001", "DF1")
 
 
-@pytest.fixture(params=[False, True], ids=["unknown-tag", "no-rung-uses"])
-def without_x003(tmp_path, request):
-    """Return a harness whose program names every point of :data:`CPU` except X003.
-
-    The fixture runs each test twice. pyrung refuses a link to X003 with ``unknown tag`` in
-    one run and with ``no rung uses`` in the other.
-    """
+@pytest.fixture()
+def without_x003(tmp_path):
+    """Return a harness whose program names every point of :data:`CPU` except X003."""
     project = tmp_path / "project"
     project.mkdir()
-    harness = Harness(tmp_path, _ready_analysis(project, used=WITHOUT_X003))
-    harness.no_rung_uses = request.param
-    return harness
+    return Harness(tmp_path, _ready_analysis(project, used=WITHOUT_X003))
 
 
 def _link_calls(dap: FakeDap) -> list[tuple]:
     return [c[:2] for c in dap.calls if c[0] in ("link", "unlink", "restore_link", "set_links")]
 
 
-def test_linking_an_address_that_no_rung_names_sends_nothing_and_shows_no_error(without_x003):
+def _rows(harness: Harness, feedback: str) -> list[tuple]:
+    return [
+        (row.enable, row.source, row.waiting)
+        for row in harness.sim.links
+        if row.feedback == feedback
+    ]
+
+
+def test_a_link_on_an_address_that_no_rung_uses_waits_in_pyrung_and_is_marked(without_x003):
     harness = without_x003
     harness.open()
-    assert harness.sim.named_addresses is None, "unknown until the first frame lists the tags"
     _frame(harness)
-    assert harness.sim.named_addresses == frozenset(WITHOUT_X003)
-    assert not harness.sim.is_named("X003")
     errors: list[str] = []
 
     harness.sim.link("X003", ON_DELAY_LINK, on_error=errors.append)
-    harness.sim.link("X002", BenchLink("X003", response=response(on_delay="1s")))
     harness.scheduler.run_ready()
 
-    assert _link_calls(harness.dap) == []
+    # The line goes to pyrung, which keeps the link waiting. Its answer marks the link before
+    # any frame comes.
+    assert _link_calls(harness.dap) == [("link", "X003")]
+    assert _echoes(harness) == ["link X003 Y001 on_delay=1s"]
     assert errors == []
     assert harness.messages("error") == ""
-    assert [e.text for e in harness.events if e.kind == "echo"] == []
-    waiting = {link.feedback: link for link in harness.sim.links if link.waiting}
-    assert set(waiting) == {"X002", "X003"}
-    assert not any(link.active for link in waiting.values())
-
-    harness.sim.set_link_enabled("X003", False)
-    harness.sim.restore_link("X003")
-    harness.sim.discard_bench_links()
+    assert harness.sim.waiting_links == {"X003": "feedback"}
+    assert harness.sim.bench_links == {"X003": ON_DELAY_LINK}
+    harness.dap.frame()  # the frame after the change asks for the links again
     harness.scheduler.run_ready()
-    assert _link_calls(harness.dap) == []
+    _frame(harness)
+    assert _rows(harness, "X003") == [("Y001", "bench", True)]
+    assert harness.sim.driving_link("X003") is None
+    assert harness.sim.bench_links == {"X003": ON_DELAY_LINK}
+
+    # pyrung switches and removes a waiting link as it does any other.
+    harness.sim.set_link_enabled("X003", False)
+    harness.scheduler.run_ready()
+    assert harness.dap.waiting["X003"]["enabled"] is False
+    assert harness.sim.waiting_links == {"X003": "feedback"}
+    harness.sim.restore_link("X003")
+    harness.scheduler.run_ready()
+    assert _link_calls(harness.dap)[-2:] == [("set_links", None), ("restore_link", "X003")]
+    assert harness.dap.waiting == {}
+    assert harness.sim.waiting_links == {}
     assert harness.sim.bench_links == {}
     assert harness.messages("error") == ""
 
 
-def test_a_link_the_simulation_refuses_for_an_unknown_tag_waits_with_no_error(without_x003):
+@pytest.mark.parametrize(
+    ("feedback", "link", "end"),
+    [
+        ("X003", BenchLink(None), "feedback"),
+        ("X001", BenchLink("X003", response=response(on_delay="1s")), "enable"),
+    ],
+    ids=["cut", "enable"],
+)
+def test_pyrung_says_which_end_of_a_link_waits(without_x003, feedback, link, end):
     harness = without_x003
-    harness.open()  # no frame yet, so ClickNick does not know what the rungs name
-    errors: list[str] = []
+    harness.open()
+    _frame(harness)
 
-    harness.sim.link("X003", ON_DELAY_LINK, on_error=errors.append)
+    harness.sim.link(feedback, link)
     harness.scheduler.run_ready()
 
-    assert _link_calls(harness.dap) == [("link", "X003")]
-    assert errors == []
+    assert harness.sim.waiting_links == {feedback: end}
+    assert harness.sim.bench_links == {feedback: link}
     assert harness.messages("error") == ""
-    assert harness.sim.bench_links == {"X003": ON_DELAY_LINK}
-    assert harness.sim.link_waits("X003")
+
+
+def test_a_waiting_link_that_replaces_a_running_one_leaves_the_program_wiring(without_x003):
+    harness = without_x003
+    harness.open()
     _frame(harness)
+    harness.sim.link("X001", ON_DELAY_LINK)
+    harness.scheduler.run_ready()
+    _frame(harness)
+    assert harness.dap.bench["X001"]["enable"] == "Y001"
+
+    # No rung uses X003, so the new link waits, and pyrung drops the link from Y001.
+    relinked = BenchLink("X003", response=response(on_delay="1s"))
+    harness.sim.link("X001", relinked)
+    harness.scheduler.run_ready()
+    assert "X001" not in harness.dap.bench
+    assert harness.sim.waiting_links == {"X001": "enable"}
+    _frame(harness)
+    _frame(harness)
+
+    assert _rows(harness, "X001") == [("X003", "bench", True)]
+    assert harness.sim.driving_link("X001") is None
+    assert harness.sim.bench_links == {"X001": relinked}
+    assert harness.messages("error") == ""
+
+
+def test_a_waiting_link_that_replaces_a_cut_gives_back_the_program_link(without_x003):
+    harness = without_x003
+    harness.open()
+    harness.dap.project["X001"] = "Y001"
+    _frame(harness)
+    harness.sim.cut_link("X001")
+    harness.scheduler.run_ready()
+    _frame(harness)
+    assert harness.dap.bench["X001"]["enable"] is None
+
+    # No rung uses X003, so pyrung keeps the new link waiting and drops the cut.
+    harness.sim.link("X001", BenchLink("X003", response=response(on_delay="1s")))
+    harness.scheduler.run_ready()
+    _frame(harness)
+
+    assert "X001" not in harness.dap.bench
+    assert harness.sim.waiting_links == {"X001": "enable"}
+    assert _rows(harness, "X001") == [("Y001", "project", False), ("X003", "bench", True)]
+    assert harness.sim.driving_link("X001").source == "project"
+
+
+def test_a_listing_asked_for_before_a_link_change_does_not_undo_it(without_x003):
+    harness = without_x003
+    harness.open()
+    _frame(harness)
+    harness.sim.link("X001", ON_DELAY_LINK)
+    harness.scheduler.run_ready()
+    _frame(harness)
+
+    # pyrung answers a listing, and the user relinks X001 before ClickNick reads the answer.
+    harness.sim._fetch_links(harness.dap, harness.sim._token)
+    relinked = BenchLink("X003", response=response(on_delay="1s"))
+    harness.sim.link("X001", relinked)
+    harness.scheduler.run_ready()
+
+    # The old listing does not go into the settings (_links_edits).
+    assert harness.sim.bench_links == {"X001": relinked}
+    assert harness.sim.waiting_links == {"X001": "enable"}
+    _frame(harness)  # asks for the links again
+    _frame(harness)
+    assert harness.sim.bench_links == {"X001": relinked}
+    assert _rows(harness, "X001") == [("X003", "bench", True)]
+    assert "X001" not in harness.dap.bench
+
+
+def test_a_link_that_the_console_makes_on_an_unused_address_is_adopted_and_marked(without_x003):
+    harness = without_x003
+    harness.open()
+    _frame(harness)
+
+    harness.dap.console("link X003 Y001 on_delay=1s")  # someone typed it in the Console
+    _frame(harness)
+    _frame(harness)
+
     assert harness.sim.bench_links == {"X003": ON_DELAY_LINK}
+    assert harness.sim.waiting_links == {"X003": "feedback"}
+    assert _rows(harness, "X003") == [("Y001", "bench", True)]
 
 
-def test_a_saved_link_on_an_unnamed_address_waits_then_applies_after_a_write(
+def test_the_waiting_mark_follows_pyrung_s_latest_word(without_x003):
+    harness = without_x003
+    harness.open()
+    _frame(harness)
+    harness.sim.link("X003", ON_DELAY_LINK)
+    harness.scheduler.run_ready()
+    _frame(harness)
+    _frame(harness)
+    assert _rows(harness, "X003") == [("Y001", "bench", True)]
+
+    # A frame says that nothing waits, before ClickNick reads the links again.
+    harness.dap.waiting = {}
+    assert harness.sim.waiting_links == {}
+    assert _rows(harness, "X003") == [("Y001", "bench", False)]
+
+
+def test_a_saved_link_on_an_unused_address_is_restored_and_marked_then_runs_after_a_write(
     without_x003, tmp_path
 ):
     harness = without_x003
@@ -4686,33 +5846,33 @@ def test_a_saved_link_on_an_unnamed_address_waits_then_applies_after_a_write(
     harness.sim.set_state_location("Line1", None)
     harness.open()
 
-    # Before the first frame, every link goes. pyrung refuses the one on X003, and it waits.
+    # Every saved link goes to pyrung. The one on X003 waits, and the settings keep it.
     assert _link_calls(harness.dap) == [("link", "X002"), ("link", "X003")]
     assert harness.messages("error") == ""
-    assert harness.sim.link_waits("X003")
-    harness.dap.links_revision += 1  # the Console changed a link
+    assert harness.sim.waiting_links == {"X003": "feedback"}
     _frame(harness)
     assert harness.sim.bench_links == {"X002": AUX_LINK, "X003": ON_DELAY_LINK}
-    assert harness.sim.link_waits("X003")
     harness.scheduler.fire(SAVE_DELAY_MS)
     assert dict(load_state(path).links) == {"X002": AUX_LINK, "X003": ON_DELAY_LINK}
 
+    # A rung of the next program uses X003, so the reload applies the link.
     _rebuild(harness, uses=("X003",))
     mark = len(harness.dap.calls)
     harness.sim.write_program()
     harness.scheduler.run_ready()
 
-    assert ("link", "X003") in [c[:2] for c in harness.dap.calls[mark:]]
+    assert ("link", "X003") not in [c[:2] for c in harness.dap.calls[mark:]]
+    assert "X003" not in harness.dap.plans[-1].get("links", {})
     assert harness.dap.bench["X003"]["enable"] == "Y001"
-    assert harness.sim.named_addresses is None, "until the frame after the reload"
+    assert harness.sim.waiting_links == {}
     _frame(harness)
-    assert harness.sim.is_named("X003")
-    assert not harness.sim.link_waits("X003")
+    assert _rows(harness, "X003") == [("Y001", "bench", False)]
     assert harness.sim.bench_links == {"X002": AUX_LINK, "X003": ON_DELAY_LINK}
+    assert harness.sim.notice is None
     assert harness.messages("error") == ""
 
 
-def test_a_write_that_stops_naming_an_address_keeps_its_link_and_force(ready):
+def test_a_write_that_stops_using_an_address_keeps_its_link_and_force_waiting(ready):
     _name(ready, "X003", "Aux")
     _running_with_settings(ready)  # a bench link on X002, and a force on Y001
     ready.sim.force("X003", True)
@@ -4723,30 +5883,36 @@ def test_a_write_that_stops_naming_an_address_keeps_its_link_and_force(ready):
     ready.sim.run_time_edit()
     ready.scheduler.run_ready()
 
-    # pyrung drops both as gone. The force goes again by address, and the link waits.
-    assert ("force", "X003", True) in ready.dap.calls[mark:]
+    # pyrung keeps the force waiting at X003 and the link waiting at X002. ClickNick sends
+    # neither again.
+    assert not {"force", "link"} & {call[0] for call in ready.dap.calls[mark:]}
+    assert ready.dap.waiting_forces == {"X003": True}
     assert "X002" not in ready.dap.bench
+    assert ready.sim.waiting_links == {"X002": "feedback"}
     assert ready.sim.forces == {"Y001": True, "X003": True}
     assert ready.sim.bench_links == {"X002": ON_DELAY_LINK}
-    assert ready.sim.link_waits("X002")
-    assert ready.sim.notice == (
-        "The bench link on X002 waits until a rung in the simulation names both X002 and Y001."
-    )
-    ready.dap.links_revision += 1
+    assert ready.sim.notice is None
     _frame(ready)
+    _frame(ready)
+    assert ready.sim.waiting_forces == {"X003"}
     assert ready.sim.bench_links == {"X002": ON_DELAY_LINK}
-    assert not ready.sim.is_named("X002")
+    assert _rows(ready, "X002") == [("Y001", "bench", True)]
 
     _rebuild(ready, uses=("X002",))
     ready.sim.run_time_edit()
     ready.scheduler.run_ready()
     assert ready.dap.bench["X002"]["enable"] == "Y001"
-    assert not ready.sim.link_waits("X002")
+    assert ready.sim.waiting_links == {}
+    _frame(ready)
+    assert ready.sim.waiting_forces == {"X003"}, "no rung uses X003 yet"
+    assert ready.sim.bench_links == {"X002": ON_DELAY_LINK}
+    assert ready.messages("error") == ""
 
 
-def test_a_write_that_stops_naming_only_the_enable_keeps_the_link_waiting(ready):
+def test_a_write_that_stops_using_only_the_enable_keeps_the_link_waiting(ready):
     ready.open()
-    ready.sim.link("X001", BenchLink("X003", response=response(on_delay="1s")))
+    linked = BenchLink("X003", response=response(on_delay="1s"))
+    ready.sim.link("X001", linked)
     _frame(ready)
     _rebuild(ready, drops=("X003",))
 
@@ -4754,17 +5920,47 @@ def test_a_write_that_stops_naming_only_the_enable_keeps_the_link_waiting(ready)
     ready.scheduler.run_ready()
 
     assert "X001" not in ready.dap.bench
-    assert ready.sim.bench_links == {"X001": BenchLink("X003", response=response(on_delay="1s"))}
-    assert ready.sim.link_waits("X001")
+    assert ready.sim.bench_links == {"X001": linked}
+    assert ready.sim.waiting_links == {"X001": "enable"}
     assert "Could not keep" not in (ready.sim.notice or "")
-    _frame(ready)
-    assert ready.sim.link_waits("X001")
-    assert ready.sim.is_named("X001") and not ready.sim.is_named("X003")
 
     _rebuild(ready, uses=("X003",))
     ready.sim.write_program()
     ready.scheduler.run_ready()
     assert ready.dap.bench["X001"]["enable"] == "X003"
+    assert ready.sim.waiting_links == {}
+
+
+def test_a_link_that_a_write_drops_as_a_conflict_says_pyrung_s_note(ready):
+    _running_with_settings(ready)  # a bench link on X002
+    detail = "the bench link on X002 already runs on X002"
+    ready.dap.reload_drops = {"X002": ("conflict", detail)}
+
+    ready.sim.run_time_edit()
+    ready.scheduler.run_ready()
+
+    assert ready.sim.bench_links == {}
+    assert ready.sim.notice == f"Could not keep the bench link on X002: {detail}."
+
+
+def test_a_waiting_cut_applies_only_in_a_program_that_links_its_input(without_x003):
+    harness = without_x003
+    harness.open()
+    _frame(harness)
+    harness.sim.cut_link("X003")
+    harness.scheduler.run_ready()
+    assert harness.sim.waiting_links == {"X003": "feedback"}
+
+    # A rung of the next program uses X003, but the program does not link it.
+    _rebuild(harness, uses=("X003",))
+    harness.sim.write_program()
+    harness.scheduler.run_ready()
+
+    assert harness.sim.waiting_links == {}
+    assert harness.sim.bench_links == {}
+    assert harness.sim.notice == (
+        "Could not keep the cut on X003: the new program does not link X003."
+    )
 
 
 def test_a_link_the_new_program_declares_does_not_wait(ready):
@@ -4776,8 +5972,23 @@ def test_a_link_the_new_program_declares_does_not_wait(ready):
     ready.sim.write_program()
     ready.scheduler.run_ready()
 
-    assert not ready.sim.link_waits("X002")
+    assert ready.sim.waiting_links == {}
     assert ready.sim.bench_links == {}
+
+
+def test_a_link_to_a_name_that_is_no_tag_is_refused_and_undone(ready):
+    ready.open()
+    _frame(ready)
+    errors: list[str] = []
+
+    ready.sim.link(
+        "X002", BenchLink("Nowhere", response=response(on_delay="1s")), on_error=errors.append
+    )
+    ready.scheduler.run_ready()
+
+    assert errors == ["Linking X002 failed: Unknown tag 'Nowhere'."]
+    assert ready.sim.bench_links == {}
+    assert ready.sim.waiting_links == {}
 
 
 def test_saved_settings_apply_with_no_cpu(ready, tmp_path):
@@ -4840,328 +6051,8 @@ def test_an_unknown_module_keeps_the_saved_analog_values_and_modules(ready, tmp_
     assert load_state(path).modules == ("cpu:OLD",)
 
 
-def test_a_link_that_pyrung_refuses_with_a_capital_unknown_tag_waits(ready):
-    ready.open()  # no frame yet, so ClickNick does not know what the rungs name
-    ready.dap.refuse_links["X002"] = "Unknown tag 'X002' (address X002 is not mapped to a tag)"
-    errors: list[str] = []
-
-    ready.sim.link("X002", ON_DELAY_LINK, on_error=errors.append)
-    ready.scheduler.run_ready()
-
-    assert errors == []
-    assert ready.messages("error") == ""
-    assert ready.sim.bench_links == {"X002": ON_DELAY_LINK}
-    assert ready.sim.link_waits("X002")
-
-
-def test_a_refused_link_that_the_console_then_makes_no_longer_waits(ready):
-    ready.open()
-    ready.dap.refuse_links["X002"] = "unknown tag: X002"
-    ready.sim.link("X002", ON_DELAY_LINK)
-    ready.scheduler.run_ready()
-    assert ready.sim.link_waits("X002")
-
-    # The Console makes the same link, and pyrung takes it.
-    del ready.dap.refuse_links["X002"]
-    ready.dap.link("X002", "Y001", trigger=None, response=ON_DELAY_LINK.response)
-    _frame(ready)
-
-    assert not ready.sim.link_waits("X002")
-    assert [link.feedback for link in ready.sim.links if link.source == "bench"] == ["X002"]
-    mark = len(ready.dap.calls)
-    ready.sim.restore_link("X002")
-    ready.scheduler.run_ready()
-    assert ("restore_link", "X002") in ready.dap.calls[mark:]
-    assert ready.sim.bench_links == {}
-
-
-def test_a_write_keeps_a_link_waiting_from_the_new_tags_without_sending_it(without_x003):
-    harness = without_x003
-    harness.open()
-    _frame(harness)
-    harness.sim.link("X003", ON_DELAY_LINK)
-    harness.scheduler.run_ready()
-    assert harness.sim.link_waits("X003")
-    harness.dap.frame_after_reload = True
-
-    # No rung of the new program names X003 either, and its frame comes before the job asks.
-    _rebuild(harness)
-    mark = len(harness.dap.calls)
-    harness.sim.write_program()
-    harness.scheduler.run_ready()
-
-    assert _link_calls(harness.dap)[-1:] != [("link", "X003")]
-    assert ("link", "X003") not in [c[:2] for c in harness.dap.calls[mark:]]
-    assert harness.sim.link_waits("X003")
-    assert harness.sim.bench_links == {"X003": ON_DELAY_LINK}
-    assert harness.messages("error") == ""
-
-    # A rung of the next program names X003, so the write sends the link.
-    _rebuild(harness, uses=("X003",))
-    mark = len(harness.dap.calls)
-    harness.sim.write_program()
-    harness.scheduler.run_ready()
-
-    assert ("link", "X003") in [c[:2] for c in harness.dap.calls[mark:]]
-    assert harness.dap.bench["X003"]["enable"] == "Y001"
-    assert not harness.sim.link_waits("X003")
-
-
-def test_a_write_keeps_a_link_waiting_when_pyrung_refuses_it_before_the_new_tags(without_x003):
-    harness = without_x003
-    harness.open()
-    _frame(harness)
-    harness.sim.link("X003", ON_DELAY_LINK)
-    harness.scheduler.run_ready()
-    assert harness.sim.link_waits("X003")
-
-    # No rung of the new program names X003. Its frame has not come, so the write sends the
-    # link, and pyrung refuses it.
-    _rebuild(harness)
-    mark = len(harness.dap.calls)
-    harness.sim.write_program()
-    harness.scheduler.run_ready()
-
-    assert ("link", "X003") in [c[:2] for c in harness.dap.calls[mark:]]
-    assert "Could not apply" not in (harness.sim.notice or "")
-    assert harness.messages("error") == ""
-    assert harness.sim.link_waits("X003")
-    assert harness.sim.bench_links == {"X003": ON_DELAY_LINK}
-
-
-def _x001_rows(harness: Harness) -> list[tuple]:
-    return [
-        (row.enable, row.source, row.waiting) for row in harness.sim.links if row.feedback == "X001"
-    ]
-
-
-def test_a_waiting_link_that_replaces_a_running_one_leaves_the_program_wiring(without_x003):
-    harness = without_x003
-    harness.open()
-    _frame(harness)
-    harness.sim.link("X001", ON_DELAY_LINK)
-    harness.scheduler.run_ready()
-    _frame(harness)
-    assert harness.dap.bench["X001"]["enable"] == "Y001"
-
-    # No rung names X003, so the new link waits, and pyrung drops the link from Y001.
-    relinked = BenchLink("X003", response=response(on_delay="1s"))
-    harness.sim.link("X001", relinked)
-    harness.scheduler.run_ready()
-    assert "X001" not in harness.dap.bench
-    assert _x001_rows(harness) == [("X003", "bench", True)], "before the next listing"
-    _frame(harness)
-
-    assert _x001_rows(harness) == [("X003", "bench", True)]
-    assert harness.sim.link_waits("X001")
-    assert harness.sim.driving_link("X001") is None
-    assert harness.sim.bench_links == {"X001": relinked}
-    assert harness.messages("error") == ""
-
-    # A rung of the next program names X003, so the write sends the new link.
-    _rebuild(harness, uses=("X003",))
-    harness.sim.write_program()
-    harness.scheduler.run_ready()
-    _frame(harness)
-
-    assert harness.dap.bench["X001"]["enable"] == "X003"
-    assert not harness.sim.link_waits("X001")
-    assert _x001_rows(harness) == [("X003", "bench", False)]
-    assert harness.sim.bench_links == {"X001": relinked}
-
-
-def test_a_waiting_link_that_replaces_a_cut_gives_back_the_program_link(without_x003):
-    harness = without_x003
-    harness.open()
-    harness.dap.project["X001"] = "Y001"
-    _frame(harness)
-    harness.sim.cut_link("X001")
-    harness.scheduler.run_ready()
-    _frame(harness)
-    assert harness.dap.bench["X001"]["enable"] is None
-
-    harness.sim.link("X001", BenchLink("X003", response=response(on_delay="1s")))
-    harness.scheduler.run_ready()
-    _frame(harness)
-
-    assert "X001" not in harness.dap.bench
-    assert _x001_rows(harness) == [("Y001", "project", False), ("X003", "bench", True)]
-    assert harness.sim.driving_link("X001").source == "project"
-
-
-def test_a_link_refused_for_an_unknown_tag_leaves_the_program_wiring(without_x003):
-    harness = without_x003
-    harness.open()  # no frame yet, so ClickNick sends each link
-    harness.sim.link("X001", ON_DELAY_LINK)
-    harness.scheduler.run_ready()
-    assert harness.dap.bench["X001"]["enable"] == "Y001"
-
-    # pyrung refuses X003, which no rung names, and keeps the link from Y001 until told.
-    harness.sim.link("X001", BenchLink("X003", response=response(on_delay="1s")))
-    harness.scheduler.run_ready()
-
-    assert ("restore_link", "X001") in _link_calls(harness.dap)
-    assert "X001" not in harness.dap.bench
-    assert harness.sim.link_waits("X001")
-    assert harness.messages("error") == ""
-
-
-@pytest.mark.parametrize(
-    "change",
-    [
-        lambda sim: sim.restore_link("X001"),
-        lambda sim: sim.set_link_enabled("X001", False),
-        lambda sim: sim.discard_bench_links(),
-    ],
-    ids=["restore", "disable", "discard"],
-)
-def test_a_change_to_a_waiting_link_drops_a_bench_link_that_pyrung_lists_there(
-    without_x003, change
-):
-    harness = without_x003
-    harness.open()
-    _frame(harness)
-    harness.sim.link("X001", BenchLink("X003", response=response(on_delay="1s")))
-    harness.scheduler.run_ready()
-    assert harness.sim.link_waits("X001")
-    # The Console links X001 before ClickNick reads pyrung's links again.
-    harness.dap.link("X001", "Y001", trigger=None, response=ON_DELAY_LINK.response)
-
-    change(harness.sim)
-    harness.scheduler.run_ready()
-
-    assert "X001" not in harness.dap.bench
-    assert harness.messages("error") == ""
-
-
-def test_a_listing_asked_for_before_a_link_change_does_not_undo_it(without_x003):
-    harness = without_x003
-    harness.open()
-    _frame(harness)
-    harness.sim.link("X001", ON_DELAY_LINK)
-    harness.scheduler.run_ready()
-    _frame(harness)
-
-    # pyrung answers a listing, and the user relinks X001 before ClickNick reads the answer.
-    harness.sim._fetch_links(harness.dap, harness.sim._token)
-    relinked = BenchLink("X003", response=response(on_delay="1s"))
-    harness.sim.link("X001", relinked)
-    harness.scheduler.run_ready()
-
-    assert harness.sim.bench_links == {"X001": relinked}
-    assert _x001_rows(harness) == [("X003", "bench", True)]
-    _frame(harness)  # asks for the links again
-    _frame(harness)
-    assert harness.sim.bench_links == {"X001": relinked}
-    assert harness.sim.link_waits("X001")
-    assert "X001" not in harness.dap.bench
-
-
-def test_disabling_a_held_link_before_the_first_frame_keeps_it(without_x003):
-    harness = without_x003
-    harness.open()  # no frame, so ClickNick sends the link, and pyrung refuses it
-    harness.sim.link("X003", ON_DELAY_LINK)
-    harness.scheduler.run_ready()
-    assert harness.sim.link_waits("X003")
-
-    harness.sim.set_link_enabled("X003", False)
-    harness.scheduler.run_ready()
-    harness.sim._fetch_links(harness.dap, harness.sim._token, sync=True)
-    harness.scheduler.run_ready()
-
-    assert harness.sim.link_waits("X003")
-    assert harness.sim.bench_links == {"X003": replace(ON_DELAY_LINK, enabled=False)}
-
-
-def test_a_write_that_applies_one_waiting_link_names_only_the_one_still_waiting(ready):
-    _name(ready, "X003", "Aux")
-    _running_with_settings(ready)  # a bench link on X002
-    ready.sim.link("X003", ON_DELAY_LINK)
-    ready.scheduler.run_ready()
-    _rebuild(ready, drops=("X002", "X003"))
-    ready.sim.run_time_edit()
-    ready.scheduler.run_ready()
-    assert "X002" in ready.sim.notice and "X003" in ready.sim.notice
-
-    _rebuild(ready, uses=("X002",))
-    ready.sim.run_time_edit()
-    ready.scheduler.run_ready()
-
-    assert not ready.sim.link_waits("X002")
-    assert ready.sim.link_waits("X003")
-    assert ready.sim.notice == (
-        "The bench link on X003 waits until a rung in the simulation names both X003 and Y001."
-    )
-
-
-def test_a_write_that_leaves_no_link_waiting_clears_the_wait_notice(ready):
-    _running_with_settings(ready)  # a bench link on X002
-    _rebuild(ready, drops=("X002",))
-    ready.sim.run_time_edit()
-    ready.scheduler.run_ready()
-    assert "waits until" in (ready.sim.notice or "")
-
-    _rebuild(ready, uses=("X002",))
-    ready.sim.run_time_edit()
-    ready.scheduler.run_ready()
-
-    assert not ready.sim.link_waits("X002")
-    assert ready.sim.notice is None
-
-
-def test_the_notice_says_what_a_cut_waits_for():
-    from clicknick.simulation_session import _waiting_text
-
-    assert _waiting_text({"X003": BenchLink(None)}) == (
-        "The cut on X003 waits until a rung in the simulation names X003."
-    )
-
-
-@pytest.mark.parametrize(
-    ("reason", "addresses", "found"),
-    [
-        ("Unknown tag 'DS10'.", ("DS1", "DS10"), "DS10"),
-        ("Unknown tag 'DS10'.", ("DS1",), None),
-        ("Unknown tag 'DS1' (address DS1 is not mapped to a tag)", ("DS10", "DS1"), "DS1"),
-        ("unknown tag: ds1", ("DS1",), "DS1"),
-        (
-            "cannot link X001: no rung uses X001, so the program has no tag for it",
-            ("X001",),
-            "X001",
-        ),
-        (
-            "cannot link Start: no rung uses Start (X001), so the program has no tag for it",
-            ("Y001", "X001"),
-            "X001",
-        ),
-        ("DS1 is read-only", ("DS1",), None),
-    ],
-)
-def test_a_refusal_names_an_address_only_as_a_whole_word(reason, addresses, found):
-    from clicknick.simulation_session import _unresolved
-
-    assert _unresolved(reason, addresses) == found
-
-
-@pytest.mark.parametrize(
-    ("reason", "unknown"),
-    [
-        ("unknown tag: X001", True),
-        ("cannot link X001: unknown tag: X001", True),
-        ("Unknown tag 'X002' (address X002 is not mapped to a tag)", True),
-        ("cannot link X001: no rung uses X001, so the program has no tag for it", True),
-        ("cannot link Start: no rung uses Start (X001), so the program has no tag for it", True),
-        ("X001 is written by the program at Main:R3", False),
-    ],
-)
-def test_pyrung_refuses_an_unknown_tag_in_either_wording(reason, unknown):
-    from clicknick.simulation_session import _unknown_tag
-
-    assert _unknown_tag(reason) is unknown
-
-
 # ----------------------------------------------------------------------
-# A switch on an address that pyrung cannot resolve
+# A switch on an address that no rung reaches
 # ----------------------------------------------------------------------
 
 
@@ -5174,31 +6065,75 @@ def _sent_inputs(dap: FakeDap, mark: int) -> list[dict]:
     ]
 
 
-def test_a_switch_that_pyrung_cannot_resolve_stays_on_and_run_goes_through(ready):
+def test_a_switch_that_no_rung_reaches_stays_on_and_run_goes_through(ready):
     ready.open()
-    ready.dap.unresolved.add("X002")
+    ready.dap.unreached.add("X002")
 
     ready.sim.toggle_switch("X001")
     ready.sim.toggle_switch("X002")
     ready.sim.set_switch_position("run")
     ready.scheduler.run_ready()
 
-    # Each request goes again without X002. The patch of X002 alone leaves nothing to send.
+    # Each line goes once. pyrung refuses the patch of X002 alone and skips X002 in the
+    # switch to RUN.
     assert ready.dap.patch_attempts == [
         {"X001": True},
         {"X002": True},
         {"X001": True, "X002": True},
-        {"X001": True},
     ]
     assert ready.dap.calls[-2:] == [("set_mode", "run", {"X001": True}, None), ("continue",)]
     assert ready.messages("error") == ""
     assert ready.sim.switch_on("X002")
 
 
+@pytest.mark.parametrize("code", ["unreached", "unknown"])
+def test_run_goes_through_when_no_rung_reaches_any_switch(ready, code):
+    ready.open()
+    ready.sim.toggle_switch("X002")
+    ready.scheduler.run_ready()
+    ready.dap.refuse_patches = DapRequestError("Nothing was patched.", code=code)
+    ready.events.clear()
+
+    ready.sim.set_switch_position("run")
+    ready.scheduler.run_ready()
+
+    assert ready.dap.calls[-2:] == [("set_mode", "run", {}, None), ("continue",)]
+    assert _echoes(ready) == ['mode run {"patches": {"X002": true}}', "mode run", "continue"]
+    assert ready.messages("error") == ""
+    assert ready.sim.switch_on("X002")
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_a_click_while_the_switch_goes_to_run_echoes_after_every_line_of_the_switch(ready, refused):
+    ready.open()
+    ready.sim.toggle_switch("X002")
+    ready.scheduler.run_ready()
+    if refused:
+        ready.dap.refuse_patches = DapRequestError("Nothing was patched.", code="unreached")
+    ready.events.clear()
+    jobs: list = []
+    ready.sim._run_serial = jobs.append  # the worker is busy
+
+    ready.sim.set_switch_position("run")
+    ready.sim.toggle_switch("X001")  # the click lands before the worker sends the switch
+    ready.sim._run_serial = lambda job: job()
+    for job in jobs:
+        job()
+    ready.scheduler.run_ready()
+
+    run = ['mode run {"patches": {"X002": true}}', *(["mode run"] if refused else []), "continue"]
+    assert _echoes(ready) == [*run, "patch X001 true"]
+    assert [line for line in ready.dap.lines if line.startswith(("mode", "continue", "patch"))][
+        -len(run) - 1 :
+    ] == [*run, "patch X001 true"], "the echoes are in the order that pyrung got the lines"
+
+
 @pytest.mark.parametrize("write", ["run_time_edit", "stop_and_write"])
-def test_a_write_sends_a_left_out_switch_again_and_pyrung_takes_it_once_it_resolves(ready, write):
+def test_a_write_sends_a_skipped_switch_again_and_pyrung_takes_it_once_a_rung_reaches_it(
+    ready, write
+):
     _running_with_settings(ready)
-    ready.dap.unresolved.add("X003")
+    ready.dap.unreached.add("X003")
     ready.sim.toggle_switch("X003")
     ready.scheduler.run_ready()
 
@@ -5207,8 +6142,9 @@ def test_a_write_sends_a_left_out_switch_again_and_pyrung_takes_it_once_it_resol
     getattr(ready.sim, write)()
     ready.scheduler.run_ready()
     assert _sent_inputs(ready.dap, mark) == [{"X001": True}]
+    assert ready.dap.patch_attempts[-1] == {"X001": True, "X003": True}
 
-    ready.dap.unresolved.clear()  # the program that the next write loads maps X003
+    ready.dap.unreached.clear()  # a rung of the program that the next write loads uses X003
     _rebuild(ready, uses=("X003",))
     mark = len(ready.dap.calls)
     getattr(ready.sim, write)()
@@ -5217,14 +6153,14 @@ def test_a_write_sends_a_left_out_switch_again_and_pyrung_takes_it_once_it_resol
     assert ready.messages("error") == ""
 
 
-def test_a_relaunch_in_run_leaves_out_a_switch_that_pyrung_cannot_resolve(ready):
+def test_a_relaunch_in_run_skips_a_switch_that_no_rung_reaches(ready):
     ready.open()
     ready.sim.toggle_switch("X001")
     ready.sim.toggle_switch("X002")
     ready.sim.set_switch_position("run")
     ready.dap.frame(mode="run", running=True)
     ready.scheduler.run_ready()
-    ready.launch_hook = lambda: ready.daps[-1].unresolved.add("X002")
+    ready.launch_hook = lambda: ready.daps[-1].unreached.add("X002")
 
     ready.sim.restart()
     ready.scheduler.run_ready()
@@ -5235,29 +6171,65 @@ def test_a_relaunch_in_run_leaves_out_a_switch_that_pyrung_cannot_resolve(ready)
 
 
 @pytest.mark.parametrize(
-    ("reason", "attempts"),
+    ("reason", "code"),
     [
-        ("X002 is read-only", 1),
-        ("Unknown tag 'Pump'.", 1),  # names no address in the patch
-        ("Unknown tag 'X001'.", 2),  # names X001 again after the retry left it out
+        ("X002 is read-only", "read only"),
+        ("X001 and Start both name the tag Start. Patch it once.", "duplicate"),
+        (
+            "XD0 packs X bits into one word. Force or patch the X bit addresses instead.",
+            "word image",
+        ),
+        ("cannot patch: a value out of range", "bad value"),
+        ("patch operation failed: RuntimeError: boom", ""),  # a refusal with no code
     ],
 )
-def test_any_other_refusal_of_a_patch_shows_its_error(ready, reason, attempts):
+def test_any_other_refusal_of_a_patch_shows_its_error(ready, reason, code):
     ready.open()
     ready.sim.toggle_switch("X001")
     ready.sim.toggle_switch("X002")
     ready.scheduler.run_ready()
-    ready.dap.refuse_patches = reason
+    ready.dap.refuse_patches = DapRequestError(reason, code=code)
     mark = len(ready.dap.patch_attempts)
 
     ready.sim.set_switch_position("run")
     ready.scheduler.run_ready()
 
-    assert (
-        ready.dap.patch_attempts[mark:] == [{"X001": True, "X002": True}, {"X002": True}][:attempts]
-    )
+    assert ready.dap.patch_attempts[mark:] == [{"X001": True, "X002": True}]
     assert ready.messages("error") == f"Switching to RUN failed: {reason}"
     assert ("set_mode", "run") not in [call[:2] for call in ready.dap.calls]
+
+
+def test_a_patch_that_no_rung_reaches_is_not_an_error(ready):
+    ready.open()
+    ready.dap.frame(mode="run", running=True)
+    ready.scheduler.run_ready()
+    ready.dap.unreached.add("X002")
+
+    ready.sim.toggle_switch("X002")
+    ready.scheduler.run_ready()
+
+    assert ready.dap.patch_attempts == [{"X002": True}]
+    assert "patch" not in [call[0] for call in ready.dap.calls], "pyrung patched nothing"
+    assert ready.messages("error") == ""
+    assert ready.sim.switch_on("X002")
+
+
+@pytest.mark.parametrize(
+    ("error", "skipped"),
+    [
+        (DapRequestError("No rung uses X002. Nothing was patched.", code="unreached"), True),
+        (DapRequestError("Unknown tag 'X002'.", code="unknown"), True),
+        (DapRequestError("X002 is read-only", code="read only"), False),
+        (DapRequestError("Unknown tag 'X002'."), False),  # no code: a link refusal
+        (RuntimeError("unknown tag: X002"), False),
+    ],
+)
+def test_only_the_code_says_that_no_rung_reaches_a_patch(error, skipped):
+    from clicknick.services.dap_service import DapUnavailableError
+    from clicknick.simulation_session import _reached_none
+
+    assert _reached_none(error) is skipped
+    assert _reached_none(DapUnavailableError("the simulation did not answer")) is False
 
 
 _UNMAPPED_PROGRAM = """\
@@ -5276,8 +6248,8 @@ runner = PLC(logic, dt=0.010)
 """
 
 
-def test_a_switch_that_pyrung_cannot_resolve_does_not_stop_run_on_pyrung(tmp_path, pyrung_dap):
-    """The program's TagMap maps no address, and no rung names X002, so pyrung cannot resolve X002."""
+def test_a_switch_that_no_rung_reaches_does_not_stop_run_on_pyrung(tmp_path, pyrung_dap):
+    """The program's TagMap maps no address, and no rung names X002, so no rung reaches X002."""
     dap_class = pyrung_dap
     project = tmp_path / "project"
     project.mkdir()
@@ -5294,8 +6266,13 @@ def test_a_switch_that_pyrung_cannot_resolve_does_not_stop_run_on_pyrung(tmp_pat
     dap = harness.dap
     dap.frame()
     harness.scheduler.run_ready()
-    with pytest.raises(DapRequestError, match="Unknown tag 'X002'"):
-        dap.patch({"X001": True, "X002": True})
+    # pyrung's console patches what it can reach and lists the rest. An address that the TagMap
+    # does not map is unreached, not unknown, and a force on it waits.
+    patched = dap.console("patch X001 true X002 true")
+    assert (patched["unreached"], patched["unknown"]) == (["X002"], [])
+    dap.console("patch X001 false")
+    assert dap.console("force X002 true")["waiting"] is True
+    dap.console("unforce X002")
 
     harness.sim.toggle_switch("X001")
     harness.sim.toggle_switch("X002")
@@ -5350,13 +6327,73 @@ runner = PLC(prog, dt=0.010)
 """
 
 
-def test_a_link_on_an_address_that_no_rung_uses_waits_on_pyrung_s_own_refusal(tmp_path, pyrung_dap):
-    """This test runs the hold against pyrung's own refusal text. The other tests use FakeDap's copy of it.
+def test_a_link_on_an_address_that_no_rung_uses_waits_and_runs_after_a_write_on_pyrung(
+    tmp_path, pyrung_dap
+):
+    """The TagMap names X002 ``Spare``, but no rung uses it until the second program.
 
-    The TagMap names X002 ``Spare``, but no rung uses it. Before the first frame, ClickNick does
-    not know which addresses the rungs name, so it sends the link. pyrung refuses it, with
-    "unknown tag" on 0.18.0 and with "no rung uses" from PR #119. Both leave the link waiting.
+    pyrung keeps the link waiting, and ClickNick marks it from pyrung's answer and frames.
     """
+    harness = _on_pyrung_at(
+        tmp_path / "home",
+        tmp_path / "project",
+        pyrung_dap,
+        {"tags.py": _SPARE_TAGS_MODULE, "run.py": _SPARE_PROGRAM},
+    )
+    for address, tag in (("X001", "Start"), ("Y001", "Lamp")):
+        _name(harness, address, tag)
+    harness.open()
+    assert harness.sim.is_ready, harness.messages()
+    dap = harness.dap
+    dap.frame()
+    harness.scheduler.run_ready()
+
+    harness.sim.link("X002", ON_DELAY_LINK)
+    harness.scheduler.run_ready()
+    assert harness.sim.waiting_links == {"X002": "feedback"}, "pyrung's answer marks it"
+    dap.frame()
+    harness.scheduler.run_ready()
+
+    assert dap.bench_links() == {}
+    assert dap.bench_links(waiting=True) == {"Spare": "Y001"}
+    assert harness.sim.waiting_links == {"X002": "feedback"}
+    rows = [(row.enable, row.source, row.waiting) for row in harness.sim.links]
+    assert ("Y001", "bench", True) in rows
+    assert harness.sim.bench_links == {"X002": ON_DELAY_LINK}
+    assert harness.messages("error") == ""
+
+    # The next program has a rung on Spare, so the write runs the link.
+    run = tmp_path / "project" / "run.py"
+    run.write_text(
+        _SPARE_PROGRAM.replace(
+            "from tags import lamp, start", "from tags import lamp, spare, start"
+        ).replace("runner =", "    with rung(spare):\n        out(lamp)\nrunner ="),
+        encoding="utf-8",
+    )
+    _rebuild(harness, {"X002": "Spare"}, same_program=True)
+    mark = len(dap.lines)
+    harness.sim.write_program()
+    harness.scheduler.run_ready()
+    # The reload's answer already drops the mark. A write in STOP brings no later frame.
+    assert harness.sim.waiting_links == {}
+    dap.frame()
+    harness.scheduler.run_ready()
+
+    assert not [line for line in dap.lines[mark:] if line.startswith("link ")]
+    assert dap.bench_links() == {"Spare": "Lamp"}
+    assert dap.bench_links(waiting=True) == {}
+    assert harness.sim.waiting_links == {}
+    rows = [(row.feedback, row.source, row.waiting) for row in harness.sim.links]
+    assert ("X002", "bench", False) in rows
+    assert harness.sim.bench_links == {"X002": ON_DELAY_LINK}
+    assert harness.sim.notice is None
+    assert harness.messages("error") == ""
+
+
+def test_a_force_on_an_address_that_no_rung_uses_waits_and_applies_after_a_write_on_pyrung(
+    tmp_path, pyrung_dap
+):
+    """The TagMap names X002 ``Spare``, but no rung uses it until the second program."""
     harness = _on_pyrung_at(
         tmp_path / "home",
         tmp_path / "project",
@@ -5365,12 +6402,44 @@ def test_a_link_on_an_address_that_no_rung_uses_waits_on_pyrung_s_own_refusal(tm
     )
     harness.open()
     assert harness.sim.is_ready, harness.messages()
-
-    harness.sim.link("X002", ON_DELAY_LINK)
+    dap = harness.dap
+    dap.frame()
     harness.scheduler.run_ready()
 
-    assert harness.sim.link_waits("X002")
-    assert harness.dap.bench_links() == {}
+    harness.sim.force("X002", True)
+    harness.scheduler.run_ready()
+    assert harness.sim.waiting_forces == {"X002"}, "pyrung's answer marks it before a frame"
+    dap.frame()
+    harness.scheduler.run_ready()
+
+    assert dap.forces == {}
+    assert dap.waiting_forces == {"X002": True}
+    assert dap.list_forces() == ForceListing({}, {"X002": True})
+    assert harness.sim.forces == {"X002": True}
+    assert harness.sim.waiting_forces == {"X002"}
+    assert harness.messages("error") == ""
+
+    # The next program has a rung on Spare, so the write applies the force.
+    run = tmp_path / "project" / "run.py"
+    run.write_text(
+        _SPARE_PROGRAM.replace(
+            "from tags import lamp, start", "from tags import lamp, spare, start"
+        ).replace("runner =", "    with rung(spare):\n        out(lamp)\nrunner ="),
+        encoding="utf-8",
+    )
+    _rebuild(harness, {"X002": "Spare"}, same_program=True)
+    harness.sim.write_program()
+    harness.scheduler.run_ready()
+    # The reload's answer already drops the mark. A write in STOP brings no later frame.
+    assert dap.waiting_forces == {}
+    assert harness.sim.waiting_forces == frozenset()
+    dap.frame()
+    harness.scheduler.run_ready()
+
+    assert dap.waiting_forces == {}
+    assert dap.list_forces() == ForceListing({"Spare": True}, {})
+    assert harness.sim.forces == {"X002": True}
+    assert harness.sim.waiting_forces == frozenset()
     assert harness.messages("error") == ""
 
 
@@ -5405,12 +6474,12 @@ def test_a_waiting_link_that_replaces_a_running_one_on_pyrung(tmp_path, pyrung_d
     harness.scheduler.run_ready()
 
     assert dap.bench_links() == {}
-    assert harness.sim.link_waits("X002")
+    assert harness.sim.waiting_links == {"X002": "enable"}
     rows = [(row.enable, row.source) for row in harness.sim.links if row.feedback == "X002"]
     assert rows == [("Y003", "bench")]
     assert harness.messages("error") == ""
 
-    # The next program has a rung on Y003, so the write sends the new link.
+    # The next program has a rung on Y003, so pyrung runs the new link after the write.
     run.write_text(
         _RELINK_RUNGS + "    with rung(y[3]):\n        out(y[4])\nrunner = PLC(logic, dt=0.010)\n",
         encoding="utf-8",
@@ -5422,6 +6491,6 @@ def test_a_waiting_link_that_replaces_a_running_one_on_pyrung(tmp_path, pyrung_d
     harness.scheduler.run_ready()
 
     assert dap.bench_links() == {"X002": "Y003"}
-    assert not harness.sim.link_waits("X002")
+    assert harness.sim.waiting_links == {}
     assert harness.sim.bench_links == {"X002": relinked}
     assert harness.messages("error") == ""

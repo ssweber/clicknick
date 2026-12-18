@@ -14,6 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
+from .tag_names import expression_word, name_word
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -58,33 +60,47 @@ class CompletionResult:
     hint: str = ""
 
 
+_QUOTES = "'\""
+
+
+def _token_spans(text: str) -> list[tuple[int, int]]:
+    """Return the start and end of each token in *text*, split at spaces.
+
+    A quote at the start of a token, or after a ``~`` or a ``,``, runs to the matching
+    quote, and the token goes on to the next space. So ``"Start PB"`` is one token. pyrung's
+    ``name_words`` splits a line the same way. A quote with no matching quote runs to the end
+    of *text*, because the user is still typing the name.
+    """
+    spans: list[tuple[int, int]] = []
+    i, n = 0, len(text)
+    while i < n:
+        if text[i] == " ":
+            i += 1
+            continue
+        start = end = i
+        while end < n and text[end] != " ":
+            if text[end] in _QUOTES and (end == start or text[end - 1] in "~,"):
+                close = text.find(text[end], end + 1)
+                end = n if close == -1 else close + 1
+                continue
+            end += 1
+        spans.append((start, end))
+        i = end
+    return spans
+
+
 def _find_token_at_cursor(text: str, cursor: int) -> tuple[list[str], str, int, int]:
     """Find the token at *cursor* and preceding completed tokens.
 
     Returns ``(preceding_tokens, current_token_text, token_start, token_end)``.
     """
     before = text[:cursor]
+    spans = _token_spans(before)
+    if not spans or spans[-1][1] < len(before):
+        return [before[s:e] for s, e in spans], "", cursor, cursor
 
-    if not before or before.endswith(" "):
-        preceding = before.split()
-        return preceding, "", cursor, cursor
-
-    parts: list[tuple[int, int]] = []
-    i = 0
-    while i < len(before):
-        if before[i] == " ":
-            i += 1
-            continue
-        start = i
-        while i < len(before) and before[i] != " ":
-            i += 1
-        parts.append((start, i))
-
-    if not parts:
-        return [], "", cursor, cursor
-
-    last_start, last_end = parts[-1]
-    preceding = [before[s:e] for s, e in parts[:-1]]
+    last_start, last_end = spans[-1]
+    preceding = [before[s:e] for s, e in spans[:-1]]
     current = before[last_start:last_end]
     return preceding, current, last_start, last_end
 
@@ -230,10 +246,12 @@ class ConsoleCompleter:
             if prefix.startswith("~"):
                 prefix = prefix[1:]
                 tok_start += 1
-            if tag_provider is not None:
-                candidates = tag_provider(prefix)
-            else:
-                candidates = []
+            # A name in quotes is filtered without its quotes. Each candidate replaces the
+            # opening quote, and it brings its own quotes if the console needs them.
+            if prefix and prefix[0] in _QUOTES:
+                prefix = prefix[1:].removesuffix(prefix[0])
+            word = expression_word if slot.kind == "expression" else name_word
+            candidates = [word(tag) for tag in tag_provider(prefix)] if tag_provider else []
             return CompletionResult(
                 candidates=candidates,
                 token_start=tok_start,

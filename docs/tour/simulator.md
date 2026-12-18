@@ -6,7 +6,7 @@ The panel isn't wired yet, or the machine is two hours away. Run the saved progr
 
 Click **Simulate**. ClickNick draws your CPU and modules from System Configuration, with a switch on every input, an LED on every output and a box on every analog channel. Flip the CPU to **RUN** and work the switches.
 
-- **Force any point** from its right-click menu, or double-click an output.
+- **Force a point** from its right-click menu, or double-click an output.
 - **STEP** advances one scan at a time. **RUN** runs in real time, or faster.
 - **It answers Modbus** at `127.0.0.1:502`, like the real PLC, so the Data View Editor or an HMI can connect.
 - **Start from the machine's state** with a data file read from the PLC. [More.](../help/index.md#plc-data-file)

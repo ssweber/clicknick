@@ -49,6 +49,17 @@ class TestFindTokenAtCursor:
         assert current == "val"
         assert start == 16
 
+    def test_a_name_in_quotes_is_one_token(self):
+        text = 'get "Start PB" ~"Motor Run"'
+        preceding, current, start, end = _find_token_at_cursor(text, len(text))
+        assert preceding == ["get", '"Start PB"']
+        assert (current, start, end) == ('~"Motor Run"', 15, len(text))
+
+    def test_an_open_quote_runs_to_the_cursor(self):
+        preceding, current, start, end = _find_token_at_cursor('get "Start ', 11)
+        assert preceding == ["get"]
+        assert (current, start, end) == ('"Start ', 4, 11)
+
 
 # ---------------------------------------------------------------------------
 # Completion logic
@@ -271,6 +282,73 @@ class TestComplete:
         r = completer.complete("get ~", 5, _tag_provider)
         assert r.candidates == ALL_TAGS
         assert r.token_start == 5
+
+
+SPACED_TAGS = ["2ndPump", "Motor_Run", "Start PB", "Start_Lamp"]
+
+
+def _spaced_provider(prefix: str) -> list[str]:
+    lower = prefix.lower()
+    return [t for t in SPACED_TAGS if t.lower().startswith(lower)]
+
+
+class TestQuotedNames:
+    """Autocomplete writes each tag name as pyrung's console reads it back."""
+
+    @pytest.fixture()
+    def completer(self) -> ConsoleCompleter:
+        return _make_completer()
+
+    @staticmethod
+    def _accept(text: str, r, candidate: str) -> str:
+        return text[: r.token_start] + candidate + text[r.token_end :]
+
+    def test_a_name_that_holds_a_space_goes_in_quotes(self, completer: ConsoleCompleter):
+        text = "get Sta"
+        r = completer.complete(text, len(text), _spaced_provider)
+        assert r.candidates == ['"Start PB"', "Start_Lamp"]
+        assert self._accept(text, r, r.candidates[0]) == 'get "Start PB"'
+
+    @pytest.mark.parametrize(
+        ("text", "line"),
+        [
+            ('get "Start ', 'get "Start PB"'),
+            ('get "Start P', 'get "Start PB"'),
+            ("get 'Start P", 'get "Start PB"'),
+            ('get "Start PB"', 'get "Start PB"'),
+            ('get Motor_Run "Start P', 'get Motor_Run "Start PB"'),
+            ('how ~"Start P', 'how ~"Start PB"'),
+            ('how Motor_Run, "Start P', 'how Motor_Run, "Start PB"'),
+            ('how Motor_Run,"Start P', 'how Motor_Run,"Start PB"'),
+        ],
+    )
+    def test_a_prefix_that_starts_with_a_quote_matches(
+        self, completer: ConsoleCompleter, text: str, line: str
+    ):
+        r = completer.complete(text, len(text), _spaced_provider)
+        assert r.candidates == ['"Start PB"']
+        assert self._accept(text, r, r.candidates[0]) == line
+
+    def test_a_name_that_needs_no_quotes_replaces_the_quote(self, completer: ConsoleCompleter):
+        text = 'get "Mot'
+        r = completer.complete(text, len(text), _spaced_provider)
+        assert r.candidates == ["Motor_Run"]
+        assert self._accept(text, r, r.candidates[0]) == "get Motor_Run"
+
+    def test_a_quoted_name_counts_as_one_argument(self, completer: ConsoleCompleter):
+        """The slot after a quoted name is the next one: force's value takes no candidates."""
+        r = completer.complete('force "Start PB" ', 17, _spaced_provider)
+        assert r.slot_kind == "freeform"
+        assert r.candidates == []
+
+    def test_an_expression_quotes_a_name_that_starts_with_a_digit(
+        self, completer: ConsoleCompleter
+    ):
+        """pyrung's expression parser reads a bare name only if it starts with a letter or _."""
+        r = completer.complete("how 2nd", 7, _spaced_provider)
+        assert r.candidates == ['"2ndPump"']
+        r = completer.complete("get 2nd", 7, _spaced_provider)
+        assert r.candidates == ["2ndPump"]
 
 
 # ---------------------------------------------------------------------------

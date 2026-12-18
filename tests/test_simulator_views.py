@@ -557,6 +557,54 @@ def test_restored_forces_banner_and_badges(simulator, ready):
     assert win._canvas.itemcget(badge[1], "state") == "hidden"
 
 
+def test_a_waiting_force_is_marked_apart_from_a_force_that_holds(simulator, ready):
+    from clicknick.views import sim_palette as P
+
+    win = simulator(ready)
+    ready.dap.unreached.add("Y001")
+    ready.sim.force("Y001", True)
+    ready.sim.force("X001", True)
+    ready.scheduler.run_ready()  # pyrung's answer marks the force before any frame
+    win._refresh_dynamic()
+    win._refresh_toolbar()
+    c = win._canvas
+
+    shackle, body = win._outputs["Y001"]["badge"]
+    assert c.itemcget(body, "state") == "normal"
+    assert (c.itemcget(body, "fill"), c.itemcget(body, "dash")) == (P.CARD_FACE, "2 2")
+    assert c.itemcget(shackle, "dash") == "2 2"
+    x0, y0, x1, y1 = c.coords(body)
+    middle = ((x0 + x1) / 2, (y0 + y1) / 2)
+    assert body in c.find_overlapping(*middle, *middle), "a click inside the padlock releases it"
+    _frame(ready)
+    win._refresh_dynamic()
+    win._refresh_toolbar()
+    assert c.itemcget(body, "dash") == "2 2", "the frame keeps the mark"
+    _, held = win._inputs["X001"]["badge"]
+    assert c.itemcget(held, "fill") != "" and c.itemcget(held, "dash") == ""
+    assert win._output_hint("Y001").startswith("Force waiting. No rung in the simulation uses Y001")
+    assert win._forces_btn.cget("text") == "Forces (1, 1 waiting)"
+    assert win._forces_tip().startswith("No rung in the simulation uses Y001 yet")
+    win._populate_forces_menu()
+    labels = [
+        win._forces_menu.entrycget(i, "label")
+        for i in range(win._forces_menu.index("end") + 1)
+        if win._forces_menu.type(i) == "command"
+    ]
+    assert labels[:2] == ["Release X001 = ON", "Release Y001 = ON   waiting"]
+
+    # A write brings a rung on Y001. The next frame shows the force holding it.
+    ready.dap.unreached.clear()
+    ready.dap.forces, ready.dap.waiting_forces = {"X001": True, "Y001": True}, {}
+    _frame(ready)
+    win._refresh_dynamic()
+    win._refresh_toolbar()
+    assert (c.itemcget(body, "fill"), c.itemcget(body, "dash")) == (P.FORCED, "")
+    assert win._output_hint("Y001").startswith("Forced.")
+    assert win._forces_btn.cget("text") == "Forces (2)"
+    assert win._forces_tip() == ""
+
+
 def test_simulator_without_cpu_shows_the_placeholder(simulator, ready):
     from clicknick.services.sim_hardware import build_panel_layout
 
@@ -702,6 +750,90 @@ def test_dataview_force_column(tk_root):
         assert COL_FORCE not in panel.sheet.MT.displayed_columns
     finally:
         panel.destroy()
+
+
+def test_dataview_marks_a_waiting_force_and_drops_the_mark_once_it_holds(tk_root):
+    from pyclickplc.addresses import normalize_address
+
+    from clicknick.views.dataview_editor.panel import COL_ADDRESS, COL_FORCE, DataviewPanel
+    from clicknick.views.sim_palette import FORCED_BG, MUTED
+
+    panel = DataviewPanel(tk_root, address_normalizer=normalize_address, on_force=lambda *_: None)
+    try:
+        panel.add_address("Y001")
+        panel.set_force_column_visible(True)
+        options = panel.sheet.MT.cell_options
+
+        panel.update_forces({"Y001": True}, {"Y001"})
+        assert panel.sheet.get_cell_data(0, COL_FORCE) == "1 (waiting)"
+        assert options[(0, COL_FORCE)]["note"]["note"].startswith("Force waiting. No rung")
+        highlight = options[(0, COL_FORCE)]["highlight"]
+        assert (highlight.bg, highlight.fg) == (None, MUTED)
+        assert "highlight" not in options.get((0, COL_ADDRESS), {}), "it holds nothing"
+        event = SimpleNamespace(column=COL_FORCE, row=0, value="0 (waiting)")
+        assert panel._validate_edit(event) == "0", "an edit ignores the mark"
+
+        panel.update_forces({"Y001": True}, ())
+        assert panel.sheet.get_cell_data(0, COL_FORCE) == "1"
+        assert "note" not in options[(0, COL_FORCE)]
+        assert options[(0, COL_FORCE)]["highlight"].bg == FORCED_BG
+        assert options[(0, COL_ADDRESS)]["highlight"].bg == FORCED_BG
+    finally:
+        panel.destroy()
+
+
+def _force_cell_readonly(panel, row_idx: int) -> bool:
+    from clicknick.views.dataview_editor.panel import COL_FORCE
+
+    return bool(panel.sheet.MT.cell_options.get((row_idx, COL_FORCE), {}).get("readonly"))
+
+
+def test_dataview_offers_no_force_on_a_system_point(tk_root):
+    """pyrung refuses every force on an SC or SD address, so its Force cell takes no edit."""
+    from pyclickplc.addresses import normalize_address
+
+    from clicknick.views.dataview_editor.panel import DataviewPanel
+
+    forced: list = []
+    panel = DataviewPanel(
+        tk_root,
+        address_normalizer=normalize_address,
+        on_force=lambda address, value: forced.append((address, value)),
+    )
+    try:
+        for address in ("SC50", "SD31", "Y001"):
+            panel.add_address(address)
+        panel.set_force_column_visible(True)
+        rows = {panel.rows[i].address: i for i in range(3)}
+        assert [_force_cell_readonly(panel, rows[a]) for a in ("SC50", "SD31", "Y001")] == [
+            True,
+            True,
+            False,
+        ]
+
+        panel._apply_force_edit(rows["SD31"], "7")
+        panel._apply_force_edit(rows["Y001"], "1")
+        assert forced == [("Y001", True)]
+
+        # A row whose address changes to a system point loses its force cell, and back.
+        panel.rows[rows["Y001"]].address = "SC1"
+        panel._update_row_display(rows["Y001"])
+        assert _force_cell_readonly(panel, rows["Y001"])
+        panel.rows[rows["Y001"]].address = "Y001"
+        panel._update_row_display(rows["Y001"])
+        assert not _force_cell_readonly(panel, rows["Y001"])
+    finally:
+        panel.destroy()
+
+
+def test_only_an_address_off_sc_and_sd_can_be_forced():
+    from clicknick.services.sim_state import can_force
+
+    assert not can_force("SC50")
+    assert not can_force("sd31")
+    assert can_force("Y001")
+    assert can_force("DS1")
+    assert can_force("Start_PB"), "a name is not a system point"
 
 
 def test_simulator_stays_open_with_start_when_turned_off(simulator, ready):
@@ -979,10 +1111,12 @@ def test_a_cut_link_gives_the_switch_back(simulator, ready):
     assert win._canvas.itemcget(info["cut"], "state") == "normal"
 
 
-def test_a_cut_that_waits_shows_no_cut_mark_and_says_what_it_waits_for(simulator, tmp_path):
+def test_a_cut_that_waits_shows_a_grey_cut_mark_and_says_what_it_waits_for(simulator, tmp_path):
+    from clicknick.views import sim_palette as P
+
     project = tmp_path / "project"
     project.mkdir()
-    # No rung names X003.
+    # No rung uses X003.
     harness = Harness(tmp_path, _ready_analysis(project, used=("X001", "X002", "Y001")))
     win = simulator(harness)
     _frame(harness)
@@ -990,14 +1124,32 @@ def test_a_cut_that_waits_shows_no_cut_mark_and_says_what_it_waits_for(simulator
     harness.sim.cut_link("X003")
     _frame(harness)
 
-    assert harness.sim.link_waits("X003")
+    assert harness.sim.waiting_links == {"X003": "feedback"}
     info = win._inputs["X003"]
-    assert win._canvas.itemcget(info["cut"], "state") == "hidden"
+    assert win._canvas.itemcget(info["cut"], "state") == "normal"
+    assert win._canvas.itemcget(info["cut"], "outline") == P.MUTED
     assert win._canvas.itemcget(info["track"], "state") == "normal"
     assert win._link_text("X003") == (
-        "No rung in the simulation names X003 yet. The cut applies once a rung names it and "
-        "you write the program to the simulation.\nRight-click for options."
+        "Cut waiting. No rung in the simulation uses X003 yet, so the cut does nothing. It "
+        "applies once the simulation runs a program that links X003.\n"
+        "Right-click for options."
     )
+
+    # With bench wiring off, the waiting ring hides, as the ring of a cut does.
+    harness.sim.set_bench_wiring(False)
+    _frame(harness)
+    assert harness.sim.waiting_links == {"X003": "feedback"}
+    assert win._canvas.itemcget(info["cut"], "state") == "hidden"
+    harness.sim.set_bench_wiring(True)
+    _frame(harness)
+    assert win._canvas.itemcget(info["cut"], "state") == "normal"
+
+    # Once the cut no longer waits, as after a write of a program that links X003, its mark
+    # takes the cut's own color.
+    harness.dap.waiting = {}
+    harness.dap.bench["X003"] = {"enable": None, "enabled": True}
+    _frame(harness)
+    assert win._canvas.itemcget(info["cut"], "outline") == P.LINK_CUT
 
 
 def test_link_menu_items_follow_the_link(simulator, ready, tk_root):
@@ -1040,10 +1192,14 @@ def test_save_link_to_project_writes_the_comment(simulator, ready):
 
 
 def test_a_link_with_no_response_shows_no_empty_brackets(simulator, ready):
-    from clicknick.services.sim_state import BenchLink
+    """The tooltip guards against a listed link with no response.
 
-    ready.sim.link("X002", BenchLink("Y001"))
+    pyrung cannot list such a row. Its console refuses a `link` line with no key, and its
+    ``Physical`` refuses a declared link with no response. The fake lists the row anyway.
+    """
     win = simulator(ready)
+    ready.dap.bench["X002"] = {"enable": "Y001", "enabled": True}
+    ready.dap.links_revision += 1
     _frame(ready)
 
     assert win._link_text("X002").startswith("Bench link: driven by Y001.\n")
@@ -1101,7 +1257,45 @@ def _menu_states(menu) -> dict[str, str]:
     }
 
 
-def test_a_point_that_no_rung_names_works_and_its_link_waits(
+@pytest.mark.parametrize(
+    ("tag", "words"),
+    [
+        ("Motor Run", ('"Motor Run"', '"Motor Run"')),
+        ("2ndPump", ("2ndPump", '"2ndPump"')),
+    ],
+)
+def test_the_analysis_menu_quotes_a_name_that_pyrung_cannot_read_bare(
+    simulator, ready, tk_root, monkeypatch, tag, words
+):
+    """Each entry of the menu puts the tag name in quotes when pyrung's console needs them.
+
+    The console reads ``why Motor Run`` as a question about the two tags ``Motor`` and ``Run``.
+    The ``how`` line reads an expression, and pyrung's expression parser refuses a bare name
+    that starts with a digit, such as ``2ndPump``. The ``why`` and ``simplified`` lines read
+    such a name bare.
+    """
+    from test_simulation_session import _name
+
+    word, target = words
+    _name(ready, "Y001", tag)
+    win = simulator(ready)
+    sent: list[str] = []
+    monkeypatch.setattr(win, "_run_in_console", sent.append)
+    menu = tk.Menu(tk_root, tearoff=0)
+    win._add_analysis_items(menu, "Y001", output=True)
+
+    for i in range(menu.index("end") + 1):
+        if menu.type(i) == "command":
+            menu.invoke(i)
+        elif menu.type(i) == "cascade":
+            how = menu.nametowidget(menu.entrycget(i, "menu"))
+            for j in range(how.index("end") + 1):
+                how.invoke(j)
+
+    assert sent == [f"why {word}", f"simplified {word}", f"how {target}", f"how ~{target}"]
+
+
+def test_a_point_that_no_rung_uses_works_and_its_link_waits(
     simulator, tmp_path, tk_root, monkeypatch
 ):
     from clicknick.services.sim_state import BenchLink
@@ -1109,7 +1303,7 @@ def test_a_point_that_no_rung_names_works_and_its_link_waits(
 
     project = tmp_path / "project"
     project.mkdir()
-    # No rung names X003 or DF1.
+    # No rung uses X003 or DF1.
     harness = Harness(tmp_path, _ready_analysis(project, used=("X001", "X002", "Y001")))
     harness.sim.link("X003", BenchLink("Y001", response=response(on_delay="1s")))
     win = simulator(harness)
@@ -1118,21 +1312,22 @@ def test_a_point_that_no_rung_names_works_and_its_link_waits(
     monkeypatch.setattr(win, "_show_action_error", errors.append)
     opened: list = []
     monkeypatch.setattr(win, "_open_link_dialog", lambda address, **kw: opened.append(address))
-    _frame(harness)  # the frame lists the tags that a rung names
-    assert harness.messages("error") == "", "pyrung refused the saved link, and it waits"
-    assert harness.sim.link_waits("X003")
+    _frame(harness)
+    assert harness.messages("error") == "", "pyrung keeps the saved link waiting"
+    assert harness.sim.waiting_links == {"X003": "feedback"}
 
-    # The point looks like any other.
+    # The point looks like any other, with a grey ring around its switch.
     texts = [i for i in c.find_withtag("in:X003") if c.type(i) == "text"]
     [label] = [i for i in texts if c.itemcget(i, "text") == "X003"]
     assert c.itemcget(label, "fill") == P.TEXT
     assert c.find_withtag("handle:X003"), "a link drag starts on it"
-    assert c.itemcget(win._inputs["X003"]["cut"], "state") == "hidden"
+    assert c.itemcget(win._inputs["X003"]["cut"], "state") == "normal"
+    assert c.itemcget(win._inputs["X003"]["cut"], "outline") == P.MUTED
     assert win._switch_text("X003") == (
         "Maintained switch: click to latch. Right-click to change.\n"
         "Drag its label onto an output to link them.\n"
-        "No rung in the simulation names X003 yet. The bench link applies once a rung names it "
-        "and you write the program to the simulation."
+        "Link waiting. No rung in the simulation uses X003 yet, so the bench link does nothing. "
+        "It applies once the simulation runs a program with a rung that uses X003."
     )
 
     # Its switch moves, and its analog entry takes a value.
@@ -1224,6 +1419,51 @@ def test_link_dialog_builds_bench_links(tk_root):
     finally:
         if dialog.winfo_exists():
             dialog.destroy()
+
+
+def test_link_dialog_says_why_its_link_waits(tk_root):
+    from clicknick.services.sim_state import BenchLink
+    from clicknick.views.sim_link_dialog import LinkDialog
+
+    note = "Link waiting. No rung in the simulation uses X003 yet."
+    dialog = LinkDialog(
+        tk_root, feedback="X003", analog=False, current=BenchLink("Y001", response=response(
+            on_delay="1s")), enables=[], on_ok=lambda _l: None, waiting=note,
+    )  # fmt: skip
+    try:
+        assert dialog._waiting_note is not None
+        assert dialog._waiting_note.cget("text") == note
+        assert dialog._waiting_note.winfo_manager() == "grid"
+    finally:
+        dialog.destroy()
+
+    dialog = LinkDialog(
+        tk_root, feedback="X002", analog=False, current=None, enables=[], on_ok=lambda _l: None
+    )
+    try:
+        assert dialog._waiting_note is None
+    finally:
+        dialog.destroy()
+
+
+def test_a_waiting_link_on_an_analog_input_says_so_beside_its_value(simulator, tmp_path):
+    from clicknick.services.sim_state import BenchLink
+
+    project = tmp_path / "project"
+    project.mkdir()
+    # No rung uses DF1.
+    harness = Harness(tmp_path, _ready_analysis(project, used=("X001", "X002", "Y001")))
+    win = simulator(harness)
+    _frame(harness)
+
+    harness.sim.link("DF1", BenchLink("Y001", response=response(ramp_on="1.0")))
+    _frame(harness)
+
+    assert harness.sim.waiting_links == {"DF1": "feedback"}
+    assert harness.sim.driving_link("DF1") is None
+    info = win._analog_in["DF1"]
+    assert win._canvas.itemcget(info["live"], "text") == "\N{LEFTWARDS ARROW} Y001 waiting"
+    assert str(info["entry"].cget("state")) == "normal", "the value stays the user's"
 
 
 def test_link_dialog_offers_pyrungs_kinds_for_the_input(tk_root):
@@ -1574,6 +1814,7 @@ def test_how_to_turn_off_negates_the_tag(simulator, ready, monkeypatch):
 def test_panel_actions_echo_into_the_console(simulator, ready):
     win = simulator(ready)
     ready.sim.toggle_switch("X001")
+    ready.scheduler.run_ready()  # the action worker posts the echo
     assert "# patch X001 true" in _output(win._console)
     ranges = win._console._output.tag_ranges("echo")
     assert ranges, "echo lines are styled apart from command output"
@@ -1942,7 +2183,7 @@ runner = PLC(logic, dt=0.010)
 """
 
 
-def test_a_slot_that_a_range_reaches_works_on_pyrung_and_its_link_waits(
+def test_a_slot_that_a_range_reaches_works_on_pyrung_and_its_link_runs(
     simulator, tmp_path, tk_root, monkeypatch, request
 ):
     """X005 is in ``pack_bits(X003..X010, DS1)``. pyrung reaches it, but no rung names it."""
@@ -1967,7 +2208,6 @@ def test_a_slot_that_a_range_reaches_works_on_pyrung_and_its_link_waits(
     sim, dap = harness.sim, harness.dap
     dap.frame()
     harness.scheduler.run_ready()
-    assert not sim.is_named("X005"), "pyrung does not know a slot that only a range reaches"
     sim.set_switch_position("run")
     harness.scheduler.run_ready()
 
@@ -1985,16 +2225,14 @@ def test_a_slot_that_a_range_reaches_works_on_pyrung_and_its_link_waits(
     assert dap.tag("DS1") == 12
     assert sim.forces == {"X006": True}
 
-    # A link on X005 waits, with no error box, and its tooltip says why.
+    # pyrung reaches X005 through the range, so a link on it runs and does not wait.
     sim.link("X005", BenchLink("Y001", response=response(on_delay="1s")), on_error=errors.append)
     harness.scheduler.run_ready()
     dap.frame()
     harness.scheduler.run_ready()
-    assert sim.link_waits("X005")
-    assert dap.bench_links() == {}
+    assert dap.bench_links() == {"X005": "Y001"}
+    assert sim.waiting_links == {}
+    assert sim.driving_link("X005") is not None
     assert errors == []
     assert harness.messages("error") == ""
-    assert win._switch_text("X005").endswith(
-        "No rung in the simulation names X005 yet. The bench link applies once a rung names it "
-        "and you write the program to the simulation."
-    )
+    assert "waiting" not in win._switch_text("X005")

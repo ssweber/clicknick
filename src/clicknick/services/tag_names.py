@@ -4,7 +4,8 @@ A workspace's program and its simulation name each address by the tag that pyrun
 from the workspace's ``nicknames.csv``. pyrung decides how it reads a nickname, such as
 whether it strips spaces and which rows it refuses. ClickNick does not copy those rules.
 It calls pyrung's own reader (``TagMap.from_nickname_file``) and maps addresses by the
-result. This module uses no tkinter and no store.
+result. ``name_word`` and ``expression_word`` write a tag name in a console line as pyrung
+reads it back. This module uses no tkinter and no store.
 """
 
 from __future__ import annotations
@@ -45,3 +46,44 @@ def system_tag_keys() -> frozenset[int]:
     return frozenset(
         get_addr_key(slot.memory_type, slot.address) for slot in TagMap({}).mapped_slots()
     )
+
+
+def _quoted(name: str) -> str:
+    quote = "'" if '"' in name else '"'
+    return f"{quote}{name}{quote}"
+
+
+def name_word(name: str) -> str:
+    """Return the tag name or CLICK address *name* as one word of a console line.
+
+    pyrung's console splits a line at every character for which ``str.isspace()`` is True,
+    unless the character is inside quotes. It reads a tag name in quotes as the name without
+    them. So a name that holds whitespace goes in quotes, and so does a name that starts with
+    a quote. pyrung's ``quote_name`` writes a name the same way. So a line that ClickNick
+    sends reads the same as the line that a pyrung recording writes.
+    """
+    if not name or (name[0] not in "'\"" and not any(ch.isspace() for ch in name)):
+        return name
+    return _quoted(name)
+
+
+#: The characters that put a name in quotes in an expression: the operators at which pyrung's
+#: expression parser ends a bare tag name, the brackets of an index, and the quotes.
+_EXPRESSION_STOPS = frozenset(",&|()=!<>~[]'\"")
+
+
+def expression_word(name: str) -> str:
+    """Return the tag name or CLICK address *name* as a tag in a console expression.
+
+    The ``how`` line reads its target with pyrung's expression parser. That parser reads a
+    bare tag name only if the name starts with a letter or ``_``. A bare name also ends at
+    whitespace and at an operator such as ``&`` or ``(``. A name that does not start with a
+    letter or ``_``, or that holds whitespace or an operator, goes in quotes, the same as in
+    :func:`name_word`. The parser reads a name in quotes as the name without them.
+    """
+    if not name or (
+        (name[0].isalpha() or name[0] == "_")
+        and not any(ch.isspace() or ch in _EXPRESSION_STOPS for ch in name)
+    ):
+        return name
+    return _quoted(name)

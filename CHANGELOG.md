@@ -8,6 +8,11 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- **The simulator does not force an SC or SD address.** The PLC writes these system points every scan, so the simulation refuses a force on one. 0.30.0 forced the writable ones. If the simulator saved such a force, it releases the force when the simulation starts, and a message names the address. The Data View's Force cell takes no entry on such a row. To set a writable system point for one scan, type a patch in the Console, such as `patch SD31 7`.
+- **A force on an address that no rung uses waits.** The force holds nothing until the simulation runs a program with a rung that uses the address. 0.30.0 held such a force at once, so the address and Modbus clients read the forced value. To give such an address a value, write it instead of forcing it. While a force waits, its padlock is a dashed outline and the Forces button counts it, as `Forces (2, 1 waiting)`. [More.](https://pyrung.com/clicknick/help/#simulator)
+
 ### Added
 
 - **Export the tags that a filter shows with `clicknick-cli tag export`.** `clicknick-cli tag export --file hmi.csv ^Hmi_ --flag public` writes the tags with a nickname that match the Address Editor's filter text to a nickname CSV, the same file as **File > Export to CSV**. `--flag` keeps the tags with that flag and may repeat, and `--regex` matches a pattern against the address, nickname and comment. The file holds your unsaved edits, and the reply says how many of the tags have them.
@@ -18,9 +23,16 @@
 - **A step puts its new rungs on the clipboard as it opens.** Select the rungs in CLICK and press <kbd>Ctrl</kbd>+<kbd>V</kbd>. The <kbd>Ctrl</kbd>+<kbd>C</kbd> check is still there if you want it. A step whose paste would erase a comment that ClickNick could not read still asks first.
 - **Copy is now Load rungs**, on the card and on the strip. It reads **Load rung** when the step pastes one rung. It puts the new rungs on the clipboard again, after you copied something else. It turns blue once the clipboard no longer holds them. "Copy" now means only <kbd>Ctrl</kbd>+<kbd>C</kbd> in CLICK. **Copy Diff** keeps its name.
 - **Save machine state's button is now Save and copy prompt.** It was Save and copy prompt for AI. The Bug prompt that it copies now calls the `.csv` "the machine's state". 0.30.0 called it "the machine's state at the stop".
+- **The Simulator marks a bench link that waits on its input.** A bench link waits while no rung uses its input or the address that drives it. While it waits, the input's switch has a grey dashed ring, and its tooltip says which address no rung uses yet. 0.30.0 named a waiting link in a notice after each write. That notice is gone.
+- **A bench link works on an input that a rung reaches through a range.** Link X005 when a rung has `pack_bits(X003..X010, DS1)`, and the link works at once. 0.30.0 kept such a link waiting until a rung named X005.
+- Updated libraries:
+  - pyrung 0.26.0 to 0.27.0. [Changelog](https://github.com/ssweber/pyrung/blob/v0.27.0/CHANGELOG.md)
 
 ### Fixed
 
+- **The Simulator's right-click Why and How work on a nickname that holds a space.** The line that the menu sends to the Console puts such a nickname in quotes, such as `why "Start PB"`. How also works on a nickname that starts with a digit, such as `2ndPump`. In 0.30.0 the Console read `Start PB` as the two tags `Start` and `PB`, and How refused `2ndPump`.
+- **Console autocomplete puts a nickname in quotes when the Console needs them.** Pick `Start PB` from the list, and the Console line reads `"Start PB"`. Autocomplete also finds a nickname after you type an opening quote. In 0.30.0 autocomplete inserted the nickname without quotes, and it offered nothing after a quote.
+- **RUN to STEP stops the simulation between scans.** When you move the Simulator's switch from RUN to STEP, the scan that is running finishes first. A CLICK does the same. In 0.30.0 the simulation could stop partway through a scan.
 - **Review Changes shows the nicknames from a Sync before CLICK saves.** After you Sync in the Address Editor, both panes draw the new nicknames at once. Earlier versions drew the nicknames of CLICK's last save until CLICK saved again, so a tag that you had just named showed as a bare address. From the workspace, the second pane also draws the Tags that you have not synced yet.
 - **ClickNick keeps your edits to the workspace's `src/plc` when CLICK's program and nicknames have not changed.** ClickNick builds the workspace each time it connects to a CLICK project, for example after you restart ClickNick, and after each save in CLICK. In 0.30.0 every such build replaced edited `src/plc` with the code generated from CLICK, after it backed up the edits to `backup/src/plc`. To get them back you had to restore the backup. Now the build leaves `src/plc` as it is when the code that it generates is the same as the last build's. When CLICK's program or nicknames have changed, for example after a Sync and a save, the build still backs up your edits and replaces them. **Reload from CLICK** always replaces them.
 

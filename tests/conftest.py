@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import itertools
 import os
 import time
@@ -88,6 +89,25 @@ def _real_local_app_data_is_untouched():
             "If it was open, rerun the tests.",
             pytrace=False,
         )
+
+
+@pytest.fixture()
+def tk_garbage_collected():
+    """Collect garbage only on the main thread while the test runs real pyrung.
+
+    A test that runs real pyrung starts DapService's reader thread. If Python collects a
+    ``tkinter.Variable`` on that thread, its ``__del__`` calls Tcl. With no mainloop running,
+    tkinter waits about a second for one before it raises, so about ten of them stall the
+    reader past the request timeout. This failed in CI on Python 3.14 only. The fixture
+    collects before the test, turns the collector off for the test and collects after it.
+    """
+    gc.collect()
+    gc.disable()
+    try:
+        yield
+    finally:
+        gc.enable()
+        gc.collect()
 
 
 @pytest.fixture(autouse=True)
