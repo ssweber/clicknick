@@ -6,8 +6,9 @@ All commands accept a pyrung tag name (preferred) or CLICK display address.
 
 from __future__ import annotations
 
+import re
 import warnings
-from dataclasses import fields, replace
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -26,7 +27,7 @@ from ..services.physical_response import (
 )
 from ..services.project_workspace import EXPORT_STAMP_NAME
 from ..services.system_nickname_service import stage_system_nickname_repairs
-from .dispatch import _resolve_identifier, save_command
+from .dispatch import _project_status, _resolve_identifier, save_command
 
 if TYPE_CHECKING:
     from ..data.address_store import AddressStore
@@ -679,8 +680,147 @@ def _cmd_apply(ctx: DispatchContext, parts: list[str]) -> str:
     return f"OK: {n_rows} tag{'s' if n_rows != 1 else ''} changed\n{_review(store)}"
 
 
+EXPORT_USAGE = "usage: tag export --file PATH [FILTER] [--flag FLAG]... [--regex PATTERN]"
+
+
+@dataclass(frozen=True)
+class _ExportArgs:
+    file: str
+    filter_text: str
+    flags: tuple[str, ...]
+    regex: re.Pattern[str] | None
+
+
+def _export_args(parts: list[str]) -> _ExportArgs:
+    """Read the words after ``tag export``. Raise ``ValueError`` that says what to change."""
+    file: str | None = None
+    flags: list[str] = []
+    pattern: str | None = None
+    words: list[str] = []
+    i = 0
+    while i < len(parts):
+        word = parts[i]
+        if word in ("--file", "--flag", "--regex"):
+            if i + 1 >= len(parts):
+                raise ValueError(f"{word} needs a value.\n{EXPORT_USAGE}")
+            value = parts[i + 1]
+            if word == "--flag":
+                flag = value.lower()
+                if flag not in _BOOL_FLAGS:
+                    raise ValueError(
+                        f"unknown flag {value!r} (expected one of: {', '.join(_BOOL_FLAGS)})"
+                    )
+                if flag not in flags:
+                    flags.append(flag)
+            elif word == "--file":
+                if file is not None:
+                    raise ValueError(f"--file is given twice. Give one file.\n{EXPORT_USAGE}")
+                file = value
+            else:
+                if pattern is not None:
+                    raise ValueError(f"--regex is given twice. Join the patterns.\n{EXPORT_USAGE}")
+                pattern = value
+            i += 2
+        elif word.startswith("--"):
+            option = word.split("=", 1)[0]
+            if "=" in word and option in ("--file", "--flag", "--regex"):
+                raise ValueError(
+                    f"Write {option} and its value as two words, such as {option} VALUE.\n"
+                    f"{EXPORT_USAGE}"
+                )
+            raise ValueError(f"unexpected option {word!r}\n{EXPORT_USAGE}")
+        else:
+            words.append(word)
+            i += 1
+    if file is None:
+        raise ValueError(f"--file is required. It names the CSV file to write.\n{EXPORT_USAGE}")
+    regex = None
+    if pattern is not None:
+        try:
+            regex = re.compile(pattern, re.IGNORECASE)
+        except re.error as exc:
+            raise ValueError(
+                f"--regex {pattern!r} is not a regular expression: {exc}. "
+                "Fix the pattern and run the command again."
+            ) from exc
+    return _ExportArgs(file, " ".join(words), tuple(flags), regex)
+
+
+def _cmd_export(ctx: DispatchContext, parts: list[str]) -> str:
+    """Write the tags that match the filter to a nickname CSV.
+
+    The filter text is the Address Editor's (``parse_text_filter``). ``--flag`` and
+    ``--regex`` narrow the rows further. The file is the one that File > Export to CSV
+    writes, from the Address Editor's current rows, unsaved edits included.
+    """
+    from ..data.data_source import CsvDataSource
+    from ..services.row_filter import parse_text_filter
+
+    args = _export_args(parts)
+    path = Path(args.file)
+    if not path.is_absolute():
+        raise ValueError(
+            f"--file {args.file!r} is a relative path. clicknick-cli turns it into a full path "
+            "before it sends the command, so a command that arrives like this did not come "
+            "from clicknick-cli. Give the full path."
+        )
+    assert ctx.store is not None
+    store = ctx.store
+
+    every_row = list(store.visible_state.values())
+    text_filter = parse_text_filter(args.filter_text, every_row, ctx.analysis)
+    if text_filter.needs_program:
+        status = _project_status(ctx)
+        raise ValueError(
+            f"The filter {text_filter.prefix}: reads the program, and the program analysis is "
+            f"not ready{f' ({status})' if status else ''}. Wait until the workspace is built, "
+            "then run the command again."
+        )
+
+    def kept(row) -> bool:
+        if not text_filter.matches(row):
+            return False
+        if args.regex is not None and not any(
+            args.regex.search(text) for text in (row.display_address, row.nickname, row.comment)
+        ):
+            return False
+        if args.flags:
+            meta = AnnotationService.decompose_comment(row.comment)[1]
+            if meta is None or not all(getattr(meta, flag) for flag in args.flags):
+                return False
+        return True
+
+    selected = [row for row in every_row if row.nickname and kept(row)]
+    if not selected:
+        raise ValueError(
+            "No tag with a nickname matches, so ClickNick wrote no file. "
+            "Loosen the filter, --flag or --regex and run the command again."
+        )
+
+    if not path.parent.is_dir():
+        raise ValueError(f"The folder {path.parent} does not exist. Create it, then run again.")
+    try:
+        count = CsvDataSource(str(path)).write_rows(selected)
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Could not write {path}: {exc}") from exc
+
+    unsaved = sum(1 for row in selected if store.is_dirty(row.addr_key))
+    noun = "tag" if count == 1 else "tags"
+    if count == 1:
+        edits = "It has unsaved edits." if unsaved else "It has no unsaved edits."
+    elif unsaved:
+        edits = f"{unsaved} of them have unsaved edits."
+    else:
+        edits = "None of them have unsaved edits."
+    reply = f"Wrote {count} {noun} to {path}. {edits}"
+    # The window shows this notice above the rows, when the analysis stopped at a rung it
+    # could not read: the list may then be incomplete.
+    return f"{reply}\nNOTE: {text_filter.notice}" if text_filter.notice else reply
+
+
 _SUBCOMMANDS = {
     "show": _cmd_show,
+    "export": _cmd_export,
     "repair-system-nicknames": _cmd_repair_system_nicknames,
     "upgrade-project": _cmd_upgrade_project,
     "apply": _cmd_apply,

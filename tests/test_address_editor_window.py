@@ -376,8 +376,6 @@ def test_double_clicking_a_nickname_with_children_shows_it_and_them_only(store) 
         **vars_,
     )
     panel._apply_filters = lambda: AddressPanel._apply_filters(panel)
-    panel._resolve_analysis_prefix = lambda p, a: AddressPanel._resolve_analysis_prefix(panel, p, a)
-    panel._program_notice = lambda p: AddressPanel._program_notice(panel, p)
     window = _window(store, panel)
 
     window._on_outline_select(

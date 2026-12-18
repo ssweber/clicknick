@@ -400,6 +400,11 @@ analysis:
 
 tags:
   tag show <tag>
+  tag export --file PATH [filter] [--flag FLAG]... [--regex PATTERN]
+                                      -> write the tags with a nickname that match to a nickname
+                                         CSV (the Address Editor's File > Export to CSV file).
+                                         filter is the Address Editor's filter text. A relative
+                                         PATH is from the folder you run clicknick-cli in.
   tag repair-system-nicknames         -> the same as Tools > Repairs > System Nicknames
   tag set-flag <tag> <flag>
   tag clear-flag <tag> <flag>
