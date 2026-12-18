@@ -93,15 +93,21 @@ def _real_local_app_data_is_untouched():
 
 @pytest.fixture()
 def tk_garbage_collected():
-    """Free the Tk objects that earlier tests left behind, on the main thread.
+    """Collect garbage only on the main thread while the test runs real pyrung.
 
     A test that runs real pyrung starts DapService's reader thread. If Python collects a
-    leftover ``tkinter.Variable`` on that thread, its ``__del__`` calls Tcl, and with no
-    mainloop running, tkinter waits about a second for one before it raises. A few dozen of
-    them stall the reader past the request timeout. Python 3.14's incremental collector made
-    this happen in CI.
+    ``tkinter.Variable`` on that thread, its ``__del__`` calls Tcl. With no mainloop running,
+    tkinter waits about a second for one before it raises, so about ten of them stall the
+    reader past the request timeout. This failed in CI on Python 3.14 only. The fixture
+    collects before the test, turns the collector off for the test and collects after it.
     """
     gc.collect()
+    gc.disable()
+    try:
+        yield
+    finally:
+        gc.enable()
+        gc.collect()
 
 
 @pytest.fixture(autouse=True)
