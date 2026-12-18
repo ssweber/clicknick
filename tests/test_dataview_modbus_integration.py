@@ -90,6 +90,12 @@ class FakeSheet:
     def delete_checkbox(self, row, col):
         return None
 
+    def readonly_cells(self, row, column, readonly=True):
+        return None
+
+    def note(self, row, column, note=None):
+        return None
+
     def delete_rows(self, rows, **kwargs):
         for row_idx in sorted(rows, reverse=True):
             if row_idx < len(self.data):

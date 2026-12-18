@@ -8,9 +8,11 @@ The Simulator window (with its console) and the Dataview editor observe the sess
 its methods. Neither of them owns the simulation.
 
 Two channels reach the simulated PLC. The session reads values over Modbus, exactly as from
-real hardware. Inputs (switches, analog values), mode, speed, stepping, forces and bench
-links go over DAP. pyclickplc's Modbus client refuses an X write. The Simulator's Modbus
-server accepts one, as a CLICK does, so a client outside ClickNick can change an input.
+real hardware. Inputs (switches, analog values), mode, speed, stepping, forces, bench links
+and program writes go to pyrung as console lines over DAP (``DapService.console``). Each
+panel action echoes the line that it sent. pyclickplc's Modbus client refuses an X write.
+The Simulator's Modbus server accepts one, as a CLICK does, so a client outside ClickNick can
+change an input.
 
 Every public method runs on the UI thread. Work that blocks runs on worker threads, and the
 results come back through ``scheduler.after(0, ...)``.
@@ -19,14 +21,13 @@ results come back through ``scheduler.after(0, ...)``.
 from __future__ import annotations
 
 import enum
-import operator
+import json
 import os
 import queue
-import re
 import threading
 import traceback
-from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol
@@ -39,7 +40,7 @@ from pyclickplc.addresses import (
     parse_address,
 )
 
-from .services.link_annotation import linked_feedbacks
+from .services.link_annotation import link_text, linked_feedbacks
 from .services.physical_response import (
     Response,
     response_from_dap,
@@ -47,7 +48,7 @@ from .services.physical_response import (
     response_label,
     response_tokens,
 )
-from .services.program_carry import CarryPlan, LinkTarget, address_of, plan_carry
+from .services.program_carry import CarryPlan, address_of, plan_carry
 from .services.sim_hardware import (
     MODULE_STATUS_PREFIX,
     PanelLayout,
@@ -71,10 +72,11 @@ from .services.sim_state import (
     settle_state_file,
     workspace_state_path,
 )
+from .services.tag_names import name_word, system_tag_keys
 
 if TYPE_CHECKING:
     from .services.analysis_service import AnalysisService, ProgramStop
-    from .services.dap_service import DapService
+    from .services.dap_service import DapService, ForceListing
     from .services.project_workspace import PlcSourceWatch
 
 PlcValue = bool | int | float | str
@@ -198,8 +200,8 @@ class WiredLink:
     active: bool = False
     pending: bool = False
     enabled: bool = True
-    #: True for a bench link that the simulation does not have yet, because no rung in the
-    #: simulation names its feedback or its enable (:func:`link_waits`).
+    #: True for a bench link or cut that pyrung keeps waiting, because no rung in the
+    #: simulation uses its feedback or its enable (:attr:`SimulationSession.waiting_links`).
     waiting: bool = False
 
     @property
@@ -350,19 +352,60 @@ def _default_snapshot_reader(path: Path) -> Mapping[str, PlcValue]:
     return read_plc_data(path)
 
 
-def _default_send_command(session_name: str, command: str) -> tuple[bool, str]:
-    from pyrung.live import send_command
-
-    return send_command(session_name, command)
-
-
 def _command_value(value: PlcValue) -> str:
-    """Return *value* as you type it in the console: ``true``, ``false`` or a number."""
+    """Return *value* as you type it in the console, so that pyrung reads the same value back.
+
+    A bool is ``true`` or ``false``. A float takes its short form, such as ``2`` or ``0.5``,
+    when that form reads back as the same number, and its full form otherwise. pyrung reads
+    ``2`` as an integer and stores it in a REAL tag as 2.0. Text goes in quotes, as pyrung's
+    console writes it, so that ``"5"`` stays text.
+    """
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, float):
-        return f"{value:g}"
-    return str(value)
+        short = f"{value:g}"
+        return short if float(short) == value else repr(value)
+    if isinstance(value, int):
+        return str(value)
+    quote = "'" if '"' in value else '"'
+    return f"{quote}{value}{quote}"
+
+
+def _patch_line(values: Mapping[str, PlcValue]) -> str:
+    """Return the console line that patches *values*, keyed by tag name or CLICK address."""
+    pairs = (f"{name_word(target)} {_command_value(value)}" for target, value in values.items())
+    return " ".join(["patch", *pairs])
+
+
+def _mode_line(mode: Literal["run", "stop"], patches: Mapping[str, PlcValue] | None = None) -> str:
+    """Return the console line that enters *mode* and patches *patches* before the first scan."""
+    if not patches:
+        return f"mode {mode}"
+    return f"mode {mode} {json.dumps({'patches': dict(patches)}, ensure_ascii=False)}"
+
+
+def _reload_line(plan: Mapping[str, Any]) -> str:
+    """Return the console line that writes the program with *plan* (``CarryPlan.as_dap()``).
+
+    pyrung reads a table that the line leaves out as an empty one. So the line names only the
+    tables that hold an entry, and ``reload {}`` is a reload with nothing to place.
+    """
+    tables = {key: table for key, table in plan.items() if table}
+    return f"reload {json.dumps(tables, ensure_ascii=False)}"
+
+
+def _link_line(feedback: str, enable: str | None, link: BenchLink) -> str:
+    """Return the console line that makes *link* on *feedback*, driven by *enable*.
+
+    *feedback* and *enable* are tag names or CLICK addresses. The console splits a line at
+    spaces. pyrung reads ``2 s`` and ``2s`` as the same time, so each response value loses
+    its spaces. An enable in quotes keeps its ``~`` before the quotes and its trigger after
+    them, as in ``~"Motor Run"`` and ``"Motor Run":2``.
+    """
+    if link.cut or enable is None:
+        return f"unlink {name_word(feedback)}"
+    keys = ["".join(token.split()) for token in response_tokens(link.response)]
+    return " ".join(["link", name_word(feedback), link_text(name_word(enable), link), *keys])
 
 
 def _unavailable(exc: BaseException) -> bool:
@@ -375,127 +418,77 @@ def _unavailable(exc: BaseException) -> bool:
     return isinstance(exc, DapUnavailableError)
 
 
-def link_waits(feedback: str, link: BenchLink, named: frozenset[str] | None) -> bool:
-    """Return True if *named* lacks the feedback or the enable of *link*.
-
-    *named* holds the addresses that a rung in the simulation names. pyrung links only those
-    addresses, so ClickNick keeps such a link and sends it once a rung names both ends. If
-    *named* is None, nobody knows what the rungs name yet, and no link waits.
-    """
-    if named is None:
-        return False
-    return feedback not in named or (link.enable is not None and link.enable not in named)
+#: pyrung's codes for a patch that it refused because no rung reaches any of its points.
+#: pyrung gives ``unknown`` when it knows none of the points, as in a program with no TagMap.
+_REACHED_NONE = frozenset({"unreached", "unknown"})
 
 
-def _named_addresses(
-    tags: Iterable[str], maps: tuple[Mapping[str, int], Mapping[int, str]]
-) -> frozenset[str]:
-    """Return the CLICK addresses of the pyrung tags in *tags*, mapped through *maps*."""
-    return frozenset(a for tag in tags if (a := address_of(tag, maps)) is not None)
+def _reached_none(exc: BaseException) -> bool:
+    """Return True if pyrung refused a patch only because no rung reaches any point in it."""
+    from .services.dap_service import DapRequestError
 
-
-def _waiting_text(waiting: Mapping[str, BenchLink]) -> str:
-    """Return the notice for the bench links in *waiting*, which a write left waiting."""
-    parts = []
-    for feedback in sorted(waiting):
-        link = waiting[feedback]
-        if link.cut:
-            parts.append(
-                f"The cut on {feedback} waits until a rung in the simulation names {feedback}."
-            )
-        else:
-            parts.append(
-                f"The bench link on {feedback} waits until a rung in the simulation names both "
-                f"{feedback} and {link.enable}."
-            )
-    return " ".join(parts)
-
-
-def _unknown_tag(reason: str) -> bool:
-    """Return True if pyrung refused a request because it does not know a tag in the request.
-
-    pyrung words this in more than one way, such as ``unknown tag: X001`` and
-    ``Unknown tag 'X001' (address X001 is not mapped to a tag)``. From pyrung PR #119
-    (after 0.18.0), pyrung refuses a link to an address that no rung uses with ``cannot link
-    X001: no rung uses X001, so the program has no tag for it``.
-    """
-    reason = reason.lower()
-    return "unknown tag" in reason or "no rung uses" in reason
-
-
-def _unresolved(reason: str, addresses: Iterable[str]) -> str | None:
-    """Return the address in *addresses* that *reason* names as an unknown tag, or None."""
-    if not _unknown_tag(reason):
-        return None
-    for address in addresses:
-        if re.search(rf"\b{re.escape(address)}\b", reason, re.IGNORECASE):
-            return address
-    return None
-
-
-def _send_patches(
-    send: Callable[[dict[str, PlcValue]], object], patches: Mapping[str, PlcValue]
-) -> None:
-    """Send *patches* with *send*, and leave out each address that pyrung cannot resolve.
-
-    pyrung refuses the whole request when it cannot resolve one address in it. The refusal
-    names that address as an unknown tag. This function then sends the request again without
-    that address. Each retry leaves out one more address, so the loop ends. Any other refusal
-    raises.
-
-    The caller keeps the values that this function leaves out, and sends them again with the
-    next patch. A left-out value applies with the first patch after pyrung can resolve its
-    address.
-    """
-    left = dict(patches)
-    while True:
-        try:
-            send(left)
-            return
-        except Exception as exc:
-            address = None if _unavailable(exc) else _unresolved(str(exc), left)
-            if address is None:
-                raise
-            del left[address]
+    return isinstance(exc, DapRequestError) and exc.code in _REACHED_NONE
 
 
 def _patch_inputs(dap: Any, patches: Mapping[str, PlcValue]) -> None:
-    """Patch *patches* into the simulation, and leave out each address that pyrung cannot resolve."""
-    _send_patches(dap.patch, patches)
+    """Patch *patches* into the simulation, keyed by tag name or CLICK address.
+
+    pyrung patches the points that a rung reaches and skips the rest. It refuses the patch
+    when no rung reaches any of its points. That refusal is not an error here. The caller
+    keeps every value, and the next patch sends the skipped ones again. When *patches* is
+    empty, this sends nothing.
+    """
+    if not patches:
+        return
+    try:
+        dap.console(_patch_line(patches))
+    except Exception as exc:
+        if not _reached_none(exc):
+            raise
 
 
-def _enter_run(dap: Any, patches: Mapping[str, PlcValue]) -> None:
+def _enter_run(
+    dap: Any, patches: Mapping[str, PlcValue], echo: Callable[[str], object] | None = None
+) -> None:
     """Switch the simulation to RUN with *patches*.
 
-    Leave out each address that pyrung cannot resolve, so that the switch to RUN goes through.
+    pyrung skips each point that no rung reaches. If no rung reaches any of them, it refuses
+    the whole line, and this sends a plain ``mode run`` instead. *echo*, if given, receives
+    each line just before it is sent.
     """
-    _send_patches(lambda left: dap.set_mode("run", patches=left), patches)
+    line = _mode_line("run", patches)
+    if echo is not None:
+        echo(line)
+    try:
+        dap.console(line)
+    except Exception as exc:
+        if not patches or not _reached_none(exc):
+            raise
+    else:
+        return
+    line = _mode_line("run")
+    if echo is not None:
+        echo(line)
+    dap.console(line)
+
+
+def _force_line(target: str, value: PlcValue) -> str:
+    """Return the console line that forces *target* (a tag name or CLICK address) to *value*."""
+    return f"force {name_word(target)} {_command_value(value)}"
+
+
+def _continue(dap: Any) -> None:
+    """Start continuous scanning.
+
+    Nothing waits for pyrung's answer. pyrung refuses ``continue`` only when it already
+    runs, and the user should see nothing then.
+    """
+    dap.console("continue", wait=False)
 
 
 def _send_link(dap: Any, feedback: str, link: BenchLink) -> None:
-    """Send one bench link to the simulation, either a cut or a link with its response."""
-    if link.cut:
-        dap.unlink(feedback)
-        return
-    assert link.enable is not None
-    dap.link(feedback, link.enable, trigger=link.trigger, response=link.response)
-
-
-def _restore_bench(dap: Any, feedbacks: Iterable[str]) -> None:
-    """Restore the program's own wiring on each of *feedbacks* that has a bench row.
-
-    A bench row is a bench link or cut that the simulation lists. *feedbacks* are tag names, as
-    the simulation lists them. A feedback with no bench row is left alone, because pyrung
-    refuses to restore it.
-    """
-    wanted = set(feedbacks)
-    listed = {
-        str(row.get("feedback", ""))
-        for row in dap.list_links().get("links") or ()
-        if isinstance(row, Mapping) and row.get("source") == "bench"
-    }
-    for feedback in sorted(wanted & listed):
-        dap.restore_link(feedback)
+    """Send one bench link to the simulation by address, either a cut or a link with its response."""
+    dap.console(_link_line(feedback, link.enable, link))
 
 
 def _watch_source(project_dir: Path) -> PlcSourceWatch | None:
@@ -530,8 +523,6 @@ class _Listing:
     problems: tuple[str, ...] = ()
     #: Text saying what the write released, renamed or could not keep (``CarryPlan.written``).
     carried: str = ""
-    #: The bench links that the simulation does not have, because they wait (:func:`link_waits`).
-    waiting: Mapping[str, BenchLink] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -596,13 +587,11 @@ class SimulationSession:
         stops_reader: Callable[[Path], tuple[ProgramStop, ...]] = _default_stops_reader,
         run_background: Callable[[Callable[[], None], str], None] = _start_thread,
         run_serial: Callable[[Callable[[], None]], None] | None = None,
-        send_command: Callable[[str, str], tuple[bool, str]] = _default_send_command,
         app_data_root: Path | None = None,
         get_save_count: Callable[[], int] | None = None,
         get_workspace_dir: Callable[[], Path | None] = lambda: None,
         get_plc_name: Callable[[], str | None] = lambda: None,
     ) -> None:
-        self._send_command = send_command
         # How many times CLICK saved, to tell a save from a rebuild (Reload from CLICK, a Sync).
         self._get_save_count = get_save_count
         self._scheduler = scheduler
@@ -646,13 +635,6 @@ class SimulationSession:
         # The last read of src/plc that succeeded. A write does not read again while src/plc
         # still matches the snapshot that this read took.
         self._stops_reading: _StopsReading | None = None
-        # The addresses that a rung in the simulation names, read from its frames, and the tag
-        # list and names that they were read from. None until a frame lists the tags.
-        self._named: frozenset[str] | None = None
-        self._named_from: tuple[object, ...] | None = None
-        # The feedbacks of the bench links that the simulation refused or dropped because it
-        # does not know one of their tags. They wait like the links that link_waits names.
-        self._held: set[str] = set()
         self._program_dir: Path | None = None
         self._program_source: PlcSourceWatch | None = None
         self._source_changed = False
@@ -674,6 +656,10 @@ class SimulationSession:
         # write's listing and its reload. The session keeps the count, not the panel, so the
         # count stays right if the user closes the panel that sent a command.
         self._console_commands = 0
+        # The number of panel lines in flight that run scans (Step with a count, Run for).
+        # pyrung answers the requests on its DAP connection in order, so it answers nothing
+        # else until such a line ends. The Modbus info is not asked for meanwhile.
+        self._scanning = 0
         # The notice that a write or Restart was refused. It stays until one goes through.
         self._refusal: str | None = None
         # The token of a launch whose process died before _on_launched ran for it.
@@ -712,7 +698,6 @@ class SimulationSession:
         self._restore_pending = False
         self._restored_forces = 0
         self._notice: str | None = None
-        self._written_notice: str | None = None  # the notice that the last write showed
         self._pressed: set[str] = set()
         self._speed = 1.0
         self._desired_position: SwitchPosition = "stop"
@@ -721,7 +706,8 @@ class SimulationSession:
         # moves the switch or a write goes through.
         self._position_held = False
         self._forces_baseline: dict[str, PlcValue] | None = None
-        self._analog_queued: set[str] = set()
+        # Each analog input whose write waits in the queue, and how that write names it.
+        self._analog_queued: dict[str, str] = {}
         # The links (project and bench) as the simulation reports them. After a launch, the
         # bench links are applied again. Until that has happened, a listing only updates the
         # display and never overwrites what the user chose.
@@ -768,8 +754,22 @@ class SimulationSession:
         self._emit("message", text, level)
 
     def _echo(self, command: str) -> None:
-        """Show the console command for what the user just did, when it reaches the PLC."""
-        if self._dap is not None:
+        """Show the console line that ClickNick sends for what the user just did.
+
+        The action worker posts the echo when it reaches this call, so the Console pane shows
+        the lines in the order that pyrung gets them. Call it just before submitting the job
+        that sends *command*. A job that decides on the worker which lines to send posts their
+        echoes itself, through :meth:`_echo_for`. Nothing shows while the simulation is off,
+        because no line goes to it.
+        """
+        if self._dap is None:
+            return
+        token = self._token
+        self._run_serial(lambda: self._post(partial(self._echo_for, token, command)))
+
+    def _echo_for(self, token: int, command: str) -> None:
+        """Echo *command* if the simulation that it went to still runs."""
+        if token == self._token and self._dap is not None:
             self._emit("echo", command)
 
     def _cancel(self, after_id: Any | None) -> None:
@@ -779,15 +779,20 @@ class SimulationSession:
             except Exception:
                 pass
 
-    def _echo_settled(self, address: str) -> None:
-        """Echo an analog value once it stops changing. A dragged slider sends many values."""
+    def _echo_settled(self, address: str, target: str) -> None:
+        """Echo an analog value once it stops changing. A dragged slider sends many values.
+
+        *target* names *address* in the line, as :meth:`_target` returned it.
+        """
         self._cancel(self._analog_echo_ids.pop(address, None))
 
         def echo() -> None:
+            # The last line that set_analog sent holds this value, because each job sends the
+            # newest value.
             self._analog_echo_ids.pop(address, None)
             value = self._state.analog.get(address)
             if value is not None:
-                self._echo(f"patch {self.to_tag(address)} {_command_value(value)}")
+                self._echo(_patch_line({target: value}))
 
         self._analog_echo_ids[address] = self._scheduler.after(ECHO_SETTLE_MS, echo)
 
@@ -840,6 +845,24 @@ class SimulationSession:
                 self._post(lambda: self._report_action_error(token, text, undo))
 
         self._run_serial(run)
+
+    def _send(
+        self,
+        dap: Any,
+        line: str,
+        what: str,
+        on_error: Callable[[str], None] | None = None,
+        *,
+        timeout: float | None = 10.0,
+        wait: bool = True,
+    ) -> None:
+        """Send the console *line* on the action worker, and echo it.
+
+        A refusal is reported and undone as :meth:`_submit` does. With *wait* False, nothing
+        sees pyrung's answer.
+        """
+        self._echo(line)
+        self._submit(lambda: dap.console(line, timeout=timeout, wait=wait), what, on_error)
 
     # ------------------------------------------------------------------
     # Read-only state
@@ -964,6 +987,22 @@ class SimulationSession:
         return dict(self._state.forces)
 
     @property
+    def waiting_forces(self) -> frozenset[str]:
+        """Return the CLICK addresses whose force waits for a rung.
+
+        No rung in the simulation uses such an address, so its force holds nothing. pyrung
+        applies the force once the simulation runs a program with a rung that uses the
+        address. Each address is also in :attr:`forces`, so a force that the user released
+        before pyrung answers is not listed. ``DapService.waiting_forces`` holds pyrung's
+        table, from its frames and its answers.
+        """
+        dap = self._dap
+        if dap is None:
+            return frozenset()
+        forces = self._state.forces
+        return frozenset(a for a in self._addressed(dap.waiting_forces) if a in forces)
+
+    @property
     def pending(self) -> dict[str, PlcValue]:
         """Return the writes that wait for the next scan, by CLICK address."""
         if self._dap is None:
@@ -1068,78 +1107,51 @@ class SimulationSession:
     def links(self) -> tuple[WiredLink, ...]:
         """Return every link as the simulation reports it, or the bench changes while it is off.
 
-        While the simulation runs, the bench links that wait (:meth:`link_waits`) follow the
-        simulation's own links. A link that waits takes the place of a bench row that the
-        simulation still lists for the same feedback, so each feedback has one bench row.
-        ClickNick asks the simulation to drop that row (:meth:`_change_links`), and the next
-        listing no longer has it.
+        While the simulation runs, the rows are pyrung's link listing. A bench row is marked
+        ``waiting`` while pyrung's latest word lists its feedback in
+        ``DapService.waiting_links``, so the mark follows a frame or an answer that came after
+        the listing.
         """
         rows = self._link_rows
-        own = tuple(
-            WiredLink(
-                address,
-                link.enable,
-                "bench",
-                link.trigger,
-                link.response,
-                enabled=link.enabled,
-                waiting=waits,
-            )  # fmt: skip
-            for address, link in self._state.links.items()
-            if (waits := self._waits(address, link)) or rows is None
-        )
+        waiting = self._waiting_ends()
         if rows is None:
-            return own
-        waiting = {row.feedback for row in own}
-        return (
-            tuple(row for row in rows if row.source != "bench" or row.feedback not in waiting) + own
+            return tuple(
+                WiredLink(
+                    address,
+                    link.enable,
+                    "bench",
+                    link.trigger,
+                    link.response,
+                    enabled=link.enabled,
+                    waiting=address in waiting,
+                )  # fmt: skip
+                for address, link in self._state.links.items()
+            )
+        return tuple(
+            replace(row, waiting=row.source == "bench" and row.feedback in waiting) for row in rows
         )
 
     @property
-    def named_addresses(self) -> frozenset[str] | None:
-        """The CLICK addresses that a rung in the simulation names, or None while unknown.
+    def waiting_links(self) -> dict[str, str]:
+        """Return the bench links and cuts that wait for a rung, by feedback address.
 
-        These are the tags that pyrung knows, as its frames list them. pyrung refuses a bench
-        link on any other address. A slot that a rung reaches only through a range, such as
-        X005 in ``pack_bits(X003..X010, DS1)``, is not in the set. The set is None while the
-        simulation is off, from a launch until its first frame, and from a write until the
-        frame after it.
+        No rung in the simulation uses the feedback or the enable of such a link, so it does
+        nothing. pyrung applies a bench link once the simulation runs a program with rungs that
+        use both ends. It applies a cut once the simulation runs a program that links the
+        feedback. Each value says which end no rung uses: ``feedback``, ``enable`` or ``both``.
+        Each address is also in :attr:`bench_links`, so a link that the user removed before
+        pyrung answers is not listed. ``DapService.waiting_links`` holds pyrung's table, from
+        its frames and its answers.
         """
-        return self._named
+        chosen = self._state.links
+        return {a: end for a, end in self._waiting_ends().items() if a in chosen}
 
-    def is_named(self, address: str) -> bool:
-        """Return True if a rung in the simulation names *address*, or if nobody knows yet."""
-        named = self._named
-        return named is None or address in named
-
-    def link_waits(self, feedback: str) -> bool:
-        """Return True if the bench link on *feedback* waits for a rung to name its ends."""
-        link = self._state.links.get(feedback)
-        return link is not None and self._waits(feedback, link)
-
-    def _waits(self, feedback: str, link: BenchLink) -> bool:
-        """Return True if ClickNick holds *link* back, because the simulation would refuse it."""
-        return feedback in self._held or link_waits(feedback, link, self._named)
-
-    def _read_named(self) -> frozenset[str] | None:
-        """Return the addresses of the tags that the simulation's latest frame listed."""
+    def _waiting_ends(self) -> dict[str, str]:
+        """Return the end that waits of each link in pyrung's table, by feedback address."""
         dap = self._dap
-        tags = None if dap is None else dap.program_tags
-        if tags is None:
-            self._named_from = None
-            return None
-        maps = self._tag_maps()
-        # A frame can arrive every scan. Map the tags again only when the list or the names
-        # changed. DapService replaces its list only when the tags change.
-        source = (tags, *maps)
-        if self._named_from is not None and all(map(operator.is_, self._named_from, source)):
-            return self._named
-        self._named_from = source
-        return _named_addresses(tags, maps)
-
-    def _refresh_named(self) -> None:
-        """Read the named addresses from the simulation's latest frame."""
-        self._named = self._read_named()
+        if dap is None:
+            return {}
+        return self._addressed({key: entry.end for key, entry in dap.waiting_links.items()})
 
     def driving_link(self, address: str) -> WiredLink | None:
         """Return the link that drives *address* right now, or None. A cut drives nothing."""
@@ -1182,6 +1194,32 @@ class SimulationSession:
             return address
         tag = self._tag_maps()[1].get(get_addr_key(*parse_address(normalized)))
         return tag or normalized
+
+    def _target(self, address: str) -> str:
+        """Return how a console line that ClickNick sends names the CLICK *address*.
+
+        The line uses the running program's tag name when the latest frame lists that name
+        (``program_tags``), and the name of pyrung's system tag on an SC or SD address that
+        has one. It uses the address otherwise. pyrung refuses a name that no rung names,
+        even when the TagMap maps it, but it accepts the address of that name. The name is
+        returned without quotes. A line puts it in quotes when it holds whitespace
+        (:func:`name_word`). A ``mode run`` line keys its JSON by the bare name.
+        """
+        tag = self.to_tag(address)
+        normalized = normalize_address(address)
+        if normalized is None:
+            return address
+        if get_addr_key(*parse_address(normalized)) in system_tag_keys():
+            return tag
+        dap = self._dap
+        tags = None if dap is None else dap.program_tags
+        if tags is not None and tag in tags:
+            return tag
+        return normalized
+
+    def _targets(self, values: Mapping[str, PlcValue]) -> dict[str, PlcValue]:
+        """Return *values* keyed by :meth:`_target` instead of CLICK address."""
+        return {self._target(address): value for address, value in values.items()}
 
     def link_countdown(self, address: str) -> int | None:
         """Return the simulated ms before the link that drives *address* flips it.
@@ -1602,9 +1640,6 @@ class SimulationSession:
         self._program_names = None
         self._program_stops = ()
         self._stops_reading = None
-        self._named = None
-        self._named_from = None
-        self._held.clear()
         self._program_dir = None
         self._program_source = None
         self._source_changed = False
@@ -1877,13 +1912,10 @@ class SimulationSession:
     def _drop_failed_links(self, token: int, failed: list[tuple[str, str]]) -> None:
         """Remove the bench links that the simulation refused, and say why.
 
-        A link that the simulation refused because it does not know one of its tags waits.
+        pyrung keeps a link that no rung uses yet, so a refusal means that the link is wrong.
         """
         if token != self._token:
             return
-        held = {address for address, reason in failed if _unknown_tag(reason)}
-        self._held |= held
-        failed = [(address, reason) for address, reason in failed if address not in held]
         links = dict(self._state.links)
         for address, _reason in failed:
             links.pop(address, None)
@@ -1896,9 +1928,14 @@ class SimulationSession:
             )
 
     def _wired(self, row: Mapping[str, Any]) -> WiredLink:
+        """Return a row of pyrung's link listing with CLICK addresses for its ends.
+
+        A row gives its feedback's CLICK address in ``address``. A row that waits gives its
+        enable as a CLICK address, and a row that runs gives it as a tag name.
+        """
         enable = row.get("enable")
         return WiredLink(
-            feedback=self.to_address(str(row.get("feedback", ""))),
+            feedback=self.to_address(str(row.get("address") or row.get("feedback", ""))),
             enable=None if row.get("cut") or enable is None else self.to_address(str(enable)),
             source="project" if row.get("source") == "project" else "bench",
             trigger=row.get("trigger"),
@@ -1928,16 +1965,13 @@ class SimulationSession:
             self._links_refetch = True
             self._emit("desired")
             return
-        # A bench link that pyrung lists no longer waits, even one that it refused before. The
-        # Console may have made it since.
-        self._held.difference_update(row.feedback for row in rows if row.source == "bench")
         if sync:
             self._links_synced = True
             revision = body.get("revision")
             self._links_revision_seen = revision if isinstance(revision, int) else None
         if self._links_synced:
             # Copy only the bench links between CLICK addresses. A link on a tag with no CLICK
-            # address is not one that the user chose.
+            # address is not one that the user chose. pyrung lists a link that waits too.
             adopted = {
                 row.feedback: BenchLink(row.enable, row.trigger, row.response, row.enabled)
                 for row in rows
@@ -1945,10 +1979,6 @@ class SimulationSession:
                 and normalize_address(row.feedback) == row.feedback
                 and (row.enable is None or normalize_address(row.enable) == row.enable)
             }
-            # The simulation does not list a link that waits, so keep it from the settings.
-            for address, link in self._state.links.items():
-                if address not in adopted and self._waits(address, link):
-                    adopted[address] = link
             bench = body.get("bench") is not False
             if adopted != dict(self._state.links) or bench != self._state.bench_wiring:
                 self._update_state(links=adopted, bench_wiring=bench)
@@ -1986,9 +2016,8 @@ class SimulationSession:
         reload moves the forces and links that pyrung already holds (:meth:`_write_program`).
         """
         forces = dict(self._state.forces)
-        # The simulation would refuse a link that waits, so it stays in the settings unsent.
-        # Until the first frame lists the tags, nothing waits, and every link goes.
-        links = {a: link for a, link in self._state.links.items() if not self._waits(a, link)}
+        # pyrung keeps a link that no rung uses yet, and lists it as waiting.
+        links = dict(self._state.links)
         bench_wiring = self._state.bench_wiring
         position = self._desired_position
         patches = self._input_patches()
@@ -2019,13 +2048,13 @@ class SimulationSession:
                 what = f"the bench link on {address}"
                 reason = refusal(what, partial(_send_link, dap, address, link))
                 if reason is None and not link.enabled:
-                    reason = refusal(what, partial(dap.set_links, enabled={address: False}))
+                    reason = refusal(what, partial(dap.console, f"links disable {address}"))
                 if reason is not None:
                     failed_links.append((address, reason))
             if failed_links:
                 self._post(lambda: self._drop_failed_links(token, failed_links))
             if not bench_wiring:
-                reason = refusal("bench wiring off", partial(dap.set_links, bench=False))
+                reason = refusal("bench wiring off", partial(dap.console, "links bench off"))
                 if reason is not None:
                     problems.append(
                         f"The simulation refused to stop applying bench links: {reason}."
@@ -2035,7 +2064,9 @@ class SimulationSession:
             failed = [
                 address
                 for address, value in forces.items()
-                if refusal(f"the force on {address}", partial(dap.force, address, value))
+                if refusal(
+                    f"the force on {address}", partial(dap.console, _force_line(address, value))
+                )
                 is not None
             ]
             if failed:
@@ -2043,7 +2074,8 @@ class SimulationSession:
             if position != "stop":
                 reason = refusal("the switch position", partial(_enter_run, dap, patches))
                 if reason is None and position == "run":
-                    reason = refusal("the switch position", dap.continue_)
+                    # Nothing waits for continue, so this sees no refusal of it.
+                    reason = refusal("the switch position", partial(_continue, dap))
                 if reason is not None:
                     problems.append(f"The simulation refused the switch position: {reason}.")
             if unanswered:
@@ -2066,12 +2098,19 @@ class SimulationSession:
         if dap is None:
             return
         token = self._token
+        if self._scanning:
+            # pyrung answers nothing until the scans end, so ask again later.
+            self._on_modbus_info(token, None)
+            return
 
         def job() -> None:
+            info: dict[str, Any] | None
             try:
                 info = dict(dap.modbus_info())
             except Exception as exc:
-                info = {"running": False, "error": str(exc)}
+                # A Step or Run for that started after this request keeps pyrung from
+                # answering it. That says nothing about the Modbus server.
+                info = None if self._scanning else {"running": False, "error": str(exc)}
             self._post(lambda: self._on_modbus_info(token, info))
 
         self._run_background(job, "sim-modbus-info")
@@ -2162,7 +2201,6 @@ class SimulationSession:
             # then, only redraw. Do not read the switch position or forces from this frame.
             self._emit("frame")
             return
-        self._refresh_named()
         if self._examine_build():  # Compare the build before the views read program_change.
             self._check_program()
         # Others can drive the simulation too, such as the Console or an agent through
@@ -2170,7 +2208,8 @@ class SimulationSession:
         # shows the result of the most recent command from anyone.
         if not self._position_held:
             self._desired_position = self.switch_position
-        self._adopt_forces(self._addressed(dap.forces))
+        # A force that waits for a rung is still the user's force, so it counts too.
+        self._adopt_forces(self._addressed({**dap.waiting_forces, **dap.forces}))
         revision = dap.links_revision
         if self._links_refetch or (self._links_synced and revision != self._links_revision_seen):
             self._links_refetch = False
@@ -2379,11 +2418,10 @@ class SimulationSession:
 
         After a write that went through, *listing* holds what pyrung placed on the new program.
         After a write that pyrung refused, it holds what pyrung had before the write. Both are
-        keyed by CLICK address. The bench links that wait join the ones that pyrung holds.
+        keyed by CLICK address, and both hold the forces and links that wait.
         """
         state = self._state
-        links = {**listing.waiting, **listing.links}
-        self._held = set(listing.waiting) - set(listing.links)
+        links = dict(listing.links)
         if (
             dict(listing.forces) != dict(state.forces)
             or links != dict(state.links)
@@ -2441,7 +2479,6 @@ class SimulationSession:
             )
         else:
             self._program_names = target.names
-            self._refresh_named()
             self._program_generation = target.generation
             self._program_saves = target.saves
             self._program_source = source
@@ -2451,17 +2488,6 @@ class SimulationSession:
                 self._emit("desired")
             if listing.carried:
                 self._set_notice(listing.carried)
-                self._written_notice = listing.carried
-            elif self._written_notice is not None and self._notice == self._written_notice:
-                # The notice of an earlier write may name a link that no longer waits. Name only
-                # the links that still wait, or clear the notice if none does.
-                text = _waiting_text(listing.waiting) if listing.waiting else None
-                if text is None:
-                    self._notice = None
-                    self._emit("desired")
-                elif text != self._notice:
-                    self._set_notice(text)
-                    self._written_notice = text
         # Read the links back with the tag names that apply after the write. In a reload,
         # pyrung drops a bench link that the new program declares with the same wiring, a
         # bench cut whose declared link is gone, and a bench link that does not fit the new
@@ -2551,48 +2577,52 @@ class SimulationSession:
 
     @staticmethod
     def _listing_as_set(
-        forced: Mapping[str, PlcValue],
+        forced: ForceListing,
         rows: Mapping[str, Mapping[str, Any]],
         bench_wiring: bool,
         names: tuple[Mapping[str, int], Mapping[int, str]],
-        waiting: Mapping[str, BenchLink],
     ) -> _Listing:
         """Return pyrung's listing keyed by CLICK address, with the names of the program it runs.
 
-        *waiting* holds the bench links that pyrung does not have, because they wait.
+        The forces and the links include the ones that wait for a rung. A row that waits gives
+        its feedback's address in ``address`` and its enable as a CLICK address.
         """
         forces: dict[str, PlcValue] = {}
-        for name, value in forced.items():
+        for key, value in forced.waiting.items():
+            address = normalize_address(key) or address_of(key, names)
+            if address is not None:
+                forces[address] = value
+        for name, value in forced.forces.items():
             address = address_of(name, names)
             if address is not None:
                 forces[address] = value
         links: dict[str, BenchLink] = {}
         for fb, row in rows.items():
-            address = address_of(fb, names)
+            address = normalize_address(str(row.get("address") or "")) or address_of(fb, names)
             enable = _link_enable(row)
-            enable_at = None if enable is None else address_of(enable, names)
+            enable_at = (
+                None if enable is None else address_of(enable, names) or normalize_address(enable)
+            )
             if address is not None and (enable is None or enable_at is not None):
                 links[address] = _bench_link(row, enable_at)
-        return _Listing(forces, links, bench_wiring, waiting=waiting)
+        return _Listing(forces, links, bench_wiring)
 
     def _write_program(self, how: Literal["keep", "stop"], *, echo: bool = True) -> None:
         """Reload the workspace's program in the running process, without a relaunch.
 
         This is one job on the action worker, and the Console waits for it. The job reads the
         forces and bench links that pyrung holds and plans where each one goes under the new
-        tag names (:func:`plan_carry`). It sends the plan with pyrung's planned reload. The
-        reload pauses the scan if it was running, keeps the mode, and moves each force and link
-        as planned. Then the job puts the switch position back, so the simulation scans as it
-        did before. The forces and links that pyrung reports it placed become the user's. If
-        pyrung refuses the reload, nothing changes in pyrung. The old program runs on, and
-        Restart is offered.
+        tag names (:func:`plan_carry`). It sends the plan as JSON in a ``reload`` console line,
+        and echoes that line when *echo* is set. The reload pauses the scan if it was running,
+        keeps the mode, and moves each force and link as planned. Then the job puts the switch
+        position back, so the simulation scans as it did before. The forces and links that
+        pyrung reports it placed become the user's. If pyrung refuses the reload, nothing
+        changes in pyrung. The old program runs on, and Restart is offered.
 
-        A bench link waits while no rung in the simulation names its feedback or its enable
-        (:meth:`link_waits`). After the reload, the job sends each link that waited, unless the
-        new program's tags have arrived and a rung there still does not name both ends. A link
-        that pyrung refuses because it does not know a tag waits on. When pyrung drops a link
-        or a force because the new program does not have its tag (reason ``gone``), the link
-        waits, and the job sends the force again by address.
+        pyrung keeps a force that waits for a rung on its address, and the plan leaves it out.
+        pyrung applies it if a rung of the new program uses the address. A force whose tag the
+        new program does not use waits at its address too. ``carried`` lists both kinds.
+        Bench links and cuts wait in the same way, on their feedback's address.
         """
         dap = self._dap
         if not self.is_ready or dap is None:
@@ -2628,7 +2658,6 @@ class SimulationSession:
             (dict(analysis.project_tag_to_addr_key), dict(analysis.project_addr_key_to_tag)),
             self._save_count(),
         )
-        waiting_before = {a: link for a, link in self._state.links.items() if self._waits(a, link)}
         analog = self._analog_channels()
         project_dir = self._program_dir
         position = self._desired_position
@@ -2637,8 +2666,6 @@ class SimulationSession:
         earlier = self._stops_reading
         self._writing = True
         self._message("Writing the program to the simulation...", "progress")
-        if echo:
-            self._echo("reload")
         self._emit("desired")
         # True once pyrung has answered the reload. A failure after that leaves the new program
         # running.
@@ -2666,7 +2693,7 @@ class SimulationSession:
                 return None
 
             try:
-                forced = dict(dap.list_forces())
+                forced = dap.list_forces()
                 listed = dict(dap.list_links())
             except Exception as exc:
                 text = str(exc)
@@ -2679,17 +2706,28 @@ class SimulationSession:
                 for row in listed.get("links") or ()
                 if isinstance(row, Mapping) and row.get("source") == "bench"
             }
-            enables = {name: _link_enable(row) for name, row in rows.items()}
+            # The plan covers only the links that run. pyrung keeps each waiting link on its
+            # feedback's address.
+            enables = {
+                name: _link_enable(row)
+                for name, row in rows.items()
+                if row.get("waiting") is not True
+            }
             declared = [
                 str(row.get("feedback", ""))
                 for row in listed.get("links") or ()
                 if isinstance(row, Mapping) and row.get("source") == "project" and row.get("active")
             ]
             linked = linked_feedbacks(project_dir / "csv")
-            plan = plan_carry(old, target.names, forced, enables, analog, declared, linked)
+            # The plan covers only the forces that hold. pyrung keeps each waiting force on its
+            # address.
+            plan = plan_carry(old, target.names, forced.forces, enables, analog, declared, linked)
             bench_wiring = listed.get("bench") is not False
+            line = _reload_line(plan.as_dap())
+            if echo:
+                self._post(partial(self._echo_for, token, line))
             try:
-                body = dap.planned_reload(plan.as_dap())
+                body = dap.console(line, timeout=60.0)
             except Exception as exc:
                 error = str(exc)
                 if _unavailable(exc):
@@ -2717,8 +2755,8 @@ class SimulationSession:
                 # The simulation refused, so nothing changed. It may have paused if it was
                 # running, so continue it if the switch is at RUN.
                 if position == "run":
-                    refusal("the switch position", dap.continue_)
-                listing = self._listing_as_set(forced, rows, bench_wiring, old, waiting_before)
+                    refusal("the switch position", partial(_continue, dap))
+                listing = self._listing_as_set(forced, rows, bench_wiring, old)
                 self._post(lambda: self._on_write_failed(token, error, listing))
                 return
             reloaded = True
@@ -2727,7 +2765,7 @@ class SimulationSession:
             if how == "stop":
                 # STOP -> RUN on the new program keeps retentive values and clears the rest.
                 # Forces stay too, because the launch set keepForcesOnRun.
-                reason = refusal("STOP", partial(dap.set_mode, "stop"))
+                reason = refusal("STOP", partial(dap.console, _mode_line("stop")))
                 if reason is None:
                     reason = refusal("the switch position", partial(_enter_run, dap, patches))
             elif position != "stop" and patches:
@@ -2735,98 +2773,46 @@ class SimulationSession:
                 # old name.
                 reason = refusal("the switch position", partial(_patch_inputs, dap, patches))
             if reason is None and position == "run":
-                reason = refusal("the switch position", dap.continue_)
+                reason = refusal("the switch position", partial(_continue, dap))
             if reason is not None:
                 problems.append(f"The simulation refused the switch position: {reason}.")
 
             carried = [e for e in body.get("carried") or () if isinstance(e, Mapping)]
             names = target.names
-            # Collect what pyrung placed, by CLICK address, as the user's forces and links.
+
+            def where(name: object) -> str | None:
+                """Return the CLICK address of *name*, a tag of the new program or an address.
+
+                pyrung names the ends of a force or a link that waits by CLICK address. That
+                address can have a nickname, so the new program's names do not hold it.
+                """
+                return address_of(str(name), names) or normalize_address(str(name))
+
+            # Take each force and link that pyrung placed or keeps waiting as the user's, keyed
+            # by CLICK address.
             forces: dict[str, PlcValue] = {}
             links: dict[str, BenchLink] = {}
             for entry in carried:
                 tag, to = str(entry.get("tag", "")), entry.get("to")
                 if to is None:
                     continue  # pyrung released or dropped this entry.
-                address = address_of(str(to), names)
+                kind = entry.get("kind")
+                # For an entry that waits, "to" can be a name that ClickNick's names do not
+                # hold. "new" then gives the address.
+                address = address_of(str(to), names) or where(entry.get("new") or "")
                 if address is None:
                     continue  # It has no CLICK address, so it is not the user's.
-                kind = entry.get("kind")
                 if kind == "force":
                     # Use pyrung's value. A force can change between the listing and the reload.
-                    forces[address] = entry["value"] if "value" in entry else forced.get(tag)
+                    forces[address] = entry["value"]
                 elif kind in ("link", "cut") and tag in rows:
                     enable = entry.get("enable")
-                    enable_at = None if enable is None else address_of(str(enable), names)
+                    enable_at = None if enable is None else where(enable)
                     if enable is None or enable_at is not None:
                         links[address] = _bench_link(rows[tag], enable_at)
-
-            def where(name: str) -> str | None:
-                """Return the address of *name* in the new program, else in the old one."""
-                return address_of(name, names) or address_of(name, old)
-
-            # pyrung drops an entry as "gone" when the new program does not have one of its
-            # tags. A link there waits. A force there goes again by address. If pyrung refuses
-            # that too, the notice reports the force as dropped.
-            waiting: dict[str, BenchLink] = {}
-            kept: set[tuple[str, str]] = set()
-            for entry in carried:
-                if entry.get("reason") != "gone":
-                    continue
-                tag, kind = str(entry.get("tag", "")), entry.get("kind")
-                if kind == "force":
-                    to = plan.forces.get(tag, tag)
-                    address = None if to is None else where(to)
-                    if address is None:
-                        continue
-                    value = entry["value"] if "value" in entry else forced.get(tag)
-                    if refusal(f"the force on {address}", partial(dap.force, address, value)):
-                        continue
-                    forces[address] = value
-                    kept.add(("force", tag))
-                elif kind in ("link", "cut") and tag in rows:
-                    moved = plan.links.get(tag, LinkTarget(tag, enables.get(tag)))
-                    if moved is None:
-                        continue  # The plan dropped the link.
-                    address = where(moved.feedback)
-                    enable_at = None if moved.enable is None else where(moved.enable)
-                    if address is not None and (moved.enable is None or enable_at is not None):
-                        waiting[address] = _bench_link(rows[tag], enable_at)
-                        kept.add(("link", tag))
-            # After the reload's answer, pyrung sends a frame that lists the new program's tags.
-            # If that frame has arrived, it says which links can go. If not, send each link,
-            # and a link that pyrung refuses for an unknown tag waits.
-            tags = dap.program_tags
-            named = None if tags is None else _named_addresses(tags, names)
-            for address, link in waiting_before.items():
-                if address in links or address in waiting:
-                    continue
-                if link_waits(address, link, named):
-                    waiting[address] = link
-                    continue
-                what = f"the bench link on {address}"
-                reason = refusal(what, partial(_send_link, dap, address, link))
-                if reason is None and not link.enabled:
-                    reason = refusal(what, partial(dap.set_links, enabled={address: False}))
-                if reason is None:
-                    links[address] = link
-                elif _unknown_tag(reason):
-                    waiting[address] = link
-                else:
-                    problems.append(f"Could not apply the bench link on {address}: {reason}.")
             if unanswered:
                 problems.append(f"The simulation did not answer for {', '.join(unanswered)}.")
-            written = plan.written(
-                e
-                for e in carried
-                if ("force" if e.get("kind") == "force" else "link", str(e.get("tag"))) not in kept
-            )
-            parked = {a: link for a, link in waiting.items() if a not in waiting_before}
-            if parked:
-                written = " ".join(part for part in (written, _waiting_text(parked)) if part)
-            listing = _Listing(
-                forces, links, bench_wiring, tuple(problems), written, waiting=waiting
-            )
+            listing = _Listing(forces, links, bench_wiring, tuple(problems), plan.written(carried))
             summary = str(body.get("result") or "")
             read = stops.result()
             self._post(lambda: self._on_written(token, summary, target, source, listing, read))
@@ -3012,9 +2998,12 @@ class SimulationSession:
 
         self._run_serial(job)
 
-    def _on_modbus_info(self, token: int, info: dict[str, Any]) -> None:
+    def _on_modbus_info(self, token: int, info: dict[str, Any] | None) -> None:
+        """Take the Modbus server's state, or keep the last one when *info* is None."""
         if token != self._token or self._dap is None:
             return
+        if info is None:
+            info = self._modbus_info
         changed = info != self._modbus_info
         self._modbus_info = info
         if self.modbus_available and self._modbus is None:
@@ -3046,12 +3035,18 @@ class SimulationSession:
         if self._watched.pop(id(owner), None) is not None:
             self._update_poll()
 
-    def _write(self, values: dict[str, PlcValue], what: str) -> None:
-        """Patch inputs over DAP. pyclickplc's client refuses an X write."""
+    def _write(self, values: dict[str, PlcValue], what: str, *, echo: bool = False) -> None:
+        """Patch inputs over DAP, and echo the line if *echo* is set.
+
+        The values go in a ``patch`` line, because pyclickplc's client refuses an X write.
+        """
         dap = self._dap
         if dap is None:
             return  # The values are applied when the simulation (re)starts or enters RUN.
-        self._submit(lambda: _patch_inputs(dap, values), what)
+        sent = self._targets(values)
+        if echo:
+            self._echo(_patch_line(sent))
+        self._submit(lambda: _patch_inputs(dap, sent), what)
 
     def set_modbus_port(self, port: int) -> None:
         """Move the simulation's Modbus server to *port*. This relaunches the simulation."""
@@ -3103,8 +3098,7 @@ class SimulationSession:
         else:
             switches.pop(address, None)
         self._update_state(switches=switches)
-        self._write({address: on}, f"Writing {address}")
-        self._echo(f"patch {self.to_tag(address)} {_command_value(on)}")
+        self._write({address: on}, f"Writing {address}", echo=True)
 
     def press_input(self, address: str) -> None:
         """Hold a Momentary switch down."""
@@ -3134,16 +3128,20 @@ class SimulationSession:
         analog = dict(self._state.analog)
         analog[address] = float(value)
         self._update_state(analog=analog)
-        self._echo_settled(address)
-        if self._dap is None or address in self._analog_queued:
+        # A write that waits in the queue sends this value under the name that it was queued
+        # with, so the echo names the point the same way.
+        queued = self._analog_queued.get(address)
+        target = queued or self._target(address)
+        self._echo_settled(address, target)
+        if self._dap is None or queued is not None:
             return
-        self._analog_queued.add(address)
+        self._analog_queued[address] = target
         dap = self._dap
 
         def job() -> None:
             # This runs later on the worker. Send the newest value, not the one that queued it.
-            self._analog_queued.discard(address)
-            _patch_inputs(dap, {address: self._state.analog.get(address, float(value))})
+            self._analog_queued.pop(address, None)
+            _patch_inputs(dap, {target: self._state.analog.get(address, float(value))})
 
         self._submit(job, f"Writing {address}")
 
@@ -3173,8 +3171,23 @@ class SimulationSession:
             if on_error is not None:
                 on_error(text)
 
-        self._submit(lambda: dap.force(address, value), f"Forcing {address}", undo)
-        self._echo(f"force {self.to_tag(address)} {_command_value(value)}")
+        line = _force_line(self._target(address), value)
+        token = self._token
+
+        def send() -> None:
+            body = dap.console(line)
+            if isinstance(body, Mapping) and "waiting" in body:
+                # The answer updated dap.waiting_forces. Redraw now, so that the panel does
+                # not show the old mark until the next frame.
+                self._post(partial(self._emit_for, token, "desired"))
+
+        self._echo(line)
+        self._submit(send, f"Forcing {address}", undo)
+
+    def _emit_for(self, token: int, kind: EventKind) -> None:
+        """Emit a *kind* event if the simulation that caused it still runs."""
+        if token == self._token:
+            self._emit(kind)
 
     def release_force(self, address: str) -> None:
         if address not in self._state.forces:
@@ -3184,18 +3197,15 @@ class SimulationSession:
         self._update_state(forces=forces)
         dap = self._dap
         if dap is not None:
-            self._submit(lambda: dap.unforce(address), f"Releasing {address}")
-            self._echo(f"unforce {self.to_tag(address)}")
+            line = f"unforce {name_word(self._target(address))}"
+            self._send(dap, line, f"Releasing {address}")
 
     def release_all_forces(self) -> None:
         self._restored_forces = 0
-        released = list(self._state.forces)
         self._update_state(forces={})
         dap = self._dap
         if dap is not None:
-            self._submit(dap.clear_forces, "Releasing all forces")
-            for address in released:
-                self._echo(f"unforce {self.to_tag(address)}")
+            self._send(dap, "clear_forces", "Releasing all forces")
 
     def dismiss_restored_forces(self) -> None:
         self._restored_forces = 0
@@ -3204,41 +3214,26 @@ class SimulationSession:
     def _change_links(
         self,
         links: dict[str, BenchLink],
-        job: Callable[[Any], object] | None,
+        job: Callable[[Any], object],
         what: str,
         on_error: Callable[[str], None] | None = None,
+        *,
+        echo: Sequence[str] = (),
     ) -> None:
         """Record the bench links the user chose, then make the simulation agree with them.
 
-        *job* sends the changes to links that do not wait. It is None when there is nothing
-        to send. A link that waits is not in the simulation. If the change makes a link wait,
-        or drops a link that waited, the simulation may still list a bench link or cut on that
-        feedback, such as the link that the waiting one replaces. ClickNick then restores the
-        program's own wiring there (:func:`_restore_bench`), before it sends *job*.
+        *job* sends the change. *echo* holds the console lines that *job* sends. They echo when
+        the worker sends them, in the order that pyrung gets them. If pyrung refuses a line,
+        the change is undone, and *on_error* gets pyrung's reason.
         """
         self._links_edits += 1
         previous = dict(self._state.links)
         changed = [a for a in previous.keys() | links.keys() if previous.get(a) != links.get(a)]
-        waited = {a for a in changed if a in previous and self._waits(a, previous[a])}
-        # A held link that the user only disables or enables is the same link, so it stays held.
-        self._held.difference_update(
-            a
-            for a in changed
-            if a not in links
-            or a not in previous
-            or replace(previous[a], enabled=True) != replace(links[a], enabled=True)
-        )
         self._update_state(links=links)
         dap = self._dap
         if dap is None:
             return  # The change is applied when the simulation (re)starts.
-        quiet = {
-            self.to_tag(a)
-            for a in changed
-            if (a in links and self._waits(a, links[a])) or (a not in links and a in waited)
-        }
-        if not quiet and job is None:
-            return
+        token = self._token
 
         def undo(text: str) -> None:
             # Undo only this change. Links chosen since then stay.
@@ -3253,66 +3248,36 @@ class SimulationSession:
                 on_error(text)
 
         def run() -> None:
-            if quiet:
-                _restore_bench(dap, quiet)
-            if job is not None:
-                job(dap)
+            for line in echo:
+                self._post(partial(self._echo_for, token, line))
+            job(dap)
+            # The answer may have changed dap.waiting_links. Redraw now, so that the panel
+            # does not show the old mark until the next frame.
+            self._post(partial(self._emit_for, token, "desired"))
 
         self._submit(run, what, undo)
 
     def _link_command(self, feedback: str, link: BenchLink) -> str:
-        """Return the console command that makes *link*, such as ``link X002 Y001 on_delay=2s``."""
-        from .services.link_annotation import link_text
-
-        fb = self.to_tag(feedback)
-        if link.cut:
-            return f"unlink {fb}"
-        assert link.enable is not None
-        return " ".join(
-            ["link", fb, link_text(self.to_tag(link.enable), link), *response_tokens(link.response)]
-        )
+        """Return the console line that makes *link*, such as ``link X002 Y001 on_delay=2s``."""
+        enable = None if link.enable is None else self._target(link.enable)
+        return _link_line(self._target(feedback), enable, link)
 
     def link(
         self, feedback: str, link: BenchLink, *, on_error: Callable[[str], None] | None = None
     ) -> None:
         """Wire *feedback* on the bench. If ``link.enable`` is None, cut it.
 
-        If no rung in the simulation names *feedback* or the enable, the link waits
-        (:meth:`link_waits`), and the link does not go to the simulation. ClickNick keeps the
-        link and sends it at the next write. Until the first frame lists the named tags, the
-        link goes to the simulation. If the simulation refuses it because it does not know a
-        tag, the link waits too, with no error. While the link waits, the simulation runs the
-        program's own wiring on *feedback*.
+        If no rung in the simulation uses *feedback* or the enable, pyrung keeps the link
+        waiting (:attr:`waiting_links`) and runs the program's own wiring on *feedback*. It
+        applies a bench link once the simulation runs a program with rungs that use both ends,
+        and a cut once the simulation runs a program that links *feedback*.
         """
         link = replace(link, enabled=True)
         links = dict(self._state.links)
         links[feedback] = link
         what = f"{'Cutting the link on' if link.cut else 'Linking'} {feedback}"
-        if link_waits(feedback, link, self._named):
-            self._change_links(links, None, what, on_error)
-            return
-        token = self._token
-        tag = self.to_tag(feedback)
-
-        def send(dap: Any) -> None:
-            try:
-                _send_link(dap, feedback, link)
-            except Exception as exc:
-                if _unavailable(exc) or not _unknown_tag(str(exc)):
-                    raise
-                # pyrung checks a link before it replaces anything, so the bench link or cut
-                # that this link was to replace still runs.
-                _restore_bench(dap, (tag,))
-                self._post(lambda: self._hold(token, feedback, link))
-
-        self._change_links(links, send, what, on_error)
-        self._echo(self._link_command(feedback, link))
-
-    def _hold(self, token: int, feedback: str, link: BenchLink) -> None:
-        """Let *link* wait, because the simulation refused it for a tag that it does not know."""
-        if token == self._token and self._state.links.get(feedback) == link:
-            self._held.add(feedback)
-            self._emit("desired")
+        line = self._link_command(feedback, link)
+        self._change_links(links, lambda dap: dap.console(line), what, on_error, echo=[line])
 
     def cut_link(self, feedback: str, *, on_error: Callable[[str], None] | None = None) -> None:
         """Cut the program's link on *feedback*, as if the sensor failed."""
@@ -3322,32 +3287,27 @@ class SimulationSession:
         """Drop the bench change on *feedback*, going back to what the program declares."""
         if feedback not in self._state.links:
             return
-        waits = self.link_waits(feedback)
         links = dict(self._state.links)
         links.pop(feedback)
+        line = f"restore {name_word(self._target(feedback))}"
         self._change_links(
-            links,
-            None if waits else lambda dap: dap.restore_link(feedback),
-            f"Restoring the link on {feedback}",
+            links, lambda dap: dap.console(line), f"Restoring the link on {feedback}", echo=[line]
         )
-        if not waits:
-            self._echo(f"restore {self.to_tag(feedback)}")
 
     def set_link_enabled(self, feedback: str, enabled: bool) -> None:
         """Set one bench change aside, or bring it back, without forgetting it."""
         link = self._state.links.get(feedback)
         if link is None or link.enabled == enabled:
             return
-        waits = self.link_waits(feedback)
         links = dict(self._state.links)
         links[feedback] = replace(link, enabled=enabled)
+        line = f"links {'enable' if enabled else 'disable'} {name_word(self._target(feedback))}"
         self._change_links(
             links,
-            None if waits else lambda dap: dap.set_links(enabled={feedback: enabled}),
+            lambda dap: dap.console(line),
             f"{'Enabling' if enabled else 'Disabling'} the bench link on {feedback}",
+            echo=[line],
         )
-        if not waits:
-            self._echo(f"links {'enable' if enabled else 'disable'} {self.to_tag(feedback)}")
 
     def set_bench_wiring(self, on: bool) -> None:
         """Apply the bench changes, or set all of them aside."""
@@ -3356,25 +3316,20 @@ class SimulationSession:
         self._update_state(bench_wiring=on)
         dap = self._dap
         if dap is not None:
-            self._submit(
-                lambda: dap.set_links(bench=on), f"Turning bench wiring {'on' if on else 'off'}"
-            )
-            self._echo(f"links bench {'on' if on else 'off'}")
+            state = "on" if on else "off"
+            self._send(dap, f"links bench {state}", f"Turning bench wiring {state}")
 
     def discard_bench_links(self) -> None:
         """Drop every bench change."""
         self._restored_links = 0
-        # The simulation does not have a link that waits. _change_links restores whatever the
-        # simulation still lists on such a feedback.
-        addresses = [a for a in self._state.links if not self.link_waits(a)]
+        # A restore line removes a link that waits too.
+        lines = [f"restore {name_word(self._target(a))}" for a in self._state.links]
 
         def job(dap: Any) -> None:
-            for address in addresses:
-                dap.restore_link(address)
+            for line in lines:
+                dap.console(line)
 
-        self._change_links({}, job, "Discarding bench links")
-        for address in addresses:
-            self._echo(f"restore {self.to_tag(address)}")
+        self._change_links({}, job, "Discarding bench links", echo=lines)
 
     def dismiss_restored_links(self) -> None:
         self._restored_links = 0
@@ -3426,34 +3381,52 @@ class SimulationSession:
         self._desired_position = position
         self._position_held = False
         if position == "stop":
-            self._submit(lambda: dap.set_mode("stop"), "Switching to STOP")
-            self._echo("mode stop")
+            self._send(dap, _mode_line("stop"), "Switching to STOP")
             return
         if current == "stop":
             # Forces are already in place (keepForcesOnRun). The switch and analog values go
             # with the transition, so scan 1 sees them.
-            patches = self._input_patches()
+            patches = self._targets(self._input_patches())
+            token = self._token
+
+            def echo(line: str) -> None:
+                self._post(partial(self._echo_for, token, line))
 
             def enter_run() -> None:
-                _enter_run(dap, patches)
+                # Only the worker knows whether pyrung refuses the patches and gets a plain
+                # "mode run" too. So it echoes each line of the change as it sends the line.
+                _enter_run(dap, patches, echo)
                 if position == "run":
-                    dap.continue_()
+                    echo("continue")
+                    _continue(dap)
 
             self._submit(enter_run, f"Switching to {SWITCH_LABELS[position]}")
-            self._echo("mode run")
-            if position == "run":
-                self._echo("continue")
         elif position == "run":
-            self._submit(dap.continue_, "Switching to RUN")
             self._echo("continue")
+            self._submit(partial(_continue, dap), "Switching to RUN")
         else:
-            self._submit(dap.pause, f"Switching to {SWITCH_LABELS['step']}")
-            self._echo("pause")
+            # The console's pause lets the running scan finish, so the PLC stops between
+            # scans, as a CLICK does. pyrung refuses it only when nothing runs, and the user
+            # should see nothing then.
+            label = f"Switching to {SWITCH_LABELS['step']}"
+            self._send(dap, "pause", label, wait=False)
 
-    def _send_live(self, command: str) -> None:
-        ok, text = self._send_command(self._session_name, command)
-        if not ok:
-            raise RuntimeError(text or command)
+    def _send_scans(self, dap: Any, line: str, what: str) -> None:
+        """Send a console line that runs scans, and wait for it with no time limit.
+
+        pyrung answers nothing else on the connection until the scans end, so the Modbus info
+        is not asked for meanwhile (:meth:`_poll_modbus_info`).
+        """
+
+        def job() -> None:
+            self._scanning += 1
+            try:
+                dap.console(line, timeout=None)
+            finally:
+                self._scanning -= 1
+
+        self._echo(line)
+        self._submit(job, what)
 
     def step(self, count: int = 1) -> None:
         """Advance *count* scans as fast as possible, then wait."""
@@ -3461,26 +3434,26 @@ class SimulationSession:
         if dap is None:
             return
         if count <= 1:
-            self._submit(dap.step_scan, "Stepping")
-            self._echo("step")
+            # Nothing waits for a single step, as for continue and pause.
+            self._send(dap, "step", "Stepping", wait=False)
         else:
-            self._submit(lambda: self._send_live(f"step {count}"), f"Stepping {count} scans")
-            self._echo(f"step {count}")
+            self._send_scans(dap, f"step {count}", f"Stepping {count} scans")
 
     def run_for(self, duration: str) -> None:
         """Scan for *duration* of simulated time (``"500ms"``, ``"2 s"``) or N scans."""
-        if self._dap is not None:
+        dap = self._dap
+        if dap is not None:
             text = duration.strip()
-            self._submit(lambda: self._send_live(f"run {text}"), f"Running for {text}")
-            self._echo(f"run {text}")
+            self._send_scans(dap, f"run {text}", f"Running for {text}")
 
     def set_speed(self, speed: float) -> None:
         """Run at *speed* x real time (0 = as fast as possible)."""
         self._speed = float(speed)
         dap = self._dap
         if dap is not None:
-            self._submit(lambda: dap.set_speed(speed), "Changing speed")
-            self._echo(f"speed {f'{speed:g}' if speed else 'max'}")
+            self._send(
+                dap, f"speed {_command_value(float(speed)) if speed else 'max'}", "Changing speed"
+            )
         self._emit("frame")
 
     # ------------------------------------------------------------------

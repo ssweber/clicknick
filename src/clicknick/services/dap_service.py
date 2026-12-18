@@ -3,6 +3,11 @@
 Manages a pyrung DAP adapter subprocess, handles the DAP wire protocol
 (Content-Length framing over stdin/stdout), correlates requests to responses,
 and dispatches events (pyrungScanFrame, stopped, etc.) via callbacks.
+
+Every change to the simulation's state goes to pyrung as a console line, in a DAP
+``evaluate`` request with the context ``"repl"`` (:meth:`DapService.console`). pyrung records
+such a line in a recording as the user could type it. Requests that only read stay
+structured requests.
 """
 
 from __future__ import annotations
@@ -12,15 +17,26 @@ import json
 import subprocess
 import threading
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .physical_response import Response, dap_arguments
+from pyclickplc.addresses import normalize_address
+
 from .project_workspace import NO_WINDOW, headless_python, project_environment
 
 
 class DapRequestError(RuntimeError):
-    """Raised when the adapter refuses a request or never answers it."""
+    """Raised when the adapter refuses a request or never answers it.
+
+    *code* is pyrung's refusal code, such as ``unreached`` or ``read only``, and *targets*
+    names the targets that the refusal is about. Both are empty when pyrung gives none.
+    """
+
+    def __init__(self, message: str, *, code: str = "", targets: tuple[str, ...] = ()) -> None:
+        super().__init__(message)
+        self.code = code
+        self.targets = targets
 
 
 class DapUnavailableError(DapRequestError):
@@ -63,6 +79,92 @@ def _coerce_string(value: str, tag_type: str) -> PlcValue:
     return value
 
 
+def _waiting_forces(entries: object) -> dict[str, PlcValue]:
+    """Return pyrung's waiting forces (``[{address, tag, value}]``) keyed by address.
+
+    A force whose tag has no address is keyed by its tag name. An entry with neither is
+    skipped.
+    """
+    found: dict[str, PlcValue] = {}
+    if not isinstance(entries, list):
+        return found
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            continue
+        key = entry.get("address") or entry.get("tag")
+        if key:
+            found[str(key)] = entry.get("value")
+    return found
+
+
+@dataclass(frozen=True)
+class WaitingLink:
+    """A bench link or cut that pyrung keeps until a rung uses its ends.
+
+    *feedback* is the tag name that pyrung gives the feedback, or its CLICK address when the
+    program has no tag there. *address* is the feedback's CLICK address, or None for a tag
+    with no address. *end* says which end no rung uses: ``feedback``, ``enable`` or ``both``.
+    """
+
+    feedback: str
+    address: str | None
+    end: str
+
+
+def _waiting_links(entries: object) -> dict[str, WaitingLink]:
+    """Return pyrung's waiting links (``[{feedback, address, end}]``) keyed by address.
+
+    A link whose feedback has no address is keyed by its feedback. An entry with neither is
+    skipped. Rows of pyrung's link listing are read too. Only the rows marked ``waiting``
+    count.
+    """
+    found: dict[str, WaitingLink] = {}
+    if not isinstance(entries, list):
+        return found
+    for entry in entries:
+        if not isinstance(entry, Mapping) or entry.get("waiting") is False:
+            continue
+        address = entry.get("address")
+        feedback = entry.get("feedback") or address
+        if not feedback:
+            continue
+        found[str(address or feedback)] = WaitingLink(
+            str(feedback), None if address is None else str(address), str(entry.get("end") or "")
+        )
+    return found
+
+
+def _console_words(arguments: dict[str, Any] | None) -> tuple[str, str]:
+    """Return the verb and the first target of the console line in an ``evaluate`` request.
+
+    The target loses the quotes that :func:`~clicknick.services.tag_names.name_word` put
+    around it. Either part is ``""`` if the line has none.
+    """
+    line = str((arguments or {}).get("expression", "")).strip()
+    verb, _, rest = line.partition(" ")
+    rest = rest.lstrip()
+    if rest[:1] in ("'", '"'):
+        target = rest[1:].partition(rest[0])[0]
+    else:
+        target = rest.split(None, 1)[0] if rest else ""
+    return verb, target
+
+
+@dataclass(frozen=True)
+class ForceListing:
+    """pyrung's force listing: the forces that hold, by tag, and the ones that wait.
+
+    *waiting* is keyed by CLICK address, or by tag name for a tag with no address.
+    """
+
+    forces: dict[str, PlcValue]
+    waiting: dict[str, PlcValue]
+
+
+#: The console verbs whose answers change the waiting forces or links, or the program's tags.
+_WATCHED_VERBS = frozenset({"reload", "link", "unlink", "restore"})
+
+
 class DapService:
     """Manages a pyrung DAP subprocess and provides a high-level API.
 
@@ -96,6 +198,12 @@ class DapService:
         self._seq = 0
         self._pending: dict[int, threading.Event] = {}
         self._responses: dict[int, dict[str, Any]] = {}
+        # The requests that run a ``reload``, ``link``, ``unlink`` or ``restore`` line, or ask
+        # for the link listing, with their verb and target. The reader thread reads the
+        # program's tags and the waiting links from the answers.
+        self._watched: dict[int, tuple[str, str]] = {}
+        # The process whose output the reader thread has read to the end, if any.
+        self._ended: Any = None
         self._state = SimState.IDLE
 
         self._tag_types: dict[str, str] = {}
@@ -112,6 +220,8 @@ class DapService:
         self._actual_speed: float | None = None
         self._source: dict[str, str] = {}
         self._forces: dict[str, PlcValue] = {}
+        self._waiting_forces: dict[str, PlcValue] = {}
+        self._waiting_links: dict[str, WaitingLink] = {}
         self._pending_patches: dict[str, PlcValue] = {}
         self._links_revision = 0
         self._links_pending: dict[str, int] = {}
@@ -139,7 +249,7 @@ class DapService:
         """The tag names that a rung of the running program names, as the latest frame lists them.
 
         pyrung accepts a link only between these tags. The set is None until the first frame,
-        and from a planned reload that went through until the frame after it.
+        and from a ``reload`` line that went through until the frame after it.
         """
         return self._program_tags
 
@@ -187,6 +297,29 @@ class DapService:
     def forces(self) -> dict[str, PlcValue]:
         """Return every active force from the latest frame, keyed as pyrung reports them."""
         return dict(self._forces)
+
+    @property
+    def waiting_forces(self) -> dict[str, PlcValue]:
+        """Return every force that waits for a rung, from the latest frame.
+
+        A force waits when no rung of the program uses its address. It holds nothing until a
+        reload brings a rung that uses the address. Each force is keyed by its CLICK address,
+        or by its tag name when the program gives the tag no address.
+        """
+        return dict(self._waiting_forces)
+
+    @property
+    def waiting_links(self) -> dict[str, WaitingLink]:
+        """Return every bench link and cut that waits for a rung, as pyrung last listed them.
+
+        A link waits when no rung of the program uses its feedback, its enable or both. It
+        does nothing until a reload brings rungs that use both ends. A cut waits until a
+        reload brings a program that links its feedback. Each link is keyed by its feedback's
+        CLICK address, or by its feedback's tag name when the tag has no address.
+        The frames, the link listing and the answers to ``link``, ``unlink``, ``restore`` and
+        ``reload`` lines update it, in the order that pyrung sent them.
+        """
+        return dict(self._waiting_links)
 
     @property
     def pending_patches(self) -> dict[str, PlcValue]:
@@ -263,7 +396,14 @@ class DapService:
     # Request / response helpers
     # ------------------------------------------------------------------
 
-    def _send_request(self, command: str, arguments: dict[str, Any] | None = None) -> int:
+    def _send_request(
+        self, command: str, arguments: dict[str, Any] | None = None, *, wait: bool = True
+    ) -> int:
+        """Send a request and return its sequence number.
+
+        With *wait*, the response is kept for :meth:`_wait_response`. Otherwise the reader
+        thread drops it.
+        """
         seq = self._next_seq()
         msg: dict[str, Any] = {
             "seq": seq,
@@ -272,13 +412,23 @@ class DapService:
         }
         if arguments:
             msg["arguments"] = arguments
-        event = threading.Event()
         with self._lock:
-            self._pending[seq] = event
+            if wait:
+                event = self._pending[seq] = threading.Event()
+                # _kill drops the process before it releases the waiting requests, so a
+                # request that registers after that release sees no process here.
+                if self._proc is None or self._ended is self._proc:
+                    event.set()  # No answer can come.
+            if command == "evaluate":
+                words = _console_words(arguments)
+                if words[0] in _WATCHED_VERBS:
+                    self._watched[seq] = words
+            elif command == "pyrungListLinks":
+                self._watched[seq] = (command, "")
         self._write_message(msg)
         return seq
 
-    def _wait_response(self, seq: int, timeout: float = 10.0) -> dict[str, Any] | None:
+    def _wait_response(self, seq: int, timeout: float | None = 10.0) -> dict[str, Any] | None:
         event = self._pending.get(seq)
         if event is None:
             return None
@@ -291,36 +441,126 @@ class DapService:
             return self._responses.pop(seq, None)
 
     def _send_and_wait(
-        self, command: str, arguments: dict[str, Any] | None = None, timeout: float = 10.0
+        self, command: str, arguments: dict[str, Any] | None = None, timeout: float | None = 10.0
     ) -> dict[str, Any] | None:
         seq = self._send_request(command, arguments)
         return self._wait_response(seq, timeout)
 
     def _request(
-        self, command: str, arguments: dict[str, Any] | None = None, timeout: float = 10.0
+        self, command: str, arguments: dict[str, Any] | None = None, timeout: float | None = 10.0
     ) -> dict[str, Any]:
-        """Send a request and return its body, raising DapRequestError on failure."""
+        """Send a request and return its body, raising DapRequestError on failure.
+
+        *timeout* is in seconds. None waits until pyrung answers or the process ends.
+        """
         if self._proc is None:
             raise DapUnavailableError("the simulation is not running")
         resp = self._send_and_wait(command, arguments, timeout)
         if resp is None:
             raise DapUnavailableError("the simulation did not answer")
         if not resp.get("success"):
-            raise DapRequestError(resp.get("message") or f"{command} failed")
+            body = resp.get("body")
+            body = body if isinstance(body, Mapping) else {}
+            targets = body.get("targets")
+            raise DapRequestError(
+                resp.get("message") or f"{command} failed",
+                code=str(body.get("code") or ""),
+                targets=tuple(str(t) for t in targets) if isinstance(targets, list) else (),
+            )
         return resp.get("body") or {}
 
     def _handle_response(self, msg: dict[str, Any]) -> None:
         request_seq = msg.get("request_seq")
         if request_seq is not None:
-            if msg.get("command") == "pyrungReload" and msg.get("success"):
+            with self._lock:
+                verb, target = self._watched.pop(request_seq, ("", ""))
+                event = self._pending.get(request_seq)
+                if event is not None:
+                    self._responses[request_seq] = msg
+            if verb == "reload" and msg.get("success"):
                 # The new program may know other tags. pyrung lists them in the frame that it
                 # sends after this response.
                 self._program_tags = None
-            with self._lock:
-                self._responses[request_seq] = msg
-                event = self._pending.get(request_seq)
+            if msg.get("success"):
+                body = msg.get("body")
+                if isinstance(body, Mapping):
+                    self._cache_answer_waiting(body, verb == "reload")
+                    self._cache_answer_links(body, verb, target)
             if event is not None:
                 event.set()
+
+    def _cache_answer_waiting(self, body: Mapping[str, Any], reload: bool) -> None:
+        """Take the waiting forces from an answer that lists all of them.
+
+        The answers to ``force``, ``unforce``, ``clear_forces`` and ``mode`` list every waiting
+        force in ``waitingForces``. The answer to ``pyrungListForces`` lists them in
+        ``waiting``. The answer to a reload has an entry in ``carried`` for each force that
+        waits after it. The reader thread calls this, so answers and frames update the waiting
+        forces in the order that pyrung sent them.
+        """
+        listed = body.get("waitingForces")
+        if not isinstance(listed, list):
+            listed = body.get("waiting")
+        if isinstance(listed, list):
+            self._waiting_forces = _waiting_forces(listed)
+            return
+        carried = body.get("carried")
+        if reload and isinstance(carried, list):
+            self._waiting_forces = _waiting_forces(
+                [
+                    {
+                        "address": entry.get("new"),
+                        "tag": entry.get("to"),
+                        "value": entry.get("value"),
+                    }
+                    for entry in carried
+                    if isinstance(entry, Mapping)
+                    and entry.get("kind") == "force"
+                    and entry.get("waiting")
+                    and not entry.get("dropped")
+                ]
+            )
+
+    def _cache_answer_links(self, body: Mapping[str, Any], verb: str, target: str) -> None:
+        """Take the waiting links from the answer to the request with *verb* and *target*.
+
+        The link listing and the answer to a reload list every link that waits. The answer
+        to a ``link`` or ``unlink`` line says whether the link on *target* waits. A ``restore``
+        line that went through leaves no link waiting on *target*.
+        """
+        if verb == "pyrungListLinks":
+            self._waiting_links = _waiting_links(body.get("links"))
+            return
+        carried = body.get("carried")
+        if verb == "reload" and isinstance(carried, list):
+            self._waiting_links = _waiting_links(
+                [
+                    {
+                        "feedback": entry.get("to"),
+                        "address": entry.get("new"),
+                        "end": entry.get("end"),
+                    }
+                    for entry in carried
+                    if isinstance(entry, Mapping)
+                    and entry.get("kind") in ("link", "cut")
+                    and entry.get("waiting")
+                    and not entry.get("dropped")
+                ]
+            )
+            return
+        if verb not in ("link", "unlink", "restore"):
+            return
+        named = {target, normalize_address(target)} - {None}
+        found = {
+            key: entry
+            for key, entry in self._waiting_links.items()
+            if named.isdisjoint((key, entry.feedback, entry.address))
+        }
+        if body.get("waiting") is True:
+            address = body.get("address")
+            address = None if address is None else str(address)
+            found[address or target] = WaitingLink(target, address, str(body.get("end") or ""))
+        self._waiting_links = found
 
     def _cache_tag_metadata(self, trace: dict[str, Any]) -> None:
         tag_types = trace.get("tagTypes")
@@ -381,6 +621,10 @@ class DapService:
         forces = trace.get("forces")
         if isinstance(forces, Mapping):
             self._forces = self._coerce_tag_values(forces)
+        waiting = body.get("waiting")
+        if isinstance(waiting, Mapping):
+            self._waiting_forces = _waiting_forces(waiting.get("forces"))
+            self._waiting_links = _waiting_links(waiting.get("links"))
         revision = body.get("linksRevision")
         if isinstance(revision, int) and not isinstance(revision, bool):
             self._links_revision = revision
@@ -469,9 +713,17 @@ class DapService:
     # ------------------------------------------------------------------
 
     def _reader_loop(self) -> None:
+        proc = self._proc
         while True:
             msg = self._read_message()
             if msg is None:
+                # No answer can come now. A request waits with no time limit while pyrung runs
+                # scans, so release every waiting request, and each one sent from now on.
+                with self._lock:
+                    self._ended = proc
+                    if proc is self._proc:
+                        for event in self._pending.values():
+                            event.set()
                 self._set_state(SimState.ERROR, None)
                 break
             msg_type = msg.get("type")
@@ -538,8 +790,8 @@ class DapService:
           clearing them.
 
         Autoreload stays off. If a program file changes while the simulation runs, after a
-        CLICK save or an edit, the simulation keeps the old program until you call
-        :meth:`planned_reload`.
+        CLICK save or an edit, the simulation keeps the old program until you send a
+        ``reload`` line with :meth:`console`.
         """
         if self._proc is not None:
             self.terminate()
@@ -619,51 +871,45 @@ class DapService:
         if self._proc is None:
             return
         try:
-            self._send_request("disconnect")
+            self._send_request("disconnect", wait=False)
         except OSError:
             pass
         self._kill()
         self._set_state(SimState.IDLE)
 
     # ------------------------------------------------------------------
-    # Execution control
+    # Console lines
     # ------------------------------------------------------------------
 
-    def continue_(self) -> None:
-        """Start or resume continuous scanning."""
-        self._send_request("continue", {"threadId": 1})
-        self._set_state(SimState.RUNNING)
-
-    def pause(self) -> None:
-        """Pause continuous scanning."""
-        self._send_request("pause", {"threadId": 1})
-
-    def step_scan(self) -> None:
-        """Advance one full scan cycle."""
-        self._send_request("pyrungStepScan")
-
-    def set_mode(
-        self,
-        mode: str,
-        patches: Mapping[str, PlcValue] | None = None,
-        forces: Mapping[str, PlcValue] | None = None,
+    def console(
+        self, line: str, *, timeout: float | None = 10.0, wait: bool = True
     ) -> dict[str, Any]:
-        """Switch the PLC between ``"run"`` and ``"stop"``.
+        """Run *line* as a console command in pyrung and return the answer's body.
 
-        Entering RUN resets non-retentive memory without scanning, then applies *forces* and
-        *patches*, so the first scan sees them. The executor stays paused. Call
-        :meth:`continue_` or :meth:`step_scan` to scan.
+        The line goes in an ``evaluate`` request with the context ``"repl"``, on the same
+        connection as every other request, so pyrung runs the lines in the order sent. The
+        body holds the console's text in ``result`` and the same fields as the answer to the
+        matching structured request, such as ``carried`` for ``reload``.
+
+        If pyrung refuses the line, nothing changes in pyrung, and this raises
+        :class:`DapRequestError` with pyrung's text. *timeout* is in seconds. None waits
+        until pyrung answers or the process ends. With *wait* False, this returns ``{}`` at
+        once and never sees the answer, so a refusal goes unseen.
+
+        pyrung sends no event when it starts to scan. So a ``continue`` line sets the state
+        to RUNNING once it is sent.
         """
-        arguments: dict[str, Any] = {"mode": mode}
-        if patches:
-            arguments["patches"] = dict(patches)
-        if forces:
-            arguments["forces"] = dict(forces)
-        return self._request("pyrungSetMode", arguments)
-
-    def set_speed(self, speed: float) -> dict[str, Any]:
-        """Pace scanning to *speed* x wall time (0 = as fast as possible)."""
-        return self._request("pyrungSetSpeed", {"speed": float(speed)})
+        if self._proc is None:
+            raise DapUnavailableError("the simulation is not running")
+        arguments = {"expression": line, "context": "repl"}
+        if wait:
+            body = self._request("evaluate", arguments, timeout)
+        else:
+            self._send_request("evaluate", arguments, wait=False)
+            body = {}
+        if _console_words(arguments)[0] == "continue":
+            self._set_state(SimState.RUNNING)
+        return body
 
     def modbus_info(self) -> dict[str, Any]:
         """Return the state of the session's Modbus server.
@@ -672,113 +918,14 @@ class DapService:
         """
         return self._request("pyrungModbusInfo", timeout=3.0)
 
-    # ------------------------------------------------------------------
-    # Force / patch
-    # ------------------------------------------------------------------
-
-    def force(self, tag: str, value: PlcValue) -> dict[str, Any]:
-        """Force a tag (or CLICK address) to a fixed value."""
-        return self._request("pyrungForce", {"tag": tag, "value": value})
-
-    def patch(self, patches: Mapping[str, PlcValue]) -> dict[str, Any]:
-        """Apply one-scan patches to one or more tags (or CLICK addresses).
-
-        Unlike :meth:`force`, a patch is not sticky. The next scan's logic may overwrite the
-        value.
-        """
-        if not patches:
-            return {}
-        return self._request("pyrungPatch", {"patches": dict(patches)})
-
-    def unforce(self, tag: str) -> dict[str, Any]:
-        """Remove a force from a tag (or CLICK address)."""
-        return self._request("pyrungUnforce", {"tag": tag})
-
-    def clear_forces(self) -> dict[str, Any]:
-        """Remove all active forces."""
-        return self._request("pyrungClearForces")
-
-    def list_forces(self) -> dict[str, PlcValue]:
-        """Return every active force, keyed by tag name. Raise if the simulation does not answer."""
-        return dict(self._request("pyrungListForces").get("forces") or {})
-
-    # ------------------------------------------------------------------
-    # Bench links
-    # ------------------------------------------------------------------
-
-    def link(
-        self,
-        feedback: str,
-        enable: str,
-        *,
-        trigger: int | str | None = None,
-        response: Response = (),
-    ) -> dict[str, Any]:
-        """Add or replace the bench link on *feedback*.
-
-        A bench link wires a feedback to its command. The program does not declare it, and
-        ClickNick saves it and applies it to each new simulation. *feedback* and *enable*
-        are tag names or CLICK addresses. *response* holds pyrung's response keys in the form
-        that a comment writes them, such as ``(("on_delay", "2s"),)``. Return
-        ``{text, command}``, where *command* is the equivalent console line.
-        """
-        arguments: dict[str, Any] = {"feedback": feedback, "enable": enable}
-        if trigger is not None:
-            arguments["trigger"] = trigger
-        arguments.update(dap_arguments(response))
-        return self._request("pyrungLink", arguments)
-
-    def unlink(self, feedback: str) -> dict[str, Any]:
-        """Cut the program's link on *feedback*, or remove its bench-only link."""
-        return self._request("pyrungUnlink", {"feedback": feedback})
-
-    def restore_link(self, feedback: str) -> dict[str, Any]:
-        """Drop the bench change on *feedback*, so it goes back to what the program declares."""
-        return self._request("pyrungRestoreLink", {"feedback": feedback})
-
-    def set_links(
-        self, *, bench: bool | None = None, enabled: Mapping[str, bool] | None = None
-    ) -> dict[str, Any]:
-        """Turn every bench change on or off with *bench*, or single ones with *enabled*.
-
-        *enabled* maps a feedback name to True or False.
-        """
-        arguments: dict[str, Any] = {}
-        if bench is not None:
-            arguments["bench"] = bench
-        if enabled:
-            arguments["enabled"] = dict(enabled)
-        return self._request("pyrungSetLinks", arguments)
+    def list_forces(self) -> ForceListing:
+        """Return every force, held or waiting. Raise if the simulation does not answer."""
+        body = self._request("pyrungListForces")
+        return ForceListing(dict(body.get("forces") or {}), _waiting_forces(body.get("waiting")))
 
     def list_links(self) -> dict[str, Any]:
         """Return the program's links and the bench changes as ``{bench, revision, links}``."""
         return self._request("pyrungListLinks")
-
-    # ------------------------------------------------------------------
-    # Reload
-    # ------------------------------------------------------------------
-
-    def planned_reload(self, plan: Mapping[str, Any]) -> dict[str, Any]:
-        """Load the program files again, placing forces and bench changes as *plan* says.
-
-        *plan* is ``{forces, links, declared}`` keyed by the running program's names
-        (``CarryPlan.as_dap``). Tag values, timers, counters and the mode stay. If the
-        simulation is scanning continuously, pyrung pauses it first. If pyrung refuses the
-        reload, nothing changes in pyrung. Return ``{result, carried}``. *result* is
-        pyrung's summary, and *carried* says what became of every force, bench change and
-        declared link.
-        """
-        try:
-            return self._request("pyrungReload", dict(plan), timeout=60.0)
-        except DapUnavailableError:
-            raise
-        except DapRequestError as exc:
-            if str(exc).startswith("Unsupported command"):
-                raise DapRequestError(
-                    "the installed pyrung is older than 0.16.0 and cannot write a program "
-                    "into a running simulation. Use Restart to run the new program"
-                ) from exc
-            raise
 
     # ------------------------------------------------------------------
     # Causal analysis

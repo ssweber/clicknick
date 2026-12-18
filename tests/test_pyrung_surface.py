@@ -47,6 +47,7 @@ USED_NAMES = {
         "PhysicalKey",
         "PhysicalKind",
         "Program",
+        "Real",
         "Timer",
         "branch",
         "calc",

@@ -10,7 +10,6 @@ from pyrung.click import TagMeta, format_tag_meta
 from clicknick.services.physical_response import (
     cli_option,
     cli_usage,
-    dap_arguments,
     kinds_for,
     meta_fields,
     meta_response,
@@ -88,14 +87,13 @@ def test_responses_pyrung_reads_alike_are_the_same():
     assert not same_response(response(ramp_on="x"), response(ramp_on="1"))
 
 
-def test_the_dap_fields_round_trip():
-    values = response(timed="200ms", maintained=True)
-    fields = dap_arguments(values)
-    assert fields == {"timed": "200ms", "maintained": True}
+def test_a_link_listing_row_reads_back_as_its_response():
     row = {key.dap_field: False if key.is_flag else None for key in PHYSICAL_KEYS.values()}
-    row.update(dap_arguments(response(approach_to="Oven_SP", approach_rate="0.3")))
-    assert row["approachTo"] == "Oven_SP"
+    row.update({"approachTo": "Oven_SP", "approachRate": "0.3"})
     assert response_from_dap(row) == response(approach_to="Oven_SP", approach_rate="0.3")
+    row = {key.dap_field: False if key.is_flag else None for key in PHYSICAL_KEYS.values()}
+    row.update({"timed": "200ms", "maintained": True})
+    assert response_from_dap(row) == response(timed="200ms", maintained=True)
 
 
 def test_labels_and_cli_options_come_from_the_keys():
@@ -107,26 +105,3 @@ def test_labels_and_cli_options_come_from_the_keys():
     for key in PHYSICAL_KEYS.values():
         assert cli_option(key) in usage
     assert cli_option(PHYSICAL_KEYS["flasher_on"]) == "--flasher-on"
-
-
-def test_the_link_request_carries_pyrungs_field_names():
-    from clicknick.services.dap_service import DapService
-
-    sent: list[tuple[str, dict]] = []
-    dap = DapService()
-    dap._request = lambda command, arguments=None, timeout=10.0: sent.append((command, arguments))
-    dap.link("Encoder", "Y001", response=response(toggle=True))
-    dap.link("Level", "DS1", trigger=2, response=response(ramp_on="0.8", ramp_off="-0.05"))
-    assert sent == [
-        ("pyrungLink", {"feedback": "Encoder", "enable": "Y001", "toggle": True}),
-        (
-            "pyrungLink",
-            {
-                "feedback": "Level",
-                "enable": "DS1",
-                "trigger": 2,
-                "rampOn": "0.8",
-                "rampOff": "-0.05",
-            },
-        ),
-    ]

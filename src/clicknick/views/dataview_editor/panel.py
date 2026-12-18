@@ -22,7 +22,8 @@ from pyclickplc.dataview import (
 )
 from tksheet import Sheet
 
-from ..sim_palette import FORCED_BG
+from ...services.sim_state import can_force, waiting_force_text
+from ..sim_palette import FORCED_BG, MUTED
 
 # Column indices
 COL_ADDRESS = 0
@@ -37,6 +38,9 @@ COL_FORCE = 6
 NUM_COLUMNS = 7
 
 PlcValue = bool | int | float | str
+
+#: The end of a Force cell whose force waits for a rung. An edit of the cell ignores it.
+WAITING_SUFFIX = " (waiting)"
 
 # Color for overflow rows (index >= 100)
 COLOR_OVERFLOW_BG = "#e0e0e0"
@@ -116,19 +120,37 @@ class DataviewPanel(ttk.Frame):
         return DataViewFile.value_to_display(value, row.data_type)
 
     def _force_display(self, row: DataViewRecord) -> str:
+        """Return the row's Force cell. A force that waits for a rung ends in ``(waiting)``."""
         address = self._canonical_address(row.address)
         if not address or address not in self._forces:
             return ""
-        return DataViewFile.value_to_display(self._forces[address], row.data_type)
+        shown = DataViewFile.value_to_display(self._forces[address], row.data_type)
+        return f"{shown}{WAITING_SUFFIX}" if address in self._waiting_forces else shown
+
+    def _can_force_row(self, row: DataViewRecord) -> bool:
+        """Return False for a row on a system point (SC or SD), which the simulator never forces."""
+        address = self._canonical_address(row.address)
+        return not address or can_force(address)
 
     def _sync_force_cell(self, row_idx: int) -> None:
-        """Show a row's force and mark forced rows the way the Simulator does."""
+        """Show a row's force and mark forced rows the way the Simulator does.
+
+        A row on a system point gets a read-only Force cell, so it offers no force. A force
+        that waits for a rung holds nothing, so its row gets no force color. Its Force cell
+        shows the value in grey, and its note says why the force waits.
+        """
         row = self.rows[row_idx]
         text = self._force_display(row)
+        address = self._canonical_address(row.address)
+        waiting = bool(text) and address in self._waiting_forces
         self.sheet.set_cell_data(row_idx, COL_FORCE, text, redraw=False)
+        self.sheet.readonly_cells(row_idx, COL_FORCE, readonly=not self._can_force_row(row))
+        self.sheet.note(row_idx, COL_FORCE, note=waiting_force_text(address) if waiting else None)
         for column in (COL_ADDRESS, COL_FORCE):
-            if text:
+            if text and not waiting:
                 self.sheet.highlight_cells(row=row_idx, column=column, bg=FORCED_BG, redraw=False)
+            elif waiting and column == COL_FORCE:
+                self.sheet.highlight_cells(row=row_idx, column=column, fg=MUTED, redraw=False)
             elif row_idx < MAX_DATAVIEW_ROWS:
                 self.sheet.dehighlight_cells(row=row_idx, column=column, redraw=False)
 
@@ -262,7 +284,7 @@ class DataviewPanel(ttk.Frame):
         """Force the row's address through the simulator, or release it when the cell is cleared.
 
         The cell then shows the simulator's forces again. A force that the simulator refuses
-        never appears, and the simulator reports why.
+        never appears, and the simulator reports why. A row on a system point sends no force.
         """
         row = self.rows[row_idx]
         address = self._canonical_address(row.address)
@@ -270,7 +292,7 @@ class DataviewPanel(ttk.Frame):
             if not text:
                 if address in self._forces:
                     self.on_force(address, None)
-            else:
+            elif self._can_force_row(row):
                 parsed = DataViewFile.try_parse_display(text, row.data_type)
                 if parsed.ok and parsed.value is not None:
                     self.on_force(address, parsed.value)
@@ -442,6 +464,7 @@ class DataviewPanel(ttk.Frame):
         self._apply_overflow_styling()
         for i in range(len(self.rows)):
             self._sync_write_checkbox(i)
+            self._sync_force_cell(i)
         self.sheet.refresh(redraw_header=False, redraw_row_index=True)
 
         self._notify_modified()
@@ -626,6 +649,8 @@ class DataviewPanel(ttk.Frame):
                 return event.value
             row = self.rows[row_idx]
             display_text = self._display_text(event.value)
+            # The cell of a waiting force ends in "(waiting)", and an edit can keep that end.
+            display_text = display_text.removesuffix(WAITING_SUFFIX.strip()).strip()
             if not display_text:
                 return ""
             parsed = DataViewFile.try_parse_display(display_text, row.data_type)
@@ -822,6 +847,7 @@ class DataviewPanel(ttk.Frame):
 
         # Simulator forces by CLICK address, and which optional columns show
         self._forces: dict[str, PlcValue] = {}
+        self._waiting_forces: frozenset[str] = frozenset()
         self._modbus_columns_visible = True
         self._force_column_visible = False
 
@@ -1484,12 +1510,17 @@ class DataviewPanel(ttk.Frame):
         self._force_column_visible = visible
         self._apply_column_visibility()
 
-    def update_forces(self, forces: Mapping[str, PlcValue]) -> None:
-        """Show the simulator's current forces (empty when detached)."""
+    def update_forces(self, forces: Mapping[str, PlcValue], waiting: Iterable[str] = ()) -> None:
+        """Show the simulator's current forces (empty when detached).
+
+        *waiting* holds the addresses whose force waits for a rung.
+        """
         forces = dict(forces)
-        if forces == self._forces:
+        waiting = frozenset(waiting)
+        if forces == self._forces and waiting == self._waiting_forces:
             return
         self._forces = forces
+        self._waiting_forces = waiting
         for row_idx in range(len(self.rows)):
             self._sync_force_cell(row_idx)
         self.sheet.set_refresh_timer()

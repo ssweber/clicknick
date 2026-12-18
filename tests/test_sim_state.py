@@ -18,6 +18,7 @@ from clicknick.services.sim_state import (
     restore_state,
     save_state,
     settle_state_file,
+    waiting_link_text,
     workspace_state_path,
 )
 
@@ -303,3 +304,32 @@ def test_an_older_profile_runs_through_every_migration_in_order(tmp_path, monkey
     path = tmp_path / "state.toml"
     path.write_text("[links]\nDF1 = {enable = 'Y001', profile = 'older:x'}\n", encoding="utf-8")
     assert load_state(path).links == {"DF1": BenchLink("Y001", response=response(ramp_on="0.8"))}
+
+
+@pytest.mark.parametrize(
+    ("link", "end", "text"),
+    [
+        (
+            BenchLink("Y001", response=response(on_delay="1s")),
+            "enable",
+            "Link waiting. No rung in the simulation uses Y001 yet, so the bench link does "
+            "nothing. It applies once the simulation runs a program with a rung that uses Y001.",
+        ),
+        (
+            BenchLink("Y001", response=response(on_delay="1s")),
+            "both",
+            "Link waiting. No rung in the simulation uses X003 or Y001 yet, so the bench link "
+            "does nothing. It applies once the simulation runs a program with rungs that use "
+            "X003 and Y001.",
+        ),
+        (
+            BenchLink(None),
+            "feedback",
+            "Cut waiting. No rung in the simulation uses X003 yet, so the cut does nothing. It "
+            "applies once the simulation runs a program that links X003.",
+        ),
+    ],
+    ids=["enable", "both", "cut"],
+)
+def test_a_waiting_link_says_which_end_no_rung_uses(link, end, text):
+    assert waiting_link_text("X003", link, end) == text

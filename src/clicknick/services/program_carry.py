@@ -4,7 +4,7 @@ pyrung carries forces and bench links over a plain reload by tag name. A program
 can rename a tag, give its name to another address or drop it. For each entry that pyrung
 lists, :func:`plan_carry` decides which name the entry has in the new program, or that it
 is released. The plan uses the running program's names as keys. It goes with the write in
-the form that pyrung's ``pyrungReload`` takes (:meth:`CarryPlan.as_dap`). pyrung answers
+the form that pyrung's ``reload`` console line takes (:meth:`CarryPlan.as_dap`). pyrung answers
 with what became of each entry, and :meth:`CarryPlan.written` puts that in words. This
 module is pure logic. It uses no tkinter and no DAP.
 
@@ -91,7 +91,8 @@ def _drop_line(entry: Mapping[str, Any], declared: Mapping[str, str]) -> str:
     kind = entry.get("kind")
     if reason in _NO_LOSS or (kind == "declared" and reason in _DECLARED_NO_LOSS):
         return ""
-    tag = str(entry.get("tag"))
+    # A force that waited has no tag when no tag names its address, so name the address.
+    tag = str(entry.get("tag") or entry.get("old"))
     detail = entry.get("detail") or reason
     if kind == "declared":
         onto = f" to {declared[tag]}" if tag in declared else ""
@@ -135,7 +136,7 @@ class CarryPlan:
     notes: tuple[CarryNote, ...] = ()
 
     def as_dap(self) -> dict[str, Any]:
-        """Return the plan as ``pyrungReload`` takes it: ``{"forces", "links", "declared"}``."""
+        """Return the plan as a ``reload`` line takes it: ``{"forces", "links", "declared"}``."""
         return {
             "forces": dict(self.forces),
             "links": {

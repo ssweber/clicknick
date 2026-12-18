@@ -464,7 +464,10 @@ class DataviewEditorWindow(tk.Toplevel):
     def _sync_panel_simulation(self, panel: DataviewPanel) -> None:
         sim = self._sim
         panel.set_force_column_visible(sim is not None)
-        panel.update_forces(sim.forces if sim is not None else {})
+        if sim is None:
+            panel.update_forces({})
+        else:
+            panel.update_forces(sim.forces, sim.waiting_forces)
 
     def _show_force_error(self, text: str) -> None:
         messagebox.showerror("Force", text, parent=self)

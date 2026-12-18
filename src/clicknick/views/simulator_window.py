@@ -18,9 +18,14 @@ switch. The chip is blue for the program's link and purple for a bench link. Hov
 chip to draw the wire to the driving terminal. You make, cut and save links to the
 project from the right-click menu, and the Wiring menu lists them all.
 
-pyrung links only an address that a rung in the simulation names. A bench link on any other
-address waits, and the Wiring menu marks it "bench, waiting". The tooltip of the input's
-switch, or of an analog input's live value, says what the link waits for.
+A bench link or cut on an address that no rung uses waits in pyrung and does nothing. The
+input's switch gets a grey dashed ring, an analog input says "waiting" beside its value, and
+the Wiring menu marks the link "bench, waiting". The tooltips and the link dialog say which
+end waits.
+
+A force on an address that no rung uses waits in pyrung and holds nothing. Its padlock is a
+dashed outline, and the Forces menu marks it "waiting". The Forces button shows how many
+forces wait, as "Forces (2, 1 waiting)". The tooltips say what each force waits for.
 
 Cards are compact and flow into rows in rack order. A full rack fits without horizontal
 scrolling: the CPU, two option slots and eight expansions. A card that is not installed
@@ -44,7 +49,8 @@ from pyclickplc.addresses import get_addr_key, parse_address
 
 from ..services.link_annotation import comment_has_link, comment_with_link, when_text
 from ..services.saved_states import SavedState, is_inside, list_saved_states, prompt_for
-from ..services.sim_state import BenchLink
+from ..services.sim_state import BenchLink, waiting_force_text, waiting_link_text
+from ..services.tag_names import expression_word, name_word
 from ..simulation_session import SPEEDS, SWITCH_LABELS, SimStatus, format_speed
 from ..widgets.tooltip import bind_tooltip
 from . import sim_palette as P
@@ -301,8 +307,16 @@ class SimulatorWindow(tk.Toplevel):
         c.tag_bind(tags[0], "<Button-1>", lambda _e: self._simulation.release_force(address))
         c.tag_bind(tags[0], "<Enter>", lambda _e: c.configure(cursor="hand2"), add="+")
         c.tag_bind(tags[0], "<Leave>", lambda _e: c.configure(cursor=""), add="+")
-        self._tooltip_item((shackle, body), lambda: "Forced. Click to release.")
+        self._tooltip_item(
+            (shackle, body), lambda: f"{self._force_text(address)} Click to release."
+        )
         return (shackle, body)
+
+    def _force_text(self, address: str) -> str:
+        """Return what the force on *address* does, for its tooltips."""
+        if address not in self._simulation.waiting_forces:
+            return "Forced."
+        return waiting_force_text(address)
 
     def _row_target(
         self, x: float, y: float, tag: str, menu: Callable[[tk.Event], None], height: float = ROW_H
@@ -395,23 +409,10 @@ class SimulatorWindow(tk.Toplevel):
         """Return what the bench link on *address* waits for, or "" if it does not wait."""
         sim = self._simulation
         link = sim.bench_links.get(address)
-        if link is None or not sim.link_waits(address):
+        end = sim.waiting_links.get(address)
+        if link is None or end is None:
             return ""
-        what = "The cut" if link.cut else "The bench link"
-        ends = [a for a in (address, link.enable) if a is not None]
-        missing = [a for a in ends if not sim.is_named(a)]
-        if not missing:
-            # pyrung refused the link, and ClickNick cannot tell which end it lacks.
-            names = ends[0] if len(ends) == 1 else f"both {ends[0]} and {ends[1]}"
-            return (
-                f"{what} applies once a rung in the simulation names {names}, and you write "
-                "the program to the simulation."
-            )
-        pronoun = "it" if len(missing) == 1 else "both"
-        return (
-            f"No rung in the simulation names {' or '.join(missing)} yet. {what} applies once a "
-            f"rung names {pronoun} and you write the program to the simulation."
-        )
+        return waiting_link_text(address, link, end)
 
     def _switch_text(self, address: str) -> str:
         """Return the tooltip text for an input's switch or pushbutton."""
@@ -476,6 +477,7 @@ class SimulatorWindow(tk.Toplevel):
             enables=self._enables(),
             on_ok=lambda link: sim.link(address, link, on_error=self._show_action_error),
             enable=enable,
+            waiting=self._waiting_text(address),
         )
 
     def _link_target_at(self, x: float, y: float, source: str) -> str | None:
@@ -828,7 +830,10 @@ class SimulatorWindow(tk.Toplevel):
     def _add_analysis_items(self, menu: tk.Menu, address: str, *, output: bool = False) -> None:
         """Add menu entries that ask questions about *address*, answered in the console pane."""
         sim = self._simulation
-        tag = sim.to_tag(address)
+        # A name that holds a space goes in quotes, so that the console reads it as one tag.
+        # `how` reads an expression, and it needs quotes on more names, such as "2ndPump".
+        name = sim.to_tag(address)
+        tag, target = name_word(name), expression_word(name)
         state = tk.NORMAL if sim.is_ready and not self._console.busy else tk.DISABLED
         value = sim.values.get(address)
         if isinstance(value, bool):
@@ -844,10 +849,10 @@ class SimulatorWindow(tk.Toplevel):
             )
             how = tk.Menu(menu, tearoff=0)
             how.add_command(
-                label="How to turn it ON", command=lambda: self._run_in_console(f"how {tag}")
+                label="How to turn it ON", command=lambda: self._run_in_console(f"how {target}")
             )
             how.add_command(
-                label="How to turn it OFF", command=lambda: self._run_in_console(f"how ~{tag}")
+                label="How to turn it OFF", command=lambda: self._run_in_console(f"how ~{target}")
             )
             menu.add_cascade(label="How (experimental)", menu=how, state=state)
         menu.add_separator()
@@ -914,7 +919,8 @@ class SimulatorWindow(tk.Toplevel):
             x + 21, cy, text="", fill=P.LINK_TEXT, font=_FONT_SMALL, state="hidden", tags=(tag,)
         )
         # This dashed outline shows around the switch while the program's link is cut on the
-        # bench. The switch then drives the input in place of the link.
+        # bench. The switch then drives the input in place of the link. It is grey while a
+        # bench link or cut on the input waits.
         cut = _round_rect(
             c, x + 5, cy - 10, x + 35, cy + 10, 9, fill="", outline=P.LINK_CUT, width=2,
             dash=(3, 2), state="hidden", tags=(tag,),
@@ -941,7 +947,7 @@ class SimulatorWindow(tk.Toplevel):
 
     def _output_hint(self, address: str) -> str:
         if address in self._simulation.forces:
-            return "Forced. Double-click (or click the padlock) to release."
+            return f"{self._force_text(address)} Double-click (or click the padlock) to release."
         return "Double-click to force it the other way. Drag its label onto an input's label to link them."
 
     def _flip_output(self, address: str) -> None:
@@ -1348,9 +1354,20 @@ class SimulatorWindow(tk.Toplevel):
     # Live updates (no redraw)
     # ------------------------------------------------------------------
 
-    def _show_badge(self, badge: tuple[int, ...], forced: bool) -> None:
-        for item in badge:
-            self._canvas.itemconfigure(item, state="normal" if forced else "hidden")
+    def _show_badge(self, badge: tuple[int, ...], forced: bool, waiting: bool = False) -> None:
+        """Show the padlock while the point is forced.
+
+        A force that waits for a rung holds nothing, so its padlock is a dashed outline. The
+        body is filled with the card's color, because Tk sends a click or a hover over an
+        unfilled rectangle only to its outline.
+        """
+        shackle, body = badge
+        c = self._canvas
+        state = "normal" if forced else "hidden"
+        dash = (2, 2) if waiting else ()
+        fill = P.CARD_FACE if waiting else P.FORCED
+        c.itemconfigure(shackle, state=state, dash=dash)
+        c.itemconfigure(body, state=state, fill=fill, outline=P.FORCED, dash=dash)
 
     def _show_link_chip(self, info: dict[str, Any], link: WiredLink | None) -> None:
         c = self._canvas
@@ -1371,6 +1388,8 @@ class SimulatorWindow(tk.Toplevel):
     def _refresh_inputs(self, values: dict, forces: dict, pending: dict) -> None:
         c = self._canvas
         sim = self._simulation
+        waiting = sim.waiting_forces
+        waiting_links = sim.waiting_links
         for address, info in self._inputs.items():
             on = sim.switch_on(address)
             x, cy = info["x"], info["cy"]
@@ -1397,23 +1416,29 @@ class SimulatorWindow(tk.Toplevel):
                 info["cap"], fill=P.SWITCH_ON if on else P.BUTTON_CAP, state=button_state
             )
             c.itemconfigure(info["led"], fill=P.LED_ON if values.get(address) else P.LED_OFF)
-            self._show_badge(info["badge"], address in forces)
-            waiting = address in pending or countdown is not None
-            c.itemconfigure(info["pending"], state="normal" if waiting else "hidden")
+            self._show_badge(info["badge"], address in forces, address in waiting)
+            queued = address in pending or countdown is not None
+            c.itemconfigure(info["pending"], state="normal" if queued else "hidden")
             bench = sim.bench_links.get(address)
             cut = bench is not None and bench.cut and bench.enabled and sim.bench_wiring
-            # A cut that waits is not in the simulation yet.
-            cut = cut and not sim.link_waits(address)
-            c.itemconfigure(info["cut"], state="normal" if cut else "hidden")
+            # A bench link or cut that waits does nothing yet. Its ring is grey. Like the ring of
+            # a cut, it does not show while bench wiring is off.
+            waits = address in waiting_links and sim.bench_wiring
+            c.itemconfigure(
+                info["cut"],
+                state="normal" if cut or waits else "hidden",
+                outline=P.MUTED if waits else P.LINK_CUT,
+            )
 
     def _refresh_outputs(self, values: dict, forces: dict) -> None:
         c = self._canvas
+        waiting = self._simulation.waiting_forces
         for address, info in self._outputs.items():
             c.itemconfigure(info["led"], fill=P.LED_ON if values.get(address) else P.LED_OFF)
-            self._show_badge(info["badge"], address in forces)
+            self._show_badge(info["badge"], address in forces, address in waiting)
         for address, info in self._analog_out.items():
             c.itemconfigure(info["value"], text=_value_text(values.get(address)))
-            self._show_badge(info["badge"], address in forces)
+            self._show_badge(info["badge"], address in forces, address in waiting)
 
     def _refresh_analog_inputs(self, values: dict, forces: dict, pending: dict) -> None:
         c = self._canvas
@@ -1421,6 +1446,8 @@ class SimulatorWindow(tk.Toplevel):
             focused = self.focus_get()
         except (KeyError, tk.TclError):  # e.g. a combobox's popdown has focus
             focused = None
+        waiting = self._simulation.waiting_forces
+        waiting_links = self._simulation.waiting_links
         for address, info in self._analog_in.items():
             desired = self._simulation.analog_value(address)
             live = values.get(address)
@@ -1437,7 +1464,7 @@ class SimulatorWindow(tk.Toplevel):
                     info["live"], text=f"\N{LEFTWARDS ARROW} {link.enable} {kind}", fill=color
                 )
                 info["var"].set(_value_text(live) if live is not None else "")
-                self._show_badge(info["badge"], address in forces)
+                self._show_badge(info["badge"], address in forces, address in waiting)
                 continue
             c.itemconfigure(info["live"], fill=P.MUTED)
             if info["entry"] is not focused:
@@ -1448,7 +1475,12 @@ class SimulatorWindow(tk.Toplevel):
                 c.itemconfigure(info["live"], text=live_text)
             elif desired is not None and not self._dragging:
                 info["scale"].set(desired)
-            self._show_badge(info["badge"], address in forces)
+            bench = self._simulation.bench_links.get(address)
+            if address in waiting_links and bench is not None:
+                # A bench link that waits does nothing yet, so the value stays yours.
+                what = "cut" if bench.enable is None else f"\N{LEFTWARDS ARROW} {bench.enable}"
+                c.itemconfigure(info["live"], text=f"{what} waiting")
+            self._show_badge(info["badge"], address in forces, address in waiting)
             c.itemconfigure(info["pending"], state="normal" if address in pending else "hidden")
 
     def _refresh_cpu(self) -> None:
@@ -1518,8 +1550,12 @@ class SimulatorWindow(tk.Toplevel):
             state="normal" if sim.enabled and not sim.writing else "disabled"
         )
 
-        count = len(sim.forces)
-        self._forces_btn.configure(text=f"Forces ({count})" if count else "Forces")
+        waiting = len(sim.waiting_forces)
+        held = len(sim.forces) - waiting
+        counts = [str(held)] if held else []
+        if waiting:
+            counts.append(f"{waiting} waiting")
+        self._forces_btn.configure(text=f"Forces ({', '.join(counts)})" if counts else "Forces")
         bench = len(sim.bench_links)
         wiring = f"Wiring ({bench} bench)" if bench else "Wiring"
         if not sim.bench_wiring and bench:
@@ -1599,17 +1635,43 @@ class SimulatorWindow(tk.Toplevel):
             return
         from ..services.sim_hardware import address_sort_key
 
+        waiting = self._simulation.waiting_forces
         for address in sorted(forces, key=address_sort_key):
             nickname = self._names(address)[0]
             label = f"{address} = {_value_text(forces[address])}"
             if nickname:
                 label += f"   {nickname}"
+            if address in waiting:
+                label += "   waiting"
             menu.add_command(
                 label=f"Release {label}",
                 command=lambda a=address: self._simulation.release_force(a),
             )
         menu.add_separator()
         menu.add_command(label="Release all", command=self._simulation.release_all_forces)
+
+    def _forces_tip(self) -> str:
+        """Return the Forces button's tooltip, which says why each waiting force holds nothing.
+
+        Return "" when no force waits, so the button shows no tooltip.
+        """
+        from ..services.sim_hardware import address_sort_key
+
+        waiting = sorted(self._simulation.waiting_forces, key=address_sort_key)
+        if not waiting:
+            return ""
+        if len(waiting) == 1:
+            address = waiting[0]
+            return (
+                f"No rung in the simulation uses {address} yet, so its force waits and holds "
+                "nothing. The force applies once the simulation runs a program with a rung "
+                f"that uses {address}."
+            )
+        return (
+            f"No rung in the simulation uses {', '.join(waiting)} yet, so their forces wait and "
+            "hold nothing. Each force applies once the simulation runs a program with a rung "
+            "that uses its address."
+        )
 
     def _populate_wiring_menu(self) -> None:
         menu = self._wiring_menu
@@ -1983,6 +2045,7 @@ class SimulatorWindow(tk.Toplevel):
         )
         self._forces_btn.configure(menu=self._forces_menu)
         self._forces_btn.pack(side=tk.RIGHT, padx=(0, 12))
+        bind_tooltip(self._forces_btn, self._forces_tip)
         self._wiring_btn = ttk.Menubutton(bar, text="Wiring")
         self._wiring_menu = tk.Menu(
             self._wiring_btn, tearoff=0, postcommand=self._populate_wiring_menu

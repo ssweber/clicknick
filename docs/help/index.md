@@ -37,6 +37,8 @@ Run the saved program without the PLC, and keep it current as you edit.
     - In RUN, **RUN Time Edit** loads the program and keeps every value, timer and force. **Stop and Write** goes through STOP and back to RUN. It keeps retentive values and forces and clears the rest.
     - In STOP or while stepping, **Write** loads the program and keeps the values and the mode.
 
+A force on a point that no rung uses waits, with a dashed padlock, until a program with such a rung is loaded. SC and SD take no force. To set a writable one for a scan, type `patch SD31 7` in the Console.
+
 When you edit the workspace's ladder source (`src/plc/`), the Simulator offers the new program the same way. In the Console, `reload` loads it too.
 
 - **Restart** on the Simulator's toolbar starts over from what the workspace holds now (CLICK's last save and any edits). It starts from power-on values or your [PLC data file](#plc-data-file), in the same mode, and keeps your switches, forces and bench links.
@@ -61,7 +63,7 @@ When the motor is off, `why Motor_Run` tells you what is holding it off. It show
 
 On the real machine, an output often comes back as an input. A valve coil drives a cylinder, and the cylinder's limit switch turns on a moment later. A bench link makes an output drive an input in the Simulator, with a delay, so you do not have to flip the switch by hand. A bench link is not in your CLICK project. It stays in the Simulator's settings between runs.
 
-To make one, drag from an output's label to an input, or from an input to an output. You can also right-click the input and choose **Link to the tag that drives it...**. The input then shows a chip with its driver in place of a switch, and the chip counts down while the delay runs. The **Wiring** menu lists the links. You can turn them off or discard them there.
+To make one, drag from an output's label to an input, or from an input to an output. You can also right-click the input and choose **Link to the tag that drives it...**. The input then shows a chip with its driver in place of a switch, and the chip counts down while the delay runs. The **Wiring** menu lists the links. You can turn them off or discard them there. A link waits, with a grey dashed ring on the input, while no rung uses the input or its driver. A cut waits while no rung uses its input.
 
 A link that a tag's comment declares has a blue chip, and a bench link has a purple one. Right-click an input to change a declared link on the bench, or to cut it and simulate a failed sensor. **Save link to project** writes a bench link into the input's comment. Sync to keep it.
 

@@ -20,7 +20,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import tomlkit
-from pyclickplc.addresses import normalize_address
+from pyclickplc.addresses import normalize_address, parse_address
 from pyrung.click import MIGRATIONS
 
 from .physical_response import PHYSICAL_KEYS, Response, response_check, response_of
@@ -121,6 +121,49 @@ def plc_data_entry(path: Path, workspace_dir: Path) -> str:
 def plc_data_path(entry: str, workspace_dir: Path) -> Path:
     """Return the PLC data file that *entry* names, as :func:`plc_data_entry` wrote it."""
     return workspace_dir / Path(entry)
+
+
+def can_force(address: str) -> bool:
+    """Return False if *address* is a system point (SC or SD), and True otherwise.
+
+    The PLC writes a system point every scan, so pyrung refuses a force on one. A patch
+    writes a system point where CLICK allows a write.
+    """
+    normalized = normalize_address(address)
+    return normalized is None or parse_address(normalized)[0] not in ("SC", "SD")
+
+
+def waiting_force_text(address: str) -> str:
+    """Return why the force on *address* waits, for the tooltips that mark a waiting force."""
+    return (
+        f"Force waiting. No rung in the simulation uses {address} yet, so the force holds "
+        "nothing. It applies once the simulation runs a program with a rung that uses "
+        f"{address}."
+    )
+
+
+def waiting_link_text(feedback: str, link: BenchLink, end: str) -> str:
+    """Return why the bench link or cut on *feedback* waits, for the marks of a waiting link.
+
+    *end* is pyrung's word for the end that no rung uses: ``feedback``, ``enable`` or
+    ``both``. A cut has only its feedback. pyrung applies a waiting cut only in a program
+    that links its feedback, and drops it as ``unlinked`` in any other.
+    """
+    if link.cut:
+        return (
+            f"Cut waiting. No rung in the simulation uses {feedback} yet, so the cut does "
+            f"nothing. It applies once the simulation runs a program that links {feedback}."
+        )
+    if end == "both":
+        unused = f"{feedback} or {link.enable}"
+        needed = f"rungs that use {feedback} and {link.enable}"
+    else:
+        unused = link.enable if end == "enable" else feedback
+        needed = f"a rung that uses {unused}"
+    return (
+        f"Link waiting. No rung in the simulation uses {unused} yet, so the bench link does "
+        f"nothing. It applies once the simulation runs a program with {needed}."
+    )
 
 
 def _address(value: object) -> str | None:

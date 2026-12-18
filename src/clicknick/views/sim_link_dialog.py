@@ -32,9 +32,11 @@ from ..services.physical_response import (
 from ..services.sim_state import BenchLink
 from ..widgets.tooltip import bind_tooltip
 
-#: The first grid row of the chosen kind's fields, and the row of the note below them.
+#: Grid rows: the first field of the chosen kind, the note below the fields, and the note
+#: that says why the current link waits.
 _FIELDS_ROW = 3
 _NOTE_ROW = 20
+_WAITING_ROW = 21
 
 
 def _contact_style(widget: tk.Misc) -> str:
@@ -133,9 +135,11 @@ class LinkDialog(tk.Toplevel):
         enables: Sequence[str],
         on_ok: Callable[[BenchLink], None],
         enable: str | None = None,
+        waiting: str = "",
     ) -> None:
         """Build the dialog for *feedback*. *enable* pre-fills the driver when an output was dragged
-        onto the input.
+        onto the input. *waiting* says why the current bench link waits, or is "" if it does
+        not wait.
         """
         super().__init__(parent)
         self.title(f"Link {feedback}")
@@ -227,6 +231,12 @@ class LinkDialog(tk.Toplevel):
             foreground="gray",
             wraplength=280,
         ).grid(row=_NOTE_ROW, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        self._waiting_note: ttk.Label | None = None
+        if waiting:
+            self._waiting_note = ttk.Label(body, text=waiting, wraplength=280)
+            self._waiting_note.grid(
+                row=_WAITING_ROW, column=0, columnspan=3, sticky="w", pady=(8, 0)
+            )
 
         buttons = ttk.Frame(self, padding=(12, 0, 12, 12))
         buttons.pack(fill=tk.X)

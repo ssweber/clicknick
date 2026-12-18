@@ -226,6 +226,14 @@ def test_an_entry_pyrung_could_not_keep_is_said_with_its_reason_instead_of_the_p
     )
 
 
+def test_a_dropped_waiting_force_with_no_tag_is_named_by_its_address():
+    carried = [
+        {"tag": None, "kind": "force", "old": "X005", "new": None, "to": None, "dropped": True,
+         "reason": "conflict", "waited": True, "waiting": False, "value": True},
+    ]  # fmt: skip
+    assert CarryPlan().written(carried) == "Could not keep the force on X005: conflict."
+
+
 def test_drops_that_lose_nothing_are_not_listed():
     carried = [
         # The Console took them off between the listing and the reload.
