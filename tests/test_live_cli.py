@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shlex
 import sys
 
@@ -10,7 +11,7 @@ from pyclickplc.addresses import get_addr_key
 
 from clicknick.data.address_store import AddressStore
 from clicknick.live import cli
-from clicknick.live.dispatch import DispatchContext, dispatch
+from clicknick.live.dispatch import DispatchContext, dispatch, quote_words
 from clicknick.utils import mdb_operations
 
 
@@ -175,6 +176,10 @@ _EXAMPLES = {
     "unused C1031 C1414": "unused C1031 C1414",
     "tag show ExampleTag": "tag show ExampleTag",
     "tag set-flag ExampleTag external": "tag set-flag ExampleTag external",
+    # The file path leaves as a full path, because ClickNick runs in another folder.
+    "tag export --file hmi.csv ^Hmi_ --flag public": quote_words(
+        ["tag", "export", "--file", os.path.abspath("hmi.csv"), "^Hmi_", "--flag", "public"]
+    ),
     'tag set-choices Mode "Off:0" "Manual:1" "Auto:2"': "tag set-choices Mode Off:0 Manual:1 Auto:2",
     "tag set-range Temp_PV 0 100": "tag set-range Temp_PV 0 100",
     "tag set-uom Temp_PV degC": "tag set-uom Temp_PV degC",

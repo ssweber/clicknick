@@ -191,16 +191,20 @@ def test_analysis_filters_use_the_current_analysis(tk_root, store) -> None:
     view = build_unified_view(store.visible_state)
     store.set_unified_view(view)
     frame = ttk.Frame(tk_root)
-    old = Mock(is_available=True, **{"get_role_keys.return_value": {1}})
-    new = Mock(is_available=True, **{"get_role_keys.return_value": {2}})
+    first, second = get_addr_key("DS", 1), get_addr_key("DS", 2)
+    old = Mock(is_available=True, program_stops=(), **{"get_role_keys.return_value": {first}})
+    new = Mock(is_available=True, program_stops=(), **{"get_role_keys.return_value": {second}})
     current = [old]
     panel = AddressPanel(frame, store, get_analysis_service=lambda: current[0])
+    panel.initialize_from_view(view.rows)
     try:
-        assert panel._resolve_analysis_prefix("input", None) == {1}
+        panel.filter_var.set("input:")
+        assert [panel.rows[i].addr_key for i in panel._displayed_rows] == [first]
         # After a project change, a new ConnectionSession has its own analysis service.
         # The panel reads the getter each time, so it uses the new session's roles.
         current[0] = new
-        assert panel._resolve_analysis_prefix("input", None) == {2}
+        panel.filter_var.set("input: ")
+        assert [panel.rows[i].addr_key for i in panel._displayed_rows] == [second]
     finally:
         frame.destroy()
 
@@ -251,16 +255,20 @@ def test_a_filter_that_reads_the_program_says_where_it_stops(panel, typed, shown
 @pytest.mark.parametrize("typed", ["rtc.month", "SD21", "RinseMonth"])
 def test_upstream_finds_a_system_point_by_tag_address_or_nickname(panel, store, typed):
     _edit(store, "SD", 21, nickname="RinseMonth")
+    feeder = get_addr_key("DS", 1)
     analysis = Mock(
         is_available=True,
+        program_stops=(),
         **{
             "known_tag.side_effect": {"rtc.month": "rtc.month", "SD21": "rtc.month"}.get,
-            "get_upstream_keys.side_effect": {"rtc.month": {1}}.get,
+            "get_upstream_keys.side_effect": {"rtc.month": {feeder}}.get,
         },
     )
     panel._get_analysis = lambda: analysis
 
-    assert panel._resolve_analysis_prefix("upstream", typed) == {1}
+    panel.filter_var.set(f"upstream:{typed}")
+
+    assert [panel.rows[i].addr_key for i in panel._displayed_rows] == [feeder]
 
 
 def test_a_filter_on_a_program_that_clicknick_read_whole_shows_no_notice(panel) -> None:

@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+### Added
+
+- **Export the tags that a filter shows with `clicknick-cli tag export`.** `clicknick-cli tag export --file hmi.csv ^Hmi_ --flag public` writes the tags with a nickname that match the Address Editor's filter text to a nickname CSV, the same file as **File > Export to CSV**. `--flag` keeps the tags with that flag and may repeat, and `--regex` matches a pattern against the address, nickname and comment. The file holds your unsaved edits, and the reply says how many of the tags have them.
+
 ### Changed
 
 - **Do each Review Changes step from CLICK.** The strip on CLICK's ladder shows every step that you do in CLICK: a replace, an add or a delete. It always says the step, such as `2/3 · Main Program · Select [4]–[6] · [Ctrl+V]`, and ends with a **Next ▸** button. In 0.30.0, the strip showed only while a step waited for <kbd>Ctrl</kbd>+<kbd>C</kbd>, and it had no buttons.

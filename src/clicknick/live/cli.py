@@ -20,6 +20,7 @@ Usage::
     # Tag annotations
     clicknick-cli tag show ExampleTag               # full tag metadata display
     clicknick-cli tag set-flag ExampleTag external  # set a boolean flag
+    clicknick-cli tag export --file hmi.csv ^Hmi_ --flag public  # write matching tags to a CSV
     clicknick-cli tag set-choices Mode "Off:0" "Manual:1" "Auto:2"
     clicknick-cli tag set-range Temp_PV 0 100       # numeric range
     clicknick-cli tag set-uom Temp_PV degC          # unit of measurement
@@ -68,6 +69,7 @@ active, ``--session`` may be omitted.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from .client import send_command
@@ -97,6 +99,22 @@ def _commands(argv: list[str], parser: argparse.ArgumentParser) -> list[list[str
         else:
             commands[-1].append(word)
     return [words for words in commands if words]
+
+
+def _absolute_export_file(words: list[str]) -> list[str]:
+    """Return *words* with the ``--file`` path of ``tag export`` made absolute.
+
+    ClickNick runs in another process and another folder, so it cannot tell where a relative
+    path starts. The path starts in the folder where this command runs. Every other command
+    comes back unchanged.
+    """
+    if [word.lower() for word in words[:2]] != ["tag", "export"]:
+        return words
+    out = list(words)
+    for i, word in enumerate(out[:-1]):
+        if word == "--file":
+            out[i + 1] = os.path.abspath(out[i + 1])
+    return out
 
 
 def main() -> None:
@@ -154,7 +172,7 @@ def main() -> None:
     words_of_commands = _commands(args.command, parser)
     if not words_of_commands:
         parser.error("no command given")
-    commands = [quote_words(words) for words in words_of_commands]
+    commands = [quote_words(_absolute_export_file(words)) for words in words_of_commands]
     all_ok = True
     for command in commands:
         try:

@@ -15,11 +15,10 @@ from tksheet import num2alpha
 
 from ...models.address_row import AddressRow
 from ...models.validation import trim_entry
-from ...services.analysis_service import AnalysisService, filter_stop_notice
+from ...services.analysis_service import AnalysisService
 from ...services.annotation_service import AnnotationService
 from ...services.physical_response import FeedbackType
-from ...utils.filters import parse_analysis_prefix, text_matches_filter
-from ...utils.rename_helpers import nickname_under
+from ...services.row_filter import parse_text_filter
 from ...widgets.annotation_dialog import AnnotationDialog
 from ...widgets.char_limit_tooltip import CharLimitTooltip
 from .panel_constants import (
@@ -177,56 +176,6 @@ class AddressPanel(ttk.Frame):
             # The filter hides the saved row. Leave the selection as it is.
             pass
 
-    def _resolve_analysis_prefix(self, prefix: str, arg: str | None) -> set[int] | None:
-        """Resolve an analysis prefix to a set of addr_keys, or None."""
-        if prefix == "tree":
-            # tree:Name selects an Outline item. It matches the row whose nickname is Name
-            # and the rows whose nicknames continue Name after an underscore.
-            if not arg:
-                return None
-            # The match is case-sensitive, as in Rename.
-            return {row.addr_key for row in self.rows if nickname_under(row.nickname, arg)}
-
-        svc = self._get_analysis()
-        if svc is None or not svc.is_available:
-            return None
-
-        if prefix in ("input", "output", "pivot", "isolated"):
-            return svc.get_role_keys(prefix)
-
-        if prefix in ("upstream", "downstream"):
-            if not arg:
-                return set()
-            tag = svc.known_tag(arg)
-            if tag is None:
-                # The program names a system point by its system tag, not by its nickname.
-                point = next(
-                    (r for r in self.rows if r.memory_type in ("SC", "SD") and r.nickname == arg),
-                    None,
-                )
-                tag = svc.known_tag(point.display_address) if point is not None else None
-            if tag is None:
-                return set()
-            if prefix == "upstream":
-                return svc.get_upstream_keys(tag)
-            return svc.get_downstream_keys(tag)
-
-        return None
-
-    def _program_notice(self, prefix: str) -> str:
-        """Return the notice for the results of *prefix*, or "" if they need none.
-
-        The filters that read the built program stop at each rung that ClickNick could not
-        read, and at each rung that CLICK's Syntax Check refuses (``program_stops``).
-        ``tree:`` reads only the nicknames.
-        """
-        if prefix == "tree":
-            return ""
-        svc = self._get_analysis()
-        if svc is None or not svc.is_available:
-            return ""
-        return filter_stop_notice(svc.program_stops)
-
     def _show_program_notice(self, text: str) -> None:
         """Show *text* above the table, or hide the notice if *text* is empty."""
         self.program_notice.config(text=text)
@@ -247,27 +196,13 @@ class AddressPanel(ttk.Frame):
         filter_enabled = self.filter_enabled_var.get()
         raw_filter = self.filter_var.get() if filter_enabled else ""
 
-        prefix_name, prefix_arg, remaining = parse_analysis_prefix(raw_filter)
-
-        analysis_keys: set[int] | None = None
-        notice = ""
-        if prefix_name is not None:
-            analysis_keys = self._resolve_analysis_prefix(prefix_name, prefix_arg)
-            notice = self._program_notice(prefix_name)
-        self._show_program_notice(notice)
-
-        anchor_start = remaining.startswith("^")
-        anchor_end = remaining.endswith("$")
-        filter_text = remaining.lower()
-        if anchor_start:
-            filter_text = filter_text[1:]
-        if anchor_end:
-            filter_text = filter_text[:-1]
+        text_filter = parse_text_filter(raw_filter, self.rows, self._get_analysis())
+        self._show_program_notice(text_filter.notice)
 
         # Row filter: all, content, changed, errors
         row_filter = self.row_filter_var.get()
 
-        no_filters = not filter_text and row_filter == "all" and analysis_keys is None
+        no_filters = text_filter.is_empty and row_filter == "all"
 
         if no_filters:
             self._displayed_rows = list(range(len(self.rows)))
@@ -275,22 +210,8 @@ class AddressPanel(ttk.Frame):
         else:
             self._displayed_rows = []
             for i, row in enumerate(self.rows):
-                if analysis_keys is not None and row.addr_key not in analysis_keys:
+                if not text_filter.matches(row):
                     continue
-
-                # Filter by text (matches address, nickname, or comment)
-                if filter_text:
-                    addr_match = text_matches_filter(
-                        row.display_address.lower(), filter_text, anchor_start, anchor_end
-                    )
-                    nick_match = text_matches_filter(
-                        row.nickname.lower(), filter_text, anchor_start, anchor_end
-                    )
-                    comment_match = text_matches_filter(
-                        row.comment.lower(), filter_text, anchor_start, anchor_end
-                    )
-                    if not (addr_match or nick_match or comment_match):
-                        continue
 
                 if row_filter == "content" and row.is_empty:
                     continue

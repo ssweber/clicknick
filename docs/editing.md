@@ -50,6 +50,8 @@ The Address Editor's filter box also understands what the program does with a ta
 
 `tree:Tank_Pump1` shows that nickname and the ones under it, such as `Tank_Pump1_Run`. Double-clicking the nickname in the Tag Browser sets the same filter. Prefixes combine with text, so `upstream:MotorOut ^Alm` narrows to the alarms that can hold a motor off.
 
+To hand the tags that a filter shows to another tool, run `clicknick-cli tag export --file hmi.csv ^Hmi_ --flag public`. It writes the tags with a nickname that match the filter text to a nickname CSV, the same file as **File > Export to CSV**. `--flag` keeps only the tags with that flag (`readonly`, `external`, `final` or `public`) and may repeat. `--regex PATTERN` keeps the tags whose address, nickname or comment match the pattern. A relative `--file` starts in the folder where you run the command. The file holds your unsaved edits, and the reply says how many of the tags have them.
+
 Data Views are built by name. Load the `.cdv` files from the open project into tabs, add addresses by nickname, and drag to reorder. Double-click a tag in the Tag Browser to add it to the Data View, or double-click a group to add the whole structure or block at once. After you save a Data View, close it in CLICK if it is open there, then save the project in CLICK. A new Data View is imported into CLICK by hand.
 
 ## Where these write
