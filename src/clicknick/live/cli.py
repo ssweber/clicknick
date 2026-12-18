@@ -111,9 +111,16 @@ def _absolute_export_file(words: list[str]) -> list[str]:
     if [word.lower() for word in words[:2]] != ["tag", "export"]:
         return words
     out = list(words)
-    for i, word in enumerate(out[:-1]):
-        if word == "--file":
-            out[i + 1] = os.path.abspath(out[i + 1])
+    # Step over each option's value as tag export reads it, so a --regex value or a filter
+    # word that reads "--file" is left alone.
+    i = 2
+    while i < len(out) - 1:
+        if out[i] in ("--file", "--flag", "--regex"):
+            if out[i] == "--file":
+                out[i + 1] = os.path.abspath(out[i + 1])
+            i += 2
+        else:
+            i += 1
     return out
 
 

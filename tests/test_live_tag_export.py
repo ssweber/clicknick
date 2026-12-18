@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -311,3 +312,37 @@ def test_the_cli_leaves_other_commands_as_they_are():
     words = ["set", "DS1", "comment", "--file", "x"]
 
     assert cli._absolute_export_file(words) == words
+
+
+def test_the_reply_carries_the_notice_when_the_analysis_stopped_at_a_rung(
+    store, tmp_path, monkeypatch
+):
+    from clicknick.services import row_filter
+
+    monkeypatch.setattr(row_filter, "filter_stop_notice", lambda _stops: "Stopped at rung 4.")
+    path = tmp_path / "hmi.csv"
+    keys = {get_addr_key("DS", 4), get_addr_key("C", 1)}
+    analysis = Mock(is_available=True, program_stops=(), **{"get_role_keys.return_value": keys})
+
+    reply = _export(store, path, "input:", analysis=analysis)
+
+    assert "\nNOTE: Stopped at rung 4." in reply
+
+
+@pytest.mark.parametrize("option", ["--file=hmi.csv", "--flag=public", "--regex=pump"])
+def test_an_option_written_with_an_equals_sign_says_to_use_two_words(store, option):
+    with pytest.raises(ValueError, match="as two words"):
+        dispatch(DispatchContext(store=store), f"tag export {option}")
+
+
+def test_the_cli_leaves_a_regex_value_that_reads_file_alone():
+    words = ["tag", "export", "--regex", "--file", "--file", "hmi.csv"]
+
+    assert cli._absolute_export_file(words) == [
+        "tag",
+        "export",
+        "--regex",
+        "--file",
+        "--file",
+        os.path.abspath("hmi.csv"),
+    ]

@@ -722,6 +722,12 @@ def _export_args(parts: list[str]) -> _ExportArgs:
                 pattern = value
             i += 2
         elif word.startswith("--"):
+            option = word.split("=", 1)[0]
+            if "=" in word and option in ("--file", "--flag", "--regex"):
+                raise ValueError(
+                    f"Write {option} and its value as two words, such as {option} VALUE.\n"
+                    f"{EXPORT_USAGE}"
+                )
             raise ValueError(f"unexpected option {word!r}\n{EXPORT_USAGE}")
         else:
             words.append(word)
@@ -806,7 +812,10 @@ def _cmd_export(ctx: DispatchContext, parts: list[str]) -> str:
         edits = f"{unsaved} of them have unsaved edits."
     else:
         edits = "None of them have unsaved edits."
-    return f"Wrote {count} {noun} to {path}. {edits}"
+    reply = f"Wrote {count} {noun} to {path}. {edits}"
+    # The window shows this notice above the rows, when the analysis stopped at a rung it
+    # could not read: the list may then be incomplete.
+    return f"{reply}\nNOTE: {text_filter.notice}" if text_filter.notice else reply
 
 
 _SUBCOMMANDS = {
