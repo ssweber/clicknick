@@ -15,12 +15,9 @@
 
 ### Added
 
+- **Record what you do in the Simulator, and replay it as a test.** Click **Record** on the Simulator's toolbar. Flip switches, set values, force, step and run, or type in the Console. Click **Stop recording**, and ClickNick saves the recording as a `.rec` file in the workspace's `tests` folder. To replay every recording there, run `uv run pytest` in the workspace. A replay starts from the switches, values and forces that the Simulator had when you clicked **Record**. To check values, add lines such as `assert Motor_Run == true` to the file. Recording needs a workspace that you set up. The Console's `record` works too. 0.30.0 refused it.
 - **Export the tags that a filter shows with `clicknick-cli tag export`.** `clicknick-cli tag export --file hmi.csv ^Hmi_ --flag public` writes the tags with a nickname that match the Address Editor's filter text to a nickname CSV, the same file as **File > Export to CSV**. `--flag` keeps the tags with that flag and may repeat, and `--regex` matches a pattern against the address, nickname and comment. The file holds your unsaved edits, and the reply says how many of the tags have them.
 - **Your AI assistant can learn more from a C-more panel.** The `AGENTS.clicknick.md` file in every workspace now tells the assistant to ask whether a C-more panel goes with the PLC. If one does, [pycmore](https://pyrung.com/pycmore/) reads the panel project's tags, messages and alarm events.
-
-### Added
-
-- **Record what you do in the Simulator, and replay it as a test.** Click **Record** on the Simulator's toolbar. Flip switches, set values, force, step and run, or type in the Console. Click **Stop recording**, and ClickNick saves the recording as a `.rec` file in the workspace's `tests` folder. To replay every recording there, run `uv run pytest` in the workspace. A replay starts from the switches, values and forces that the Simulator had when you clicked **Record**. To check values, add lines such as `assert Motor_Run == true` to the file. Recording needs a workspace that you set up. The Console's `record` works too. 0.30.0 refused it.
 
 ### Changed
 
