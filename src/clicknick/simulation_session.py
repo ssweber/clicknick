@@ -49,6 +49,7 @@ from .services.physical_response import (
     response_tokens,
 )
 from .services.program_carry import CarryPlan, address_of, plan_carry
+from .services.recordings import free_recording_path
 from .services.sim_hardware import (
     MODULE_STATUS_PREFIX,
     PanelLayout,
@@ -84,6 +85,15 @@ PlcValue = bool | int | float | str
 MODBUS_HOST = "127.0.0.1"
 #: Simulation speed choices: multiples of wall time; 0 = as fast as possible.
 SPEEDS: tuple[float, ...] = (0.5, 1.0, 2.0, 10.0, 0.0)
+#: The name that pyrung gives a recording that the Simulator's Record button starts.
+RECORDING_NAME = "recording"
+#: Seconds to wait for pyrung to save a recording before the simulation stops.
+RECORDING_SAVE_TIMEOUT = 5.0
+#: Seconds that a launch, or the app's exit, waits for the simulation that stopped last to
+#: save its recording and end. The action worker first sends the lines that it holds, and a
+#: line waits up to 10 s. Then the save waits up to RECORDING_SAVE_TIMEOUT. After this time,
+#: the launch ends the old process itself, which can take 3 s more.
+STOP_WAIT_S = 16.0
 
 ANALYSIS_POLL_MS = 500
 #: Give a large program room to convert, but never poll forever.
@@ -656,6 +666,17 @@ class SimulationSession:
         # write's listing and its reload. The session keeps the count, not the panel, so the
         # count stays right if the user closes the panel that sent a command.
         self._console_commands = 0
+        # The name of the recording that runs in pyrung, or None. pyrung's frames do not say
+        # whether it records, so the session follows the record lines that the Record button
+        # and the Console send. It does not see a recording that `pyrung live` starts.
+        self._recording: str | None = None
+        # The durable workspace that the recording started in, where it is saved.
+        self._recording_dir: Path | None = None
+        # Set once the last simulation that stopped has saved its recording and ended. A
+        # launch waits for it, because that process holds the Modbus port until it ends.
+        self._stopped = threading.Event()
+        self._stopped.set()
+        self._stopped_dap: Any = None
         # The number of panel lines in flight that run scans (Step with a count, Run for).
         # pyrung answers the requests on its DAP connection in order, so it answers nothing
         # else until such a line ends. The Modbus info is not asked for meanwhile.
@@ -698,6 +719,9 @@ class SimulationSession:
         self._restore_pending = False
         self._restored_forces = 0
         self._notice: str | None = None
+        # Counts the changes of the notice, so that an answer that comes late can tell whether
+        # a newer notice came first (_show_saved).
+        self._notices = 0
         self._pressed: set[str] = set()
         self._speed = 1.0
         self._desired_position: SwitchPosition = "stop"
@@ -828,19 +852,30 @@ class SimulationSession:
         job: Callable[[], None],
         what: str,
         on_error: Callable[[str], None] | None = None,
+        *,
+        keep: bool = False,
     ) -> None:
         """Run *job* on the ordered action worker and report a failure as a message.
 
         *on_error* undoes the action. It runs only if the simulation refused the action. It does
         not run if the simulation stopped, restarted or never answered.
+
+        If the simulation stops before the worker reaches *job*, the worker skips it, so the
+        save and the end of that simulation do not wait for it. With *keep*, the worker runs
+        *job* anyway, and a failure is shown even after the stop.
         """
         token = self._token
 
         def run() -> None:
+            if token != self._token and not keep:
+                return
             try:
                 job()
             except Exception as exc:
                 text = f"{what} failed: {exc}"
+                if keep and token != self._token:
+                    self._post(lambda: self._message(text, "error"))
+                    return
                 undo = None if _unavailable(exc) else on_error
                 self._post(lambda: self._report_action_error(token, text, undo))
 
@@ -1276,7 +1311,7 @@ class SimulationSession:
     # ------------------------------------------------------------------
 
     def _set_notice(self, text: str, level: MessageLevel = "progress") -> None:
-        self._notice = text
+        self._notice, self._notices = text, self._notices + 1
         self._message(text, level)
         self._emit("desired")
 
@@ -1447,6 +1482,8 @@ class SimulationSession:
                 " A Console command is still running. You can write the program once it ends. "
                 "Type stop to cancel it."
             )
+        if self._recording is not None:
+            tail += " A recording runs. Stop it before you write the program."
         if new_build:
             if analysis.status is AnalysisStatus.FAILED:
                 text = (
@@ -1624,8 +1661,16 @@ class SimulationSession:
 
             self._run_background(job, "sim-modbus-stop")
 
-    def _stop_dap(self) -> None:
-        """Terminate the simulation and its Modbus client. Leave the status as it is."""
+    def _stop_dap(self, *, died: bool = False) -> None:
+        """Terminate the simulation and its Modbus client. Leave the status as it is.
+
+        Nothing here waits for pyrung. Unless the process *died*, the session sends pyrung a
+        ``stop`` at once, which ends a ``step N`` or ``run`` that holds pyrung's answers.
+        Then the action worker saves a recording that runs, as Stop recording saves it, and
+        terminates the process. The worker does that after the lines that it already holds
+        for the process, so a save that the user asked for comes first. The next launch
+        waits for the process to end (:meth:`_wait_for_stop`).
+        """
         self._token += 1
         self._cancel(self._modbus_info_after_id)
         self._modbus_info_after_id = None
@@ -1649,10 +1694,66 @@ class SimulationSession:
         self._write_unread = False
         self._position_held = False
         self._restart_due = False
+        recording, path = self._recording, self.recording_path
+        self._recording, self._recording_dir = None, None
         dap = self._dap
         self._dap = None
-        if dap is not None:
+        if recording is not None and (dap is None or died or path is None):
+            # pyrung keeps a recording only in the process, so it ends with the process.
+            self._message(
+                f"The recording '{recording}' ended without being saved, because the "
+                "simulation stopped.",
+                "error",
+            )
+            recording = None
+        if dap is None:
+            return
+        if died:
             self._run_background(dap.terminate, "sim-dap-stop")
+            return
+        try:
+            dap.console("stop", wait=False)
+        except Exception:
+            pass  # The process is gone, and terminate() below has nothing to wait for.
+        stopped = threading.Event()
+        self._stopped, self._stopped_dap = stopped, dap
+        show = self._show_saved()
+
+        def job() -> None:
+            try:
+                if recording is not None and path is not None:
+                    self._save_on_stop(dap, recording, path, show)
+            finally:
+                dap.terminate()
+                stopped.set()
+
+        self._run_serial(job)
+
+    def _save_on_stop(
+        self, dap: Any, recording: str, path: Path, show: Callable[[str], None]
+    ) -> None:
+        """Save *recording* to *path* before *dap* ends. The action worker calls this."""
+        try:
+            body = dap.console(f'record save "{path}"', timeout=RECORDING_SAVE_TIMEOUT)
+        except Exception as exc:
+            text = f"The recording '{recording}' ended without being saved: {exc}"
+            self._post(lambda: self._message(text, "error"))
+            return
+        # pyrung's answer starts "Recording stopped. Saved ...".
+        answer = str(body.get("result") or "").removeprefix("Recording stopped. ")
+        text = f"The recording ended with its simulation. {answer}"
+        self._post(lambda: show(text.rstrip()))
+
+    def _wait_for_stop(self) -> None:
+        """Wait until the simulation that stopped last has ended. A launch thread calls this.
+
+        The wait lasts at most ``STOP_WAIT_S``. Then this terminates that process itself, so
+        that the new process can take the Modbus port, and a save still in progress fails
+        with a message.
+        """
+        stopped, dap = self._stopped, self._stopped_dap
+        if not stopped.wait(STOP_WAIT_S) and dap is not None:
+            dap.terminate()
 
     def _flush_save(self) -> None:
         if self._save_after_id is not None:
@@ -1822,13 +1923,13 @@ class SimulationSession:
     def _refuse(self, text: str) -> None:
         """Say why a write or Restart did not happen. The simulation runs on as it was."""
         self._refusal = text
-        self._notice = text
+        self._notice, self._notices = text, self._notices + 1
         self._message(text, "error")
         self._emit("desired")
 
     def _clear_refusal(self) -> None:
         if self._refusal is not None and self._notice == self._refusal:
-            self._notice = None
+            self._notice, self._notices = None, self._notices + 1
             self._emit("desired")
         self._refusal = None
 
@@ -1999,6 +2100,8 @@ class SimulationSession:
         edits = self._links_edits
 
         def job() -> None:
+            if token != self._token:
+                return  # The simulation stopped, and the stop waits behind this job.
             try:
                 body = dict(dap.list_links())
             except Exception as exc:
@@ -2116,7 +2219,7 @@ class SimulationSession:
         self._run_background(job, "sim-modbus-info")
 
     def _report_died(self, detail: str | None) -> None:
-        self._stop_dap()
+        self._stop_dap(died=True)
         self._status = SimStatus.FAILED
         self._error = "the simulation stopped unexpectedly."
         self._error_detail = detail
@@ -2288,6 +2391,12 @@ class SimulationSession:
         speed = self._speed
 
         def launch() -> None:
+            # The process that stopped holds the Modbus port until it ends.
+            self._wait_for_stop()
+            # A Turn Off, a close or another Restart during the wait makes this launch stale. A
+            # stale launch would start a second process on the same Modbus port.
+            if token != self._token or self._closed:
+                return
             # Snapshot the source before pyrung imports it. An edit made while pyrung starts then
             # counts as a change.
             source = _watch_source(project_dir)
@@ -2642,6 +2751,13 @@ class SimulationSession:
         if self._console_commands:
             self._message("Cannot write the program while a Console command runs.", "error")
             return
+        if self._recording is not None:
+            # pyrung refuses a reload while it records.
+            self._message(
+                "Cannot write the program while a recording runs. Stop the recording first.",
+                "error",
+            )
+            return
         reason = self._write_refusal()
         if reason is not None:
             self._refuse(
@@ -2818,6 +2934,8 @@ class SimulationSession:
             self._post(lambda: self._on_written(token, summary, target, source, listing, read))
 
         def job() -> None:
+            if token != self._token:
+                return  # The simulation stopped, and the stop waits behind this job.
             # A write that raises must still end, or every later write is refused as one in
             # progress.
             try:
@@ -2852,10 +2970,212 @@ class SimulationSession:
         """Do what a Console ``reload`` does: RUN Time Edit in RUN, Write otherwise."""
         self._write_program("keep", echo=False)
 
+    # ------------------------------------------------------------------
+    # Recording what the user does
+    # ------------------------------------------------------------------
+
+    @property
+    def recording(self) -> str | None:
+        """The name of the recording that runs in the simulation, or None.
+
+        The Record button and the Console's ``record`` lines set it. A recording that
+        ``pyrung live`` starts does not.
+        """
+        return self._recording
+
+    @property
+    def recording_path(self) -> Path | None:
+        """The file that Stop recording saves the running recording to, or None.
+
+        The file is in the ``tests/`` folder of the durable workspace that the recording
+        started in, where the workspace's pytest replays it. The pairing may change while the
+        recording runs, and the recording still goes with the program that it ran. No file
+        has its name yet (:func:`free_recording_path`). None while nothing records, or when
+        the recording started without a durable workspace.
+        """
+        workspace = self._recording_dir
+        if self._recording is None or workspace is None:
+            return None
+        return free_recording_path(workspace, self._recording)
+
+    @property
+    def project_saved(self) -> bool:
+        """True when CLICK has saved the project, so that its Project.ini exists."""
+        path = self._get_project_ini()
+        return path is not None and path.is_file()
+
+    def recording_refusal(self) -> str | None:
+        """Return why a recording cannot start, or None if it can.
+
+        A recording goes in the durable workspace, which a build never deletes. A project that
+        CLICK never saved has no Project.ini, and Workspace setup needs one.
+        """
+        if self.workspace_dir is not None:
+            return None
+        if not self.project_saved:
+            return (
+                "Save the project in CLICK first. ClickNick keeps recordings in the PLC's "
+                "workspace, and Workspace setup needs a project that CLICK has saved."
+            )
+        return (
+            "Set up a workspace for this PLC first (Workspace > View/Setup Workspace...). "
+            "ClickNick keeps recordings in the workspace's tests folder."
+        )
+
+    def _record_line(
+        self,
+        line: str,
+        what: str,
+        answered: Callable[[str], None],
+        on_error: Callable[[str], None] | None = None,
+    ) -> None:
+        """Send the ``record`` console *line* on the action worker, and echo it.
+
+        *answered* runs on the UI thread with pyrung's text. A refusal is reported as
+        :meth:`_submit` reports it. The worker sends the line even if the simulation stops
+        first, before the save that the stop queues (:meth:`_stop_dap`). So a recording that
+        the user starts or saves just before a Restart is saved, or a message says why not.
+        """
+        dap = self._dap
+        if not self.is_ready or dap is None:
+            self._message(f"{what} failed: the simulation is not running.", "error")
+            return
+
+        def job() -> None:
+            body = dap.console(line)
+            text = str(body.get("result") or "")
+            self._post(partial(answered, text))
+
+        self._echo(line)
+        self._submit(job, what, on_error, keep=True)
+
+    def _show_saved(self) -> Callable[[str], None]:
+        """Return a function that shows pyrung's answer to a save that is asked for now.
+
+        The answer becomes the notice, unless the notice changes before the answer comes. Then
+        the answer is only a message, so that it does not replace a newer notice.
+        """
+        notices = self._notices
+
+        def show(text: str) -> None:
+            if self._notices == notices:
+                self._set_notice(text, "output")
+            else:
+                self._message(text, "output")
+
+        return show
+
+    def start_recording(self) -> None:
+        """Start a recording in pyrung of what the user does, on the panel and in the Console.
+
+        pyrung records the console lines that it gets from the panel and the Console, and the
+        scans between them. Its recording starts with lines that set the mode, the tag values,
+        the forces and the bench links as they are now, so a replay starts from them too.
+
+        A project without a durable workspace gets an error message, and nothing records
+        (:meth:`recording_refusal`).
+        """
+        if self._recording is not None or not self.is_ready:
+            return
+        refusal = self.recording_refusal()
+        if refusal is not None:
+            self._message(refusal, "error")
+            return
+        if self._writing:
+            self._message(
+                "Cannot start a recording while the program is being written. Start it once "
+                "the write is done.",
+                "error",
+            )
+            return
+
+        def refused(_text: str) -> None:
+            self._recording = None
+            self._emit("desired")
+
+        # The window shows the recording at once, so a second click stops it.
+        self._recording = RECORDING_NAME
+        self._recording_dir = self.workspace_dir
+        self._emit("desired")
+        self._record_line(
+            f"record {RECORDING_NAME}", "Starting the recording", self._message, refused
+        )
+
+    def stop_recording(self) -> None:
+        """Stop the recording and save it to :attr:`recording_path`.
+
+        ``record save`` stops the recording and writes it in one line. pyrung's answer names
+        the file and says what a replay cannot restore. The answer becomes the notice. If
+        pyrung refuses, nothing records, so the session shows no recording either way. If the
+        recording started without a durable workspace, the session sends ``record stop`` and
+        shows pyrung's answer.
+        """
+        if self._recording is None:
+            return
+        path = self.recording_path
+        self._recording = None
+        self._recording_dir = None
+        self._emit("desired")
+        if path is None:
+            self._record_line("record stop", "Stopping the recording", self._message)
+            return
+
+        def failed(_text: str) -> None:
+            # pyrung stops the recording before it writes the file. It keeps the recording
+            # until another one stops, so the user can still save it.
+            self._message(
+                'To save the recording to another file, type record save "<file>" in the Console.',
+                "error",
+            )
+
+        # pyrung reads the rest of the line as the path. The quotes keep its spaces, and a
+        # Windows path holds no quote.
+        self._record_line(
+            f'record save "{path}"',
+            "Saving the recording",
+            self._show_saved(),
+            failed,
+        )
+
+    def follow_console(self) -> Callable[[str, bool], None]:
+        """Return a function that follows a recording that a Console line starts or stops.
+
+        The Console pane calls this as it sends a command, and calls the function with each
+        line of the command and whether pyrung accepted it. Any thread may call the function.
+        It does nothing once the simulation that runs now has stopped or restarted. pyrung
+        starts a recording on ``record <name>``, and stops it on ``record stop`` and
+        ``record save``. A recording that the command starts is saved in the workspace that
+        is paired now.
+        """
+        token, workspace = self._token, self.workspace_dir
+
+        def answered(line: str, ok: bool) -> None:
+            self._post(lambda: self._on_console_answered(token, workspace, line, ok))
+
+        return answered
+
+    def _on_console_answered(self, token: int, workspace: Path | None, line: str, ok: bool) -> None:
+        words = line.split()
+        if token != self._token or not ok or len(words) < 2 or words[0].lower() != "record":
+            return
+        action = words[1]
+        if action.lower() in ("stop", "save"):
+            self._recording, self._recording_dir = None, None
+        else:
+            self._recording, self._recording_dir = action, workspace
+        self._emit("desired")
+
     def close(self) -> None:
-        """Stop everything and save. The session is unusable afterwards."""
+        """Stop everything and save. The session is unusable afterwards.
+
+        This returns without waiting for pyrung. The app may exit next, so a thread that is
+        not a daemon waits for the action worker to save a recording and end the process
+        (:meth:`_wait_for_stop`). Python waits for that thread before it exits, for at most
+        ``STOP_WAIT_S`` and 3 s for the process to end.
+        """
         self._enabled = False
         self._shutdown()
+        threading.Thread(target=self._wait_for_stop, name="sim-dap-close", daemon=False).start()
         self._closed = True
         self._worker.close()
         self._listeners.clear()
@@ -3336,7 +3656,7 @@ class SimulationSession:
         self._emit("desired")
 
     def dismiss_notice(self) -> None:
-        self._notice = None
+        self._notice, self._notices = None, self._notices + 1
         self._emit("desired")
 
     # ------------------------------------------------------------------

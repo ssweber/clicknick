@@ -33,6 +33,11 @@ is still drawn in its place, off the rail. With no CPU, a "No CPU" card stands f
 
 The command console is a resizable pane under the rack. Ctrl+` shows or hides it. It
 pops out into its own window, and closing that window docks it back.
+
+The Record button starts a recording in pyrung of what the user does on the panel and in the
+Console. While a recording runs, the button reads "Stop recording", whether the button or a
+Console record line started it. Stop recording saves the file in the workspace's tests folder.
+On a temporary workspace, Record opens Workspace setup instead.
 """
 
 from __future__ import annotations
@@ -98,6 +103,14 @@ MIN_RACK_H = 120
 MIN_CONSOLE_H = 70
 #: Characters of the PLC data file's name shown on its toolbar button.
 PLC_DATA_NAME_MAX = 24
+#: The Record button's text while nothing records, and while a recording runs.
+RECORD_LABEL = "Record"
+STOP_RECORDING_LABEL = "Stop recording"
+#: The note that Record shows when it opens Workspace setup instead of recording.
+_RECORD_NEEDS_WORKSPACE = (
+    "ClickNick keeps recordings in the workspace's tests folder. Click Record again once the "
+    "PLC has a workspace."
+)
 TICK_MS = 500
 #: When a saved bench link stops applying. When the user writes a new program, pyrung drops
 #: a bench link that the program declares with the same wiring. See
@@ -562,6 +575,31 @@ class SimulatorWindow(tk.Toplevel):
         )
         if port is not None:
             self._simulation.set_modbus_port(port)
+
+    def _toggle_recording(self) -> None:
+        """Start a recording, or stop the one that runs and save it in the workspace.
+
+        On a temporary workspace, Record opens Workspace setup and records nothing. Workspace
+        setup asks for a PLC name if the project has none. The user clicks Record again once
+        the PLC has a workspace. A project that CLICK never saved gets the session's error
+        message.
+        """
+        sim = self._simulation
+        if sim.recording is not None:
+            sim.stop_recording()
+            return
+        if (
+            sim.project_saved
+            and sim.workspace_dir is None
+            and self._open_workspace_setup is not None
+        ):
+            self._note = _RECORD_NEEDS_WORKSPACE
+            self._refresh_banners()
+            self._open_workspace_setup()
+            return
+        if self._note == _RECORD_NEEDS_WORKSPACE:
+            self._dismiss_note()
+        sim.start_recording()
 
     def _program_action(self, action: ProgramAction) -> tuple[str, Callable[[], None]]:
         """Return the label and command for one way of writing a changed program (CLICK's words)."""
@@ -1549,6 +1587,16 @@ class SimulatorWindow(tk.Toplevel):
         self._restart_btn.configure(
             state="normal" if sim.enabled and not sim.writing else "disabled"
         )
+        if sim.recording is not None:
+            self._record_btn.configure(
+                text=STOP_RECORDING_LABEL, style="SimRecording.TButton", state="normal"
+            )
+        else:
+            self._record_btn.configure(
+                text=RECORD_LABEL,
+                style="TButton",
+                state="normal" if ready and not sim.writing else "disabled",
+            )
 
         waiting = len(sim.waiting_forces)
         held = len(sim.forces) - waiting
@@ -1944,6 +1992,7 @@ class SimulatorWindow(tk.Toplevel):
         style.configure("SimBanner.TFrame", background="#fff4e6")
         style.configure("SimBanner.TLabel", background="#fff4e6")
         style.configure("SimScan.TLabel", font=("Segoe UI", 10, "bold"))
+        style.configure("SimRecording.TButton", foreground=P.MODE_STOP)
 
         bar = ttk.Frame(self, padding=(8, 6))
         bar.pack(fill=tk.X)
@@ -2006,6 +2055,15 @@ class SimulatorWindow(tk.Toplevel):
         console_btn = ttk.Button(bar, text="Console", command=self._toggle_console)
         console_btn.pack(side=tk.RIGHT)
         bind_tooltip(console_btn, "Show or hide the command console (Ctrl+`)")
+        self._record_btn = ttk.Button(bar, text=RECORD_LABEL, command=self._toggle_recording)
+        self._record_btn.pack(side=tk.RIGHT, padx=(0, 4))
+        bind_tooltip(
+            self._record_btn,
+            "Record what you do on the panel and in the Console, and the scans between.\n"
+            "Stop recording saves it in the workspace's tests folder, where\n"
+            "uv run pytest replays it as a test. A replay starts from the switches,\n"
+            "values and forces that the Simulator has when you click Record.",
+        )
         self._restart_btn = ttk.Button(bar, text="Restart", command=self._simulation.restart)
         self._restart_btn.pack(side=tk.RIGHT, padx=(0, 4))
         bind_tooltip(
@@ -2166,12 +2224,15 @@ class SimulatorWindow(tk.Toplevel):
         filter_func: Callable[[list[str], str], list[str]] | None = None,
         on_destroy: Callable[[], None] | None = None,
         title_suffix: str = "",
+        open_workspace_setup: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self._simulation = simulation
         self._get_store = get_store
         self._get_analysis = get_analysis
         self._open_dataview = open_dataview
+        # Opens Workspace setup, so that Record has a durable workspace to save in.
+        self._open_workspace_setup = open_workspace_setup
         self._filter_func = filter_func
         self._on_destroy = on_destroy
         self._title_suffix = title_suffix

@@ -208,10 +208,22 @@ class ConsolePanel(ttk.Frame):
                 "error",
             )
             return
-        if "record" in verbs or "replay" in verbs:
+        if "replay" in verbs:
             self._append_output(
-                "Recording and replay aren't available in ClickNick yet.\n", "error"
+                "ClickNick cannot replay a recording. To replay the recordings, run "
+                "`uv run pytest` in the workspace folder.\n",
+                "error",
             )
+            return
+        starts = any(
+            len(words) > 1 and words[0] == "record" and words[1] not in ("stop", "save")
+            for words in (sub.lower().split() for sub in subs)
+        )
+        refusal = self._simulation.recording_refusal() if starts else None
+        if refusal is not None:
+            # A recording goes only in a durable workspace. A record stop or save goes to
+            # pyrung, and so does a bare record, which pyrung answers with its usage.
+            self._append_output(refusal + "\n", "error")
             return
         if "reload" in verbs:
             if [sub.lower() for sub in subs] == ["reload"]:
@@ -226,10 +238,15 @@ class ConsolePanel(ttk.Frame):
         def _on_progress(text: str) -> None:
             self._schedule_ui(lambda: self._append_output(text, "progress"))
 
+        # The session follows a recording that a record line starts or stops, in the
+        # simulation that runs as the command is sent.
+        answered = self._simulation.follow_console()
+
         def _run() -> list[tuple[bool, str]]:
             results: list[tuple[bool, str]] = []
             for sub in subs:
                 ok, text = self._send(sub, on_progress=_on_progress)
+                answered(sub, ok)
                 results.append((ok, text))
                 if not ok:
                     break

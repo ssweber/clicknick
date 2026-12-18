@@ -195,6 +195,7 @@ class DapService:
         self._stderr_thread: threading.Thread | None = None
         self._stderr_lines: list[str] = []
         self._lock = threading.Lock()
+        self._write_lock = threading.Lock()
         self._seq = 0
         self._pending: dict[int, threading.Event] = {}
         self._responses: dict[int, dict[str, Any]] = {}
@@ -360,12 +361,13 @@ class DapService:
             return
         payload = json.dumps(message, separators=(",", ":")).encode("utf-8")
         header = f"Content-Length: {len(payload)}\r\n\r\n".encode("ascii")
-        try:
-            proc.stdin.write(header)
-            proc.stdin.write(payload)
-            proc.stdin.flush()
-        except OSError:
-            pass
+        # Several threads send requests, so a header and its payload must not interleave
+        with self._write_lock:
+            try:
+                proc.stdin.write(header + payload)
+                proc.stdin.flush()
+            except OSError:
+                pass
 
     def _read_message(self) -> dict[str, Any] | None:
         proc = self._proc

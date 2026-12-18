@@ -197,6 +197,11 @@ class FakeDap:
     *patch_attempts*. It records the lines that it accepts in *calls*, with the patches that it
     applied.
 
+    Like pyrung 0.27.1, it starts, stops and saves a recording on a ``record`` line, and
+    refuses a reload while a recording runs. It writes no recording to disk. The answer to
+    ``record save`` ends with *save_notice* when that is set, as pyrung's answer ends with what
+    a replay cannot restore.
+
     The session changes the simulation only with console lines (:meth:`console`). The fake
     records each line in *lines*, reads it as pyrung does, and records the change in *calls*
     as a tuple such as ``("force", "X001", True)``.
@@ -245,6 +250,11 @@ class FakeDap:
         self.reload_error: Exception | None = None
         self.plans: list[dict] = []  # each reload line's plan
         self.reload_drops: dict[str, tuple[str, str]] = {}  # tag -> (reason, detail)
+        self.recording: str | None = None  # the name of the recording that runs
+        self.finished: str | None = None  # the name of the last recording that stopped
+        self.saved: list[str] = []  # the file of each record save, without its quotes
+        self.save_notice: str | None = None  # the last line of each answer to record save
+        self.save_error: DapRequestError | None = None  # refuse each record save with this
 
     def _tag(self, tag):
         """Return the name pyrung keys *tag* by. An address resolves to its name in the program."""
@@ -337,6 +347,11 @@ class FakeDap:
     def _line_pause(self, _rest):
         self.calls.append(("pause",))
 
+    def _line_stop(self, _rest):
+        # pyrung answers "stop" on its reader thread and ends a running step or run. The fake
+        # runs nothing in the background, so it only notes the line.
+        self.calls.append(("stop",))
+
     def _line_step(self, rest):
         self.calls.append(("step", int(rest)) if rest else ("step",))
 
@@ -387,7 +402,45 @@ class FakeDap:
         else:
             self._set_links(enabled={target: action == "enable"})
 
+    def _line_record(self, rest):
+        """Read a ``record`` line as pyrung 0.27.1 does, and save no file.
+
+        ``record <name>`` starts a recording. ``record stop`` stops it. ``record save <file>``
+        stops it if it runs, and keeps the file name in *saved*. With *save_error*, the save
+        stops the recording and raises that error, as pyrung does when it cannot write the
+        file.
+        """
+        words = rest.split()
+        if not words:
+            raise DapRequestError("Usage: record <action> | record stop | record save [file]")
+        if words[0].lower() == "stop":
+            if self.recording is None:
+                raise DapRequestError("No recording is running. Start one with 'record <action>'.")
+            self.finished, self.recording = self.recording, None
+            return {"result": f"Recording stopped. 'record save' writes it to {self.finished}.rec."}
+        if words[0].lower() == "save":
+            stopped = ""
+            if self.recording is not None:
+                self.finished, self.recording = self.recording, None
+                stopped = "Recording stopped. "
+            if self.finished is None:
+                raise DapRequestError("Nothing to save. Start a recording with 'record <action>'.")
+            if self.save_error is not None:
+                raise self.save_error
+            file = rest.split(None, 1)[1] if len(words) > 1 else f"{self.finished}.rec"
+            self.saved.append(_unquote(file))
+            text = f"{stopped}Saved '{self.finished}' (0 command(s)) to {_unquote(file)}"
+            if self.save_notice is not None:
+                text += f"\n{self.save_notice}"
+            return {"result": text}
+        if self.recording is not None:
+            raise DapRequestError(f"Already recording '{self.recording}'. Use 'record stop' first.")
+        self.recording = words[0]
+        return {"result": f"Recording '{words[0]}' from scan {self.scan_id}"}
+
     def _line_reload(self, rest):
+        if self.recording is not None:
+            raise DapRequestError("Cannot reload while recording. Run 'record stop' first.")
         return self._reload({"forces": {}, "links": {}, "declared": {}, **json.loads(rest)})
 
     def _reload(self, plan):
@@ -3299,11 +3352,20 @@ def _queued(harness: Harness) -> list:
     """Hold the jobs of the ordered action worker until the test runs them.
 
     Return the list that holds the jobs. Each DAP that the session creates after this call is
-    a _GoneAfterTerminate.
+    a _GoneAfterTerminate. A launch waits for the simulation that stopped to end, as on the
+    worker: the jobs before that stop run first.
     """
     jobs: list = []
     harness.sim._run_serial = jobs.append
     original = harness.sim._dap_factory
+
+    def wait_for_stop():
+        stopped = harness.sim._stopped
+        while jobs and not stopped.is_set():
+            jobs.pop(0)()
+        assert stopped.is_set(), "the worker holds the job that ends the simulation"
+
+    harness.sim._wait_for_stop = wait_for_stop
 
     def factory(**callbacks):
         original(**callbacks)
@@ -4483,12 +4545,15 @@ def _assert_x001_unmapped(dap) -> None:
     assert dap.list_forces() == ForceListing({}, {})
 
 
-def _on_pyrung_built(tmp_path, pyrung_dap, monkeypatch, *, unreadable: bool) -> Harness:
+def _on_pyrung_built(
+    tmp_path, pyrung_dap, monkeypatch, *, unreadable: bool, more_rungs: tuple = ()
+) -> Harness:
     """Return a harness on pyrung's DAP server for a workspace that a real build wrote.
 
-    CLICK's Main Program is X001 -> C1, then a Compare -> C2, then X002 -> C3. If *unreadable*
-    is set, laddercodec cannot read the Compare, and the build holds undecoded() in its place.
-    The session reads the markers from src/plc as the app does (``read_program_stops``).
+    CLICK's Main Program is X001 -> C1, then a Compare -> C2, then X002 -> C3, then the
+    laddercodec rungs in *more_rungs*. If *unreadable* is set, laddercodec cannot read the
+    Compare, and the build holds undecoded() in its place. The session reads the markers from
+    src/plc as the app does (``read_program_stops``).
     """
     from laddercodec import Coil, CompareContact, Contact, Program, Rung, UnknownCondition
 
@@ -4502,6 +4567,7 @@ def _on_pyrung_built(tmp_path, pyrung_dap, monkeypatch, *, unreadable: bool) -> 
         _rung(Contact("X001"), "C1"),
         _rung(compare, "C2"),
         _rung(Contact("X002"), "C3"),
+        *more_rungs,
     ]
     monkeypatch.setattr(
         "clicknick.ladder.program.decode_program",

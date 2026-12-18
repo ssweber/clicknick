@@ -59,6 +59,16 @@ how Motor_Run
 
 When the motor is off, `why Motor_Run` tells you what is holding it off. It shows the rung that drives the motor and the contacts that are not made. `how Motor_Run` searches for inputs you can set to turn the motor on. It answers with steps, such as "Set Start_PB=True", and shows what changed after each one. `how` can take a few minutes. On real programs it sometimes stops without an answer.
 
+### Record a test
+
+1. Click **Record**. A replay starts from the switches, values, forces and bench links that the Simulator has now.
+2. Do what you want to test on the panel and in the Console.
+3. Click **Stop recording**. ClickNick saves the recording in the workspace's `tests` folder, as `recording.rec` or the next free name, such as `recording-2.rec`. If the simulation stops first, for example when you click **Restart**, ClickNick saves the recording the same way.
+
+Recording needs a workspace that you set up. On the temporary workspace, **Record** opens Workspace setup.
+
+`uv run pytest` in the workspace replays each recording in `tests`. To check values, add lines such as `assert Motor_Run == true` to the end of the file. In the Console, `record <name>` starts a recording, and `record save <file>` stops it and saves it. See [Recordings as tests](https://pyrung.com/pyrung/guides/testing/#recordings-as-tests).
+
 ### Bench links
 
 On the real machine, an output often comes back as an input. A valve coil drives a cylinder, and the cylinder's limit switch turns on a moment later. A bench link makes an output drive an input in the Simulator, with a delay, so you do not have to flip the switch by hand. A bench link is not in your CLICK project. It stays in the Simulator's settings between runs.
@@ -240,6 +250,7 @@ ClickNick does not directly edit the `.ckp` file. It works through the files tha
 - The Tag Browser is built from nickname data and stores nothing.
 - The Simulator saves its switches, analog values, forces and bench links in `%LOCALAPPDATA%\ClickNick\simulator\<PLC name>.toml`, or in `simulator.toml` in the workspace. In the workspace, `simulator.toml` also names the PLC data file that you loaded last.
 - When you save a PLC data file in the Simulator, ClickNick copies it to `tests/data/<date>-<kind>-<name>.csv` in the workspace, and writes your note beside it in a `.md` file with the same name.
+- **Stop recording** in the Simulator saves the recording in the workspace's `tests` folder, as `recording.rec` or the next free name, such as `recording-2.rec`. A Console `record save` with no file name writes `<name>.rec` at the workspace root, and it replaces a file of that name. A build never replaces the `.rec` files in either folder.
 
 ## Database connection
 

@@ -136,6 +136,17 @@ _RESERVED_FOLDER_NAMES = frozenset(
     | {f"com{number}" for number in range(1, 10)}
     | {f"lpt{number}" for number in range(1, 10)}
 )
+#: The characters that Windows refuses in a file or folder name, besides the control
+#: characters.
+WINDOWS_REFUSED_CHARACTERS = '<>:"/\\|?*'
+
+
+def is_device_name(name: str) -> bool:
+    """Return True if Windows keeps *name* for a device, such as ``con`` or ``con.txt``.
+
+    Windows reads only the part before the first dot.
+    """
+    return name.split(".")[0].strip().casefold() in _RESERVED_FOLDER_NAMES
 
 
 def workspace_folder_name(plc_name: str) -> str:
@@ -955,7 +966,7 @@ def check_folder_name(name: str) -> None:
     """Raise ValueError, with a message for the user, if Windows allows no folder named *name*."""
     if not name.strip():
         raise ValueError("Enter a name for the folder.")
-    if name in {".", ".."} or any(char in name for char in '<>:"/\\|?*'):
+    if name in {".", ".."} or any(char in name for char in WINDOWS_REFUSED_CHARACTERS):
         raise ValueError(
             f'"{name}" cannot be a folder name. Leave out these characters: < > : " / \\ | ? *'
         )
@@ -965,7 +976,7 @@ def check_folder_name(name: str) -> None:
         raise ValueError(
             f'"{name}" cannot be a folder name. Leave out the dot or space at the end.'
         )
-    if name.split(".")[0].strip().casefold() in _RESERVED_FOLDER_NAMES:
+    if is_device_name(name):
         raise ValueError(f'Windows keeps the name "{name}" for a device. Enter another name.')
 
 
