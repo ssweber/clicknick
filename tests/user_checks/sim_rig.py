@@ -80,6 +80,10 @@ class Rig:
     notices: Notices
     #: Each message that the session sent and each change of its status, in order
     events: list[str] = field(default_factory=list)
+    #: The durable workspace of the PLC, or None when the rig runs on the temporary workspace
+    workspace: Path | None = None
+    #: How many times the window opened Workspace setup
+    workspace_setups: int = 0
     _window_factory: Callable[[], SimulatorWindow] | None = None
 
     # -- Waiting ------------------------------------------------------------
@@ -206,6 +210,15 @@ class Rig:
     def value(self, address: str) -> Any:
         return self.sim.values.get(address)
 
+    def record_label(self) -> str:
+        """Return the text of the Record button."""
+        return str(self.win._record_btn.cget("text"))
+
+    def click_record(self) -> None:
+        """Click the Record button, which reads Stop recording while a recording runs."""
+        self.win._record_btn.invoke()
+        self.settle(0.05)
+
     def reopen(self) -> None:
         """Close the Simulator window and open a new one. The simulation keeps running."""
         assert self._window_factory is not None
@@ -269,12 +282,18 @@ def make_rig(
 
     Pass the arguments of ``MockProject`` to start from another program, TagMap or Project.ini.
     The Simulator window is open, the simulation is off, and its Modbus port is free.
+
+    With ``durable=True`` the mock project's pyrung workspace is the PLC's durable workspace,
+    as after Workspace setup. Otherwise the rig runs on the temporary workspace. Then the
+    window's Record button opens Workspace setup, and the rig counts that in
+    ``Rig.workspace_setups``.
     """
     made: list[Rig] = []
 
-    def make(*args: Any, **kwargs: Any) -> Rig:
+    def make(*args: Any, durable: bool = False, **kwargs: Any) -> Rig:
         workdir = tmp_path / f"sim{len(made)}"
         project = MockProject(workdir, *args, **kwargs)
+        workspace = project.project_dir if durable else None
         store = SimpleNamespace(
             visible_state=project.rows(),
             observers=[],
@@ -288,10 +307,17 @@ def make_rig(
             get_project_ini=lambda: project.project_ini,
             session_name=f"clicknick-usercheck-{uuid.uuid4().hex[:12]}",
             app_data_root=workdir / "appdata",
+            get_workspace_dir=lambda: workspace,
         )
+        # The settings stay in the app data folder. A workspace that holds them needs the
+        # .clicknick.toml that Workspace setup writes, and Record does not read them.
         sim.set_state_location("ClickConveyor", None)
         sim.set_modbus_port(free_port())
         events: list[str] = []
+
+        def open_workspace_setup() -> None:
+            notices.record("Workspace setup", "Workspace setup opened.")
+            rig.workspace_setups += 1
 
         def open_window() -> SimulatorWindow:
             win = SimulatorWindow(
@@ -301,6 +327,7 @@ def make_rig(
                 get_analysis=lambda: project.analysis,
                 open_dataview=lambda: None,
                 title_suffix=PROJECT_FILE,
+                open_workspace_setup=open_workspace_setup,
             )
             _record_banners(notices, win)
             notices.watch(win._status_var, STATUS)
@@ -326,7 +353,8 @@ def make_rig(
             Driver(win, sim, StillPointer()),
             notices,
             events,
-            open_window,
+            workspace,
+            _window_factory=open_window,
         )
         made.append(rig)
         return rig

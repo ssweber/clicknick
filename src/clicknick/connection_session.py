@@ -150,9 +150,11 @@ class ClickConnection:
 class _BuildRequest:
     scr_folder: Path
     db_path: Path
-    callbacks: list[tuple[tk.Tk | None, Callable[[bool, str | None], None]]] = field(
-        default_factory=list
-    )
+    # Each caller's on_complete, with the function that runs it on the Tk thread (a UiInbox's
+    # post), or None to run it on the build thread
+    callbacks: list[
+        tuple[Callable[[Callable[[], None]], object] | None, Callable[[bool, str | None], None]]
+    ] = field(default_factory=list)
     # The count that AnalysisService.mark_building returned when this request was made. The
     # build for this request answers every request made up to and including this one.
     serves: int = 0
@@ -527,11 +529,13 @@ class ConnectionSession:
                     wait_for_lock=True,
                 )
 
-        for root, on_complete in request.callbacks:
-            if root is None:
+        for post, on_complete in request.callbacks:
+            if post is None:
                 on_complete(error is None, error)
             else:
-                root.after(0, lambda cb=on_complete: cb(error is None, error))
+                # This thread never calls Tk. A Tk call waits for the Tk thread, and waits
+                # forever once ClickNick's window has closed.
+                post(lambda cb=on_complete: cb(error is None, error))
         if self._on_build_finished is not None:
             self._on_build_finished()
 
@@ -550,11 +554,14 @@ class ConnectionSession:
         scr_folder: Path,
         db_path: Path,
         *,
-        root: tk.Tk | None = None,
+        post: Callable[[Callable[[], None]], object] | None = None,
         on_complete: Callable[[bool, str | None], None] | None = None,
         replace_edits: bool = False,
     ) -> None:
         """Queue an analysis build and optionally report completion on the Tk thread.
+
+        *post* runs a callback on the Tk thread from any thread, and never calls Tk itself
+        (``ClickNickApp.post_to_ui``). Without *post*, *on_complete* runs on the build thread.
 
         One worker thread runs builds one at a time, so two builds never write the same
         project folder. Requests made while a build runs merge into a single follow-up build
@@ -571,7 +578,7 @@ class ConnectionSession:
             pending = self._next_build
             callbacks = pending.callbacks if pending is not None else []
             if on_complete is not None:
-                callbacks.append((root, on_complete))
+                callbacks.append((post, on_complete))
             if pending is not None:
                 replace_edits = replace_edits or pending.replace_edits
             self._next_build = _BuildRequest(
@@ -829,25 +836,26 @@ class ConnectionSession:
 
     def reload_workspace_from_click(
         self,
-        root: tk.Tk,
+        post: Callable[[Callable[[], None]], object],
         on_complete: Callable[[bool, str | None], None] | None = None,
     ) -> bool:
         """Explicitly regenerate the workspace from the saved CLICK project.
 
         The build backs up and replaces an edited src/plc, even when CLICK's program has not
-        changed since the last generation.
+        changed since the last generation. *post* runs *on_complete* on the Tk thread
+        (``ClickNickApp.post_to_ui``).
         """
         if not self.has_database:
             if on_complete is not None:
-                root.after(0, lambda: on_complete(False, NO_DATABASE))
+                post(lambda: on_complete(False, NO_DATABASE))
             return False
         paths = self._analysis_paths()
         if paths is None:
             if on_complete is not None:
                 error = self.analysis.error if self.analysis is not None else None
-                root.after(0, lambda: on_complete(False, error))
+                post(lambda: on_complete(False, error))
             return False
-        self._start_analysis_thread(*paths, root=root, on_complete=on_complete, replace_edits=True)
+        self._start_analysis_thread(*paths, post=post, on_complete=on_complete, replace_edits=True)
         return True
 
     # -- Analysis and ScrWatcher -------------------------------------------

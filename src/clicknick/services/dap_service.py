@@ -169,8 +169,9 @@ class DapService:
     """Manages a pyrung DAP subprocess and provides a high-level API.
 
     All public methods are thread-safe.  Callbacks are invoked on the
-    background reader thread. Callers must marshal to the UI thread themselves, typically
-    with ``root.after(0, cb)``.
+    background reader thread. A callback must not call Tk, not even ``root.after``. That
+    call waits for the Tk thread, and while it waits the reader reads nothing, so every
+    request waits too. Post to a ``UiInbox`` instead (``clicknick.utils.scheduling``).
     """
 
     def __init__(

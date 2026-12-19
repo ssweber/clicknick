@@ -10,13 +10,14 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from clicknick.app import ClickNickApp
+from clicknick.app import APP_POST_PUMP_MS, ClickNickApp
 from clicknick.connection_controller import ConnectionController
 from clicknick.connection_session import ClickConnection, ConnectionSession
 from clicknick.data_session import DataSession
 from clicknick.detection.window_detector import ClickInstance, ClickWindowDetector
 from clicknick.services.workspace_mirror import ProjectWorkspaceConfig, WorkspacePairing
 from clicknick.utils.dialog_queue import DialogQueue
+from clicknick.utils.scheduling import UiInbox
 from clicknick.utils.win32_utils import WIN32
 from clicknick.workspace_controller import WorkspaceController
 
@@ -167,6 +168,7 @@ def _app(monkeypatch, *, answer=None, yes_no=False) -> tuple[ClickNickApp, list]
     app._connection = ConnectionController(app)
     app._request_ui_refresh = MagicMock()
     app.root = FakeRoot()
+    app._ui = UiInbox(app.root, APP_POST_PUMP_MS)
     app._dialogs = DialogQueue()
     app._session = _session()
     app._data = None

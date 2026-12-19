@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, call
 
 import pytest
 
-from clicknick.app import ClickNickApp
+from clicknick.app import APP_POST_PUMP_MS, ClickNickApp
 from clicknick.connection_session import ClickConnection, ConnectionSession
 from clicknick.services.workspace_mirror import (
     ProjectWorkspaceConfig,
@@ -15,6 +15,7 @@ from clicknick.services.workspace_mirror import (
 )
 from clicknick.services.workspace_service import WorkspaceState, WorkspaceStatus
 from clicknick.utils.dialog_queue import DialogQueue
+from clicknick.utils.scheduling import UiInbox
 from clicknick.workspace_controller import WorkspaceController
 
 
@@ -667,8 +668,13 @@ def _review_controller(tmp_path, *, backup: bool, store=None):
         saved_program=lambda: SimpleNamespace(csv_dir=tmp_path / "csv"),
         backup_offer=None,
     )
+    root = MagicMock()
+    # The backup check's thread posts its answer here. A test runs it with app.ui.pump().
+    ui = UiInbox(root, APP_POST_PUMP_MS)
     app = SimpleNamespace(
-        root=MagicMock(),
+        root=root,
+        ui=ui,
+        post_to_ui=ui.post,
         _project_session=lambda: session,
         _request_ui_refresh=MagicMock(),
         _get_store=lambda: store,
@@ -719,7 +725,7 @@ def test_a_clean_workspace_keeps_review_changes_while_the_backup_would_be_offere
     threads.return_value.start.assert_called_once_with()
     threads.call_args.kwargs["target"]()
     checks.assert_called_once_with(tmp_path, tmp_path / "csv")
-    app.root.after.call_args.args[1]()
+    assert app.ui.pump() == 1
 
     app._request_ui_refresh.assert_called_once_with()
     assert workspace.review_changes_state(clean) == ("normal" if differs else "disabled")
@@ -745,7 +751,7 @@ def test_a_backup_replaced_without_a_build_makes_review_changes_check_again(
     clean = WorkspaceStatus(WorkspaceState.CLEAN, "Clean")
     workspace.review_changes_state(clean)
     threads.call_args.kwargs["target"]()
-    app.root.after.call_args.args[1]()
+    assert app.ui.pump() == 1
     assert workspace.review_changes_state(clean) == "disabled"
 
     # clicknick-cli backup replaces the backup. No build runs.
@@ -767,7 +773,7 @@ def test_the_backup_check_ends_with_its_session(monkeypatch, tmp_path) -> None:
     clean = WorkspaceStatus(WorkspaceState.CLEAN, "Clean")
     workspace.review_changes_state(clean)
     threads.call_args.kwargs["target"]()
-    app.root.after.call_args.args[1]()
+    assert app.ui.pump() == 1
     assert workspace.review_changes_state(clean) == "disabled"
 
     # Another connection to the same project has no answer yet, so it checks again.
@@ -1075,11 +1081,16 @@ def test_a_backup_check_that_fails_or_outlives_the_window_raises_nothing(
     )
     threads = MagicMock()
     monkeypatch.setattr("clicknick.workspace_controller.threading.Thread", threads)
-    app.root.after.side_effect = RuntimeError("main thread is not in main loop")
 
     assert workspace.review_changes_state(WorkspaceStatus(WorkspaceState.CLEAN, "Clean")) == (
         "normal"
     )
+    # ClickNick closes before the check ends.
+    app.ui.close(run_pending=False)
+    app.root.reset_mock()
     threads.call_args.kwargs["target"]()
 
-    app.root.after.assert_called_once()
+    # The thread calls no Tk, and its answer is dropped.
+    app.root.after.assert_not_called()
+    assert app.ui.pump() == 0
+    app._request_ui_refresh.assert_not_called()

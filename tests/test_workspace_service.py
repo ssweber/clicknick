@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, call
 
 import pytest
 
-from clicknick.app import ClickNickApp
+from clicknick.app import APP_POST_PUMP_MS, ClickNickApp
 from clicknick.connection_session import ClickConnection, ConnectionSession
 from clicknick.live.dispatch import DispatchContext
 from clicknick.live.rung_commands import _get_project_dir
@@ -22,6 +22,7 @@ from clicknick.services.workspace_service import (
     WorkspaceState,
     get_workspace_status,
 )
+from clicknick.utils.scheduling import UiInbox
 from clicknick.views.review_changes_window import ProposalSource
 from clicknick.workspace_controller import WorkspaceController
 
@@ -114,10 +115,9 @@ def test_generated_workspace_opens_after_analysis_failure(tmp_path: Path) -> Non
     )
 
 
-class _Root:
-    def after(self, _delay: int, callback):
-        callback()
-        return "after-id"
+def _run_now(callback) -> None:
+    """Stand in for ClickNickApp.post_to_ui, and run the callback at once."""
+    callback()
 
 
 def test_connection_session_reload_uses_saved_click_project(tmp_path, monkeypatch) -> None:
@@ -131,13 +131,11 @@ def test_connection_session_reload_uses_saved_click_project(tmp_path, monkeypatc
     session = ConnectionSession(ClickConnection("1", 2, "Example.ckp"), has_database=True)
     session._start_analysis_thread = MagicMock()
     callback = MagicMock()
-    root = _Root()
-
-    assert session.reload_workspace_from_click(root, callback) is True
+    assert session.reload_workspace_from_click(_run_now, callback) is True
     session._start_analysis_thread.assert_called_once_with(
         tmp_path,
         db_path,
-        root=root,
+        post=_run_now,
         on_complete=callback,
         replace_edits=True,
     )
@@ -153,7 +151,7 @@ def test_connection_session_reload_reports_unsaved_click_project(tmp_path, monke
     session = ConnectionSession(ClickConnection("1", 2, "Example.ckp"), has_database=True)
     callback = MagicMock()
 
-    assert session.reload_workspace_from_click(_Root(), callback) is False
+    assert session.reload_workspace_from_click(_run_now, callback) is False
     callback.assert_called_once_with(
         False,
         "The project folder has no Scr*.tmp ladder files. Save the project in CLICK first.",
@@ -171,7 +169,7 @@ def test_a_request_without_scr_files_marks_the_temporary_workspace_older(
     (tmp_path / "pyrung_project" / "src" / "plc").mkdir(parents=True)
     session = ConnectionSession(ClickConnection("1", 2, "Conveyor.ckp"), has_database=True)
 
-    assert session.reload_workspace_from_click(_Root(), MagicMock()) is False
+    assert session.reload_workspace_from_click(_run_now, MagicMock()) is False
 
     note = (tmp_path / "pyrung_project" / BUILD_FAILED_FILE).read_text(encoding="utf-8")
     assert "    The project folder has no Scr*.tmp ladder files." in note
@@ -321,28 +319,44 @@ def test_finished_build_tells_the_app_with_the_result_in_place(tmp_path, monkeyp
 
 
 def test_app_refreshes_on_the_tk_thread_when_a_build_finishes() -> None:
+    ran: list[str] = []
+
+    def step(name: str) -> MagicMock:
+        return MagicMock(side_effect=lambda: ran.append(name))
+
     app = ClickNickApp.__new__(ClickNickApp)
     app.root = MagicMock()
-    app._request_ui_refresh = MagicMock()
-    app._report_legacy_encodings = MagicMock()
-    app._report_dropped_checks = MagicMock()
-    app._report_build_warning = MagicMock()
-    app._workspace = MagicMock()
+    app._request_ui_refresh = step("refresh")
+    app._report_legacy_encodings = step("legacy")
+    app._report_dropped_checks = step("dropped")
+    app._report_build_warning = step("warning")
+    app._workspace = SimpleNamespace(place_after_build=step("place"))
+    app._ui = UiInbox(app.root, APP_POST_PUMP_MS)
+    app.root.reset_mock()
 
     app._on_build_finished()
 
-    assert app.root.after.call_args_list == [
-        call(0, app._request_ui_refresh),
-        call(0, app._report_legacy_encodings),
-        call(0, app._report_dropped_checks),
-        call(0, app._report_build_warning),
-        call(0, app._workspace.place_after_build),
-    ]
+    # The build thread only posts. It never calls Tk.
+    app.root.after.assert_not_called()
+    assert ran == []
+
+    assert app._ui.pump() == 5
+    assert ran == ["refresh", "legacy", "dropped", "warning", "place"]
+
+
+def test_a_build_that_ends_after_clicknick_closed_posts_nothing() -> None:
+    app = ClickNickApp.__new__(ClickNickApp)
+    app.root = MagicMock()
+    app._request_ui_refresh = MagicMock()
+    app._workspace = MagicMock()
+    app._ui = UiInbox(app.root, APP_POST_PUMP_MS)
+    app._ui.close(run_pending=False)
+
+    assert app.post_to_ui(app._request_ui_refresh) is False
+    app._on_build_finished()
+
+    assert app._ui.pump() == 0
     app._request_ui_refresh.assert_not_called()
-    app._report_legacy_encodings.assert_not_called()
-    app._report_dropped_checks.assert_not_called()
-    app._report_build_warning.assert_not_called()
-    app._workspace.place_after_build.assert_not_called()
 
 
 def test_failure_before_the_build_starts_does_not_stay_preparing(tmp_path, monkeypatch) -> None:
