@@ -88,6 +88,8 @@ class WorkspaceHost(Protocol):
 
     def _request_ui_refresh(self) -> None: ...
 
+    def post_to_ui(self, callback: Callable[[], object]) -> bool: ...
+
     def _start_analysis_build(self) -> None: ...
 
     def _close_workspace_reviews(self) -> None: ...
@@ -302,7 +304,7 @@ class WorkspaceController:
             session.backup_offer = (key, False)
             return False
         session.backup_offer = (key, True)
-        root = self._app.root
+        post = self._app.post_to_ui
 
         def check() -> None:
             from .live.rung_commands import backup_differs_from_click
@@ -311,11 +313,8 @@ class WorkspaceController:
                 differs = backup_differs_from_click(project_dir, click_dir)
             except Exception:  # noqa: BLE001 - a click makes the check again and reports it
                 differs = True
-            try:
-                root.after(0, lambda: self._backup_checked(session, key, differs))
-            except (RuntimeError, tk.TclError):
-                # ClickNick closed while the check ran.
-                pass
+            # If ClickNick closed while the check ran, the post is dropped.
+            post(lambda: self._backup_checked(session, key, differs))
 
         threading.Thread(target=check, name="clicknick-backup-check", daemon=True).start()
         return True
@@ -502,7 +501,7 @@ class WorkspaceController:
             if app._session is session:
                 self._reload_finished(success, error)
 
-        session.reload_workspace_from_click(app.root, _finished)
+        session.reload_workspace_from_click(app.post_to_ui, _finished)
         app._request_ui_refresh()
 
     def _open_folder(self, path: Path | None, *, title: str, unavailable: str) -> None:

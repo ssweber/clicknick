@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 from pyclickplc.addresses import normalize_address
 from pyclickplc.dataview import DataViewFile, DataViewRecord
 
+from clicknick.utils.scheduling import UiInbox
 from clicknick.views.dataview_editor.panel import (
     COL_ADDRESS,
     COL_COMMENT,
@@ -16,7 +17,11 @@ from clicknick.views.dataview_editor.panel import (
     COL_NICKNAME,
     DataviewPanel,
 )
-from clicknick.views.dataview_editor.window import ConnectionState, DataviewEditorWindow
+from clicknick.views.dataview_editor.window import (
+    MODBUS_POST_PUMP_MS,
+    ConnectionState,
+    DataviewEditorWindow,
+)
 
 
 class FakeVar:
@@ -278,9 +283,18 @@ def _make_window_stub(
     window.port_entry = FakeWidget()
     window.connection_menu = FakeMenu()
     window._iter_open_panels = lambda: list(panels)
-    window.after = MagicMock(side_effect=lambda _delay, callback: callback())
+    window.after = MagicMock(return_value="after")
+    window.after_cancel = MagicMock()
+    # The window has its Modbus service, so it has opened the inbox that the Modbus threads
+    # post to. A test runs what they posted with _pump().
+    window._inbox = UiInbox(window, MODBUS_POST_PUMP_MS)
     window._run_background = lambda target, *args: target(*args)
     return window
+
+
+def _pump(window: DataviewEditorWindow) -> None:
+    """Run what the Modbus threads posted, as the window's pump on the Tk thread does."""
+    window._inbox.pump()
 
 
 def _row(address: str, value=None) -> DataViewRecord:
@@ -421,6 +435,7 @@ def test_connect_pushes_active_tab_poll_addresses_immediately():
     window._ensure_modbus_service = lambda: service
 
     window._connect_modbus()
+    _pump(window)
 
     assert service.connect_calls == [("127.0.0.1", 502)]
     assert service.set_poll_calls == [["X001", "DS1"]]
@@ -433,6 +448,7 @@ def test_connect_with_no_active_tab_clears_poll_addresses():
     window._ensure_modbus_service = lambda: service
 
     window._connect_modbus()
+    _pump(window)
 
     assert service.connect_calls == [("127.0.0.1", 502)]
     assert service.clear_poll_calls == 1
@@ -477,16 +493,35 @@ def test_closing_last_tab_clears_poll_addresses():
     assert window._modbus.clear_poll_calls == 1
 
 
-def test_modbus_callbacks_are_marshaled_via_after():
-    window = _make_window_stub([], connected=False)
+def test_modbus_callbacks_post_to_the_tk_thread_without_calling_tk():
+    panel = FakePanel("one")
+    window = _make_window_stub([panel], connected=False)
+    window.after.reset_mock()
 
     window._on_modbus_state_callback(ConnectionState.CONNECTED, None)
     window._on_modbus_values_callback({"X001": True})
 
-    assert window.after.call_count == 2
-    for call in window.after.call_args_list:
-        assert call.args[0] == 0
-        assert callable(call.args[1])
+    # ModbusService calls these on its own thread. They only post.
+    window.after.assert_not_called()
+    assert window._connection_state is ConnectionState.DISCONNECTED
+    assert panel.last_live_values is None
+
+    _pump(window)
+    assert window._connection_state is ConnectionState.CONNECTED
+    assert panel.last_live_values == {"X001": True}
+
+
+def test_modbus_callbacks_after_the_window_closed_run_nothing():
+    panel = FakePanel("one")
+    window = _make_window_stub([panel], connected=False)
+    inbox = window._inbox
+    inbox.close()
+    window._inbox = None
+
+    window._on_modbus_values_callback({"X001": True})
+
+    assert inbox.pump() == 0
+    assert panel.last_live_values is None
 
 
 def test_write_actions_send_payload_and_clear_checks_on_success():
@@ -498,7 +533,9 @@ def test_write_actions_send_payload_and_clear_checks_on_success():
     window = _make_window_stub([panel], connected=True)
 
     window._write_checked()
+    _pump(window)
     window._write_all()
+    _pump(window)
 
     assert window._modbus.write_calls == [[("X001", True)], [("DS1", 12)]]
     assert panel.write_checks_cleared == 2
@@ -525,6 +562,7 @@ def test_disconnect_dispatches_work_to_background_worker():
     assert scheduled["args"] == ()
 
     scheduled["target"](*scheduled["args"])
+    _pump(window)
     assert window._modbus.disconnect_calls == 1
     assert window._modbus_busy is False
 
@@ -549,6 +587,7 @@ def test_write_dispatches_work_to_background_worker():
     assert scheduled["args"] == ()
 
     scheduled["target"](*scheduled["args"])
+    _pump(window)
     assert window._modbus.write_calls == [[("X001", True)]]
     assert window._modbus_write_busy is False
 
@@ -559,6 +598,7 @@ def test_disconnect_clears_poll_and_live_values():
     window = _make_window_stub([panel1, panel2], connected=True)
 
     window._disconnect_modbus()
+    _pump(window)
 
     assert window._modbus.clear_poll_calls >= 1
     assert window._modbus.disconnect_calls == 1

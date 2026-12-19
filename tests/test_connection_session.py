@@ -41,7 +41,7 @@ def test_a_session_without_its_database_builds_nothing(tmp_path, monkeypatch) ->
     callback = MagicMock()
 
     session.start_analysis(_Root())
-    assert session.reload_workspace_from_click(_Root(), callback) is False
+    assert session.reload_workspace_from_click(lambda posted: posted(), callback) is False
 
     session._start_analysis_thread.assert_not_called()
     assert session.analysis is None

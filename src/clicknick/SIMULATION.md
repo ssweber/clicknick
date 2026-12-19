@@ -13,6 +13,18 @@ These notes cover `simulation_session.py` and the code that it drives: the simul
   request for one. See "Commands".
 - Desired state is what the user chose for the simulation: the switches, the forces and the bench links. Key
   it by CLICK address. It never holds a tag name.
+- No thread but Tk's calls Tk: not `after`, not `event_generate`, not a Tk variable and not a widget. A Tk
+  call from another thread waits until the Tk thread takes it. If Tk's loop stops first, as at
+  `root.destroy()`, a call already waiting waits forever, and a later one raises after about a second.
+  Meanwhile the thread reads nothing from pyrung, saves no recording and ends no process. So a worker thread posts its result to a
+  `UiInbox` (`utils/scheduling.py`), and a pump on the Tk thread runs the posts in order.
+  - The session's inbox pumps every `POST_PUMP_MS` (15 ms). `SimulationSession._post` posts to it, from the
+    action worker, DapService's reader, the Modbus client's thread and the launch thread. A view posts to it
+    with `post_to_ui`, as the Console does for the progress and the stop of a command.
+  - `close()` closes the inbox. It runs the posts that came before, so a launch that ended just then still
+    ends its stale process. It drops every post after that, and a post never blocks.
+  - The Dataview editor has an inbox of its own for its Modbus client (`MODBUS_POST_PUMP_MS`, 20 ms), and
+    the main window has one for the build thread (`ClickNickApp.post_to_ui`, 50 ms).
 
 ## Who owns it
 
@@ -455,8 +467,8 @@ pyrung cannot write some of that state, such as a counter's last input.
   `program_change` says so.
 - When the simulation stops while a recording runs, for a Restart, Turn Off, a relaunch or the end of the
   connection, `_stop_dap` saves the recording to `recording_path` before it ends the process. Nothing waits
-  for pyrung on the Tk thread, because DapService's reader posts each frame through `scheduler.after()`,
-  which waits for the Tk thread. So `_stop_dap` works in this order:
+  for pyrung on the Tk thread, and nothing in the save waits for Tk, so the save ends even after ClickNick's
+  window has closed. `_stop_dap` works in this order:
   1. It sends pyrung's `stop` line with no wait. pyrung answers `stop` on its reader thread and ends a
      `step N` or `run` that holds its answers. The scans that ran stay in the recording. With nothing
      running, `stop` changes nothing, and a recording does not hold it.
@@ -472,10 +484,12 @@ pyrung cannot write some of that state, such as a counter's last input.
   port until it ends. It waits at most `STOP_WAIT_S` (16 s), then terminates the old process itself, and a
   save still in progress fails with a message. A launch that a Turn Off, a close or another Restart made stale
   during the wait starts nothing. `close` returns at once. It starts a thread that is not a daemon and runs
-  `_wait_for_stop`, so Python waits for the save before it exits, at most about 19 s (16 s, then up to 3 s
-  for the process to end). A Console `record` line goes over the live socket, outside the worker, so one
-  sent just before Restart can reach pyrung after the save and be lost. After a crash, or when the recording
-  started without a durable workspace, the recording is lost, and the session's message says so.
+  `_wait_for_stop`, so Python waits for the save before it exits. The save and the end of the process
+  usually take under a second. They wait at most about 19 s (16 s, then up to 3 s for the process to end).
+  The user checks in `tests/user_checks/test_simulator_record.py` time both. A Console `record` line goes
+  over the live socket, outside the worker, so one sent just before Restart can reach pyrung after the save
+  and be lost. After a crash, or when the recording started without a durable workspace, the recording is
+  lost, and the session's message says so.
 - The workspace's `tests/conftest.py` loads pyrung's pytest plugin, which replays every `.rec` file that
   pytest collects. A replay loads the program afresh, then runs the recording's first lines. So a recording
   in `tests` is a test of the workspace, and a build never removes `tests`. A plain `uv run pytest` in the

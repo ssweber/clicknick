@@ -35,6 +35,7 @@ from .utils.filters import (  # preserve lru_cache
     PrefixFilter,
 )
 from .utils.mdb_shared import database_access_off
+from .utils.scheduling import UiInbox
 from .views.dialogs import AboutDialog, OdbcWarningDialog
 from .widgets.long_message import LongMessageWindow, fits_message_box, show_message
 from .widgets.tooltip import bind_tooltip
@@ -59,6 +60,8 @@ _NO_NICKNAMES = (
 )
 # The popup names this many legacy-encoded rungs and only counts the rest
 _LEGACY_LISTED = 10
+#: How often the Tk thread runs the callbacks that other threads posted (``UiInbox``)
+APP_POST_PUMP_MS = 50
 
 
 class _ShownState[T]:
@@ -1906,6 +1909,10 @@ class ClickNickApp:
         # Pending idle refresh of the title and Workspace details (_request_ui_refresh)
         self._ui_refresh_id = None
 
+        # The build worker and other threads post their results here, and the Tk thread
+        # runs them. No thread but Tk's calls Tk.
+        self._ui = UiInbox(self.root, APP_POST_PUMP_MS)
+
         # The message boxes that a build, a Sync or the connection opens wait here for each
         # other, so that only one shows at a time. src/clicknick/CONNECTION.md lists them.
         self._dialogs = DialogQueue()
@@ -2185,15 +2192,19 @@ class ClickNickApp:
             LongMessageWindow(self.root, "Workspace", summary, warning).wait()
 
     def _on_build_finished(self) -> None:
-        """Show the build's result. This runs on the build worker's thread."""
-        try:
-            self.root.after(0, self._request_ui_refresh)
-            self.root.after(0, self._report_legacy_encodings)
-            self.root.after(0, self._report_dropped_checks)
-            self.root.after(0, self._report_build_warning)
-            self.root.after(0, self._workspace.place_after_build)
-        except (RuntimeError, tk.TclError):
-            pass  # The window closed while the build ran
+        """Show the build's result. This runs on the build worker's thread.
+
+        After the window closes, the inbox drops these posts.
+        """
+        self._ui.post(self._request_ui_refresh)
+        self._ui.post(self._report_legacy_encodings)
+        self._ui.post(self._report_dropped_checks)
+        self._ui.post(self._report_build_warning)
+        self._ui.post(self._workspace.place_after_build)
+
+    def post_to_ui(self, callback: Callable[[], object]) -> bool:
+        """Run *callback* on the Tk thread, from any thread. Return False if it never will."""
+        return self._ui.post(callback)
 
     def _on_sync_status_changed(self, _pending: int) -> None:
         self._request_ui_refresh()
@@ -2258,6 +2269,8 @@ class ClickNickApp:
         if self._ui_refresh_id is not None:
             self.root.after_cancel(self._ui_refresh_id)
             self._ui_refresh_id = None
+        # A build's report or a backup check that a thread posts now has no window to show in.
+        self._ui.close(run_pending=False)
         self.root.destroy()
 
     def run(self):

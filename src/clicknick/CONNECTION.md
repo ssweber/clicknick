@@ -148,9 +148,9 @@ wait for each other (`utils/dialog_queue.py`).
   the folder, and the project uses it. While a build writes the temporary workspace, or after a build of an
   earlier save failed, the copy cannot run. The session then keeps the offer (`workspace_after_build`), and
   `WorkspaceController.place_after_build` makes the workspace after a build that succeeds. `_on_build_finished`
-  schedules it. If the user answers No, ClickNick writes nothing and does not keep the answer, so the next
-  connection asks again. If the session closes, or the project changes, before the user answers, the answer is
-  dropped.
+  posts it to the Tk thread through the app's inbox (`ClickNickApp._ui`). If the user answers No, ClickNick writes nothing and does not
+  keep the answer, so the next connection asks again. If the session closes, or the project changes, before
+  the user answers, the answer is dropped.
 - With `offer_home`, one window asks for the PLC name and the Yes or No (`views/add_plc_dialog.py`,
   `WorkspaceController._name_and_add`). The window says why and stays open in these cases:
   - The name fails `validate_click_name`.

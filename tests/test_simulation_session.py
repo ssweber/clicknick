@@ -10,6 +10,7 @@ import ast
 import json
 import re
 import shutil
+import threading
 import uuid
 from dataclasses import replace
 from pathlib import Path
@@ -54,6 +55,7 @@ from clicknick.simulation_session import (
     SimStatus,
     SimulationSession,
 )
+from clicknick.utils.scheduling import UiInbox
 
 
 class FakeScheduler:
@@ -72,13 +74,28 @@ class FakeScheduler:
         self.jobs.pop(job_id, None)
 
     def run_ready(self) -> None:
+        """Run zero-delay jobs and pump each UiInbox, until neither has anything to run.
+
+        A worker thread's post is ready at once on this clock, so the inbox's pump counts as
+        a zero-delay job. The pump schedules itself again, so it never runs out on its own:
+        the loop ends when a pump finds its inbox empty.
+        """
         while True:
             ready = [(job_id, f) for job_id, (ms, f) in self.jobs.items() if ms == 0]
-            if not ready:
-                return
             for job_id, func in ready:
                 self.jobs.pop(job_id, None)
                 func()
+            pumps = [
+                (job_id, f)
+                for job_id, (_ms, f) in self.jobs.items()
+                if isinstance(getattr(f, "__self__", None), UiInbox)
+            ]
+            ran = 0
+            for job_id, pump in pumps:
+                self.jobs.pop(job_id, None)
+                ran += pump()
+            if not ready and not ran:
+                return
 
     def fire(self, ms: int) -> None:
         """Run every job scheduled with delay *ms*."""
@@ -1517,6 +1534,39 @@ def test_dap_dying_is_reported(ready):
     assert ready.sim.status is SimStatus.FAILED
     assert ready.sim.error_detail == "Traceback: crashed"
     assert "stopped unexpectedly" in ready.messages("error")
+
+
+def test_the_reader_thread_never_calls_the_scheduler(ready):
+    """A Tk call from another thread waits for the Tk thread, so the reader only posts."""
+    ready.open()
+    jobs = dict(ready.scheduler.jobs)
+    ready.dap.stderr_text = "Traceback: crashed"
+
+    reader = threading.Thread(
+        target=ready.dap.callbacks["on_state"], args=(SimpleNamespace(value="error"), None)
+    )
+    reader.start()
+    reader.join(5)
+
+    assert not reader.is_alive()
+    assert ready.scheduler.jobs == jobs
+    assert ready.sim.status is not SimStatus.FAILED
+    ready.scheduler.run_ready()
+    assert ready.sim.status is SimStatus.FAILED
+
+
+def test_a_post_after_the_session_closed_is_dropped(ready):
+    ready.open()
+    dap = ready.dap
+    ready.sim.close()
+    jobs = dict(ready.scheduler.jobs)
+
+    dap.callbacks["on_state"](SimpleNamespace(value="error"), None)
+
+    assert ready.sim.post_to_ui(lambda: None) is False
+    assert ready.scheduler.jobs == jobs
+    ready.scheduler.run_ready()
+    assert "stopped unexpectedly" not in ready.messages("error")
 
 
 def test_plc_data_change_relaunches_from_the_snapshot(ready, tmp_path):

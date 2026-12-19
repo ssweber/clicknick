@@ -18,6 +18,7 @@ from pyclickplc.addresses import get_addr_key
 from pyclickplc.banks import INTERLEAVED_PAIRS
 
 from ...utils.click_temp import path_in_folder
+from ...utils.scheduling import UiInbox
 from ...widgets.custom_notebook import CustomNotebook
 from ...widgets.new_dataview_dialog import NewDataviewDialog
 from ...widgets.nickname_combobox import NicknameCombobox
@@ -34,6 +35,8 @@ PlcValue = bool | int | float | str
 
 #: How often to check whether a simulation started or stopped.
 SIM_ATTACH_CHECK_MS = 1000
+#: How often the Tk thread runs the results that the Modbus threads posted (``UiInbox``)
+MODBUS_POST_PUMP_MS = 20
 
 
 class DataviewEditorWindow(tk.Toplevel):
@@ -153,12 +156,26 @@ class DataviewEditorWindow(tk.Toplevel):
         """Run a Modbus action in a daemon worker thread."""
         threading.Thread(target=target, args=args, daemon=True).start()
 
+    def _open_inbox(self) -> UiInbox:
+        """Return the inbox that the Modbus threads post to. Create it on first use.
+
+        The Tk thread calls this before it starts a Modbus thread, so the inbox exists before
+        a thread posts to it.
+        """
+        if self._inbox is None:
+            self._inbox = UiInbox(self, MODBUS_POST_PUMP_MS)
+        return self._inbox
+
     def _schedule_ui(self, callback: Callable[[], None]) -> None:
-        """Run *callback* on the Tk thread. Do nothing if the window is already destroyed."""
-        try:
-            self.after(0, callback)
-        except tk.TclError:
-            pass
+        """Run *callback* on the Tk thread. Any thread may call this.
+
+        The callback goes through the inbox, because a thread that calls Tk waits for the Tk
+        thread, and waits forever once Tk's loop has stopped. After the window closes,
+        nothing runs.
+        """
+        inbox = self._inbox
+        if inbox is not None:
+            inbox.post(callback)
 
     def _run_modbus_action(
         self,
@@ -179,6 +196,7 @@ class DataviewEditorWindow(tk.Toplevel):
                 error = exc
             self._schedule_ui(lambda: on_complete(result, error))
 
+        self._open_inbox()
         self._run_background(_worker)
 
     def _apply_modbus_state(self, state: ConnectionState, error: Exception | None) -> None:
@@ -211,6 +229,7 @@ class DataviewEditorWindow(tk.Toplevel):
     def _ensure_modbus_service(self) -> ModbusService:
         """Return the ModbusService, and create it on first use."""
         if self._modbus is None:
+            self._open_inbox()
             self._modbus = ModbusService(
                 on_state=self._on_modbus_state_callback,
                 on_values=self._on_modbus_values_callback,
@@ -1407,6 +1426,8 @@ class DataviewEditorWindow(tk.Toplevel):
 
         # Modbus integration state
         self._modbus: ModbusService | None = None
+        # The Modbus threads post their results here, from the first Modbus action on
+        self._inbox: UiInbox | None = None
         self._modbus_busy = False
         self._modbus_write_busy = False
         self._connection_state = ConnectionState.DISCONNECTED
@@ -1468,6 +1489,10 @@ class DataviewEditorWindow(tk.Toplevel):
         self._sim = None
         if sim is not None:
             sim.remove_listener(self._on_sim_event)
+        inbox, self._inbox = self._inbox, None
+        if inbox is not None:
+            # A pending Modbus error would open a box on a window that is closing
+            inbox.close(run_pending=False)
         for after_id in (self._sash_after_id, self._init_after_id, self._sim_after_id):
             if after_id is not None:
                 self.after_cancel(after_id)

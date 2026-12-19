@@ -15,7 +15,7 @@ from unittest.mock import MagicMock
 import pytest
 from pyclickplc.addresses import get_addr_key
 
-from clicknick.app import ClickNickApp
+from clicknick.app import APP_POST_PUMP_MS, ClickNickApp
 from clicknick.config import AppSettings
 from clicknick.connection_controller import REDRAW_NOTICE, ConnectionController
 from clicknick.connection_session import ClickConnection, ConnectionSession
@@ -26,6 +26,7 @@ from clicknick.services.click_redraw import RedrawOutcome, RedrawResult
 from clicknick.services.settings_file import SavedSettings, read_settings, write_settings
 from clicknick.utils import mdb_operations, win32_desktop
 from clicknick.utils.dialog_queue import DialogQueue
+from clicknick.utils.scheduling import UiInbox
 
 CLICK = ClickConnection("111", 222, "Main.ckp")
 C1 = get_addr_key("C", 1)
@@ -109,6 +110,7 @@ def _app(click: ClickConnection | None = CLICK) -> ClickNickApp:
     app.__dict__["_ui_refresh_id"] = None
     app._request_ui_refresh = MagicMock()
     app.root = FakeRoot()
+    app._ui = UiInbox(app.root, APP_POST_PUMP_MS)
     app._dialogs = DialogQueue()
     app.settings = FakeSettings()
     app._session = ConnectionSession(click) if click is not None else None

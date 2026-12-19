@@ -89,12 +89,17 @@ class ConsolePanel(ttk.Frame):
         self._flash_copy_button()
 
     def _schedule_ui(self, callback: Callable[[], None]) -> None:
-        if self._destroyed:
-            return
-        try:
-            self.after(0, callback)
-        except tk.TclError:
-            pass
+        """Run *callback* on the Tk thread while the panel exists. Any thread may call this.
+
+        The callback goes through the session's inbox, because a thread that calls Tk waits
+        for the Tk thread, and waits forever once Tk's loop has stopped.
+        """
+
+        def run() -> None:
+            if not self._destroyed:
+                callback()
+
+        self._simulation.post_to_ui(run)
 
     def _send(
         self,

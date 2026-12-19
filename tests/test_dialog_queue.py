@@ -1,7 +1,7 @@
 """ClickNick shows the message boxes that open after a build one at a time.
 
 On Windows, Tk keeps running ``after`` callbacks while a message box is open. The end of a
-workspace build schedules several reports with ``after``. If each report opened its box at
+workspace build posts several reports to the app's UiInbox. If each report opened its box at
 once, the boxes would open on top of each other. In these tests, a stand-in for the Tk root
 runs the waiting callbacks while a box is open. Tk does the same on Windows.
 """
@@ -14,11 +14,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from clicknick.app import ClickNickApp
+from clicknick.app import APP_POST_PUMP_MS, ClickNickApp
 from clicknick.connection_controller import REDRAW_MENU, REDRAW_NOTICE, ConnectionController
 from clicknick.connection_session import ClickConnection, ConnectionSession
 from clicknick.ladder.program import LegacyEncoding
 from clicknick.utils.dialog_queue import DialogQueue
+from clicknick.utils.scheduling import UiInbox
 from clicknick.workspace_controller import WorkspaceController
 
 LEGACY = LegacyEncoding("main.csv", "Main Program", 12, "Math", "H70000", "it is stored...")
@@ -31,21 +32,41 @@ class _ModalRoot:
 
     def __init__(self) -> None:
         self.waiting: list = []
+        # The pumps of the app's UiInbox, which run what the build thread posted
+        self.pumps: list = []
         self.open = 0
         self.most_open = 0
         self.shown: list[tuple[str, str]] = []
 
     def after(self, _ms, callback):
-        self.waiting.append(callback)
+        if isinstance(getattr(callback, "__self__", None), UiInbox):
+            self.pumps.append(callback)
+        else:
+            self.waiting.append(callback)
         return "after"
+
+    def after_cancel(self, _id) -> None:
+        pass
 
     def after_idle(self, callback):
         self.waiting.append(callback)
         return "after"
 
     def run(self) -> None:
-        while self.waiting:
-            self.waiting.pop(0)()
+        """Pump the app's inbox and run the waiting callbacks, until neither runs anything.
+
+        The pump runs first. Real Tk would run a later ``after(0)`` before a 50 ms pump, so
+        this fake checks that one box shows at a time, not the order of two notices. The
+        pump schedules itself again, so it is always waiting. The loop ends when a pump
+        finds the inbox empty and no other callback waits.
+        """
+        while True:
+            pumps, self.pumps = self.pumps, []
+            ran = sum(pump() for pump in pumps)
+            if self.waiting:
+                self.waiting.pop(0)()
+            elif not ran:
+                return
 
     def box(self, answer=None):
         """Return a stand-in for a messagebox function that answers *answer*."""
@@ -94,6 +115,7 @@ def _app(root: _ModalRoot, session: SimpleNamespace) -> ClickNickApp:
     app.__dict__["_ui_refresh_id"] = None
     app.__dict__["_session"] = session
     app.root = root
+    app._ui = UiInbox(root, APP_POST_PUMP_MS)
     app._dialogs = DialogQueue()
     app._request_ui_refresh = MagicMock()
     app._update_status = MagicMock()
@@ -155,8 +177,8 @@ def test_the_redraw_notice_after_a_sync_waits_for_a_build_report(root) -> None:
 def test_a_failed_reload_and_the_build_reports_open_one_at_a_time(root) -> None:
     app = _app(root, _session(legacy=(LEGACY,), dropped=(DROPPED,)))
 
-    # The build worker schedules the reload's callback first, then the build's reports.
-    root.after(0, lambda: app._workspace._reload_finished(False, "Could not read SC_.mdb"))
+    # The build worker posts the reload's callback first, then the build's reports.
+    app.post_to_ui(lambda: app._workspace._reload_finished(False, "Could not read SC_.mdb"))
     app._on_build_finished()
     root.run()
 

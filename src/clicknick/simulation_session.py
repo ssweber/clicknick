@@ -14,8 +14,9 @@ panel action echoes the line that it sent. pyclickplc's Modbus client refuses an
 The Simulator's Modbus server accepts one, as a CLICK does, so a client outside ClickNick can
 change an input.
 
-Every public method runs on the UI thread. Work that blocks runs on worker threads, and the
-results come back through ``scheduler.after(0, ...)``.
+Every public method runs on the UI thread, except :meth:`post_to_ui`. Work that blocks runs on worker threads. A worker
+thread never calls Tk. It posts its result to the session's ``UiInbox``, and a pump on the UI
+thread runs it (:meth:`SimulationSession._post`).
 """
 
 from __future__ import annotations
@@ -74,6 +75,7 @@ from .services.sim_state import (
     workspace_state_path,
 )
 from .services.tag_names import name_word, system_tag_keys
+from .utils.scheduling import UiInbox
 
 if TYPE_CHECKING:
     from .services.analysis_service import AnalysisService, ProgramStop
@@ -104,6 +106,8 @@ ECHO_SETTLE_MS = 500
 MODBUS_INFO_MS = 1000
 SAVE_DELAY_MS = 500
 MODBUS_POLL_S = 0.1
+#: How often the UI thread runs the callbacks that worker threads posted (``UiInbox``)
+POST_PUMP_MS = 15
 #: A refusal to run lists this many rungs ClickNick cannot read and counts the rest.
 UNREADABLE_LISTED = 10
 #: The PLC data notice lists this many ranges of Text addresses and counts the rest.
@@ -605,6 +609,8 @@ class SimulationSession:
         # How many times CLICK saved, to tell a save from a rebuild (Reload from CLICK, a Sync).
         self._get_save_count = get_save_count
         self._scheduler = scheduler
+        # Worker threads post their results here, and the UI thread runs them (_post).
+        self._inbox = UiInbox(scheduler, POST_PUMP_MS)
         self._get_analysis = get_analysis
         self._get_project_ini = get_project_ini
         self._get_workspace_dir = get_workspace_dir
@@ -821,14 +827,22 @@ class SimulationSession:
         self._analog_echo_ids[address] = self._scheduler.after(ECHO_SETTLE_MS, echo)
 
     def _post(self, callback: Callable[[], None]) -> bool:
-        """Run *callback* on the UI thread, from any thread. Return False if it never will."""
+        """Run *callback* on the UI thread, from any thread. Return False if it never will.
+
+        This never calls Tk, so it never waits for the UI thread. The UI thread runs the
+        callback at its next pump of the inbox, within ``POST_PUMP_MS``.
+        """
         if self._closed:
             return False
-        try:
-            self._scheduler.after(0, callback)
-        except Exception:
-            return False  # the UI is gone
-        return True
+        return self._inbox.post(callback)
+
+    def post_to_ui(self, callback: Callable[[], None]) -> bool:
+        """Run *callback* on the UI thread, from any thread. Return False if it never will.
+
+        A view that runs work on a thread of its own posts the result here. A Console
+        command's progress is one example.
+        """
+        return self._post(callback)
 
     def _report_job_error(self, exc: Exception) -> None:
         """Show the exception that a job on the action worker raised, as an error message.
@@ -3179,6 +3193,9 @@ class SimulationSession:
         self._closed = True
         self._worker.close()
         self._listeners.clear()
+        # Run what the threads posted before the close. A launch that ended just now posted
+        # its process, and _on_launched ends that stale process.
+        self._inbox.close()
 
     def set_plc_data_path(self, path: Path) -> None:
         """Start the simulation from a CLICK data dump.
