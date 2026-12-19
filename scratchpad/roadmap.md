@@ -23,12 +23,12 @@ Sam set this order on 2026-12-07. The plan numbers its steps 1 to 5, and this li
 to 3 are done. #242 pinned laddercodec 0.10.0, #243 pinned pyrung 0.23.0, and Sam released ClickNick 0.29.0.
 #259 pinned pyrung 0.24.1, whose generated code declares structures as classes. #272 pinned pyrung 0.26.0 and
 laddercodec 0.12.0. With them came the tag baseline (`nicknames.pyrung.csv`) and the `as_drawn`
-marker.
+marker. Step 5's first part is done: #283 sends every change as console text, with waiting forces and links,
+and #284 pinned pyrung 0.27.1 and added Record. Sam released ClickNick 0.31.0 with them.
 
 4. The small follow-ups (nothing), and the user checks that a mock can automate (4b, nothing). 4b ends in one
    page of notices for Sam to read.
-5. Links and recording, ClickNick side (item 10, and "Links" below). This step waits on pyrung's console
-   commands for every change and its recording core.
+5. The rest of links and recording, ClickNick side (item 10, and "Links" below).
 
 ## Links (waits on pyrung, and on Sam's approval of the design)
 
@@ -261,24 +261,15 @@ reports both kinds as a `ProgramStop` (`services/analysis_service.py`). Follow-u
   analysis build writes it. While `src/plc` still matches that snapshot, take the stops from that build
   (`AnalysisService.program_stops`) and do not read. The coordinator asked for this bullet on 2026-11-25.
 
-## 10. Recording, ClickNick side (waits on pyrung's recording core and console commands for every change)
+## 10. Recording, ClickNick side
 
-Plan 1, step 4. pyrung, ClickNick and the VS Code extension release together.
+Plan 1, step 4. 0.31.0 has the console commands for every change, Record (`services/recordings.py`), its
+setup prompt and its save at stop. Still to do:
 
-- **Console commands for every change:** the panels send console text for every action that changes state
-  (switches, analog values, forces, mode, step, speed, links). Reads stay structured requests. Delete ClickNick's
-  structured requests for those actions, its `echo` of panel actions, and the Console pane's `;` split
-  (`ConsolePanel._submit_command_text`, and the `autoreload` and `reload` refusals that rely on it). The program
-  write stays `pyrungReload` with its carry plan, and launch and terminate stay structured
-  (`scratchpad/visual-simulator-design.md`). `dap_service.py` still matches pyrung's `Unsupported command`
-  text, which pyrung 0.17.0 kept. Remove that match with the structured requests.
+- **Replay from ClickNick:** the Console still refuses `replay`. Today a user replays with `uv run pytest`.
 - **Recordings on every CLICK save:** run them after the build publishes, off the Tk thread (on the build
   worker), and only in a permanent workspace.
 - **Right-click "Assert this".**
-- **Setup prompt:** starting a recording in a project that is on the temporary workspace opens the workspace
-  setup, so that recordings land in a workspace that persists. If the user declines, nothing is recorded. A
-  window that was never saved has no Project.ini and so no PLC name. In that case the prompt says to save in
-  CLICK first.
 - **Names and renames:** recordings hold names (the nickname, or the display address where there is none).
   The rewrite happens at the build that first carries the new names, which follows a Sync or a CLICK save,
   whatever made the rename. It never happens at edit time. At that build, ClickNick builds the old-to-new map
@@ -294,8 +285,9 @@ Plan 1, step 4. pyrung, ClickNick and the VS Code extension release together.
   and it deletes `csv_output/`. Anything else is created only when it is missing, so a recordings folder
   survives rebuilds and the mirror copy. ClickNick deletes the temporary workspace
   (`CLICK (hwnd)\pyrung_project`) when the window closes.
-- Remove the Console pane's refusals of `record` and `replay` (a3f84e1, f1b1471) once ClickNick's write and
-  name mapping cover them.
+- Remove the Console pane's refusal of `replay` (f1b1471) once ClickNick's name mapping covers it.
+- **A test that pins the inbox's reschedule-first** (nothing): `tests/test_scheduling.py` has no case where a
+  callback runs Tk's loop inside itself, as a modal box does, and checks that later posts still run.
 
 ## Shelved
 
