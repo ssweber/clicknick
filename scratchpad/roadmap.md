@@ -23,29 +23,20 @@ Sam set this order on 2026-12-07. The plan numbers its steps 1 to 5, and this li
 to 3 are done. #242 pinned laddercodec 0.10.0, #243 pinned pyrung 0.23.0, and Sam released ClickNick 0.29.0.
 #259 pinned pyrung 0.24.1, whose generated code declares structures as classes. #272 pinned pyrung 0.26.0 and
 laddercodec 0.12.0. With them came the tag baseline (`nicknames.pyrung.csv`) and the `as_drawn`
-marker.
+marker. Step 5's first part is done: #283 sends every change as console text, with waiting forces and links,
+and #284 pinned pyrung 0.27.1 and added Record. ClickNick 0.31.0 ships them.
 
 4. The small follow-ups (nothing), and the user checks that a mock can automate (4b, nothing). 4b ends in one
    page of notices for Sam to read.
-5. Links and recording, ClickNick side (item 10, and "Links" below). This step waits on pyrung's console
-   commands for every change and its recording core.
+5. The rest of links and recording, ClickNick side (item 10, and "Links" below).
 
-## Links (waits on pyrung, and on Sam's approval of the design)
+## Links
 
-Sam ruled on 2026-11-20 that the pyrung APIs for links wait for a later release: "we can figure out better apis
-for this in next release". On 2026-12-07 he put pyrung's links in one step with its console commands for every
-change. ClickNick builds its side of links after that pyrung release.
+0.31.0 has pyrung's links: a force or a bench link waits while no rung uses its address, a link works on a
+slot that a range reaches, and the Simulator marks what waits. Still to do:
 
-The pyrung session and this session wrote their research on 2026-12-09 in the plan's `links-design.md`. It ends
-with two questions for Sam. Should pyrung apply the reached addresses of a patch and report the others? Should a
-force on an address that no rung reaches wait, where today it acts at once? Sam approves the design before
-anyone builds links.
-
-- pyrung APIs for links (waits on pyrung). pyrung would hold a link on an address that no rung names, and say
-  which addresses it can link or resolve. ClickNick then drops its own waiting state: `_held`,
-  `_restore_bench` and the patch retry in `simulation_session.py`. The same APIs bring three changes to the
-  Simulator: a link on a slot that a range reaches, a dimmed point where no rung touches the address, and a
-  placeholder CPU with live switches when no CPU is configured.
+- A placeholder CPU with live switches when no CPU is configured. Check what the Simulator's "No CPU" card
+  does today first.
 
 ## 1. Housekeeping (nothing)
 
@@ -261,24 +252,19 @@ reports both kinds as a `ProgramStop` (`services/analysis_service.py`). Follow-u
   analysis build writes it. While `src/plc` still matches that snapshot, take the stops from that build
   (`AnalysisService.program_stops`) and do not read. The coordinator asked for this bullet on 2026-11-25.
 
-## 10. Recording, ClickNick side (waits on pyrung's recording core and console commands for every change)
+## 10. Recording, ClickNick side
 
-Plan 1, step 4. pyrung, ClickNick and the VS Code extension release together.
+Plan 1, step 4. 0.31.0 has the console commands for every change, Record (`services/recordings.py`), its
+setup prompt and its save at stop. Still to do:
 
-- **Console commands for every change:** the panels send console text for every action that changes state
-  (switches, analog values, forces, mode, step, speed, links). Reads stay structured requests. Delete ClickNick's
-  structured requests for those actions, its `echo` of panel actions, and the Console pane's `;` split
-  (`ConsolePanel._submit_command_text`, and the `autoreload` and `reload` refusals that rely on it). The program
-  write stays `pyrungReload` with its carry plan, and launch and terminate stay structured
-  (`scratchpad/visual-simulator-design.md`). `dap_service.py` still matches pyrung's `Unsupported command`
-  text, which pyrung 0.17.0 kept. Remove that match with the structured requests.
+- **Replay from ClickNick:** the Console still refuses `replay`. Today a user replays with `uv run pytest`.
+- **The Console's leftovers from the structured requests** (nothing): delete the `;` split
+  (`ConsolePanel._submit_command_text`), the `autoreload` and `reload` refusals that rely on it, and the
+  handling of the `echo` event of panel actions (`views/console_panel.py`). Every panel action is console
+  text now. Keep what the Console's `reload` does: it calls `SimulationSession.reload()`.
 - **Recordings on every CLICK save:** run them after the build publishes, off the Tk thread (on the build
   worker), and only in a permanent workspace.
 - **Right-click "Assert this".**
-- **Setup prompt:** starting a recording in a project that is on the temporary workspace opens the workspace
-  setup, so that recordings land in a workspace that persists. If the user declines, nothing is recorded. A
-  window that was never saved has no Project.ini and so no PLC name. In that case the prompt says to save in
-  CLICK first.
 - **Names and renames:** recordings hold names (the nickname, or the display address where there is none).
   The rewrite happens at the build that first carries the new names, which follows a Sync or a CLICK save,
   whatever made the rename. It never happens at edit time. At that build, ClickNick builds the old-to-new map
@@ -294,8 +280,9 @@ Plan 1, step 4. pyrung, ClickNick and the VS Code extension release together.
   and it deletes `csv_output/`. Anything else is created only when it is missing, so a recordings folder
   survives rebuilds and the mirror copy. ClickNick deletes the temporary workspace
   (`CLICK (hwnd)\pyrung_project`) when the window closes.
-- Remove the Console pane's refusals of `record` and `replay` (a3f84e1, f1b1471) once ClickNick's write and
-  name mapping cover them.
+- Remove the Console pane's refusal of `replay` (f1b1471) once ClickNick's name mapping covers it.
+- **A test that a modal box does not hold the inbox** (nothing): `UiInbox` runs a later post even while a
+  callback runs Tk's loop inside itself, as a modal box does. `tests/test_scheduling.py` has no case for it.
 
 ## Shelved
 
