@@ -10,9 +10,9 @@
 
 ## v0.31.0 (2026-12-18)
 
-Now you don't have to switch back and forth between ClickNick and CLICK while pasting rungs. Each Review Changes step puts its new rungs on the clipboard as it opens, and the strip on CLICK's ladder says the step and has a **Next ▸** button.
+Now you don't have to switch back and forth between ClickNick and CLICK while pasting rungs. A Review Changes step puts its new rungs on the clipboard as it opens, and the strip on CLICK's ladder says the step and has a **Next ▸** button.
 
-In the Simulator, **Record** saves what you do as a test that `uv run pytest` replays in the workspace. A force or a bench link on an address that no rung uses now waits, and the Simulator marks it.
+In the Simulator, **Record** saves what you do as a test that `uv run pytest` replays in the workspace. A force on an address that no rung uses now waits, and the Simulator marks the forces and bench links that wait.
 
 Read Breaking changes before you upgrade.
 
