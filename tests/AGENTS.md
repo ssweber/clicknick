@@ -72,7 +72,7 @@ the count with one made by counting copies. `test_live_rung_verify.py` covers th
 
 ## User checks
 
-The checks in `tests/user_checks` walk items of the roadmap's "Open user checks" that need no CLICK. A check
+The checks in `tests/user_checks` cover user actions that need no running copy of CLICK. A check
 opens the real `ClickNickApp`, its windows and its sessions, and drives them with Tk calls and synthetic Tk
 events. Your mouse and keyboard are left alone, but the windows show on your desktop while a check runs.
 `make test` and CI leave the checks out. Run them yourself:
@@ -99,7 +99,7 @@ def test_csv_save_reports_the_rows_edited(app, mock_project, notices) -> None:
     assert editor.status_var.get() == "Saved 2 rows"
 ```
 
-- The first line of the docstring is the check's title on the page. Copy the roadmap item's text into it.
+- The first line of the docstring is the check's title on the page. Describe the action and expected result from the issue.
 - `app` is a `ClickNickApp` with its main window hidden. Its window detector finds no CLICK window, so a
   check never reaches a real one.
 - `mock_project` is the conveyor project of `devtools/mock_project.py`, saved in the test's temp folder.
@@ -137,4 +137,4 @@ def test_csv_save_reports_the_rows_edited(app, mock_project, notices) -> None:
   same files as the app's, `csv/nicknames.csv` included.
 - `MockProject.save()` takes `address_edits` to change the nickname or comment of an address after the
   TagMap wrote them.
-- When a check passes, delete its item from the roadmap's "Open user checks".
+- Record the result on the issue or its pull request. Close the issue only when all its checks pass.

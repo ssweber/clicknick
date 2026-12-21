@@ -3,6 +3,8 @@
 **IMPORTANT: Do not use `cd` before commands. The working directory is already the project root.**
 **IMPORTANT: Use `make` to install, lint, test and build. While the sibling checkouts are installed (`make install-dev`), run `make lint UV_NO_SYNC=1` and `make test UV_NO_SYNC=1`, and never a bare `make`, `make install`, `make upgrade` or `uv sync`. Those re-sync and put the released packages back.**
 
+GitHub issues track current work. Read the issue with `gh issue view N`. The pull request that finishes it says `Closes #N`. Treat `scratchpad/roadmap.md` as historical notes.
+
 ## Writing
 
 Prose in this repo follows the `writing` skill in the bob plugin (`/bob:writing`, or `skills/writing/SKILL.md` in https://github.com/ssweber/bob). Read it before you write a commit message, a changelog entry, docs, a docstring, a comment, a message or UI text. The rules below are only the ones specific to this repo.

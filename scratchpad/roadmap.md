@@ -1,11 +1,14 @@
-# ClickNick roadmap
+# ClickNick roadmap archive
 
-The one live statement of what ClickNick does next. Cross-repo items and the shared rules are in the plan,
-`ssweber.github.io/plan/README.md`. Its numbered "Cross-repo work" items are cited below as plan 1 to 7.
+[GitHub issues](https://github.com/ssweber/clicknick/issues) track current work. Read the issue and
+check the current code before picking up an old report. Keep decisions, examples and shelved
+cases here for reference. The priorities, status reports and instructions below describe the
+earlier workflow. Follow `AGENTS.md` and `.claude/bob/profile.md` for new work.
 
-How to use it:
+References to the plan use the [December snapshot](https://github.com/ssweber/ssweber.github.io/tree/6bc9539708bc930dd5705e2df980a7413eefeb7f/plan).
 
-- When an item lands, delete it. This file lists what is still to do.
+## Reading the old entries
+
 - Each item says what it needs: **CLICK** (the CLICK software), **PLC** (a real PLC), **Sam** (his judgment
   or an action only he can take), **waits on X** (another repo's release), or **nothing** (refactor only).
   Never queue work that needs nothing behind work that needs Sam.
