@@ -10,10 +10,10 @@ job_memory_mb = 8192                       # cap per run, all its processes (Win
 targeted_slots = 3                         # bounded runs at once; the rest wait. 0 = no limit
 targeted_wait = 1800                       # seconds a run waits for a slot, then exits 125
 # The job-notes directory (`<jobs>` in the skill): BRIEF, HANDOFF, REVIEW and design notes. The
-# read-only agents may write here too, but cannot remove or rename files. Not in a checkout.
+# orchestrator saves the reports of read-only agents here, outside the checkout.
 jobs_dir = "../clicknick-wt/buildbot/jobs"
-# `worktree rm` then removes each job folder quiet for this many days, unless it holds a file
-# named KEEP (`run.py jobs prune`). Put KEEP in every folder a roadmap or the plan cites.
+# Bob prunes only closed jobs after this many quiet days. A live worktree or a KEEP file
+# protects a folder. Add KEEP to every folder cited by path.
 jobs_keep_days = 14
 # `worktree new` runs this in each new worktree, so that the worktree has its own .venv
 # (`worktree setup NAME` runs it again). A bounded run that uses a worktree without .venv is

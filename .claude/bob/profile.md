@@ -15,10 +15,14 @@ check `/plugins` before dispatching builders.
 - Worktrees `../clicknick-wt/<name>` on `bob/<name>`, from `origin/main`
   (`R worktree new <name>`). A branch outside an arc may take a plain name (`--branch`).
 - Job notes (`<jobs>`): `../clicknick-wt/buildbot/jobs/<name>/{BRIEF,HANDOFF,REVIEW,PR,LEDGER}.md`.
-  Arc docs live there too, outside the repo. One arc doc: fold rulings and leftovers into it,
-  not side notes.
-- The roadmap is `scratchpad/roadmap.md`. Its "Open user checks" section collects what only
-  Sam can check in CLICK. Add to it. Don't repeat the list in chat.
+  Keep one working document per arc there too, outside the repo.
+- GitHub issues track open work. Read the issue before starting. Search for an existing issue
+  before opening one. End each new issue with a check under "Done when". The pull request
+  that finishes the work says `Closes #N`.
+- Treat `scratchpad/roadmap.md` as historical notes. Keep its rulings and examples. Check old
+  reports against current main before acting on them. Leave shelved cases on the shelf.
+- Record a check that only Sam can run in CLICK on the issue it blocks. Don't repeat the
+  list in chat.
 - The main checkout may hold Sam's uncommitted `pyproject.toml`/`uv.lock` and untracked
   `*.bin`/`*.csv` in the repo root: leave them alone.
 
@@ -64,8 +68,8 @@ lock with the docs group, which replaces any sibling installed there.
   the code.
 - Agents never touch Sam's real CLICK. Do not send keystrokes or clicks into a CLICK window. Do
   not read or write a live project's temp folder or SC_.mdb. Do not launch ClickNick against it.
-  Tests and probes use fixtures, temp copies and fakes. Questions only CLICK can answer go to
-  the roadmap's "Open user checks".
+  Tests and probes use fixtures, temp copies and fakes. Record questions that only CLICK
+  can answer on the affected issue.
 - A bug fix comes with a regression test that fails on the base and passes on the branch, at the
   lowest layer that shows it (service or store over a Tk view).
 - CHANGELOG (Unreleased) moves with what a user sees, in every pull request. Docs (`docs/`,
@@ -94,8 +98,8 @@ lock with the docs group, which replaces any sibling installed there.
 
 ## Ground truth
 
-Sam runs CLICK and can check a database write, a pasted rung or a Dataview in it. Collect
-those checks in the roadmap's "Open user checks". A pull request that needs one stays open.
+Sam runs CLICK and can check a database write, a pasted rung or a Dataview in it.
+A pull request that needs one of these checks stays open until it passes.
 
 ## Gotcha
 

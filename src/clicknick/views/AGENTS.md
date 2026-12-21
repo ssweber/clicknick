@@ -469,8 +469,8 @@ stages them in the store instead.
     one inside a For loop (`_stand_in`, "Paste it again."). The user sees it in `src/plc/` and in the diff.
     Every message about that rung already says how.
 - The runner also saw Ctrl+Shift+End, pressed from rung 1's number, select every rung. The texts name Shift+Down,
-  which the earlier texts named, until a person has tried Ctrl+Shift+End. The roadmap's "Open user checks" asks
-  Sam to try it.
+  which the earlier texts named, until a person has tried Ctrl+Shift+End. Record the result on the
+  issue if changing these instructions depends on that check.
 - The Copy switch's **Whole program** clears the program in CLICK and pastes it in one piece.
 - You can take or skip each difference. A difference is one non-equal opcode (`DifferenceKey`). If you skip
   it, CLICK keeps its rungs there. Steps are numbered from what CLICK holds given the skips
