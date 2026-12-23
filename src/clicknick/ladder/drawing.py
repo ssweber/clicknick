@@ -103,7 +103,11 @@ class Poly:
 
 @dataclass(frozen=True, slots=True)
 class Text:
-    """Text at (x, y). *anchor* is a Tk anchor. *full* is the whole text when *text* was cut short."""
+    """Text at (x, y). *anchor* is a Tk anchor. *full* is the whole text when *text* was cut short.
+
+    *address* is the CLICK address that the text shows, without a live value beside it. *reach*
+    is how far the contact or coil of that address goes down below the text's line.
+    """
 
     x: float
     y: float
@@ -112,6 +116,8 @@ class Text:
     color: str = "ink"
     anchor: str = "w"
     full: str = ""
+    address: str = ""
+    reach: float = 0
 
 
 Shape = Line | Rect | Oval | Arc | Poly | Text
@@ -250,6 +256,39 @@ _TYPE_BADGE = {
 _BANK_BADGE = {name: _TYPE_BADGE[bank.data_type] for name, bank in BANKS.items()}
 
 
+@dataclass(frozen=True, slots=True)
+class Spot:
+    """The part of a drawing that shows one address: its nickname, its text and its contact or coil."""
+
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+    address: str
+
+
+def address_spots(drawing: RungDrawing, metrics: Metrics) -> list[Spot]:
+    """Return a spot for each address that *drawing* shows, so a view can tell which one is under the pointer."""
+    shown = [s for s in drawing.shapes if isinstance(s, Text) and s.address]
+    spots = []
+    half = metrics.line / 2
+    for s in shown:
+        if s.font == "nick":
+            continue
+        x1, y1 = s.x - metrics.badge - 6, s.y - half - 1
+        x2, y2 = s.x + metrics.width(s.text, s.font) + 3, s.y + half + s.reach
+        # A nickname sits right above its address, on one line or two.
+        above = y1
+        for name in shown:
+            near = above - half <= name.y <= above + half and x1 <= name.x <= x2
+            if name.font == "nick" and name.address == s.address and near:
+                wide = metrics.width(name.text, "nick") / 2 + 3
+                x1, x2 = min(x1, name.x - wide), max(x2, name.x + wide)
+                above = name.y - metrics.height("nick")
+        spots.append(Spot(x1, above - 1, x2, y2, s.address))
+    return spots
+
+
 def is_address(text: str) -> bool:
     """Return True if *text* is a CLICK address, such as ``X001``, ``DS1`` or the pointer ``DS[DS1]``."""
     return bool(_ADDRESS.match(text)) or bool(re.match(r"^(DS|DD|DH|DF|TXT)\[DS\d+\]$", text))
@@ -366,7 +405,13 @@ class _Layout:
         return self.m.badge + 3 + self.m.width(self.with_value(text), "addr")
 
     def operand(
-        self, out: list[Shape], x: float, mid: float, text: str, partner: str = ""
+        self,
+        out: list[Shape],
+        x: float,
+        mid: float,
+        text: str,
+        partner: str = "",
+        reach: float = 0,
     ) -> float:
         """Draw *text* with its type badge, starting at *x*, centred on the height *mid*. Return the end."""
         if not text:
@@ -377,8 +422,9 @@ class _Layout:
         out.append(Rect(x, mid - b / 2, x + b, mid + b / 2, outline="ink", fill=f"badge.{letter}"))
         out.append(Text(x + b / 2 + 0.5, mid, letter, "badge", f"badge_text.{letter}", "center"))
         x += b + 3
+        address = text if is_address(text) else ""
         text = self.with_value(text)
-        out.append(Text(x, mid, text, "addr", "ink", "w"))
+        out.append(Text(x, mid, text, "addr", "ink", "w", address=address, reach=reach))
         return x + m.width(text, "addr")
 
     def label(
@@ -403,7 +449,9 @@ class _Layout:
             return
         m = self.m
         mid = bottom - m.line / 2
-        self.operand(out, cx - self.operand_width(text) / 2, mid, text, partner)
+        # Every label sits just above the symbol of its contact or coil.
+        reach = 2 * m.bar + 4
+        self.operand(out, cx - self.operand_width(text) / 2, mid, text, partner, reach)
         self.nickname(out, text, cx, bottom - m.line, lo, hi, self.nick_width(), most)
 
     def nickname(
@@ -432,7 +480,8 @@ class _Layout:
         # Each line keeps the whole name, for the tooltip, when the name is not on one line.
         full = nickname if lines != [nickname] else ""
         for i, line in enumerate(reversed(lines)):
-            out.append(Text(nx, bottom - i * m.height("nick"), line, "nick", "nick", "s", full))
+            y = bottom - i * m.height("nick")
+            out.append(Text(nx, y, line, "nick", "nick", "s", full, address))
 
     def nick_width(self) -> float:
         """Return the width at which a nickname wraps: CLICK wraps at 86 px of a 204 px column."""

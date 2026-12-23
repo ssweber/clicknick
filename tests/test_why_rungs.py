@@ -196,3 +196,8 @@ def test_values_read_as_click_shows_them():
     shown = [show_value(a, v) for a, v in [("DH1", 10), ("DF1", 2.5), ("TXT1", "A"), ("DS1", -3)]]
     assert shown == ["Ah", "2.5", '"A"', "-3"]
     assert show_value("DS1", None) == "?"
+
+
+def test_the_trace_ends_at_an_input():
+    notes = explain("X001", answer(), ladder(), address).notes
+    assert notes == ("X001 is an input, and no rung writes it. The trace ends here.",)

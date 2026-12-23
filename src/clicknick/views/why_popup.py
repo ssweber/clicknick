@@ -6,18 +6,26 @@ first. A contact or an instruction that passes power is green, and one that does
 A word shows its value beside its address. An address that the answer does not cover has no
 color.
 
-The popup shows one moment. **Refresh** asks again. It keeps no rung and starts no scan.
+The popup shows one moment. **Refresh** asks again and starts no scan.
+
+A double-click on a contact, a coil or an address in a box asks about that address instead, so the
+user can trace a value back to its cause. **Back** shows the answer before it again, as it was
+and without asking. Its scan can be older than the simulation's.
 """
 
 from __future__ import annotations
 
 import tkinter as tk
 from collections.abc import Callable
+from dataclasses import dataclass, replace
 from tkinter import ttk
 from typing import TYPE_CHECKING
 
-from ..ladder.drawing import column_widths, lay_out_rung
+from pyclickplc.addresses import normalize_address
+
+from ..ladder.drawing import Spot, address_spots, column_widths, lay_out_rung
 from ..simulation_session import SimStatus
+from ..widgets.long_message import work_area_at
 from ..widgets.rung_canvas import COLORS, FontSet, paint
 
 if TYPE_CHECKING:
@@ -33,6 +41,19 @@ _MAX_W, _MAX_H = 860, 560
 _MIN_W, _MIN_H = 380, 90
 #: The popup draws at most this many rungs, and counts the rest.
 MOST_RUNGS = 15
+_HINT = "Double-click a contact to see why"
+_HOVER = "#0b57d0"
+#: The height of the popup without its drawing area: its title bar, buttons and heading.
+_FRAME_H = 190
+
+
+@dataclass(frozen=True)
+class _Seen:
+    """An answer that the user traced on from, and how far it was scrolled."""
+
+    answer: WhyAnswer
+    x: float
+    y: float
 
 
 class WhyPopup(tk.Toplevel):
@@ -56,14 +77,20 @@ class WhyPopup(tk.Toplevel):
     def _fit(self, width: float, height: float) -> None:
         """Size the drawing area to its content, up to the largest size, and add scrollbars."""
         canvas = self._canvas
+        _left, top, _right, bottom = work_area_at(*self._place())
+        most_h = min(_MAX_H, bottom - top - _FRAME_H)
+        # During a trace the window only grows, so it does not jump at each step.
+        least_w, least_h = self._size if self._trail else (_MIN_W, _MIN_H)
+        self._size = (
+            max(min(max(width, _MIN_W), _MAX_W), least_w),
+            max(min(max(height, _MIN_H), most_h), least_h),
+        )
         canvas.configure(
-            scrollregion=(0, 0, width, height),
-            width=min(max(width, _MIN_W), _MAX_W),
-            height=min(max(height, _MIN_H), _MAX_H),
+            scrollregion=(0, 0, width, height), width=self._size[0], height=self._size[1]
         )
         canvas.xview_moveto(0)
         canvas.yview_moveto(0)
-        for bar, wanted in ((self._xbar, width > _MAX_W), (self._ybar, height > _MAX_H)):
+        for bar, wanted in ((self._xbar, width > _MAX_W), (self._ybar, height > self._size[1])):
             if wanted:
                 bar.grid()
             else:
@@ -79,9 +106,69 @@ class WhyPopup(tk.Toplevel):
 
     def _show_text(self, text: str) -> None:
         self._asking = False
-        self._canvas.delete("all")
+        self._answer = None
+        self._clear()
         bottom = self._write(_PAD, _PAD, text, "addr")
         self._fit(self._canvas.bbox("all")[2] + _PAD, bottom + _PAD)
+
+    def _clear(self) -> None:
+        self._canvas.delete("all")
+        self._spots = []
+        self._hovered = None
+
+    def _spot_at(self, event: tk.Event) -> Spot | None:
+        """Return the spot under the pointer that a double-click asks about, or None."""
+        if self._asking:
+            return None
+        x, y = self._canvas.canvasx(event.x), self._canvas.canvasy(event.y)
+        for spot in self._spots:
+            if spot.x1 <= x <= spot.x2 and spot.y1 <= y <= spot.y2:
+                return spot
+        return None
+
+    def _on_motion(self, event: tk.Event) -> None:
+        """Draw a line around the contact under the pointer, if a double-click asks about it."""
+        spot = self._spot_at(event)
+        if spot is self._hovered:
+            return
+        self._hovered = spot
+        self._canvas.delete("hover")
+        if spot is not None:
+            self._canvas.create_rectangle(
+                spot.x1, spot.y1, spot.x2, spot.y2, outline=_HOVER, tags="hover"
+            )
+
+    def _on_leave(self, _event: tk.Event) -> None:
+        self._hovered = None
+        self._canvas.delete("hover")
+
+    def _on_double_click(self, event: tk.Event) -> None:
+        spot = self._spot_at(event)
+        if spot is None or self._answer is None:
+            return
+        self._trail.append(_Seen(self._answer, self._canvas.xview()[0], self._canvas.yview()[0]))
+        self._ask(spot.address)
+
+    def _go_back(self) -> None:
+        """Show the answer before this one, as it was. An answer still on its way is dropped."""
+        if not self._trail:
+            return
+        seen = self._trail[-1]
+        self._asked += 1
+        self._address = seen.answer.address
+        self._show_answer(seen.answer)
+        self._canvas.xview_moveto(seen.x)
+        self._canvas.yview_moveto(seen.y)
+        self._trail.pop()
+        self._show_trail()
+
+    def _show_trail(self) -> None:
+        """Name on the Back button the address that it goes back to."""
+        text = "\N{BLACK LEFT-POINTING TRIANGLE} Back"
+        if self._trail:
+            answer = self._trail[-1].answer
+            text = f"{text} to {answer.address} {answer.nickname}".rstrip()
+        self._back_btn.configure(text=text, state=tk.NORMAL if self._trail else tk.DISABLED)
 
     def _draw_rung(self, rung: WhyRung, nicknames, y: float) -> float:
         """Draw one rung under its title, with its top at *y*. Return where it ends."""
@@ -97,6 +184,11 @@ class WhyPopup(tk.Toplevel):
                 rung.rung, metrics, nicknames=nicknames, columns=columns, live=rung.live
             )
             paint(canvas, drawing, fonts, _PAD, y)
+            self._spots += [
+                replace(s, x1=s.x1 + _PAD, x2=s.x2 + _PAD, y1=s.y1 + y, y2=s.y2 + y)
+                for s in address_spots(drawing, metrics)
+                if s.address != self._address and normalize_address(s.address) is not None
+            ]
             y += drawing.height
         for line in rung.lines:
             y = self._write(_PAD, y + 2, line, "addr", _MUTED)
@@ -104,11 +196,12 @@ class WhyPopup(tk.Toplevel):
 
     def _show_answer(self, answer: WhyAnswer) -> None:
         self._asking = False
+        self._answer = answer
         name = f"{answer.address} {answer.nickname}".strip()
         self._heading.configure(text=f"{name} is {answer.value}")
         self._scan.configure(text="" if answer.scan is None else f"scan {answer.scan}")
         canvas = self._canvas
-        canvas.delete("all")
+        self._clear()
         y: float = _PAD if answer.notes else 0
         for note in answer.notes:
             y = self._write(_PAD, y, note, "addr") + 4
@@ -122,6 +215,34 @@ class WhyPopup(tk.Toplevel):
             default=0,
         )
         self._fit(right + _PAD, y)
+        self._hint.configure(text=_HINT if self._spots else "")
+        self._keep_on_screen()
+
+    def _place(self) -> tuple[int, int]:
+        """Return where the popup is. Until its first answer, that is where it asked to open.
+
+        Tk can still report 0, 0 for a new window then.
+        """
+        return self._opened_at or (self.winfo_x(), self.winfo_y())
+
+    def _keep_on_screen(self) -> None:
+        """Move the popup if its new size reaches past the edge of its monitor's work area.
+
+        The monitor is the one that shows the popup's top left corner. At first that is the one
+        where the user clicked, also when most of the popup would reach onto the next one.
+        """
+        self.update_idletasks()
+        at = self._place()
+        self._opened_at = None
+        left, top, right, bottom = work_area_at(*at)
+        # The requested size leaves out the title bar and the borders.
+        wide, high = self.winfo_reqwidth() + 2 * _PAD, self.winfo_reqheight() + 4 * _PAD
+        x = max(min(at[0], right - wide), left)
+        y = max(min(at[1], bottom - high), top)
+        if (x, y) != at:
+            self.geometry(f"+{x}+{y}")
+            # Move it at once. A late event with the old place would cancel a move that waits.
+            self.update_idletasks()
 
     def _on_answer(self, asked: int, answer: WhyAnswer | str) -> None:
         if self._closed or asked != self._asked:
@@ -132,12 +253,21 @@ class WhyPopup(tk.Toplevel):
             self._show_answer(answer)
 
     def ask(self, address: str) -> None:
-        """Ask why *address* has its value, and show the answer in this popup."""
+        """Start a new trace: ask why *address* has its value, and show the answer."""
+        self._trail.clear()
+        if address != self._address:
+            self._show_text("Asking the simulation...")
+        self._ask(address)
+
+    def _ask(self, address: str) -> None:
+        """Ask why *address* has its value. What the popup shows stays until the answer comes."""
         if address != self._address:
             self._address = address
             self._heading.configure(text=f"Why {address}?")
             self._scan.configure(text="")
-            self._show_text("Asking the simulation...")
+        self._canvas.delete("hover")
+        self._hovered = None
+        self._show_trail()
         self._asked += 1
         self._asking = True
         asked = self._asked
@@ -173,6 +303,20 @@ class WhyPopup(tk.Toplevel):
         self._asked = 0
         self._asking = False
         self._closed = False
+        self._answer: WhyAnswer | None = None
+        self._trail: list[_Seen] = []
+        self._size: tuple[float, float] = (_MIN_W, _MIN_H)
+        self._spots: list[Spot] = []
+        self._hovered: Spot | None = None
+
+        # Back keeps its place and is greyed out at the start of a trace, so nothing moves.
+        trace = ttk.Frame(self, padding=(_PAD, 8, _PAD, 0))
+        trace.pack(fill=tk.X)
+        self._back_btn = ttk.Button(trace, command=self._go_back)
+        self._back_btn.pack(side=tk.LEFT)
+        self._hint = ttk.Label(trace, foreground=_MUTED)
+        self._hint.pack(side=tk.RIGHT, padx=(16, 0))
+        self._show_trail()
 
         head = ttk.Frame(self, padding=(_PAD, 8))
         head.pack(fill=tk.X)
@@ -188,7 +332,7 @@ class WhyPopup(tk.Toplevel):
         self._legend(foot, "live.off", "Does not")
         ttk.Button(foot, text="Close", command=self._on_close).pack(side=tk.RIGHT)
         self._refresh_btn = ttk.Button(
-            foot, text="Refresh", command=lambda: self.ask(self._address)
+            foot, text="Refresh", command=lambda: self._ask(self._address)
         )
         self._refresh_btn.pack(side=tk.RIGHT, padx=6)
         self._console_btn = ttk.Button(
@@ -208,12 +352,19 @@ class WhyPopup(tk.Toplevel):
         self._xbar.grid(row=1, column=0, sticky="ew")
         self._ybar.grid(row=0, column=1, sticky="ns")
 
+        self._canvas.bind("<Motion>", self._on_motion)
+        self._canvas.bind("<Leave>", self._on_leave)
+        self._canvas.bind("<Double-Button-1>", self._on_double_click)
+        self.bind("<Alt-Left>", lambda _e: self._go_back())
+        self.bind("<BackSpace>", lambda _e: self._go_back())
         self.bind("<Escape>", lambda _e: self._on_close())
         self.bind("<F5>", lambda _e: self._refresh_btn.invoke())
         self.bind("<MouseWheel>", self._on_wheel)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         simulation.add_listener(self._on_simulation_event)
-        self.geometry(f"+{parent.winfo_pointerx() + 12}+{parent.winfo_pointery() + 12}")
+        x, y = parent.winfo_pointerx() + 12, parent.winfo_pointery() + 12
+        self._opened_at: tuple[int, int] | None = (x, y)
+        self.geometry(f"+{x}+{y}")
 
     @property
     def closed(self) -> bool:

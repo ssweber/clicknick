@@ -408,8 +408,17 @@ def _unseen(rung: Rung, live: RungLive) -> tuple[str, ...]:
 # ---------------------------------------------------------------- the answer
 
 
-def _notes(why: Mapping[str, Any], name: Callable[[str], str], *, undrawn: bool) -> tuple[str, ...]:
-    """Return the sentences about the whole answer. *name* returns a tag as the user knows it."""
+#: An input of the PLC, or the word that holds a slot's inputs
+_INPUT = re.compile(r"XD?\d")
+
+
+def _notes(
+    address: str, why: Mapping[str, Any], name: Callable[[str], str], *, undrawn: bool
+) -> tuple[str, ...]:
+    """Return the sentences about the whole answer about *address*.
+
+    *name* returns a tag as the user knows it.
+    """
 
     def named(values: Mapping[str, Any]) -> list[str]:
         return [f"{name(tag)} is forced {show_value('', value)}" for tag, value in values.items()]
@@ -432,7 +441,11 @@ def _notes(why: Mapping[str, Any], name: Callable[[str], str], *, undrawn: bool)
         tags = ", ".join(name(tag) for tag in why["changing"])
         notes.append(f"The next scan changes {tags}.")
     if not why["rungs"]:
-        notes.append("No rung writes this address.")
+        notes.append(
+            f"{address} is an input, and no rung writes it. The trace ends here."
+            if _INPUT.match(address)
+            else "No rung writes this address."
+        )
     return tuple(notes)
 
 
@@ -491,7 +504,7 @@ def explain(
         nickname=nicknames.get(address, ""),
         value=show_value(address, effect["to"]),
         scan=effect["scan"],
-        notes=_notes(why, name, undrawn=ladder is None and bool(why["rungs"])),
+        notes=_notes(address, why, name, undrawn=ladder is None and bool(why["rungs"])),
         rungs=tuple(rungs),
         nicknames=nicknames,
     )

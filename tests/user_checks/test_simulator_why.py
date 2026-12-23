@@ -24,6 +24,7 @@ from pyrung import (
 from pyrung.click import ClickBlocks, TagMap
 
 from clicknick.ladder.drawing import CellLive
+from clicknick.widgets.long_message import work_area
 
 from . import sim_rig
 
@@ -133,6 +134,70 @@ def test_why_draws_the_rungs_of_the_conveyor(make_rig, notices) -> None:
     assert popup.closed
 
 
+def _double_click(rig, address: str) -> None:
+    """Double-click the first place in the popup's drawing that shows *address*."""
+    popup = rig.win._why_popup
+    canvas = popup._canvas
+    spot = next(s for s in popup._spots if s.address == address)
+    x = int((spot.x1 + spot.x2) / 2 - canvas.canvasx(0))
+    y = int((spot.y1 + spot.y2) / 2 - canvas.canvasy(0))
+    canvas.event_generate("<Motion>", x=x, y=y)
+    assert canvas.find_withtag("hover"), "the contact under the pointer has a line around it"
+    for name in ("<ButtonPress-1>", "<ButtonRelease-1>") * 2:
+        canvas.event_generate(name, x=x, y=y)
+
+
+def test_a_double_click_traces_a_value_and_back_returns(make_rig, notices) -> None:
+    """Simulator: Why, double-click C1, then X001, then Back twice -> each answer as it was."""
+    rig = make_rig()
+    rig.start()
+    _send(rig, "mode run", "patch X002 true X003 true X004 true X001 true", "step 3")
+    # Open the popup where it does not fit: at the bottom right of the monitor.
+    _left, _top, right, bottom = work_area(rig.win)
+    rig.win.winfo_pointerx = lambda: right - 40
+    rig.win.winfo_pointery = lambda: bottom - 40
+    _ask(rig, "Y001")
+    popup = rig.win._why_popup
+
+    def heading() -> str:
+        return str(popup._heading.cget("text"))
+
+    def back() -> tuple[str, bool]:
+        return str(popup._back_btn.cget("text")), popup._back_btn.instate(["!disabled"])
+
+    left, top, _right, _bottom = work_area(rig.win)
+    assert left <= popup.winfo_rootx() and popup.winfo_rootx() + popup.winfo_width() <= right
+    assert top <= popup.winfo_rooty() and popup.winfo_rooty() + popup.winfo_height() <= bottom
+    assert back()[1] is False
+    assert not any(s.address == "Y001" for s in popup._spots), "it already shows Y001"
+
+    notices.step("Double-click the contact C1")
+    _double_click(rig, "C1")
+    rig.wait(lambda: heading() == "C1 Running is ON", "the answer about C1", 10)
+    assert back()[0].endswith("Back to Y001 ConveyorMotor") and back()[1]
+
+    notices.step("Double-click the contact X001. No rung writes it, so the trace ends there")
+    _double_click(rig, "X001")
+    rig.wait(lambda: heading().startswith("X001 StartBtn is"), "the answer about X001", 10)
+    assert popup._spots == []
+    old = popup._trail[-1].answer.scan
+    _send(rig, "step 5")
+
+    notices.step("Click Back twice. The answers are the ones from before the scans")
+    popup._back_btn.invoke()
+    assert heading() == "C1 Running is ON"
+    assert popup._scan.cget("text") == f"scan {old}"
+    popup._back_btn.invoke()
+    assert heading() == "Y001 ConveyorMotor is ON"
+    assert back()[1] is False
+
+    notices.step("A new question from the Simulator starts a new trace")
+    _double_click(rig, "C1")
+    rig.wait(lambda: heading() == "C1 Running is ON", "the answer about C1", 10)
+    _ask(rig, "Y002")
+    assert back()[1] is False
+
+
 def test_why_matches_contacts_loops_pins_and_subroutines(make_rig, notices) -> None:
     """Simulator: Why finds the CLICK rung and the contact in every kind of rung."""
     rig = make_rig(*_shapes_project())
@@ -178,7 +243,8 @@ def test_why_matches_contacts_loops_pins_and_subroutines(make_rig, notices) -> N
 
     notices.step("Ask about an input. No rung writes it")
     answer = _ask(rig, "X001")
-    assert answer.notes == ("No rung writes this address.",) and not answer.rungs
+    assert answer.notes == ("X001 is an input, and no rung writes it. The trace ends here.",)
+    assert not answer.rungs
 
 
 def test_why_shows_text_when_click_saved_another_program(make_rig, notices) -> None:

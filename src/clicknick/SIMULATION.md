@@ -148,6 +148,10 @@ CLICK's rungs, and `views/why_popup.py` draws them.
   once for each program, at the first question, and checks again after the read. Otherwise the popup shows
   pyrung's text and says why.
 
+- A double-click on an address in the popup asks about it (`address_spots` in `ladder/drawing.py` says what
+  is under the pointer). **Back** shows the saved answer again and asks nothing, so its scan can be older.
+  Each question reads the scan of its moment. In RUN, two steps of one trace can come from different scans.
+
 ## Bench links and names
 
 - A bench link is feedback wiring that the user adds in the Simulator and the program does not declare

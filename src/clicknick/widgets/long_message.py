@@ -27,6 +27,12 @@ def fits_message_box(text: str) -> bool:
     return lines <= _BOX_LINES
 
 
+def work_area_at(x: int, y: int) -> Area:
+    """Return the work area of the monitor that shows the point (*x*, *y*), without the taskbar."""
+    monitor = win32api.MonitorFromPoint((x, y), _NEAREST_MONITOR)
+    return win32api.GetMonitorInfo(monitor)["Work"]
+
+
 def work_area(parent: tk.Misc) -> Area:
     """Return the edges of the screen that *parent* is on, without the taskbar."""
     monitor = win32api.MonitorFromWindow(parent.winfo_id(), _NEAREST_MONITOR)

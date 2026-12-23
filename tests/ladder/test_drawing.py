@@ -23,6 +23,7 @@ from clicknick.ladder.drawing import (
     Rect,
     RungLive,
     Text,
+    address_spots,
     badge_letter,
     bbox,
     column_widths,
@@ -1283,3 +1284,22 @@ def test_a_box_shows_the_values_that_it_read_and_no_others():
     drawing = lay_out_rung(rung, M, live=live)
     assert "DS1 = 5" in texts(drawing) and "DS2" in texts(drawing)
     assert live_fills(drawing) == ["live.on"]
+
+
+def test_each_address_has_a_spot_that_covers_its_text_and_its_contact():
+    rung = one_rung("copy(DS1,DS2)", "X001", "DS3==5")
+    live = RungLive({(0, 1): CellLive(True, {"DS3": "5"})})
+    drawing = lay_out_rung(rung, M, live=live, nicknames={"X001": "StartTheMotor"})
+    spots = {s.address: s for s in address_spots(drawing, M)}
+    assert set(spots) == {"X001", "DS1", "DS2", "DS3"}, "a constant has no spot"
+    contact = spots["X001"]
+    assert contact.y1 < contact.y2 and contact.y2 >= drawing.first_wire, "down to the wire"
+    name = next(
+        s
+        for s in drawing.shapes
+        if isinstance(s, Text) and s.address == "X001" and s.font == "nick"
+    )
+    left, top, right, _bottom = text_box(name, M)
+    assert contact.y1 <= top and contact.x1 <= left and right <= contact.x2, "round the nickname"
+    source, target = spots["DS1"], spots["DS2"]
+    assert source.y2 <= target.y1 or target.y2 <= source.y1, "the lines of a box do not overlap"

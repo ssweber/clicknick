@@ -10,7 +10,7 @@
 
 ### Changed
 
-- **Why is it ON? draws the rungs.** Right-click a point in the Simulator and choose **Why is it ON?**, **Why is it OFF?** or **Why this value?**. A popup draws the CLICK rungs that explain the value, the nearest first. Each contact and instruction that passed power is green, and each one that did not is red. A word shows its value beside its address. The popup shows one scan, and **Refresh** asks again. In 0.31.0 the answer was text in the Console. **Ask in Console** in the popup still gives you that text.
+- **Why is it ON? draws the rungs.** Right-click a point in the Simulator and choose **Why is it ON?**, **Why is it OFF?** or **Why this value?**. A popup draws the CLICK rungs that explain the value, the nearest first. Each contact and instruction that passed power is green, and each one that did not is red. A word shows its value beside its address. The popup shows one scan, and **Refresh** asks again. Double-click a contact to see why it is on or off, and **Back** returns to the answer before it. In 0.31.0 the answer was text in the Console. **Ask in Console** in the popup still gives you that text.
 
 ## v0.31.0 (2026-12-18)
 
