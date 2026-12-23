@@ -4,7 +4,7 @@ Nothing loads this file automatically. The table in the root `AGENTS.md` says wh
 
 These notes cover `simulation_session.py` and the code that it drives: the simulation services
 (`services/dap_service.py`, `services/sim_state.py`, `services/saved_states.py`, `services/program_carry.py`,
-`services/link_annotation.py`, `services/program_stops.py`, `services/recordings.py`, `services/why_rungs.py`), the Simulator (`views/simulator_window.py`, `views/console_panel.py`, `views/why_popup.py`,
+`services/link_annotation.py`, `services/program_stops.py`, `services/recordings.py`, `services/why_rungs.py`), the Simulator (`views/simulator_window.py`, `views/console_panel.py`, `views/why_popup.py`, `views/set_clock_dialog.py`,
 `views/plc_data_dialog.py`) and the Dataview Editor's link to the simulation.
 
 ## Rules
@@ -75,7 +75,7 @@ records the lines as if the user had typed them. It leaves out `continue` and `p
 
 - The session builds each line once, sends it and echoes that same string (`_send`). The lines are `patch`,
   `force`, `unforce`, `clear_forces`, `mode stop`, `mode run` with its patches as JSON, `continue`, `pause`,
-  `step`, `step N`, `run <time>`, `speed`, `link`, `unlink`, `restore`, `links bench on|off`,
+  `step`, `step N`, `run <time>`, `speed`, `rtc`, `link`, `unlink`, `restore`, `links bench on|off`,
   `links enable|disable` and `reload` with the write's plan as JSON.
 - The console pane shows the echoes in the order that pyrung gets the lines. `_echo` queues each echo on the
   action worker, just before the job that sends the line, and the worker posts it to the UI thread. The worker
@@ -126,6 +126,18 @@ The Console pane sends its own lines through pyrung's live socket (`pyrung.live.
 pyrung's `split_commands` splits a line into its commands (`ConsolePanel._submit_command_text`), so a `;` in
 quotes or in a `#` comment starts no command. The pane's `autoreload`, `replay`, `record` and `reload` refusals
 rely on that split.
+
+## The PLC's clock
+
+- `SimulationSession.set_clock` sends an `rtc 2026-12-31 23:59:50` line, always with the date and the time, so
+  a recording replays to the same date. pyrung answers with a frame, in STOP too.
+- `SimulationSession.clock` reads the `rtc` field of the latest frame. Do not read SD19 to SD26 for it. They
+  change only when a scan runs, so in STOP they do not show a time that the user just set.
+- The clock runs only while scans run. A `reload` keeps it. A new process starts it at the date and
+  time in the PLC data file, or at the computer's time if the file does not hold a whole date and time.
+- The toolbar shows the clock only while the program uses one of its addresses (`is_clock_tag`). The frames do
+  not list the names of system tags, so `refresh_layout` looks for them in the workspace's analysis. After a
+  CLICK save, that can be the program that the user has not written yet.
 
 ## The Why popup
 

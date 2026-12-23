@@ -6,6 +6,7 @@ import io
 import threading
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -641,3 +642,13 @@ def test_the_count_of_runs_follows_the_mode_and_not_the_scan_ids():
     assert runs_after("run", 8) == 1, "pyrung sent two frames in the wrong order"
     assert runs_after("stop", 9) == 1
     assert runs_after("run", 20) == 2, "the first frame can come after the old scan's number"
+
+
+def test_a_frame_reports_the_clock_and_one_without_it_keeps_the_last():
+    dap = _Wire()
+    assert dap.clock is None
+    frame = {"event": "pyrungScanFrame", "body": {"trace": {}, "rtc": "2026-12-31T23:59:50"}}
+    dap._handle_event(frame)
+    assert dap.clock == datetime(2026, 12, 31, 23, 59, 50)
+    dap._handle_event({"event": "pyrungScanFrame", "body": {"trace": {}}})
+    assert dap.clock == datetime(2026, 12, 31, 23, 59, 50)

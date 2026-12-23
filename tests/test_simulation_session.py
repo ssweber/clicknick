@@ -13,6 +13,7 @@ import shutil
 import threading
 import uuid
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -242,6 +243,7 @@ class FakeDap:
         self.mode = "stop"
         self.running = False
         self.speed: float | None = 1.0
+        self.clock: datetime | None = None
         self.actual_speed: float | None = None
         self.source: dict[str, str] = {}
         self.forces: dict = {}
@@ -378,6 +380,9 @@ class FakeDap:
         if self.why_error is not None:
             raise self.why_error
         return {"result": "...", "why": self.why}
+
+    def _line_rtc(self, rest):
+        self.calls.append(("rtc", rest))
 
     def _line_step(self, rest):
         self.calls.append(("step", int(rest)) if rest else ("step",))
@@ -1145,6 +1150,36 @@ def test_a_traced_question_names_the_scan_until_the_plc_restarts(ready):
     old = answers[-1]
     ready.sim._program_source = None
     assert "can no longer show scan 4" in ask(traced_from=old)
+
+
+def test_the_clock_shows_only_while_the_program_uses_it(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    harness = Harness(tmp_path, _ready_analysis(project))
+    harness.open()
+    dap = harness.daps[-1]
+    noon = datetime(2026, 12, 31, 12, 0, 0)
+    dap.frame(clock=noon)
+    harness.scheduler.run_ready()
+    assert harness.sim.clock is None, "no rung uses it"
+
+    result = harness.analysis._result
+    result.dataview.tags.add("rtc.hour")
+    result.tag_to_addr_key["rtc.hour"] = get_addr_key("SD", 24)
+    harness.sim.refresh_layout(force=True)
+    assert harness.sim.clock == noon
+
+    harness.sim.turn_off()
+    assert harness.sim.clock is None
+
+
+def test_set_clock_sends_the_date_and_the_time_as_one_console_line(ready):
+    ready.open()
+    ready.sim.set_clock(datetime(2026, 12, 31, 23, 59, 50))
+    ready.scheduler.run_ready()
+    assert ready.daps[-1].lines[-1] == "rtc 2026-12-31 23:59:50"
+    ready.sim.turn_off()
+    ready.sim.set_clock(datetime(2026, 1, 1))  # nothing runs, so nothing is sent
 
 
 def test_build_in_flight_waits_without_error(ready):

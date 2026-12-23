@@ -57,6 +57,14 @@ def system_tag_addresses() -> dict[str, str]:
     }
 
 
+def is_clock_tag(name: str) -> bool:
+    """Return True if *name* is pyrung's tag for an address of the PLC's date and time.
+
+    The program reads them in SD19 to SD26. It sets them with SD29 to SD36, SC53 and SC55.
+    """
+    return name.startswith("rtc.") and name in system_tag_addresses()
+
+
 def _quoted(name: str) -> str:
     quote = "'" if '"' in name else '"'
     return f"{quote}{name}{quote}"
