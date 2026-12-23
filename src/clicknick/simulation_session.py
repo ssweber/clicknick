@@ -74,13 +74,14 @@ from .services.sim_state import (
     settle_state_file,
     workspace_state_path,
 )
-from .services.tag_names import name_word, system_tag_keys
+from .services.tag_names import name_word, system_tag_addresses, system_tag_keys
 from .utils.scheduling import UiInbox
 
 if TYPE_CHECKING:
     from .services.analysis_service import AnalysisService, ProgramStop
     from .services.dap_service import DapService, ForceListing
     from .services.project_workspace import PlcSourceWatch
+    from .services.why_rungs import Ladder, WhyAnswer
 
 PlcValue = bool | int | float | str
 
@@ -653,6 +654,10 @@ class SimulationSession:
         self._stops_reading: _StopsReading | None = None
         self._program_dir: Path | None = None
         self._program_source: PlcSourceWatch | None = None
+        # CLICK's rungs of the program that runs, for the Why popup, and the watch of the
+        # source that they were read for (ask_why)
+        self._ladder: Ladder | None = None
+        self._ladder_source: PlcSourceWatch | None = None
         self._source_changed = False
         # The last finished build that was compared with the program the simulation runs.
         self._examined = -1
@@ -1286,6 +1291,86 @@ class SimulationSession:
         if addr_key is None:
             return key
         return format_address_display(*parse_addr_key(addr_key))
+
+    # ------------------------------------------------------------------
+    # Why
+    # ------------------------------------------------------------------
+
+    def _ladder_dir(self) -> Path | None:
+        """Return the workspace whose CSVs hold the rungs that the simulation runs, or None."""
+        from .services.analysis_service import AnalysisStatus
+
+        analysis = self._get_analysis()
+        if (
+            analysis is None
+            or analysis.status is not AnalysisStatus.READY
+            or not self._runs_workspace_program(analysis)
+        ):
+            return None
+        return self._program_dir
+
+    def ask_why(self, address: str, done: Callable[[WhyAnswer | str], None]) -> None:
+        """Ask pyrung why *address* has its value, and match the answer to CLICK's rungs.
+
+        *done* runs on the UI thread with the answer, or with a sentence that says why there is
+        none. It never runs if the simulation stops or restarts first.
+
+        ClickNick reads the rungs once for each program that runs, at the first question. If the
+        workspace holds another program by then, the answer has pyrung's text and no rungs.
+        """
+        from .services.why_rungs import explain, read_ladder
+
+        dap = self._dap
+        if dap is None:
+            done("The simulation is not running.")
+            return
+        token = self._token
+        source = self._program_source
+        names = self._tag_maps()[0]
+        known = self._ladder if source is not None and source is self._ladder_source else None
+        folder = self._ladder_dir() if known is None else None
+        line = f"why {name_word(self.to_tag(address))}"
+
+        def to_address(tag: str) -> str:
+            key = names.get(tag)
+            if key is not None:
+                return format_address_display(*parse_addr_key(key))
+            return system_tag_addresses().get(tag) or normalize_address(tag) or tag
+
+        def show(why: Mapping[str, Any], ladder: Ladder | None) -> None:
+            if token != self._token:
+                return
+            if ladder is not known:
+                # A build may have replaced the CSVs while they were read.
+                if self._ladder_dir() is None or source is not self._program_source:
+                    ladder = None
+                else:
+                    self._ladder, self._ladder_source = ladder, source
+            done(explain(address, why, ladder, to_address))
+
+        def fail(text: str) -> None:
+            if token == self._token:
+                done(text)
+
+        def read(why: Mapping[str, Any]) -> None:
+            ladder = known
+            if folder is not None:
+                try:
+                    ladder = read_ladder(folder)
+                except Exception:
+                    traceback.print_exc()
+            self._post(partial(show, why, ladder))
+
+        def ask() -> None:
+            try:
+                why = dap.console(line, timeout=30.0)["why"]
+            except Exception as exc:
+                self._post(partial(fail, _error_text(exc)))
+                return
+            # The worker is free for the user's next action while the CSVs are read.
+            self._run_background(partial(read, why), "sim-why")
+
+        self._submit(ask, "Asking why")
 
     def _addressed(self, values: Mapping[str, Any]) -> dict[str, Any]:
         """Return *values* keyed by CLICK address instead of pyrung tag name.

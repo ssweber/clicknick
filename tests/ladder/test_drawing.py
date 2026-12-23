@@ -15,11 +15,13 @@ import pytest
 from clicknick.ladder.boxes import BOXES, Field, box_spec, shown_keys
 from clicknick.ladder.drawing import (
     Arc,
+    CellLive,
     CellMarks,
     Line,
     Oval,
     Poly,
     Rect,
+    RungLive,
     Text,
     badge_letter,
     bbox,
@@ -1246,3 +1248,38 @@ def test_a_compare_sign_sits_the_same_way_between_its_bars_at_any_column_width(c
     assert left == int(left)
     # The sign sits as far from the left bar as from the right one
     assert sign.x - left == right - sign.x
+
+
+# ---------------------------------------------------------------- live values
+
+
+def live_fills(drawing) -> list[str]:
+    return [s.fill for s in drawing.shapes if isinstance(s, Rect) and s.fill.startswith("live.")]
+
+
+def test_a_contact_and_a_coil_show_whether_they_pass_power():
+    rung = one_rung("out(Y001)", "X001", "~X002", "X003")
+    live = RungLive({(0, 0): CellLive(True), (0, 1): CellLive(False)}, {0: False})
+    assert live_fills(lay_out_rung(rung, M, live=live)) == ["live.on", "live.off", "live.off"]
+    assert live_fills(lay_out_rung(rung, M)) == []
+
+
+def test_a_compare_shows_the_value_of_each_word_and_its_column_has_room():
+    rung = one_rung("out(Y001)", "DS1==DS2")
+    live = RungLive({(0, 0): CellLive(False, {"DS1": "-12345", "DS2": "7"})})
+    columns = column_widths([(rung, {})], M, live)
+    assert columns[0] > column_widths([(rung, {})], M)[0]
+    drawing = lay_out_rung(rung, M, columns=columns, live=live)
+    left, right = (
+        next(s for s in drawing.shapes if isinstance(s, Text) and s.text == text)
+        for text in ("DS1 = -12345", "DS2 = 7")
+    )
+    assert text_box(left, M)[2] < text_box(right, M)[0], "the two sides do not overlap"
+
+
+def test_a_box_shows_the_values_that_it_read_and_no_others():
+    rung = one_rung("copy(DS1,DS2)", "X001")
+    live = RungLive({}, {0: True}, {0: {"DS1": "5"}})
+    drawing = lay_out_rung(rung, M, live=live)
+    assert "DS1 = 5" in texts(drawing) and "DS2" in texts(drawing)
+    assert live_fills(drawing) == ["live.on"]

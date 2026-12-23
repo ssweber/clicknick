@@ -61,6 +61,9 @@ COLORS = {
     # The word colours of Review Changes' panes: darker than a changed rung's background.
     "mark.goes": "#fdb8c0",
     "mark.new": "#acf2bd",
+    # The Why popup: what passes power, and what does not
+    "live.on": "#7ee08a",
+    "live.off": "#ffc9c9",
 }
 
 

@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **Why is it ON? draws the rungs.** Right-click a point in the Simulator and choose **Why is it ON?**, **Why is it OFF?** or **Why this value?**. A popup draws the CLICK rungs that explain the value, the nearest first. Each contact and instruction that passed power is green, and each one that did not is red. A word shows its value beside its address. The popup shows one scan, and **Refresh** asks again. In 0.31.0 the answer was text in the Console. **Ask in Console** in the popup still gives you that text.
+
 ## v0.31.0 (2026-12-18)
 
 Now you don't have to switch back and forth between ClickNick and CLICK while pasting rungs. A Review Changes step puts its new rungs on the clipboard as it opens, and the strip on CLICK's ladder says the step and has a **Next ▸** button.

@@ -225,6 +225,9 @@ class FakeDap:
     """
 
     def __init__(self, **callbacks) -> None:
+        # What a `why` line answers in its `why` field, or the error that it raises
+        self.why: dict = {}
+        self.why_error: Exception | None = None
         self.callbacks = callbacks
         self.program_names = dict  # () -> {address: tag}: what the workspace on disk names
         self.program_known = frozenset  # () -> the tags that a rung in the workspace names
@@ -368,6 +371,12 @@ class FakeDap:
         # pyrung answers "stop" on its reader thread and ends a running step or run. The fake
         # runs nothing in the background, so it only notes the line.
         self.calls.append(("stop",))
+
+    def _line_why(self, rest):
+        self.calls.append(("why", rest))
+        if self.why_error is not None:
+            raise self.why_error
+        return {"result": "...", "why": self.why}
 
     def _line_step(self, rest):
         self.calls.append(("step", int(rest)) if rest else ("step",))
@@ -1038,6 +1047,78 @@ def ready(tmp_path):
 # ----------------------------------------------------------------------
 # Startup (moved here from the Console, which used to own the DAP)
 # ----------------------------------------------------------------------
+
+
+def _why(*rungs):
+    """Return the ``why`` field of pyrung's answer, with *rungs* as its entries."""
+    return {
+        "effect": {"tag": "Y001", "scan": 4, "from": None, "to": True}, "rungs": list(rungs),
+        "forced": {}, "force_pending": {}, "changing": {}, "stopped": False, "ran": True,
+    }  # fmt: skip
+
+
+def _why_rung():
+    return {
+        "subroutine": None, "run": 1, "ran": True, "source_line": 1, "lines": ["out(Y001)"],
+    }  # fmt: skip
+
+
+def test_ask_why_reads_the_rungs_once_for_each_program(ready, monkeypatch):
+    from clicknick.services import why_rungs
+
+    reads = []
+    ladder = why_rungs.Ladder({}, {"Y001": "Lamp"})
+    monkeypatch.setattr(why_rungs, "read_ladder", lambda folder: reads.append(folder) or ladder)
+    ready.open()
+    dap = ready.daps[-1]
+    dap.why = _why()
+    answers = []
+    ready.sim.ask_why("Y001", answers.append)
+    ready.sim.ask_why("Y001", answers.append)
+    ready.scheduler.run_ready()
+    assert dap.lines[-1] == "why Y001"
+    assert [(a.address, a.nickname, a.value, a.scan) for a in answers] == [
+        ("Y001", "Lamp", "ON", 4)
+    ] * 2
+    ready.sim.ask_why("Y001", answers.append)
+    ready.scheduler.run_ready()
+    assert len(answers) == 3
+    assert len(reads) == 2, "the first two questions came before the rungs were read"
+
+
+def test_ask_why_draws_no_rung_of_a_program_that_a_build_replaced(ready, monkeypatch):
+    """A build that ends while the CSVs are read makes them the rungs of another program."""
+    from clicknick.services import why_rungs
+
+    def read(_folder):
+        ready.analysis._status = AnalysisStatus.BUILDING
+        return why_rungs.Ladder({}, {"Y001": "Lamp"})
+
+    monkeypatch.setattr(why_rungs, "read_ladder", read)
+    ready.open()
+    ready.daps[-1].why = _why(_why_rung())
+    answers = []
+    ready.sim.ask_why("Y001", answers.append)
+    ready.scheduler.run_ready()
+    assert answers[0].nickname == ""
+    assert "cannot draw" in answers[0].notes[0]
+
+
+def test_ask_why_answers_a_refusal_with_its_text_and_stays_silent_after_a_restart(ready):
+    answers = []
+    ready.sim.ask_why("Y001", answers.append)
+    assert answers == ["The simulation is not running."]
+
+    ready.open()
+    ready.daps[-1].why_error = RuntimeError("no such tag")
+    ready.sim.ask_why("Y001", answers.append)
+    ready.scheduler.run_ready()
+    assert "no such tag" in answers[1]
+
+    ready.sim.ask_why("Y001", answers.append)
+    ready.sim.turn_off()
+    ready.scheduler.run_ready()
+    assert len(answers) == 2
 
 
 def test_build_in_flight_waits_without_error(ready):

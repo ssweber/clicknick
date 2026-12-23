@@ -62,6 +62,7 @@ from . import sim_palette as P
 from .console_panel import ConsolePanel, ConsoleWindow, Transcript
 from .plc_data_dialog import SaveStateDialog
 from .sim_link_dialog import LinkDialog
+from .why_popup import WhyPopup
 
 if TYPE_CHECKING:
     from ..data.address_store import AddressStore
@@ -865,8 +866,24 @@ class SimulatorWindow(tk.Toplevel):
                 "The console is still running a command. Wait for it, or press Stop."
             )
 
+    def _why_in_console(self, address: str) -> None:
+        self._run_in_console(f"why {name_word(self._simulation.to_tag(address))}")
+
+    def _ask_why(self, address: str) -> None:
+        """Show the rungs that explain *address* in the Why popup, opening it first if needed."""
+        if self._why_popup is None or self._why_popup.closed:
+            self._why_popup = WhyPopup(
+                self, simulation=self._simulation, run_in_console=self._why_in_console
+            )
+        self._why_popup.ask(address)
+        self._why_popup.lift()
+        self._why_popup.focus_set()
+
     def _add_analysis_items(self, menu: tk.Menu, address: str, *, output: bool = False) -> None:
-        """Add menu entries that ask questions about *address*, answered in the console pane."""
+        """Add menu entries that ask questions about *address*.
+
+        The Why popup answers the first one. The console pane answers the others.
+        """
         sim = self._simulation
         # A name that holds a space goes in quotes, so that the console reads it as one tag.
         # `how` reads an expression, and it needs quotes on more names, such as "2ndPump".
@@ -878,7 +895,7 @@ class SimulatorWindow(tk.Toplevel):
             why = f"Why is it {'ON' if value else 'OFF'}?"
         else:
             why = "Why this value?" if value is not None else "Why?"
-        menu.add_command(label=why, command=lambda: self._run_in_console(f"why {tag}"), state=state)
+        menu.add_command(label=why, command=lambda: self._ask_why(address), state=state)
         if output:
             menu.add_command(
                 label="Show simplified logic",
@@ -2202,6 +2219,8 @@ class SimulatorWindow(tk.Toplevel):
         sim.remove_listener(self._on_simulation_event)
         sim.unwatch(self)  # closing the window leaves the simulation running
         self._console.close()
+        if self._why_popup is not None:
+            self._why_popup.close()
         if self._console_window is not None:
             self._console_window.destroy()
         if self._tooltip is not None:
@@ -2290,6 +2309,7 @@ class SimulatorWindow(tk.Toplevel):
         self._console_transcript: Transcript = []
         self._console_history: list[str] = []
         self._console_window: ConsoleWindow | None = None
+        self._why_popup: WhyPopup | None = None
         self._console_h = CONSOLE_H
         # Where in the header the pointer grabbed it, measured from the sash.
         self._resize_grab = 0

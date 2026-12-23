@@ -185,6 +185,35 @@ class CellMarks:
     values: frozenset[tuple[int, str]] = frozenset()
 
 
+@dataclass(frozen=True)
+class CellLive:
+    """What one contact did in a scan: whether it passed power, and the values that it compared.
+
+    *on* is None when nobody can tell. *values* maps an address of the contact to its value.
+    """
+
+    on: bool | None
+    values: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class RungLive:
+    """One rung as a scan solved it, for the Simulator's Why popup.
+
+    *cells* holds the ``(row, column)`` contacts whose state is known. *rows* says whether the
+    instruction in a row had power. *values* maps a row to the values that its instruction read,
+    by address. A cell or a row that is missing draws as usual.
+    """
+
+    cells: Mapping[tuple[int, int], CellLive] = field(default_factory=dict)
+    rows: Mapping[int, bool | None] = field(default_factory=dict)
+    values: Mapping[int, Mapping[str, str]] = field(default_factory=dict)
+
+
+#: The colour role behind a contact or an instruction, by whether it passes power.
+_LIVE_FILL = {True: "live.on", False: "live.off", None: ""}
+
+
 @dataclass
 class RungDrawing:
     """One rung, laid out: its shapes and its size in pixels.
@@ -282,12 +311,16 @@ class _Layout:
         marks: CellMarks | None,
         columns: Sequence[float] | None = None,
         box_max: float | None = None,
+        live: RungLive | None = None,
     ) -> None:
         self.rung = rung
         self.m = m
         self.nicknames = nicknames
         self.marks = marks
         self.columns = columns
+        self.live = live or RungLive()
+        # The live values of the contact or the instruction that is being drawn, by address
+        self._now: Mapping[str, str] = {}
         # How wide an instruction may be, with its input labels and its outputs (fit_lines)
         self.box_max = box_max
         # The lines of each box, fitted to box_max, by the token's id
@@ -324,8 +357,13 @@ class _Layout:
         shown = self.fit(text, font, room)
         return Text(x, y, shown, font, "ink", anchor, text if shown != text else "")
 
+    def with_value(self, text: str) -> str:
+        """Return the address *text* with its live value, such as ``DS1 = 5``, if it has one."""
+        value = self._now.get(text)
+        return text if value is None else f"{text} = {value}"
+
     def operand_width(self, text: str) -> float:
-        return self.m.badge + 3 + self.m.width(text, "addr")
+        return self.m.badge + 3 + self.m.width(self.with_value(text), "addr")
 
     def operand(
         self, out: list[Shape], x: float, mid: float, text: str, partner: str = ""
@@ -339,6 +377,7 @@ class _Layout:
         out.append(Rect(x, mid - b / 2, x + b, mid + b / 2, outline="ink", fill=f"badge.{letter}"))
         out.append(Text(x + b / 2 + 0.5, mid, letter, "badge", f"badge_text.{letter}", "center"))
         x += b + 3
+        text = self.with_value(text)
         out.append(Text(x, mid, text, "addr", "ink", "w"))
         return x + m.width(text, "addr")
 
@@ -528,9 +567,11 @@ class _Layout:
         for r, (r0, r1, _need, kind) in sorted(plans.items()):
             covered.update(range(r0, r1 + 1))
             out: list[Shape] = []
+            self._now = self.live.values.get(r, {}) if kind == "box" else {}
             self.instruction(
                 out, rung.instructions[r], kind, r0, r1, x_af, wires, tops, heights, reaches
             )
+            self._now = {}
             # Only a box marks its changed values one by one. Any other instruction is marked whole.
             whole = r in self._whole or (kind != "box" and bool(self.changed_values(r)))
             if self.marks is not None and (r in self.marks.rows or whole):
@@ -580,7 +621,10 @@ class _Layout:
                     down = Line(x, y, x, wires[r + 1])
                     out.append(down)
                 token = token.contact
-            self.contact(out, token, x, y, wide)
+            live = self.live.cells.get((r, c), CellLive(None))
+            self._now = live.values
+            self.contact(out, token, x, y, wide, _LIVE_FILL[live.on])
+            self._now = {}
         if self.marks is not None and (r, c) in self.marks.cells:
             out = self.mark_cell(out, token, down, x, wide, tops[r], self.row_bottoms[r])
         self.shapes.extend(out)
@@ -654,13 +698,20 @@ class _Layout:
         if swaps:
             self.shapes = [swaps.get(id(s), s) for s in self.shapes]
 
-    def contact(self, out: list[Shape], token: Any, x: float, y: float, wide: float) -> None:
-        """Draw the contact *token* in a column that starts at *x* and is *wide* pixels wide."""
+    def contact(
+        self, out: list[Shape], token: Any, x: float, y: float, wide: float, fill: str = ""
+    ) -> None:
+        """Draw the contact *token* in a column that starts at *x* and is *wide* pixels wide.
+
+        *fill* is the colour role between its bars, or empty.
+        """
         m = self.m
         # The middle is a whole pixel. Tk rounds a half pixel one way for a line and another way for
         # text, and the bars, the arrow and the sign must all start from the same pixel.
         cx = math.floor(x + wide / 2)
         g, h = m.gap / 2 + 2, m.bar
+        if fill:
+            out.append(Rect(cx - g, y - h, cx + g + 1, y + h + 1, fill=fill))
         out.append(Line(x, y, cx - g, y))
         # A 2 px line at x covers the pixels x - 1 and x, and a 1 px line at cx covers the pixel cx.
         # The right bar sits one pixel further out, so each bar is as far from the pixel at cx.
@@ -777,7 +828,9 @@ class _Layout:
             # such as the NOP on a down counter's main-input row, so none of it is laid out on its own.
             last = min(r + box_rows(token), rows) - 1
             skip.update(range(r + 1, last + 1))
+            self._now = self.live.values.get(r, {})
             plans[r] = (r, last, self.box_height(token, spec), "box")
+            self._now = {}
         return plans
 
     def instruction(
@@ -796,10 +849,11 @@ class _Layout:
         m = self.m
         y = wires[r0]
         lead = round(0.6 * m.line)
+        fill = _LIVE_FILL[self.live.rows.get(r0)]
         if kind == "nop":
             self.coil_shape(out, x, y, "NOP", lead)
         elif kind == "coil":
-            self.coil(out, token, x, y, lead)
+            self.coil(out, token, x, y, lead, fill)
         elif kind == "toggle":
             self.coil_shape(
                 out,
@@ -811,6 +865,7 @@ class _Layout:
                 second="Toggle",
                 immediate=token.immediate,
                 icon="toggle",
+                fill=fill,
             )
         elif kind == "end":
             self.coil_shape(out, x, y, "END", lead)
@@ -819,11 +874,13 @@ class _Layout:
         elif kind in ("next", "break", "continue"):
             self.word_box(out, x + lead, tops[r0], y, kind.upper(), lead)
         elif kind == "call":
-            self.call(out, token, x, y)
+            self.call(out, token, x, y, fill)
         else:
             self.box(out, token, r0, r1, x, wires, tops, heights, reaches)
 
-    def coil(self, out: list[Shape], token: Coil, x: float, y: float, lead: float) -> None:
+    def coil(
+        self, out: list[Shape], token: Coil, x: float, y: float, lead: float, fill: str = ""
+    ) -> None:
         word = {"out": "OUT", "latch": "SET", "reset": "RST"}.get(token.kind, token.kind.upper())
         self.coil_shape(
             out,
@@ -835,6 +892,7 @@ class _Layout:
             range_end=token.range_end or "",
             immediate=token.immediate,
             oneshot=token.oneshot,
+            fill=fill,
         )
 
     def coil_shape(
@@ -851,6 +909,7 @@ class _Layout:
         immediate: bool = False,
         oneshot: bool = False,
         icon: str = "",
+        fill: str = "",
     ) -> float:
         """Draw ``( WORD )`` with its address above it, starting at *x*. Return the right end."""
         m = self.m
@@ -870,6 +929,8 @@ class _Layout:
         left = x + lead
         right = left + inner + 2 * rx + round(0.6 * m.line)
         cx = (left + right) / 2
+        if fill:
+            out.append(Rect(left + rx, y - ry, right - rx, y + ry + 1, fill=fill))
         out.append(Line(x, y, left, y))
         out.append(Arc(left, y - ry, left + 2 * rx, y + ry, 110, 140))
         out.append(Arc(right - 2 * rx, y - ry, right, y + ry, -70, 140))
@@ -1015,9 +1076,12 @@ class _Layout:
         out.append(Rect(x, box_top, x + w, y + round(0.9 * m.line), outline="ink"))
         out.append(Text(x + 3, box_top + 1, word, "bold", "ink", "nw"))
 
-    def call(self, out: list[Shape], token: Call, x: float, y: float) -> None:
+    def call(self, out: list[Shape], token: Call, x: float, y: float, fill: str = "") -> None:
         m = self.m
         tip = x + 3 * m.line
+        if fill:
+            name_w = m.width(token.subroutine, "addr")
+            out.append(Rect(tip, y + 1, tip + name_w + 4, y + 1 + m.line, fill=fill))
         a = max(3, round(0.3 * m.line))
         out.append(Line(x, y, tip, y))
         out.append(Line(tip - a, y - a, tip, y))
@@ -1318,6 +1382,9 @@ class _Layout:
             w = max(room, 4 * m.line)
             rest = col_gap + sum(cols) + col_gap * max(0, len(cols) - 1)
             name_w = min(name_w, max(w - 2 * pad - rest, 2 * m.line))
+        fill = _LIVE_FILL[self.live.rows.get(r0)]
+        if fill:
+            out.append(Rect(bx, top, bx + w, top + m.line + 1, fill=fill))
         out.append(Rect(bx, top, bx + w, bottom, outline="ink"))
 
         # Wires into the slots, and their labels
@@ -1675,6 +1742,7 @@ def lay_out_rung(
     marks: CellMarks | None = None,
     columns: Sequence[float] | None = None,
     box_max: float | None = None,
+    live: RungLive | None = None,
 ) -> RungDrawing:
     """Return the shapes of *rung*, drawn as CLICK's Print Preview draws it.
 
@@ -1683,25 +1751,30 @@ def lay_out_rung(
     *columns* holds the width of each condition column, from ``column_widths``. Without it, the rung draws
     the columns that it uses, each ``metrics.cell`` wide. *box_max* is how wide a box may be, with its
     input labels and its outputs. A box wider than that stacks its fields and wraps its text. Without it, a
-    box is as wide as CLICK draws it.
+    box is as wide as CLICK draws it. *live* adds what a scan did: a colour behind each contact and
+    instruction that passed power or did not, and the values that they read.
     """
-    return _Layout(rung, metrics, nicknames or {}, marks, columns, box_max).run()
+    return _Layout(rung, metrics, nicknames or {}, marks, columns, box_max, live).run()
 
 
-def column_widths(rungs: Iterable[tuple[Rung, Mapping[str, str]]], metrics: Metrics) -> list[float]:
+def column_widths(
+    rungs: Iterable[tuple[Rung, Mapping[str, str]]], metrics: Metrics, live: RungLive | None = None
+) -> list[float]:
     """Return how wide each condition column must be for every rung of *rungs* to fit in it.
 
     *rungs* holds each rung with the nicknames that it draws. Each column is as wide as the widest
     thing in it: a nickname line, an address with its badge, or a compare contact. A column that
-    holds only wires gets a small width. The table ends at the last column that a rung uses.
+    holds only wires gets a small width. The table ends at the last column that a rung uses. With
+    *live*, the state of the one rung in *rungs*, the columns have room for its values.
     """
     widths: list[float] = []
     for rung, nicknames in rungs:
-        layout = _Layout(rung, metrics, nicknames, None)
+        layout = _Layout(rung, metrics, nicknames, None, live=live)
         used = used_columns(rung)
         widths += [layout.wire_width()] * (used - len(widths))
-        for row in rung.conditions:
+        for r, row in enumerate(rung.conditions):
             for c, token in enumerate(row[:used]):
+                layout._now = layout.live.cells.get((r, c), CellLive(None)).values
                 widths[c] = max(widths[c], layout.need(token))
     return widths
 
@@ -1710,6 +1783,7 @@ __all__ = [
     "FONTS",
     "OUT_MODE_ICONS",
     "Arc",
+    "CellLive",
     "CellMarks",
     "Line",
     "Metrics",
@@ -1717,6 +1791,7 @@ __all__ = [
     "Poly",
     "Rect",
     "RungDrawing",
+    "RungLive",
     "Shape",
     "Text",
     "badge_letter",
