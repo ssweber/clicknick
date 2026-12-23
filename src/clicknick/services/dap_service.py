@@ -214,6 +214,7 @@ class DapService:
         self._tag_groups: dict[str, list[str]] = {}
         self._tag_values: TagValues = {}
         self._scan_id: int | None = None
+        self._runs = 0
 
         # The execution state that each pyrungScanFrame reports.
         self._mode: str = "stop"
@@ -236,6 +237,16 @@ class DapService:
     def scan_id(self) -> int | None:
         """Return the scan id from the latest scan frame or stopped event."""
         return self._scan_id
+
+    @property
+    def runs(self) -> int:
+        """Return how many times the PLC went from STOP to RUN.
+
+        pyrung then numbers the scans from 1 again, so a scan id means nothing in another run.
+        A lower scan id than before is no sign of that. In RUN, pyrung can send a frame of an
+        earlier scan after the frame of a later one.
+        """
+        return self._runs
 
     @property
     def tag_types(self) -> dict[str, str]:
@@ -595,6 +606,8 @@ class DapService:
     def _cache_execution_state(self, body: dict[str, Any], trace: dict[str, Any]) -> None:
         mode = body.get("mode")
         if mode in ("run", "stop"):
+            if mode == "run" and self._mode == "stop":
+                self._runs += 1
             self._mode = mode
         running = body.get("running")
         if running is not None:

@@ -1309,7 +1309,13 @@ class SimulationSession:
             return None
         return self._program_dir
 
-    def ask_why(self, address: str, done: Callable[[WhyAnswer | str], None]) -> None:
+    def ask_why(
+        self,
+        address: str,
+        done: Callable[[WhyAnswer | str], None],
+        *,
+        traced_from: WhyAnswer | None = None,
+    ) -> None:
         """Ask pyrung why *address* has its value, and match the answer to CLICK's rungs.
 
         *done* runs on the UI thread with the answer, or with a sentence that says why there is
@@ -1317,6 +1323,10 @@ class SimulationSession:
 
         ClickNick reads the rungs once for each program that runs, at the first question. If the
         workspace holds another program by then, the answer has pyrung's text and no rungs.
+
+        The answer is about the last scan. With *traced_from*, it is about the scan of that
+        answer. If the PLC restarted or got another program since then, that scan is gone, and
+        *done* gets a sentence that says so.
         """
         from .services.why_rungs import explain, read_ladder
 
@@ -1330,6 +1340,12 @@ class SimulationSession:
         known = self._ladder if source is not None and source is self._ladder_source else None
         folder = self._ladder_dir() if known is None else None
         line = f"why {name_word(self.to_tag(address))}"
+        scan = traced_from.scan if traced_from is not None else None
+        if scan is not None:
+            line = f"{line}@{scan}"
+
+        def moment() -> tuple:
+            return token, source, dap.runs
 
         def to_address(tag: str) -> str:
             key = names.get(tag)
@@ -1337,7 +1353,7 @@ class SimulationSession:
                 return format_address_display(*parse_addr_key(key))
             return system_tag_addresses().get(tag) or normalize_address(tag) or tag
 
-        def show(why: Mapping[str, Any], ladder: Ladder | None) -> None:
+        def show(why: Mapping[str, Any], ladder: Ladder | None, asked_in: tuple) -> None:
             if token != self._token:
                 return
             if ladder is not known:
@@ -1346,29 +1362,40 @@ class SimulationSession:
                     ladder = None
                 else:
                     self._ladder, self._ladder_source = ladder, source
-            done(explain(address, why, ladder, to_address))
+            done(replace(explain(address, why, ladder, to_address), moment=asked_in))
 
         def fail(text: str) -> None:
             if token == self._token:
                 done(text)
 
-        def read(why: Mapping[str, Any]) -> None:
+        def read(why: Mapping[str, Any], asked_in: tuple) -> None:
             ladder = known
             if folder is not None:
                 try:
                     ladder = read_ladder(folder)
                 except Exception:
                     traceback.print_exc()
-            self._post(partial(show, why, ladder))
+            self._post(partial(show, why, ladder, asked_in))
 
         def ask() -> None:
+            asked_in = moment()
+            why, error = None, ""
             try:
                 why = dap.console(line, timeout=30.0)["why"]
             except Exception as exc:
-                self._post(partial(fail, _error_text(exc)))
+                error = _error_text(exc)
+            # pyrung numbers the scans of each run from 1. After a restart, the same number can
+            # be another scan. The check follows the answer, because the frames before it count.
+            if scan is not None and traced_from.moment != moment():
+                error = (
+                    f"The simulation can no longer show scan {scan}, because the PLC restarted "
+                    "or got another program since then. Click Refresh to see the last scan."
+                )
+            if why is None or error:
+                self._post(partial(fail, error))
                 return
             # The worker is free for the user's next action while the CSVs are read.
-            self._run_background(partial(read, why), "sim-why")
+            self._run_background(partial(read, why, asked_in), "sim-why")
 
         self._submit(ask, "Asking why")
 

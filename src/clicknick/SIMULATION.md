@@ -141,16 +141,20 @@ CLICK's rungs, and `views/why_popup.py` draws them.
 - A rung can hold the same contact twice with two states, when a coil between two branches changes the tag. So
   a contact takes its state only from an entry whose output it feeds (`output_rows`). A contact that feeds no
   output of the answer has no color.
-- pyrung puts a rung of a loop that has no contact in the For's own entry. The popup writes such an
-  instruction as text under the For.
+- pyrung sends an entry for the For, and one for each instruction directly in the loop's body. All of them have
+  the same `rung_index`. Each has its own source line, and shows the last pass that reached it.
 - The rungs come from the workspace's `csv/`. They are the rungs of the simulation only while the workspace
   holds the program that it runs (`_runs_workspace_program`) and nobody edited `src/plc`. `ask_why` reads them
   once for each program, at the first question, and checks again after the read. Otherwise the popup shows
   pyrung's text and says why.
 
 - A double-click on an address in the popup asks about it (`address_spots` in `ladder/drawing.py` says what
-  is under the pointer). **Back** shows the saved answer again and asks nothing, so its scan can be older.
-  Each question reads the scan of its moment. In RUN, two steps of one trace can come from different scans.
+  is under the pointer). That question names the scan of the answer on screen (`why Motor@12`), so a whole
+  trace is about one scan. **Back** shows the saved answer again and asks nothing. **Refresh** asks about the
+  last scan.
+- pyrung numbers the scans from 1 again when the PLC goes from STOP to RUN. `why Motor@12` then answers about
+  another scan 12, with no error. So `ask_why` stores with each answer the launch, the program and the run
+  (`DapService.runs`). If one of them changed, it refuses the question and says to click Refresh.
 
 ## Bench links and names
 

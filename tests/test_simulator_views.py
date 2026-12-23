@@ -1309,7 +1309,9 @@ def test_the_why_popup_is_reused_and_shows_a_refusal(simulator, ready, monkeypat
     """One popup answers each question. A late answer to an older question changes nothing."""
     win = simulator(ready)
     asked: list = []
-    monkeypatch.setattr(ready.sim, "ask_why", lambda address, done: asked.append((address, done)))
+    monkeypatch.setattr(
+        ready.sim, "ask_why", lambda address, done, **_: asked.append((address, done))
+    )
 
     win._ask_why("Y001")
     popup = win._why_popup
@@ -1826,7 +1828,7 @@ def test_output_menu_asks_why_in_the_popup_and_then_in_the_console(simulator, re
 
     win._toggle_console()  # hidden: asking shows it again
     asked = []
-    monkeypatch.setattr(ready.sim, "ask_why", lambda address, _done: asked.append(address))
+    monkeypatch.setattr(ready.sim, "ask_why", lambda address, _done, **_: asked.append(address))
     menu.invoke(0)
     assert asked == ["Y001"]
     assert not win._console_shown(), "the popup answers"

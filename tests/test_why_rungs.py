@@ -185,7 +185,7 @@ def test_the_notes_name_forces_and_stop():
     why = answer(forced={"Early": False}, force_pending={"Level": 3}, stopped=True, ran=False)
     assert explain("Y001", why, ladder(), address).notes == (
         "The PLC is in STOP. These are the rungs of the last scan.",
-        "The simulation cannot repeat the last scan, so the rungs show the values of now.",
+        "The simulation cannot repeat this scan, so the rungs show the values after it.",
         "Y001 Early is forced OFF. A rung cannot change it.",
         "DS1 is forced 3 from the next scan.",
         "No rung writes this address.",

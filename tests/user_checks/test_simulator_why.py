@@ -83,8 +83,8 @@ def _ask(rig, address: str):
     answers: list = []
     ask = rig.sim.ask_why
 
-    def listen(asked, done):
-        ask(asked, lambda answer: (done(answer), answers.append(answer)))
+    def listen(asked, done, **changes):
+        ask(asked, lambda answer: (done(answer), answers.append(answer)), **changes)
 
     rig.sim.ask_why = listen
     try:
@@ -180,8 +180,15 @@ def test_a_double_click_traces_a_value_and_back_returns(make_rig, notices) -> No
     _double_click(rig, "X001")
     rig.wait(lambda: heading().startswith("X001 StartBtn is"), "the answer about X001", 10)
     assert popup._spots == []
-    old = popup._trail[-1].answer.scan
-    _send(rig, "step 5")
+    old = popup._answer.scan
+
+    notices.step("Press StopBtn, scan on, click Back and double-click X001 -> still the old scan")
+    popup._back_btn.invoke()
+    assert heading() == "C1 Running is ON"
+    _send(rig, "patch X001 false X002 false", "step 5")
+    _double_click(rig, "X001")
+    rig.wait(lambda: heading() == "X001 StartBtn is ON", "X001 as it was in the old scan", 10)
+    assert popup._scan.cget("text") == f"scan {old}"
 
     notices.step("Click Back twice. The answers are the ones from before the scans")
     popup._back_btn.invoke()
@@ -190,6 +197,16 @@ def test_a_double_click_traces_a_value_and_back_returns(make_rig, notices) -> No
     popup._back_btn.invoke()
     assert heading() == "Y001 ConveyorMotor is ON"
     assert back()[1] is False
+
+    notices.step("Go to STOP and to RUN, then double-click C1. The old scan is gone")
+    _send(rig, "mode stop", "mode run", f"step {old + 5}")
+    _double_click(rig, "C1")
+    rig.wait(lambda: not popup._asking, "the refusal", 10)
+    assert f"can no longer show scan {old}" in popup._canvas.itemcget("all", "text")
+    assert back()[1], "Back still returns to the old answer"
+    popup._back_btn.invoke()
+    _send(rig, "patch X002 true X003 true X004 true X001 true", "step 3")
+    _ask(rig, "Y001")
 
     notices.step("A new question from the Simulator starts a new trace")
     _double_click(rig, "C1")
@@ -227,7 +244,13 @@ def test_why_matches_contacts_loops_pins_and_subroutines(make_rig, notices) -> N
 
     notices.step("Ask about a rung in a For loop")
     loop = _ask(rig, "C2").rungs
-    assert {r.title for r in loop} >= {"Main Program, rung 2", "Main Program, rung 4"}
+    by_title = {r.title: r for r in loop}
+    assert set(by_title) == {f"Main Program, rung {n}" for n in (2, 3, 4)}
+    assert not any(line.startswith("math") for r in loop for line in r.lines)
+    assert by_title["Main Program, rung 3"].live.rows == {0: True}
+    assert by_title["Main Program, rung 4"].live.cells == {
+        (0, 0): CellLive(True), (0, 1): CellLive(True, {"DS2": "3"}),
+    }  # fmt: skip
 
     notices.step("Ask about a timer behind a system bit")
     timer = _ask(rig, "T1").rungs[0]

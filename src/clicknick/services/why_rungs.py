@@ -96,6 +96,8 @@ class WhyAnswer:
     notes: tuple[str, ...]
     rungs: tuple[WhyRung, ...]
     nicknames: Mapping[str, str] = field(default_factory=dict)
+    #: What the session knows about the run that *scan* belongs to. Only the session reads it.
+    moment: object = None
 
 
 # ---------------------------------------------------------------- the ladder
@@ -428,7 +430,7 @@ def _notes(
         notes.append("The PLC is in STOP. These are the rungs of the last scan.")
     if not why["ran"]:
         notes.append(
-            "The simulation cannot repeat the last scan, so the rungs show the values of now."
+            "The simulation cannot repeat this scan, so the rungs show the values after it."
         )
     if undrawn:
         notes.append(
@@ -491,13 +493,8 @@ def explain(
             rungs.append(WhyRung(title, lines=tuple(entries[0]["lines"])))
             continue
         rung = program.rungs[number - 1]
-        lines: tuple[str, ...] = ()
-        if isinstance(rung.instructions[0], ForLoop):
-            # pyrung puts a rung of the loop that has no contact in the For's own entry.
-            inside = [t for e in entries for t in e["instructions"] if not t.startswith("forloop(")]
-            lines = tuple(f"In the loop: {text}" for text in inside)
         live = rung_live(rung, entries, to_address)
-        rungs.append(WhyRung(title, rung, live, (*lines, *_unseen(rung, live))))
+        rungs.append(WhyRung(title, rung, live, _unseen(rung, live)))
     effect = why["effect"]
     return WhyAnswer(
         address=address,

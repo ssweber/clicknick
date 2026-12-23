@@ -626,3 +626,18 @@ def test_a_force_or_patch_on_a_system_point_takes_effect_or_is_refused(tmp_path)
                 patch(address, "1")
     finally:
         dap.terminate()
+
+
+def test_the_count_of_runs_follows_the_mode_and_not_the_scan_ids():
+    dap = DapService()
+
+    def runs_after(mode, scan):
+        body = {"trace": {}, "mode": mode, "scanId": scan}
+        dap._handle_event({"event": "pyrungScanFrame", "body": body})
+        return dap.runs
+
+    assert runs_after("stop", 0) == 0
+    assert runs_after("run", 9) == 1
+    assert runs_after("run", 8) == 1, "pyrung sent two frames in the wrong order"
+    assert runs_after("stop", 9) == 1
+    assert runs_after("run", 20) == 2, "the first frame can come after the old scan's number"

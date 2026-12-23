@@ -6,11 +6,11 @@ first. A contact or an instruction that passes power is green, and one that does
 A word shows its value beside its address. An address that the answer does not cover has no
 color.
 
-The popup shows one moment. **Refresh** asks again and starts no scan.
+The popup shows one scan. **Refresh** asks about the last scan and starts none.
 
 A double-click on a contact, a coil or an address in a box asks about that address instead, so the
-user can trace a value back to its cause. **Back** shows the answer before it again, as it was
-and without asking. Its scan can be older than the simulation's.
+user can trace a value back to its cause. The new answer is about the same scan, also when the
+simulation has scanned on. **Back** shows the answer before it again, as it was and without asking.
 """
 
 from __future__ import annotations
@@ -147,7 +147,7 @@ class WhyPopup(tk.Toplevel):
         if spot is None or self._answer is None:
             return
         self._trail.append(_Seen(self._answer, self._canvas.xview()[0], self._canvas.yview()[0]))
-        self._ask(spot.address)
+        self._ask(spot.address, self._answer)
 
     def _go_back(self) -> None:
         """Show the answer before this one, as it was. An answer still on its way is dropped."""
@@ -259,8 +259,11 @@ class WhyPopup(tk.Toplevel):
             self._show_text("Asking the simulation...")
         self._ask(address)
 
-    def _ask(self, address: str) -> None:
-        """Ask why *address* has its value. What the popup shows stays until the answer comes."""
+    def _ask(self, address: str, traced_from: WhyAnswer | None = None) -> None:
+        """Ask why *address* has its value, in the last scan or in the scan of *traced_from*.
+
+        What the popup shows stays until the answer comes.
+        """
         if address != self._address:
             self._address = address
             self._heading.configure(text=f"Why {address}?")
@@ -271,7 +274,9 @@ class WhyPopup(tk.Toplevel):
         self._asked += 1
         self._asking = True
         asked = self._asked
-        self._simulation.ask_why(address, lambda answer: self._on_answer(asked, answer))
+        self._simulation.ask_why(
+            address, lambda answer: self._on_answer(asked, answer), traced_from=traced_from
+        )
 
     def _legend(self, parent: ttk.Frame, role: str, text: str) -> None:
         tk.Frame(

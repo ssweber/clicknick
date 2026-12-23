@@ -248,6 +248,7 @@ class FakeDap:
         self.waiting_forces: dict = {}  # address -> value
         self.pending_patches: dict = {}
         self.scan_id: int | None = 0
+        self.runs = 0
         self.known_tags = frozenset()
         self.tag_hints: dict = {}
         self.stderr_text = ""
@@ -1119,6 +1120,31 @@ def test_ask_why_answers_a_refusal_with_its_text_and_stays_silent_after_a_restar
     ready.sim.turn_off()
     ready.scheduler.run_ready()
     assert len(answers) == 2
+
+
+def test_a_traced_question_names_the_scan_until_the_plc_restarts(ready):
+    ready.open()
+    dap = ready.daps[-1]
+    dap.why = _why()
+    answers = []
+
+    def ask(**changes):
+        ready.sim.ask_why("Y001", answers.append, **changes)
+        ready.scheduler.run_ready()
+        return answers[-1]
+
+    first = ask()
+    second = ask(traced_from=first)
+    assert dap.lines[-1] == "why Y001@4"
+    dap.runs += 1
+    for old in (first, second):
+        assert "can no longer show scan 4" in ask(traced_from=old)
+    assert ask().scan == 4, "a question about the last scan still works"
+
+    # A program that was written since then has other rungs, also at the same scan.
+    old = answers[-1]
+    ready.sim._program_source = None
+    assert "can no longer show scan 4" in ask(traced_from=old)
 
 
 def test_build_in_flight_waits_without_error(ready):
