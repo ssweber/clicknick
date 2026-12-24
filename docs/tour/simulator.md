@@ -13,7 +13,13 @@ Click **Simulate**. ClickNick draws your CPU and modules from System Configurati
 
 ![ClickNick Simulator: pressing Start does nothing, the Console's why and how queries explain it, the panel's switches start the motor, right-clicking the output shows its simplified logic, and a force stops it](../assets/simulator.gif)
 
-Open **Simulate** and use the **Console** pane at the bottom to question the program. Start with `why`: it traces what's holding a tag on, off, or blocked, which is usually the first troubleshooting question anyway.
+To find out why a point is on or off, right-click it and choose **Why is it ON?** or **Why is it OFF?**. ClickNick draws the rungs that explain it. Double-click a contact to trace it further.
+
+![The Why popup: C1 Running is OFF. StartBtn sets Running in rung 1, and StopCircuitOK is off, so rung 2 resets it](../assets/why-popup.png)
+
+Here a conveyor's motor stays off while you hold Start. Rung 1 sets `Running`, but the stop circuit is open, so rung 2 resets it.
+
+The **Console** pane at the bottom answers in text. `why` traces what's holding any tag on, off, or blocked.
 
 `how` is the experimental one. It searches for the inputs that reach a state you name, and it can take a few minutes. [More on the Console.](../help/index.md#the-console)
 
