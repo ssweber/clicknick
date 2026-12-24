@@ -25,6 +25,7 @@ from pyrung.click import ClickBlocks, TagMap
 
 from clicknick.ladder.drawing import CellLive
 from clicknick.widgets.long_message import work_area
+from clicknick.widgets.nickname_combobox import ComboboxTCLManager
 
 from . import sim_rig
 
@@ -290,3 +291,66 @@ def test_why_shows_text_when_click_saved_another_program(make_rig, notices) -> N
     answer = _ask(rig, "Y001")
     assert all(r.rung is None and r.lines for r in answer.rungs)
     assert any("cannot draw" in note for note in answer.notes)
+
+
+def test_the_why_button_asks_about_any_address(make_rig, notices, monkeypatch) -> None:
+    """Simulator: Why..., type part of a nickname, pick it with Down and Enter -> its rungs."""
+    # The dropdown sets up Tk once for each process, but each check has a Tk of its own.
+    monkeypatch.setattr(ComboboxTCLManager, "_tcl_setup_done", False)
+    rig = make_rig()
+    rig.start()
+    _send(rig, "mode run", "patch X002 true X003 true X004 true X001 true", "step 3")
+
+    notices.step("Click Why... on the toolbar")
+    rig.win._why_btn.invoke()
+    popup = rig.win._why_popup
+    entry = popup._entry
+    popup.focus_force()
+    entry.focus_force()
+    rig.settle(0.3)
+
+    def heading() -> str:
+        return str(popup._heading.cget("text"))
+
+    def press(*keys: str) -> None:
+        for key in keys:
+            entry.event_generate(f"<KeyPress-{key}>")
+            entry.event_generate(f"<KeyRelease-{key}>")
+            rig.settle(0.1)
+
+    notices.step("Type runn. The list offers Running")
+    press("r", "u", "n", "n")
+    assert entry.get() == "runn"
+    assert entry._dropdown.is_dropdown_open()
+    assert list(entry["values"]) == ["Running"]
+
+    notices.step("Press Backspace. It edits the text, and it does not go back")
+    press("BackSpace")
+    assert entry.get() == "run"
+
+    notices.step("Press Down and Enter. The popup answers about C1")
+    press("Down")
+    listbox = f"{entry._w}.popdown.f.l"
+    entry.tk.call("event", "generate", listbox, "<KeyPress-Return>")
+    rig.wait(lambda: heading() == "C1 Running is ON", "the answer about C1", 10)
+    assert entry.get() == ""
+
+    notices.step("Type an address of each other kind and press Enter")
+    for typed, shown in (("ds5", "DS5 State is 0"), ("T1", "T1 DetTimer_Done is OFF")):
+        entry.insert(0, typed)
+        press("Return")
+        rig.wait(lambda shown=shown: heading() == shown, f"the answer about {typed}", 10)
+        assert popup._answer.rungs
+
+    notices.step("Ask about an address that no rung uses")
+    entry.insert(0, "C900")
+    press("Return")
+    rig.wait(lambda: heading() == "C900", "the answer about C900", 10)
+    assert popup._answer.notes == ("No rung writes this address.",)
+
+    notices.step("Type a name that does not exist. The answer on screen stays")
+    entry.insert(0, "Bogus")
+    press("Return")
+    assert popup._hint.cget("text") == "No such nickname or address"
+    assert heading() == "C900"
+    notices.record("Why popup", str(popup._hint.cget("text")))

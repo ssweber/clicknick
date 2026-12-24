@@ -132,6 +132,12 @@ that split.
 It does not echo the line, because the line changes nothing. `services/why_rungs.py` matches the answer to
 CLICK's rungs, and `views/why_popup.py` draws them.
 
+- The user opens the popup from a point's right-click menu, or with **Why...** on the toolbar. The popup's box
+  (`widgets/tag_input.py`) asks about any address, because the panel shows only inputs, outputs and analog
+  channels. `SimulationSession.find_address` finds the address of what the user typed. The box offers only
+  names that have a CLICK address (`addressed_tags`). pyrung also knows names such as a timer's `_TT`.
+- pyrung sends no value for an address that no rung uses. The heading then shows only the address.
+
 - pyrung sends one entry for each rung, or branch of a rung. An entry has tag names, a source line and flat
   lists of contacts. It has no CLICK rung number and no grid cell.
 - The `# Rn` marker at the entry's source line gives the rung number. Do not use pyrung's `rung_index`, or the

@@ -2849,6 +2849,34 @@ def _name(ready, address: str, tag: str) -> None:
     ready.analysis._result.dataview.tags.add(tag)  # a rung names it
 
 
+@pytest.mark.parametrize(
+    ("typed", "address"),
+    [
+        ("C5", "C5"), ("c5", "C5"), ("x1", "X001"), ("Step_No", "DS5"), (" step_no ", "DS5"),
+        ('"Start PB"', "X001"), ("Start PB", "X001"), ("rtc.month", "SD21"), ("C99999", None),
+        ("Nothing", None), ("", None), ('"', None),
+    ],
+)  # fmt: skip
+def test_find_address_reads_what_a_user_types(ready, typed, address):
+    _name(ready, "DS5", "Step_No")
+    _name(ready, "X001", "Start PB")
+    assert ready.sim.find_address(typed) == address
+
+
+def test_find_address_prefers_the_nickname_in_the_same_case(ready):
+    _name(ready, "C1", "RUN")
+    _name(ready, "C2", "Run")
+    assert ready.sim.find_address("Run") == "C2"
+    assert ready.sim.find_address("RUN") == "C1"
+
+
+def test_addressed_tags_leave_out_names_with_no_click_address(ready, monkeypatch):
+    _name(ready, "T1", "Fill_Done")
+    known = frozenset({"Fill_TT", "Fill_Done", "C7"})
+    monkeypatch.setattr(type(ready.sim), "known_tags", property(lambda _self: known))
+    assert ready.sim.addressed_tags == ["C7", "Fill_Done"]
+
+
 def _echoes(ready) -> list[str]:
     return [e.text for e in ready.events if e.kind == "echo"]
 

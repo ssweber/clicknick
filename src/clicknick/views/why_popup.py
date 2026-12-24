@@ -1,6 +1,7 @@
 """The Why popup: the rungs that explain a value in the Simulator, drawn as in CLICK.
 
-The Simulator's right-click menu opens it with **Why is it ON?** and the like. The popup asks
+The Simulator's right-click menu opens it with **Why is it ON?** and the like. The toolbar's
+**Why...** opens it empty. Its box asks about any nickname or address. The popup asks
 the session (``SimulationSession.ask_why``) and draws each rung of the answer, the nearest
 first. A contact or an instruction that passes power is green, and one that does not is red.
 A word shows its value beside its address. An address that the answer does not cover has no
@@ -27,6 +28,7 @@ from ..ladder.drawing import Spot, address_spots, column_widths, lay_out_rung
 from ..simulation_session import SimStatus
 from ..widgets.long_message import work_area_at
 from ..widgets.rung_canvas import COLORS, FontSet, paint
+from ..widgets.tag_input import TagInput
 
 if TYPE_CHECKING:
     from ..services.why_rungs import WhyAnswer, WhyRung
@@ -42,9 +44,12 @@ _MIN_W, _MIN_H = 380, 90
 #: The popup draws at most this many rungs, and counts the rest.
 MOST_RUNGS = 15
 _HINT = "Double-click a contact to see why"
+_PROMPT = "Type a nickname or an address, such as C1 or DS5, and press Enter."
+_NOT_FOUND = "No such nickname or address"
+_ERROR = "#b3261e"
 _HOVER = "#0b57d0"
-#: The height of the popup without its drawing area: its title bar, buttons and heading.
-_FRAME_H = 190
+#: The height of the popup without its drawing area: its title bar, box, buttons and heading.
+_FRAME_H = 230
 
 
 @dataclass(frozen=True)
@@ -69,10 +74,16 @@ class WhyPopup(tk.Toplevel):
     def _on_simulation_event(self, event: SimEvent) -> None:
         if event.kind != "status" or self._closed:
             return
-        ready = self._simulation.status is SimStatus.READY
-        self._refresh_btn.configure(state=tk.NORMAL if ready else tk.DISABLED)
-        if not ready and self._asking:
+        self._enable_buttons()
+        if self._simulation.status is not SimStatus.READY and self._asking:
             self._show_text("The simulation stopped before it answered.")
+
+    def _enable_buttons(self) -> None:
+        """Enable Refresh and Ask in Console while there is an address to ask about."""
+        ready = self._simulation.status is SimStatus.READY
+        state = tk.NORMAL if ready and self._address else tk.DISABLED
+        self._refresh_btn.configure(state=state)
+        self._console_btn.configure(state=state)
 
     def _fit(self, width: float, height: float) -> None:
         """Size the drawing area to its content, up to the largest size, and add scrollbars."""
@@ -108,6 +119,7 @@ class WhyPopup(tk.Toplevel):
         self._asking = False
         self._answer = None
         self._clear()
+        self._hint.configure(text="")
         bottom = self._write(_PAD, _PAD, text, "addr")
         self._fit(self._canvas.bbox("all")[2] + _PAD, bottom + _PAD)
 
@@ -198,7 +210,8 @@ class WhyPopup(tk.Toplevel):
         self._asking = False
         self._answer = answer
         name = f"{answer.address} {answer.nickname}".strip()
-        self._heading.configure(text=f"{name} is {answer.value}")
+        # pyrung has no value for an address that no rung uses.
+        self._heading.configure(text=name if answer.value == "?" else f"{name} is {answer.value}")
         self._scan.configure(text="" if answer.scan is None else f"scan {answer.scan}")
         canvas = self._canvas
         self._clear()
@@ -215,7 +228,7 @@ class WhyPopup(tk.Toplevel):
             default=0,
         )
         self._fit(right + _PAD, y)
-        self._hint.configure(text=_HINT if self._spots else "")
+        self._hint.configure(text=_HINT if self._spots else "", foreground=_MUTED)
         self._keep_on_screen()
 
     def _place(self) -> tuple[int, int]:
@@ -259,6 +272,33 @@ class WhyPopup(tk.Toplevel):
             self._show_text("Asking the simulation...")
         self._ask(address)
 
+    def open_empty(self) -> None:
+        """Put the cursor in the box. A new popup says what to type there."""
+        if not self._address:
+            self._show_text(_PROMPT)
+            self._keep_on_screen()
+        self._entry.focus_set()
+
+    def _ask_typed(self, text: str) -> bool:
+        """Ask about the nickname or address *text*. Return False if there is none."""
+        address = self._simulation.find_address(text)
+        if address is None:
+            self._hint.configure(text=_NOT_FOUND, foreground=_ERROR)
+            return False
+        self.ask(address)
+        return True
+
+    def _names(self, text: str) -> list[str]:
+        """Return the nicknames that the box offers for *text*."""
+        names = self._simulation.addressed_tags
+        if self._filter_func is not None:
+            return self._filter_func(names, text)
+        return [name for name in names if text.casefold() in name.casefold()]
+
+    def _on_backspace(self, _event: tk.Event) -> None:
+        if self.focus_get() is not self._entry:
+            self._go_back()
+
     def _ask(self, address: str, traced_from: WhyAnswer | None = None) -> None:
         """Ask why *address* has its value, in the last scan or in the scan of *traced_from*.
 
@@ -270,6 +310,8 @@ class WhyPopup(tk.Toplevel):
             self._scan.configure(text="")
         self._canvas.delete("hover")
         self._hovered = None
+        self._hint.configure(text=_HINT if self._spots else "", foreground=_MUTED)
+        self._enable_buttons()
         self._show_trail()
         self._asked += 1
         self._asking = True
@@ -296,13 +338,18 @@ class WhyPopup(tk.Toplevel):
         *,
         simulation: SimulationSession,
         run_in_console: Callable[[str], None],
+        filter_func: Callable[[list[str], str], list[str]] | None = None,
     ) -> None:
-        """Open an empty popup at the pointer. *run_in_console* asks about an address there."""
+        """Open an empty popup at the pointer. *run_in_console* asks about an address there.
+
+        *filter_func* picks the names that the box offers, as in the Console.
+        """
         super().__init__(parent)
         self.title("Why")
         self.transient(parent.winfo_toplevel())
         self.resizable(True, True)
         self._simulation = simulation
+        self._filter_func = filter_func
         self._fonts = FontSet(self)
         self._address = ""
         self._asked = 0
@@ -313,6 +360,15 @@ class WhyPopup(tk.Toplevel):
         self._size: tuple[float, float] = (_MIN_W, _MIN_H)
         self._spots: list[Spot] = []
         self._hovered: Spot | None = None
+
+        box = ttk.Frame(self, padding=(_PAD, _PAD, _PAD, 0))
+        box.pack(fill=tk.X)
+        ttk.Label(box, text="Ask about").pack(side=tk.LEFT, padx=(0, 6))
+        self._entry = TagInput(box, tag_provider=self._names, on_submit=self._ask_typed)
+        ttk.Button(box, text="Ask", width=6, command=self._entry.submit).pack(
+            side=tk.RIGHT, padx=(6, 0)
+        )
+        self._entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
         # Back keeps its place and is greyed out at the start of a trace, so nothing moves.
         trace = ttk.Frame(self, padding=(_PAD, 8, _PAD, 0))
@@ -325,7 +381,7 @@ class WhyPopup(tk.Toplevel):
 
         head = ttk.Frame(self, padding=(_PAD, 8))
         head.pack(fill=tk.X)
-        self._heading = ttk.Label(head, font=("Segoe UI", 11, "bold"))
+        self._heading = ttk.Label(head, text="Why?", font=("Segoe UI", 11, "bold"))
         self._heading.pack(side=tk.LEFT)
         self._scan = ttk.Label(head, foreground=_MUTED)
         self._scan.pack(side=tk.RIGHT)
@@ -344,6 +400,7 @@ class WhyPopup(tk.Toplevel):
             foot, text="Ask in Console", command=lambda: run_in_console(self._address)
         )
         self._console_btn.pack(side=tk.RIGHT)
+        self._enable_buttons()
 
         body = ttk.Frame(self)
         body.pack(fill=tk.BOTH, expand=True)
@@ -361,7 +418,7 @@ class WhyPopup(tk.Toplevel):
         self._canvas.bind("<Leave>", self._on_leave)
         self._canvas.bind("<Double-Button-1>", self._on_double_click)
         self.bind("<Alt-Left>", lambda _e: self._go_back())
-        self.bind("<BackSpace>", lambda _e: self._go_back())
+        self.bind("<BackSpace>", self._on_backspace)
         self.bind("<Escape>", lambda _e: self._on_close())
         self.bind("<F5>", lambda _e: self._refresh_btn.invoke())
         self.bind("<MouseWheel>", self._on_wheel)

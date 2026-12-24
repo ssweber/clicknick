@@ -1292,6 +1292,35 @@ class SimulationSession:
             return key
         return format_address_display(*parse_addr_key(addr_key))
 
+    def find_address(self, text: str) -> str | None:
+        """Return the CLICK address that a user means by *text*, or None if there is none.
+
+        *text* is an address or a nickname of the running program, in any case. It can have
+        quotes around it, as in a Console line. A nickname with the same case comes first.
+        """
+        name = text.strip()
+        if len(name) > 1 and name[0] in "'\"" and name[-1] == name[0]:
+            name = name[1:-1]
+        address = normalize_address(self.to_address(name))
+        if address is not None:
+            return address
+        folded = name.casefold()
+        for tag, key in self._tag_maps()[0].items():
+            if tag.casefold() == folded:
+                return format_address_display(*parse_addr_key(key))
+        for tag, system in system_tag_addresses().items():
+            if tag.casefold() == folded:
+                return system
+        return None
+
+    @property
+    def addressed_tags(self) -> list[str]:
+        """Return the names in ``known_tags`` that stand for a CLICK address, sorted.
+
+        pyrung also has names of its own, such as the ``_TT`` of a timer.
+        """
+        return sorted(t for t in self.known_tags if normalize_address(self.to_address(t)))
+
     # ------------------------------------------------------------------
     # Why
     # ------------------------------------------------------------------

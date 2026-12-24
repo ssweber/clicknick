@@ -13,7 +13,7 @@ Click **Simulate**. ClickNick draws your CPU and modules from System Configurati
 
 ![ClickNick Simulator: pressing Start does nothing, the Console's why and how queries explain it, the panel's switches start the motor, right-clicking the output shows its simplified logic, and a force stops it](../assets/simulator.gif)
 
-To find out why a point is on or off, right-click it and choose **Why is it ON?** or **Why is it OFF?**. ClickNick draws the rungs that explain it. Double-click a contact to trace it further.
+To find out why a point is on or off, right-click it and choose **Why is it ON?** or **Why is it OFF?**. ClickNick draws the rungs that explain it. Double-click a contact to trace it further. To start from any other address, such as a timer, click **Why...** on the toolbar.
 
 ![The Why popup: C1 Running is OFF. StartBtn sets Running in rung 1, and StopCircuitOK is off, so rung 2 resets it](../assets/why-popup.png)
 

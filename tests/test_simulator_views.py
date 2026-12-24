@@ -1330,6 +1330,56 @@ def test_the_why_popup_is_reused_and_shows_a_refusal(simulator, ready, monkeypat
     assert win._why_popup.closed
 
 
+def test_the_why_button_asks_about_any_address(simulator, ready, monkeypatch):
+    """The toolbar's Why... opens the popup with a box for a nickname or an address."""
+    from test_simulation_session import _name
+
+    _name(ready, "DS5", "Step_No")
+    asked: list[str] = []
+    monkeypatch.setattr(ready.sim, "ask_why", lambda address, done, **_: asked.append(address))
+    win = simulator(ready)
+    assert win._why_btn.instate(["!disabled"])
+    win._why_btn.invoke()
+    popup = win._why_popup
+    assert _why_text(popup).startswith("Type a nickname or an address")
+    assert popup._refresh_btn.instate(["disabled"]) and popup._console_btn.instate(["disabled"])
+
+    entry = popup._entry
+    entry.insert(0, "Step_X")
+    entry.submit()
+    assert asked == []
+    assert popup._hint.cget("text") == "No such nickname or address"
+    assert entry.get() == "Step_X", "the text stays, so that the user can correct it"
+
+    entry._accept_completion("Step_No")
+    assert asked == ["DS5"], "a pick from the list asks at once"
+    assert entry.get() == "" and popup._hint.cget("text") == ""
+    assert popup._refresh_btn.instate(["!disabled"])
+
+    entry.insert(0, "c7")
+    entry.submit()
+    assert asked == ["DS5", "C7"]
+    win._why_btn.invoke()
+    assert win._why_popup is popup and popup._address == "C7", "the answer stays"
+
+
+def test_the_why_box_offers_nicknames_through_the_active_filter(simulator, ready, monkeypatch):
+    names = ["Fill_Done", "Motor_Run", "Step_No"]
+    monkeypatch.setattr(type(ready.sim), "addressed_tags", property(lambda _self: names))
+    win = simulator(ready)
+    win._why_btn.invoke()
+    popup = win._why_popup
+    assert popup._names("run") == ["Motor_Run"]
+    popup._filter_func = lambda found, text: [n for n in found if n.startswith(text)]
+    assert popup._names("St") == ["Step_No"]
+
+
+def test_the_why_button_waits_for_the_simulation(simulator, ready):
+    win = simulator(ready, turn_on=False)
+    win._refresh_toolbar()
+    assert win._why_btn.instate(["disabled"])
+
+
 def test_a_point_that_no_rung_uses_works_and_its_link_waits(
     simulator, tmp_path, tk_root, monkeypatch
 ):
