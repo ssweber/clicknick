@@ -214,7 +214,7 @@ class FakeDap:
     *patch_attempts*. It records the lines that it accepts in *calls*, with the patches that it
     applied.
 
-    Like pyrung 0.27.1, it starts, stops and saves a recording on a ``record`` line, and
+    Like pyrung, it starts, stops and saves a recording on a ``record`` line, and
     refuses a reload while a recording runs. It writes no recording to disk. The answer to
     ``record save`` ends with *save_notice* when that is set, as pyrung's answer ends with what
     a replay cannot restore.
@@ -225,6 +225,9 @@ class FakeDap:
     """
 
     def __init__(self, **callbacks) -> None:
+        # What a `why` line answers in its `why` field, or the error that it raises
+        self.why: dict = {}
+        self.why_error: Exception | None = None
         self.callbacks = callbacks
         self.program_names = dict  # () -> {address: tag}: what the workspace on disk names
         self.program_known = frozenset  # () -> the tags that a rung in the workspace names
@@ -245,6 +248,7 @@ class FakeDap:
         self.waiting_forces: dict = {}  # address -> value
         self.pending_patches: dict = {}
         self.scan_id: int | None = 0
+        self.runs = 0
         self.known_tags = frozenset()
         self.tag_hints: dict = {}
         self.stderr_text = ""
@@ -369,6 +373,12 @@ class FakeDap:
         # runs nothing in the background, so it only notes the line.
         self.calls.append(("stop",))
 
+    def _line_why(self, rest):
+        self.calls.append(("why", rest))
+        if self.why_error is not None:
+            raise self.why_error
+        return {"result": "...", "why": self.why}
+
     def _line_step(self, rest):
         self.calls.append(("step", int(rest)) if rest else ("step",))
 
@@ -420,7 +430,7 @@ class FakeDap:
             self._set_links(enabled={target: action == "enable"})
 
     def _line_record(self, rest):
-        """Read a ``record`` line as pyrung 0.27.1 does, and save no file.
+        """Read a ``record`` line as pyrung does, and save no file.
 
         ``record <name>`` starts a recording. ``record stop`` stops it. ``record save <file>``
         stops it if it runs, and keeps the file name in *saved*. With *save_error*, the save
@@ -1038,6 +1048,103 @@ def ready(tmp_path):
 # ----------------------------------------------------------------------
 # Startup (moved here from the Console, which used to own the DAP)
 # ----------------------------------------------------------------------
+
+
+def _why(*rungs):
+    """Return the ``why`` field of pyrung's answer, with *rungs* as its entries."""
+    return {
+        "effect": {"tag": "Y001", "scan": 4, "from": None, "to": True}, "rungs": list(rungs),
+        "forced": {}, "force_pending": {}, "changing": {}, "stopped": False, "ran": True,
+    }  # fmt: skip
+
+
+def _why_rung():
+    return {
+        "subroutine": None, "run": 1, "ran": True, "source_line": 1, "lines": ["out(Y001)"],
+    }  # fmt: skip
+
+
+def test_ask_why_reads_the_rungs_once_for_each_program(ready, monkeypatch):
+    from clicknick.services import why_rungs
+
+    reads = []
+    ladder = why_rungs.Ladder({}, {"Y001": "Lamp"})
+    monkeypatch.setattr(why_rungs, "read_ladder", lambda folder: reads.append(folder) or ladder)
+    ready.open()
+    dap = ready.daps[-1]
+    dap.why = _why()
+    answers = []
+    ready.sim.ask_why("Y001", answers.append)
+    ready.sim.ask_why("Y001", answers.append)
+    ready.scheduler.run_ready()
+    assert dap.lines[-1] == "why Y001"
+    assert [(a.address, a.nickname, a.value, a.scan) for a in answers] == [
+        ("Y001", "Lamp", "ON", 4)
+    ] * 2
+    ready.sim.ask_why("Y001", answers.append)
+    ready.scheduler.run_ready()
+    assert len(answers) == 3
+    assert len(reads) == 2, "the first two questions came before the rungs were read"
+
+
+def test_ask_why_draws_no_rung_of_a_program_that_a_build_replaced(ready, monkeypatch):
+    """A build that ends while the CSVs are read makes them the rungs of another program."""
+    from clicknick.services import why_rungs
+
+    def read(_folder):
+        ready.analysis._status = AnalysisStatus.BUILDING
+        return why_rungs.Ladder({}, {"Y001": "Lamp"})
+
+    monkeypatch.setattr(why_rungs, "read_ladder", read)
+    ready.open()
+    ready.daps[-1].why = _why(_why_rung())
+    answers = []
+    ready.sim.ask_why("Y001", answers.append)
+    ready.scheduler.run_ready()
+    assert answers[0].nickname == ""
+    assert "cannot draw" in answers[0].notes[0]
+
+
+def test_ask_why_answers_a_refusal_with_its_text_and_stays_silent_after_a_restart(ready):
+    answers = []
+    ready.sim.ask_why("Y001", answers.append)
+    assert answers == ["The simulation is not running."]
+
+    ready.open()
+    ready.daps[-1].why_error = RuntimeError("no such tag")
+    ready.sim.ask_why("Y001", answers.append)
+    ready.scheduler.run_ready()
+    assert "no such tag" in answers[1]
+
+    ready.sim.ask_why("Y001", answers.append)
+    ready.sim.turn_off()
+    ready.scheduler.run_ready()
+    assert len(answers) == 2
+
+
+def test_a_traced_question_names_the_scan_until_the_plc_restarts(ready):
+    ready.open()
+    dap = ready.daps[-1]
+    dap.why = _why()
+    answers = []
+
+    def ask(**changes):
+        ready.sim.ask_why("Y001", answers.append, **changes)
+        ready.scheduler.run_ready()
+        return answers[-1]
+
+    first = ask()
+    second = ask(traced_from=first)
+    assert dap.lines[-1] == "why Y001@4"
+    dap.runs += 1
+    for old in (first, second):
+        assert "can no longer show scan 4" in ask(traced_from=old)
+    assert ask().scan == 4, "a question about the last scan still works"
+
+    # A program that was written since then has other rungs, also at the same scan.
+    old = answers[-1]
+    ready.sim._program_source = None
+    assert "can no longer show scan 4" in ask(traced_from=old)
 
 
 def test_build_in_flight_waits_without_error(ready):
@@ -2740,6 +2847,34 @@ def _name(ready, address: str, tag: str) -> None:
     ready.analysis._result.addr_key_to_tag[key] = tag
     ready.analysis._result.tag_to_addr_key[tag] = key
     ready.analysis._result.dataview.tags.add(tag)  # a rung names it
+
+
+@pytest.mark.parametrize(
+    ("typed", "address"),
+    [
+        ("C5", "C5"), ("c5", "C5"), ("x1", "X001"), ("Step_No", "DS5"), (" step_no ", "DS5"),
+        ('"Start PB"', "X001"), ("Start PB", "X001"), ("rtc.month", "SD21"), ("C99999", None),
+        ("Nothing", None), ("", None), ('"', None),
+    ],
+)  # fmt: skip
+def test_find_address_reads_what_a_user_types(ready, typed, address):
+    _name(ready, "DS5", "Step_No")
+    _name(ready, "X001", "Start PB")
+    assert ready.sim.find_address(typed) == address
+
+
+def test_find_address_prefers_the_nickname_in_the_same_case(ready):
+    _name(ready, "C1", "RUN")
+    _name(ready, "C2", "Run")
+    assert ready.sim.find_address("Run") == "C2"
+    assert ready.sim.find_address("RUN") == "C1"
+
+
+def test_addressed_tags_leave_out_names_with_no_click_address(ready, monkeypatch):
+    _name(ready, "T1", "Fill_Done")
+    known = frozenset({"Fill_TT", "Fill_Done", "C7"})
+    monkeypatch.setattr(type(ready.sim), "known_tags", property(lambda _self: known))
+    assert ready.sim.addressed_tags == ["C7", "Fill_Done"]
 
 
 def _echoes(ready) -> list[str]:

@@ -4,7 +4,7 @@ Nothing loads this file automatically. The table in the root `AGENTS.md` says wh
 
 These notes cover `simulation_session.py` and the code that it drives: the simulation services
 (`services/dap_service.py`, `services/sim_state.py`, `services/saved_states.py`, `services/program_carry.py`,
-`services/link_annotation.py`, `services/program_stops.py`, `services/recordings.py`), the Simulator (`views/simulator_window.py`, `views/console_panel.py`,
+`services/link_annotation.py`, `services/program_stops.py`, `services/recordings.py`, `services/why_rungs.py`), the Simulator (`views/simulator_window.py`, `views/console_panel.py`, `views/why_popup.py`,
 `views/plc_data_dialog.py`) and the Dataview Editor's link to the simulation.
 
 ## Rules
@@ -94,7 +94,8 @@ records the lines as if the user had typed them. It leaves out `continue` and `p
   in double quotes. pyrung's `quote_name` writes a name the same way. A link's enable keeps its `~` and its
   trigger outside the quotes: `~"Motor Run"` and `"Motor Run":2`. The JSON of a `mode run` line holds the bare
   name. CLICK forbids both quote characters in a nickname.
-- The Simulator's right-click menu sends `why`, `simplified`, `how` and `how ~` lines to the Console. The
+- The Simulator's right-click menu sends `simplified`, `how` and `how ~` lines to the Console. Its **Why**
+  entry opens the Why popup, and the popup's **Ask in Console** sends the `why` line there. The
   `why` and `simplified` lines quote a name through `name_word`. A `how` line reads an expression, and
   pyrung's expression parser reads a bare tag name only if it starts with a letter or `_`. A bare name also
   ends at an operator such as `&` or `(`. So the `how` lines quote a name through `expression_word`.
@@ -122,8 +123,45 @@ records the lines as if the user had typed them. It leaves out `continue` and `p
   `pyrungCausal`, the tag reads, `launch` and `disconnect`.
 
 The Console pane sends its own lines through pyrung's live socket (`pyrung.live.send_command`), not over DAP.
-It splits a line on `;` (`ConsolePanel._submit_command_text`). Its `autoreload` and `reload` refusals rely on
-that split.
+pyrung's `split_commands` splits a line into its commands (`ConsolePanel._submit_command_text`), so a `;` in
+quotes or in a `#` comment starts no command. The pane's `autoreload`, `replay`, `record` and `reload` refusals
+rely on that split.
+
+## The Why popup
+
+`SimulationSession.ask_why` sends a `why` line on the action worker and reads the `why` field of the answer.
+It does not echo the line, because the line changes nothing. `services/why_rungs.py` matches the answer to
+CLICK's rungs, and `views/why_popup.py` draws them.
+
+- The user opens the popup from a point's right-click menu, or with **Why...** on the toolbar. The popup's box
+  (`widgets/tag_input.py`) asks about any address, because the panel shows only inputs, outputs and analog
+  channels. `SimulationSession.find_address` finds the address of what the user typed. The box offers only
+  names that have a CLICK address (`addressed_tags`). pyrung also knows names such as a timer's `_TT`.
+- pyrung sends no value for an address that no rung uses. The heading then shows only the address.
+
+- pyrung sends one entry for each rung, or branch of a rung. An entry has tag names, a source line and flat
+  lists of contacts. It has no CLICK rung number and no grid cell.
+- The `# Rn` marker at the entry's source line gives the rung number. Do not use pyrung's `rung_index`, or the
+  `r7` in its text. pyrung counts a For loop as one rung. CLICK counts the For, each rung in the loop and the
+  Next. The generator writes no marker inside a loop, so `_loop_spans` counts the statements of the body, and
+  checks that CLICK's Next follows them.
+- A rung can hold the same contact twice with two states, when a coil between two branches changes the tag. So
+  a contact takes its state only from an entry whose output it feeds (`output_rows`). A contact that feeds no
+  output of the answer has no color.
+- pyrung sends an entry for the For, and one for each instruction directly in the loop's body. All of them have
+  the same `rung_index`. Each has its own source line, and shows the last pass that reached it.
+- The rungs come from the workspace's `csv/`. They are the rungs of the simulation only while the workspace
+  holds the program that it runs (`_runs_workspace_program`) and nobody edited `src/plc`. `ask_why` reads them
+  once for each program, at the first question, and checks again after the read. Otherwise the popup shows
+  pyrung's text and says why.
+
+- A double-click on an address in the popup asks about it (`address_spots` in `ladder/drawing.py` says what
+  is under the pointer). That question names the scan of the answer on screen (`why Motor@12`), so a whole
+  trace is about one scan. **Back** shows the saved answer again and asks nothing. **Refresh** asks about the
+  last scan.
+- pyrung numbers the scans from 1 again when the PLC goes from STOP to RUN. `why Motor@12` then answers about
+  another scan 12, with no error. So `ask_why` stores with each answer the launch, the program and the run
+  (`DapService.runs`). If one of them changed, it refuses the question and says to click Refresh.
 
 ## Bench links and names
 

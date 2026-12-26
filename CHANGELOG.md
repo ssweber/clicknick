@@ -8,8 +8,25 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- **A tag with a default in `src/plc` is no longer retentive.** If you or your AI assistant write `Count = Int(default=5)`, the tag goes back to 5 each time the PLC goes from STOP to RUN, and Review Changes shows its Retentive setting as off. A CLICK never loads the initial value of a retentive address. To keep the tag's last value, leave the default out: `Count = Int()`.
+- **Some tests and recordings in your workspace may need a change.** pyrung 0.28.0 is stricter. [Its changelog](https://github.com/ssweber/pyrung/blob/v0.28.0/CHANGELOG.md) lists each case.
+  - `patch()` and `force()` refuse a name that no tag has. Correct the name.
+  - A run ends at the scan in which a rung puts the PLC in STOP. If a test ends early, check `plc.mode`.
+  - Most Console commands refuse a word that they do not use. Write `cause Motor:false`, not `cause Motor to=false`.
+
+### Changed
+
+- **Why is it ON? draws the rungs.** Right-click a point in the Simulator and choose **Why is it ON?**, **Why is it OFF?** or **Why this value?**. A popup draws the CLICK rungs that explain the value, the nearest first. To ask about any other address, such as a C bit, a timer or a DS register, click **Why...** on the Simulator's toolbar and type its nickname or address. Each contact and instruction that passed power is green, and each one that did not is red. A word shows its value beside its address. The popup shows one scan, and **Refresh** shows the last one. Double-click a contact to see why it was on or off in the same scan, and **Back** returns to the answer before it. In 0.31.0 the answer was text in the Console. **Ask in Console** in the popup still gives you that text.
+- Updated libraries:
+  - pyrung 0.27.1 to 0.28.0. [Changelog](https://github.com/ssweber/pyrung/blob/v0.28.0/CHANGELOG.md)
+
 ### Fixed
 
+- **The Simulator loads the zeros in a PLC data file.** In 0.31.0, a tag with an initial value started at that value, even when the file held 0.
+- **The PLC's clocks run after a start from a PLC data file.** In 0.31.0, a light that blinks on a clock bit such as SC7 stopped blinking.
+- **The Console keeps a `;` that is inside quotes or a comment.** `patch Sep ";"` patches the semicolon, and `step 5  # one; two` runs only `step 5`. In 0.31.0 the Console cut both lines at the `;`.
 - **ClickNick no longer freezes in rare cases while it talks to a PLC or the simulation.** In 0.31.0, the window could stop for 5 seconds as the simulation started, and the Simulator then showed no live values. In the Data View Editor, ClickNick could stop answering until you ended it. Both could happen after you closed a ClickNick window.
 
 ## v0.31.0 (2026-12-18)

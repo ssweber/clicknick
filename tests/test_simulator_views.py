@@ -1283,6 +1283,8 @@ def test_the_analysis_menu_quotes_a_name_that_pyrung_cannot_read_bare(
     win = simulator(ready)
     sent: list[str] = []
     monkeypatch.setattr(win, "_run_in_console", sent.append)
+    # The first entry opens the Why popup, whose Ask in Console button sends the console line.
+    monkeypatch.setattr(win, "_ask_why", win._why_in_console)
     menu = tk.Menu(tk_root, tearoff=0)
     win._add_analysis_items(menu, "Y001", output=True)
 
@@ -1295,6 +1297,87 @@ def test_the_analysis_menu_quotes_a_name_that_pyrung_cannot_read_bare(
                 how.invoke(j)
 
     assert sent == [f"why {word}", f"simplified {word}", f"how {target}", f"how ~{target}"]
+
+
+def _why_text(popup) -> str:
+    canvas = popup._canvas
+    items = [i for i in canvas.find_all() if canvas.type(i) == "text"]
+    return "\n".join(canvas.itemcget(i, "text") for i in items)
+
+
+def test_the_why_popup_is_reused_and_shows_a_refusal(simulator, ready, monkeypatch):
+    """One popup answers each question. A late answer to an older question changes nothing."""
+    win = simulator(ready)
+    asked: list = []
+    monkeypatch.setattr(
+        ready.sim, "ask_why", lambda address, done, **_: asked.append((address, done))
+    )
+
+    win._ask_why("Y001")
+    popup = win._why_popup
+    win._ask_why("X001")
+    assert win._why_popup is popup
+    assert [address for address, _done in asked] == ["Y001", "X001"]
+
+    asked[1][1]("pyrung refused")
+    asked[0][1]("too late")
+    assert _why_text(popup) == "pyrung refused"
+
+    popup.close()
+    win._ask_why("Y001")
+    assert win._why_popup is not popup, "a closed popup is replaced"
+    win._on_close()
+    assert win._why_popup.closed
+
+
+def test_the_why_button_asks_about_any_address(simulator, ready, monkeypatch):
+    """The toolbar's Why... opens the popup with a box for a nickname or an address."""
+    from test_simulation_session import _name
+
+    _name(ready, "DS5", "Step_No")
+    asked: list[str] = []
+    monkeypatch.setattr(ready.sim, "ask_why", lambda address, done, **_: asked.append(address))
+    win = simulator(ready)
+    assert win._why_btn.instate(["!disabled"])
+    win._why_btn.invoke()
+    popup = win._why_popup
+    assert _why_text(popup).startswith("Type a nickname or an address")
+    assert popup._refresh_btn.instate(["disabled"]) and popup._console_btn.instate(["disabled"])
+
+    entry = popup._entry
+    entry.insert(0, "Step_X")
+    entry.submit()
+    assert asked == []
+    assert popup._hint.cget("text") == "No such nickname or address"
+    assert entry.get() == "Step_X", "the text stays, so that the user can correct it"
+
+    entry._accept_completion("Step_No")
+    assert asked == ["DS5"], "a pick from the list asks at once"
+    assert entry.get() == "" and popup._hint.cget("text") == ""
+    assert popup._refresh_btn.instate(["!disabled"])
+
+    entry.insert(0, "c7")
+    entry.submit()
+    assert asked == ["DS5", "C7"]
+    win._why_btn.invoke()
+    assert win._why_popup is popup and popup._address == "C7", "the answer stays"
+
+
+def test_the_why_box_offers_nicknames_through_the_active_filter(simulator, ready, monkeypatch):
+    names = ["Fill_Done", "Motor_Run", "Step_No"]
+    monkeypatch.setattr(type(ready.sim), "addressed_tags", property(lambda _self: names))
+    win = simulator(ready)
+    win._why_btn.invoke()
+    popup = win._why_popup
+    assert popup._names("run") == ["Motor_Run"]
+    popup._filter_func = lambda found, text: [n for n in found if n.startswith(text)]
+    assert popup._names("St") == ["Step_No"]
+
+
+def test_the_why_button_waits_for_the_simulation(simulator, ready):
+    win = simulator(ready, turn_on=False)
+    win._refresh_toolbar()
+    assert win._why_btn.instate(["disabled"])
 
 
 def test_a_point_that_no_rung_uses_works_and_its_link_waits(
@@ -1786,7 +1869,7 @@ def _popup_menu(win, monkeypatch, open_menu):
     return shown[-1]
 
 
-def test_output_menu_asks_the_console_why(simulator, ready, monkeypatch):
+def test_output_menu_asks_why_in_the_popup_and_then_in_the_console(simulator, ready, monkeypatch):
     win = simulator(ready)
     event = SimpleNamespace(x_root=0, y_root=0)
     menu = _popup_menu(win, monkeypatch, lambda: win._output_menu(event, "Y001"))
@@ -1794,7 +1877,13 @@ def test_output_menu_asks_the_console_why(simulator, ready, monkeypatch):
     assert labels[:3] == ["Why?", "Show simplified logic", "How (experimental)"]
 
     win._toggle_console()  # hidden: asking shows it again
+    asked = []
+    monkeypatch.setattr(ready.sim, "ask_why", lambda address, _done, **_: asked.append(address))
     menu.invoke(0)
+    assert asked == ["Y001"]
+    assert not win._console_shown(), "the popup answers"
+
+    win._why_popup._console_btn.invoke()
     assert win._console_shown()
     assert ">>> why Y001" in _output(win._console)
     assert win._console_history[-1] == "why Y001"
@@ -2052,6 +2141,29 @@ def test_the_console_refuses_replay_and_sends_nothing(simulator, ready):
     assert "run `uv run pytest` in the workspace folder" in _output(win._console)
     assert sent == []
     assert ready.sim.recording is None
+
+
+@pytest.mark.parametrize(
+    ("line", "commands"),
+    [
+        ('patch Sep ";"; step 1', ['patch Sep ";"', "step 1"]),
+        ("step 5  # one; two", ["step 5"]),
+        ('patch Msg "; reload"', ['patch Msg "; reload"']),
+        ("step 1  # then; reload", ["step 1"]),
+        ("# only a comment", []),
+    ],
+)
+def test_the_console_splits_a_line_as_pyrung_does(simulator, ready, line, commands):
+    """A `;` in quotes or in a comment starts no command, so no command there is refused."""
+    win = simulator(ready)
+    sent: list[str] = []
+    win._console._send = lambda command, **_kw: (sent.append(command), (True, ""))[1]
+
+    win._console._submit_command_text(line)
+    ready.scheduler.run_ready()
+
+    assert sent == commands
+    assert "Send reload on its own" not in _output(win._console)
 
 
 def _durable(harness) -> Path:

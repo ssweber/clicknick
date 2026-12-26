@@ -74,13 +74,14 @@ from .services.sim_state import (
     settle_state_file,
     workspace_state_path,
 )
-from .services.tag_names import name_word, system_tag_keys
+from .services.tag_names import name_word, system_tag_addresses, system_tag_keys
 from .utils.scheduling import UiInbox
 
 if TYPE_CHECKING:
     from .services.analysis_service import AnalysisService, ProgramStop
     from .services.dap_service import DapService, ForceListing
     from .services.project_workspace import PlcSourceWatch
+    from .services.why_rungs import Ladder, WhyAnswer
 
 PlcValue = bool | int | float | str
 
@@ -653,6 +654,10 @@ class SimulationSession:
         self._stops_reading: _StopsReading | None = None
         self._program_dir: Path | None = None
         self._program_source: PlcSourceWatch | None = None
+        # CLICK's rungs of the program that runs, for the Why popup, and the watch of the
+        # source that they were read for (ask_why)
+        self._ladder: Ladder | None = None
+        self._ladder_source: PlcSourceWatch | None = None
         self._source_changed = False
         # The last finished build that was compared with the program the simulation runs.
         self._examined = -1
@@ -1286,6 +1291,142 @@ class SimulationSession:
         if addr_key is None:
             return key
         return format_address_display(*parse_addr_key(addr_key))
+
+    def find_address(self, text: str) -> str | None:
+        """Return the CLICK address that a user means by *text*, or None if there is none.
+
+        *text* is an address or a nickname of the running program, in any case. It can have
+        quotes around it, as in a Console line. A nickname with the same case comes first.
+        """
+        name = text.strip()
+        if len(name) > 1 and name[0] in "'\"" and name[-1] == name[0]:
+            name = name[1:-1]
+        address = normalize_address(self.to_address(name))
+        if address is not None:
+            return address
+        folded = name.casefold()
+        for tag, key in self._tag_maps()[0].items():
+            if tag.casefold() == folded:
+                return format_address_display(*parse_addr_key(key))
+        for tag, system in system_tag_addresses().items():
+            if tag.casefold() == folded:
+                return system
+        return None
+
+    @property
+    def addressed_tags(self) -> list[str]:
+        """Return the names in ``known_tags`` that stand for a CLICK address, sorted.
+
+        pyrung also has names of its own, such as the ``_TT`` of a timer.
+        """
+        return sorted(t for t in self.known_tags if normalize_address(self.to_address(t)))
+
+    # ------------------------------------------------------------------
+    # Why
+    # ------------------------------------------------------------------
+
+    def _ladder_dir(self) -> Path | None:
+        """Return the workspace whose CSVs hold the rungs that the simulation runs, or None."""
+        from .services.analysis_service import AnalysisStatus
+
+        analysis = self._get_analysis()
+        if (
+            analysis is None
+            or analysis.status is not AnalysisStatus.READY
+            or not self._runs_workspace_program(analysis)
+        ):
+            return None
+        return self._program_dir
+
+    def ask_why(
+        self,
+        address: str,
+        done: Callable[[WhyAnswer | str], None],
+        *,
+        traced_from: WhyAnswer | None = None,
+    ) -> None:
+        """Ask pyrung why *address* has its value, and match the answer to CLICK's rungs.
+
+        *done* runs on the UI thread with the answer, or with a sentence that says why there is
+        none. It never runs if the simulation stops or restarts first.
+
+        ClickNick reads the rungs once for each program that runs, at the first question. If the
+        workspace holds another program by then, the answer has pyrung's text and no rungs.
+
+        The answer is about the last scan. With *traced_from*, it is about the scan of that
+        answer. If the PLC restarted or got another program since then, that scan is gone, and
+        *done* gets a sentence that says so.
+        """
+        from .services.why_rungs import explain, read_ladder
+
+        dap = self._dap
+        if dap is None:
+            done("The simulation is not running.")
+            return
+        token = self._token
+        source = self._program_source
+        names = self._tag_maps()[0]
+        known = self._ladder if source is not None and source is self._ladder_source else None
+        folder = self._ladder_dir() if known is None else None
+        line = f"why {name_word(self.to_tag(address))}"
+        scan = traced_from.scan if traced_from is not None else None
+        if scan is not None:
+            line = f"{line}@{scan}"
+
+        def moment() -> tuple:
+            return token, source, dap.runs
+
+        def to_address(tag: str) -> str:
+            key = names.get(tag)
+            if key is not None:
+                return format_address_display(*parse_addr_key(key))
+            return system_tag_addresses().get(tag) or normalize_address(tag) or tag
+
+        def show(why: Mapping[str, Any], ladder: Ladder | None, asked_in: tuple) -> None:
+            if token != self._token:
+                return
+            if ladder is not known:
+                # A build may have replaced the CSVs while they were read.
+                if self._ladder_dir() is None or source is not self._program_source:
+                    ladder = None
+                else:
+                    self._ladder, self._ladder_source = ladder, source
+            done(replace(explain(address, why, ladder, to_address), moment=asked_in))
+
+        def fail(text: str) -> None:
+            if token == self._token:
+                done(text)
+
+        def read(why: Mapping[str, Any], asked_in: tuple) -> None:
+            ladder = known
+            if folder is not None:
+                try:
+                    ladder = read_ladder(folder)
+                except Exception:
+                    traceback.print_exc()
+            self._post(partial(show, why, ladder, asked_in))
+
+        def ask() -> None:
+            asked_in = moment()
+            why, error = None, ""
+            try:
+                why = dap.console(line, timeout=30.0)["why"]
+            except Exception as exc:
+                error = _error_text(exc)
+            # pyrung numbers the scans of each run from 1. After a restart, the same number can
+            # be another scan. The check follows the answer, because the frames before it count.
+            if scan is not None and traced_from.moment != moment():
+                error = (
+                    f"The simulation can no longer show scan {scan}, because the PLC restarted "
+                    "or got another program since then. Click Refresh to see the last scan."
+                )
+            if why is None or error:
+                self._post(partial(fail, error))
+                return
+            # The worker is free for the user's next action while the CSVs are read.
+            self._run_background(partial(read, why, asked_in), "sim-why")
+
+        self._submit(ask, "Asking why")
 
     def _addressed(self, values: Mapping[str, Any]) -> dict[str, Any]:
         """Return *values* keyed by CLICK address instead of pyrung tag name.

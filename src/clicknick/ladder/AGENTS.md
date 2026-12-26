@@ -139,6 +139,11 @@ The layout follows these rules:
     has no value in the box, or the instruction is not a box (`is_box`), the whole instruction
     is marked instead.
   The pale background of the whole rung is the pane's job.
+- *live* (`RungLive`) says what one scan did, for the Simulator's Why popup. Each contact in `cells` and each
+  instruction in `rows` gets a colour behind it: `live.on` if it passed power and `live.off` if it did not. A
+  compare contact and a box show a word's value after its address, as `DS1 = 5` (`with_value`). A cell, a row
+  or a value that *live* leaves out draws as usual. Pass the same *live* to `column_widths`, so that the
+  columns have room for the values.
 - Send and Receive show the Modbus function code from laddercodec's `shown_function_code`. That is the code
   that the rung sets, or the default code that CLICK shows when the rung sets none. ClickNick does not work
   out the default itself. If laddercodec cannot work it out, the box shows no code line.

@@ -48,6 +48,15 @@ def system_tag_keys() -> frozenset[int]:
     )
 
 
+@cache
+def system_tag_addresses() -> dict[str, str]:
+    """Return the CLICK address of each pyrung system tag, such as ``SC4`` for ``sys.clock_10ms``."""
+    return {
+        slot.logical_name: format_address_display(slot.memory_type, slot.address)
+        for slot in TagMap({}).mapped_slots()
+    }
+
+
 def _quoted(name: str) -> str:
     quote = "'" if '"' in name else '"'
     return f"{quote}{name}{quote}"

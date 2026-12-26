@@ -62,6 +62,7 @@ from . import sim_palette as P
 from .console_panel import ConsolePanel, ConsoleWindow, Transcript
 from .plc_data_dialog import SaveStateDialog
 from .sim_link_dialog import LinkDialog
+from .why_popup import WhyPopup
 
 if TYPE_CHECKING:
     from ..data.address_store import AddressStore
@@ -123,6 +124,9 @@ _PROGRAM_LINK_REPLACES_BENCH = (
 _FONT = ("Segoe UI", 9)
 _FONT_BOLD = ("Segoe UI", 9, "bold")
 _FONT_SMALL = ("Segoe UI", 8)
+#: The least width of a toolbar button, in characters. A longer label widens its button. The
+#: theme's own least width is 11, and with it the toolbar has no room for its Modbus address.
+_LEAST = -7
 _FONT_MONO = ("Consolas", 9)
 _FONT_TITLE = ("Segoe UI", 10, "bold")
 
@@ -865,8 +869,32 @@ class SimulatorWindow(tk.Toplevel):
                 "The console is still running a command. Wait for it, or press Stop."
             )
 
+    def _why_in_console(self, address: str) -> None:
+        self._run_in_console(f"why {name_word(self._simulation.to_tag(address))}")
+
+    def _open_why(self) -> WhyPopup:
+        """Return the Why popup in front of the other windows, opening it first if needed."""
+        if self._why_popup is None or self._why_popup.closed:
+            self._why_popup = WhyPopup(
+                self,
+                simulation=self._simulation,
+                run_in_console=self._why_in_console,
+                filter_func=self._filter_func,
+            )
+        self._why_popup.lift()
+        return self._why_popup
+
+    def _ask_why(self, address: str) -> None:
+        """Show the rungs that explain *address* in the Why popup."""
+        popup = self._open_why()
+        popup.ask(address)
+        popup.focus_set()
+
     def _add_analysis_items(self, menu: tk.Menu, address: str, *, output: bool = False) -> None:
-        """Add menu entries that ask questions about *address*, answered in the console pane."""
+        """Add menu entries that ask questions about *address*.
+
+        The Why popup answers the first one. The console pane answers the others.
+        """
         sim = self._simulation
         # A name that holds a space goes in quotes, so that the console reads it as one tag.
         # `how` reads an expression, and it needs quotes on more names, such as "2ndPump".
@@ -878,7 +906,7 @@ class SimulatorWindow(tk.Toplevel):
             why = f"Why is it {'ON' if value else 'OFF'}?"
         else:
             why = "Why this value?" if value is not None else "Why?"
-        menu.add_command(label=why, command=lambda: self._run_in_console(f"why {tag}"), state=state)
+        menu.add_command(label=why, command=lambda: self._ask_why(address), state=state)
         if output:
             menu.add_command(
                 label="Show simplified logic",
@@ -1579,6 +1607,7 @@ class SimulatorWindow(tk.Toplevel):
             self._speed_var.set(format_speed(sim.speed))
         self._actual_var.set(sim.speed_text.partition(" ")[2])
 
+        self._why_btn.configure(state="normal" if ready else "disabled")
         plc_data = sim.plc_data_path
         name = plc_data.name if plc_data is not None else ""
         if len(name) > PLC_DATA_NAME_MAX:
@@ -2016,11 +2045,13 @@ class SimulatorWindow(tk.Toplevel):
         ttk.Spinbox(
             self._step_bar, from_=2, to=100000, textvariable=self._step_count_var, width=6
         ).pack(side=tk.LEFT, padx=(8, 2))
-        ttk.Button(self._step_bar, text="Step N", command=self._step_n).pack(side=tk.LEFT)
+        ttk.Button(self._step_bar, text="Step N", width=_LEAST, command=self._step_n).pack(
+            side=tk.LEFT
+        )
         ttk.Entry(self._step_bar, textvariable=self._run_for_var, width=7).pack(
             side=tk.LEFT, padx=(8, 2)
         )
-        run_for = ttk.Button(self._step_bar, text="Run for", command=self._run_for)
+        run_for = ttk.Button(self._step_bar, text="Run for", width=_LEAST, command=self._run_for)
         run_for.pack(side=tk.LEFT)
         bind_tooltip(
             run_for,
@@ -2052,10 +2083,21 @@ class SimulatorWindow(tk.Toplevel):
             command=lambda: self._simulation.set_switch_position("step"),
         ).pack(side=tk.LEFT, padx=(8, 0))
 
-        console_btn = ttk.Button(bar, text="Console", command=self._toggle_console)
+        console_btn = ttk.Button(bar, text="Console", width=_LEAST, command=self._toggle_console)
         console_btn.pack(side=tk.RIGHT)
         bind_tooltip(console_btn, "Show or hide the command console (Ctrl+`)")
-        self._record_btn = ttk.Button(bar, text=RECORD_LABEL, command=self._toggle_recording)
+        self._why_btn = ttk.Button(
+            bar, text="Why...", width=_LEAST, command=lambda: self._open_why().open_empty()
+        )
+        self._why_btn.pack(side=tk.RIGHT, padx=(0, 4))
+        bind_tooltip(
+            self._why_btn,
+            "Ask why any address has its value, such as C1 or DS5.\n"
+            "ClickNick draws the rungs that explain it.",
+        )
+        self._record_btn = ttk.Button(
+            bar, text=RECORD_LABEL, width=_LEAST, command=self._toggle_recording
+        )
         self._record_btn.pack(side=tk.RIGHT, padx=(0, 4))
         bind_tooltip(
             self._record_btn,
@@ -2064,7 +2106,9 @@ class SimulatorWindow(tk.Toplevel):
             "uv run pytest replays it as a test. A replay starts from the switches,\n"
             "values and forces that the Simulator has when you click Record.",
         )
-        self._restart_btn = ttk.Button(bar, text="Restart", command=self._simulation.restart)
+        self._restart_btn = ttk.Button(
+            bar, text="Restart", width=_LEAST, command=self._simulation.restart
+        )
         self._restart_btn.pack(side=tk.RIGHT, padx=(0, 4))
         bind_tooltip(
             self._restart_btn,
@@ -2073,7 +2117,7 @@ class SimulatorWindow(tk.Toplevel):
             "or from the PLC data file. It keeps the same mode, your switches,\n"
             "forces and bench links.",
         )
-        dataview_btn = ttk.Button(bar, text="Data View", command=self._open_dataview)
+        dataview_btn = ttk.Button(bar, text="Data View", width=_LEAST, command=self._open_dataview)
         dataview_btn.pack(side=tk.RIGHT, padx=(0, 4))
         bind_tooltip(dataview_btn, "Open the Data View Editor")
         # The button names the loaded PLC data file. The panel and the console both start from
@@ -2202,6 +2246,8 @@ class SimulatorWindow(tk.Toplevel):
         sim.remove_listener(self._on_simulation_event)
         sim.unwatch(self)  # closing the window leaves the simulation running
         self._console.close()
+        if self._why_popup is not None:
+            self._why_popup.close()
         if self._console_window is not None:
             self._console_window.destroy()
         if self._tooltip is not None:
@@ -2290,6 +2336,7 @@ class SimulatorWindow(tk.Toplevel):
         self._console_transcript: Transcript = []
         self._console_history: list[str] = []
         self._console_window: ConsoleWindow | None = None
+        self._why_popup: WhyPopup | None = None
         self._console_h = CONSOLE_H
         # Where in the header the pointer grabbed it, measured from the sash.
         self._resize_grab = 0
