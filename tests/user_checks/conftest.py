@@ -6,6 +6,7 @@ Every test in this folder gets the ``usercheck`` marker. ``make test`` leaves th
 
 from __future__ import annotations
 
+import gc
 import time
 import tkinter as tk
 from collections.abc import Callable, Iterator
@@ -15,6 +16,8 @@ from typing import Any
 
 import pytest
 from mock_project import MockProject
+
+from clicknick.utils.scheduling import TkGarbageCollector
 
 from .notices import RUN, CheckRun, Notices, UnansweredError
 
@@ -231,6 +234,8 @@ def app(notices: Notices, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
 
     clicknick = _new_app(ClickNickApp)
     clicknick.detector = NoClick()
+    # ClickNickApp.run does this, and no check calls run.
+    collector = TkGarbageCollector(clicknick.root)
     notices.watch(clicknick.status_var, "Main window status line")
     yield clicknick
     try:
@@ -238,6 +243,9 @@ def app(notices: Notices, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
         clicknick.on_closing()
     except tk.TclError:
         pass
+    # Delete this check's windows here, and not on a thread of the next check.
+    gc.collect()
+    collector.close()
 
 
 @pytest.fixture

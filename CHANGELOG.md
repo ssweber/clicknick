@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **ClickNick no longer freezes in rare cases while it talks to a PLC or the simulation.** In 0.31.0, the window could stop for 5 seconds as the simulation started, and the Simulator then showed no live values. In the Data View Editor, ClickNick could stop answering until you ended it. Both could happen after you closed a ClickNick window.
+
 ## v0.31.0 (2026-12-18)
 
 Now you don't have to switch back and forth between ClickNick and CLICK while pasting rungs. A Review Changes step puts its new rungs on the clipboard as it opens, and the strip on CLICK's ladder says the step and has a **Next ▸** button.
