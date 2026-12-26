@@ -35,7 +35,7 @@ from .utils.filters import (  # preserve lru_cache
     PrefixFilter,
 )
 from .utils.mdb_shared import database_access_off
-from .utils.scheduling import UiInbox
+from .utils.scheduling import TkGarbageCollector, UiInbox
 from .views.dialogs import AboutDialog, OdbcWarningDialog
 from .widgets.long_message import LongMessageWindow, fits_message_box, show_message
 from .widgets.tooltip import bind_tooltip
@@ -2275,6 +2275,8 @@ class ClickNickApp:
 
     def run(self):
         """Run the ClickNick Application"""
+        # Before anything here starts a thread. It works until ClickNick exits.
+        self._garbage_collector = TkGarbageCollector(self.root)
         self._connection.refresh_click_instances()
         self._show_main_window()
         self.root.mainloop()
