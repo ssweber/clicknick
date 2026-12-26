@@ -251,6 +251,7 @@ class FakeDap:
         self.pending_patches: dict = {}
         self.scan_id: int | None = 0
         self.runs = 0
+        self.other_reloads = 0
         self.known_tags = frozenset()
         self.tag_hints: dict = {}
         self.stderr_text = ""
@@ -1108,6 +1109,71 @@ def test_ask_why_draws_no_rung_of_a_program_that_a_build_replaced(ready, monkeyp
     ready.scheduler.run_ready()
     assert answers[0].nickname == ""
     assert "cannot draw" in answers[0].notes[0]
+
+
+def test_a_question_that_a_new_program_answers_is_asked_again(ready, monkeypatch):
+    """A question waits behind a write. The rungs read before the write are the old program's."""
+    from clicknick.services import why_rungs
+    from clicknick.services.project_workspace import PlcSourceWatch
+
+    names = iter(["Old", "New"])
+    monkeypatch.setattr(
+        why_rungs, "read_ladder", lambda _folder: why_rungs.Ladder({}, {"Y001": next(names)})
+    )
+    ready.open()
+    dap = ready.daps[-1]
+    dap.why = _why()
+    answers = []
+    ready.sim.ask_why("Y001", answers.append)
+    ready.scheduler.run_ready()
+    asked = dap.lines.count("why Y001")
+
+    ready.sim.ask_why("Y001", answers.append)
+    ready.sim.ask_why("Y001", answers.append, traced_from=answers[0])
+    ready.sim._program_source = PlcSourceWatch(ready.analysis.project_dir)
+    ready.scheduler.run_ready()
+    assert dap.lines.count("why Y001") == asked + 2
+    assert "can no longer show scan 4" in next(a for a in answers if isinstance(a, str))
+    assert [a.nickname for a in answers if not isinstance(a, str)] == ["Old", "New"]
+
+
+def test_a_reload_by_another_client_drops_the_rungs(ready, monkeypatch):
+    from clicknick.services import why_rungs
+
+    ladder = why_rungs.Ladder({}, {"Y001": "Lamp"})
+    monkeypatch.setattr(why_rungs, "read_ladder", lambda _folder: ladder)
+    ready.open()
+    dap = ready.daps[-1]
+    dap.why = _why(_why_rung())
+    answers = []
+
+    def ask():
+        ready.sim.ask_why("Y001", answers.append)
+        ready.scheduler.run_ready()
+        return answers[-1]
+
+    assert ask().nickname == "Lamp"
+    monkeypatch.setattr(ready.sim._program_source, "same", lambda: False)
+    assert ask().nickname == "Lamp", "an edit that nobody loaded changes no rung that runs"
+    dap.other_reloads += 1
+    assert ask().nickname == ""
+    assert "cannot draw" in answers[-1].notes[0]
+
+
+def test_a_scan_that_pyrung_no_longer_has_reads_as_a_sentence(ready):
+    ready.open()
+    dap = ready.daps[-1]
+    dap.why = _why()
+    answers = []
+    ready.sim.ask_why("Y001", answers.append)
+    ready.scheduler.run_ready()
+    dap.why_error = DapRequestError("why() can show scans 9 to 12, got scan 4")
+    ready.sim.ask_why("Y001", answers.append, traced_from=answers[0])
+    ready.scheduler.run_ready()
+    assert answers[1] == (
+        "The simulation cannot show scan 4: why() can show scans 9 to 12, got scan 4. "
+        "Click Refresh to see the last scan."
+    )
 
 
 def test_ask_why_answers_a_refusal_with_its_text_and_stays_silent_after_a_restart(ready):

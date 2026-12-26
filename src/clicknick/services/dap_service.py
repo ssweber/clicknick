@@ -216,6 +216,7 @@ class DapService:
         self._tag_values: TagValues = {}
         self._scan_id: int | None = None
         self._runs = 0
+        self._other_reloads = 0
 
         # The execution state that each pyrungScanFrame reports.
         self._mode: str = "stop"
@@ -249,6 +250,11 @@ class DapService:
         higher scan id than the last frame before it.
         """
         return self._runs
+
+    @property
+    def other_reloads(self) -> int:
+        """Return how many times another client, such as ``pyrung live``, reloaded the program."""
+        return self._other_reloads
 
     @property
     def tag_types(self) -> dict[str, str]:
@@ -643,6 +649,10 @@ class DapService:
                 "origin": str(source.get("origin") or ""),
                 "command": str(source.get("command") or ""),
             }
+            if self._source["origin"] != "dap" and self._source["command"].split()[:1] == [
+                "reload"
+            ]:
+                self._other_reloads += 1
         elif isinstance(source, str):
             self._source = {"origin": source, "command": ""}
         else:

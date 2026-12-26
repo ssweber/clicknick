@@ -652,3 +652,16 @@ def test_a_frame_reports_the_clock_and_one_without_it_keeps_the_last():
     assert dap.clock == datetime(2026, 12, 31, 23, 59, 50)
     dap._handle_event({"event": "pyrungScanFrame", "body": {"trace": {}}})
     assert dap.clock == datetime(2026, 12, 31, 23, 59, 50)
+
+
+def test_only_a_reload_by_another_client_counts_as_one():
+    dap = _Wire()
+    for origin, command in (
+        ("dap", 'reload {"forces": {}}'),
+        ("live", "step 5"),
+        ("live", "reload"),
+        ("autoreload", "reload"),
+    ):
+        source = {"origin": origin, "command": command}
+        dap._handle_event({"event": "pyrungScanFrame", "body": {"trace": {}, "source": source}})
+    assert dap.other_reloads == 2

@@ -658,7 +658,7 @@ class SimulationSession:
         # CLICK's rungs of the program that runs, for the Why popup, and the watch of the
         # source that they were read for (ask_why)
         self._ladder: Ladder | None = None
-        self._ladder_source: PlcSourceWatch | None = None
+        self._ladder_program: tuple | None = None
         self._source_changed = False
         # The last finished build that was compared with the program the simulation runs.
         self._examined = -1
@@ -1349,6 +1349,13 @@ class SimulationSession:
             return None
         return self._program_dir
 
+    def _running_program(self) -> tuple:
+        """Return what tells the program that runs from every other program of this process.
+
+        It changes when ClickNick writes a program, and when another client reloads one.
+        """
+        return self._program_source, self._dap.other_reloads if self._dap is not None else 0
+
     def ask_why(
         self,
         address: str,
@@ -1362,12 +1369,15 @@ class SimulationSession:
         none. It never runs if the simulation stops or restarts first.
 
         ClickNick reads the rungs once for each program that runs, at the first question. If the
-        workspace holds another program by then, the answer has pyrung's text and no rungs.
+        workspace holds another program by then, the answer has pyrung's text and no rungs. A
+        question asked during a write waits for it, and the new program answers. This then asks
+        again, with the names and the rungs of the new program.
 
         The answer is about the last scan. With *traced_from*, it is about the scan of that
         answer. If the PLC restarted or got another program since then, that scan is gone, and
         *done* gets a sentence that says so.
         """
+        from .services.dap_service import DapRequestError
         from .services.why_rungs import explain, read_ladder
 
         dap = self._dap
@@ -1375,9 +1385,9 @@ class SimulationSession:
             done("The simulation is not running.")
             return
         token = self._token
-        source = self._program_source
+        program = self._running_program()
         names = self._tag_maps()[0]
-        known = self._ladder if source is not None and source is self._ladder_source else None
+        known = self._ladder if program == self._ladder_program else None
         folder = self._ladder_dir() if known is None else None
         line = f"why {name_word(self.to_tag(address))}"
         scan = traced_from.scan if traced_from is not None else None
@@ -1385,7 +1395,7 @@ class SimulationSession:
             line = f"{line}@{scan}"
 
         def moment() -> tuple:
-            return token, source, dap.runs
+            return token, program, dap.other_reloads, dap.runs
 
         def to_address(tag: str) -> str:
             key = names.get(tag)
@@ -1393,19 +1403,36 @@ class SimulationSession:
                 return format_address_display(*parse_addr_key(key))
             return system_tag_addresses().get(tag) or normalize_address(tag) or tag
 
-        def show(why: Mapping[str, Any], ladder: Ladder | None, asked_in: tuple) -> None:
+        gone = (
+            f"The simulation can no longer show scan {scan}, because the PLC restarted "
+            "or got another program since then. Click Refresh to see the last scan."
+        )
+
+        def is_stale() -> bool:
+            """Return True if this answer has no use. Ask again if another program gave it."""
             if token != self._token:
+                return True
+            if program == self._running_program():
+                return False
+            if scan is not None:
+                done(gone)
+            else:
+                self.ask_why(address, done)
+            return True
+
+        def show(why: Mapping[str, Any], ladder: Ladder | None, asked_in: tuple) -> None:
+            if is_stale():
                 return
             if ladder is not known:
                 # A build may have replaced the CSVs while they were read.
-                if self._ladder_dir() is None or source is not self._program_source:
+                if self._ladder_dir() is None:
                     ladder = None
                 else:
-                    self._ladder, self._ladder_source = ladder, source
+                    self._ladder, self._ladder_program = ladder, program
             done(replace(explain(address, why, ladder, to_address), moment=asked_in))
 
         def fail(text: str) -> None:
-            if token == self._token:
+            if not is_stale():
                 done(text)
 
         def read(why: Mapping[str, Any], asked_in: tuple) -> None:
@@ -1422,15 +1449,19 @@ class SimulationSession:
             why, error = None, ""
             try:
                 why = dap.console(line, timeout=30.0)["why"]
+            except DapRequestError as exc:
+                error = str(exc)
+                if scan is not None:
+                    error = (
+                        f"The simulation cannot show scan {scan}: {error.rstrip('.')}. "
+                        "Click Refresh to see the last scan."
+                    )
             except Exception as exc:
                 error = _error_text(exc)
             # pyrung numbers the scans of each run from 1. After a restart, the same number can
             # be another scan. The check follows the answer, because the frames before it count.
             if scan is not None and traced_from.moment != moment():
-                error = (
-                    f"The simulation can no longer show scan {scan}, because the PLC restarted "
-                    "or got another program since then. Click Refresh to see the last scan."
-                )
+                error = gone
             if why is None or error:
                 self._post(partial(fail, error))
                 return
