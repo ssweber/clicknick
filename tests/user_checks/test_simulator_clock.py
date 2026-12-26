@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from pathlib import Path
 
+from pyclickplc import write_plc_data
 from pyrung import Bool, out, program, rung, system
 from pyrung.click import ClickBlocks, TagMap
 
+from clicknick.simulation_session import SimStatus
 from clicknick.views.set_clock_dialog import SetClockDialog
 
 from . import record_exit, sim_rig
@@ -104,3 +107,45 @@ def test_the_toolbar_has_no_clock_for_a_program_that_does_not_use_it(make_rig) -
     rig.start()
     rig.settle(0.5)
     assert _shown(rig) == ""
+
+
+def _write_clock(path: Path, when: datetime) -> None:
+    """Write a PLC data file that holds the date and time *when*."""
+    values = (when.year, when.year % 100, when.month, when.day, when.isoweekday() % 7 + 1)
+    values += (when.hour, when.minute, when.second)
+    write_plc_data(path, {f"SD{19 + i}": value for i, value in enumerate(values)}, banks=["SD"])
+
+
+def test_a_restart_sets_the_clock_back(make_rig, notices, tmp_path) -> None:
+    """Simulator: set the clock, then Restart -> the computer's time, or the time in the PLC data file."""
+    rig = make_rig(*_clock_project(), record_exit.CPU_ONLY)
+    data = tmp_path / "plc_data.csv"
+    _write_clock(data, HOUR)
+
+    def set_another_time_and_restart() -> None:
+        _set_clock(rig, datetime(2032, 1, 2, 12))
+        rig.wait(lambda: _shown(rig) == "2032-01-02 12:00:00", "the new time")
+        launches = rig.events.count("status STARTING")
+        rig.win._restart_btn.invoke()
+        rig.wait(lambda: rig.events.count("status STARTING") > launches, "the restart")
+        rig.wait(lambda: rig.sim.status is SimStatus.READY, "the simulation to start", 90)
+
+    notices.step("Set another time in STOP, then click Restart. The clock has the computer's time")
+    rig.start()
+    rig.wait(lambda: _shown(rig) != "", "the clock")
+    set_another_time_and_restart()
+    rig.wait(lambda: _shown(rig) not in ("", "2032-01-02 12:00:00"), "the computer's time")
+    assert abs(datetime.fromisoformat(_shown(rig)) - datetime.now()) < timedelta(minutes=5)
+
+    notices.step("Choose a PLC data file from 2031-05-06 03:00:00. The clock has the file's time")
+    rig.sim.set_plc_data_path(data)
+    rig.wait(lambda: _shown(rig) == "2031-05-06 03:00:00", "the file's time")
+    rig.wait(lambda: rig.sim.status is SimStatus.READY, "the simulation to start", 90)
+
+    notices.step("Set another time, then click Restart. The clock has the file's time again")
+    set_another_time_and_restart()
+    rig.wait(lambda: _shown(rig) == "2031-05-06 03:00:00", "the file's time")
+
+    notices.step("Move the CPU's switch to RUN. The lamp comes on, because it is past 03:00")
+    rig.click_mode("run")
+    rig.wait(lambda: _lit(rig), "the lamp", 10)
