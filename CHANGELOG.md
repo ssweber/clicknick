@@ -8,11 +8,19 @@
 
 ## Unreleased
 
+## v0.32.0 (2026-12-26)
+
+Now the Simulator shows why a value is on or off as you would see it in CLICK. Right-click a point, and a popup draws the rungs that explain it, with what passed power in green and what did not in red. Double-click a contact to trace it further. For any other address, click **Why...** on the toolbar.
+
+If your program uses the date and time, you can now set the simulated PLC's clock. You can test a shift change or midnight without waiting for it.
+
+Read Breaking changes before you upgrade if you or your AI assistant edit `src/plc`, or if your workspace has tests or recordings.
+
 ### Breaking changes
 
 - **A tag with a default in `src/plc` is no longer retentive.** If you or your AI assistant write `Count = Int(default=5)`, the tag goes back to 5 each time the PLC goes from STOP to RUN, and Review Changes shows its Retentive setting as off. A CLICK never loads the initial value of a retentive address. To keep the tag's last value, leave the default out: `Count = Int()`.
 - **Some tests and recordings in your workspace may need a change.** pyrung 0.28.0 is stricter. [Its changelog](https://github.com/ssweber/pyrung/blob/v0.28.0/CHANGELOG.md) lists each case.
-  - `patch()` and `force()` refuse a name that no tag has. Correct the name.
+  - `patch()` and `force()` refuse a name that no tag has. Correct the name. To patch a whole PLC data file, use `TagMap.patch_snapshot()`.
   - A run ends at the scan in which a rung puts the PLC in STOP. If a test ends early, check `plc.mode`.
   - Most Console commands refuse a word that they do not use. Write `cause Motor:false`, not `cause Motor to=false`.
 
@@ -22,7 +30,7 @@
 
 ### Changed
 
-- **Why is it ON? draws the rungs.** Right-click a point in the Simulator and choose **Why is it ON?**, **Why is it OFF?** or **Why this value?**. A popup draws the CLICK rungs that explain the value, the nearest first. To ask about any other address, such as a C bit, a timer or a DS register, click **Why...** on the Simulator's toolbar and type its nickname or address. Each contact and instruction that passed power is green, and each one that did not is red. A word shows its value beside its address. The popup shows one scan, and **Refresh** shows the last one. Double-click a contact to see why it was on or off in the same scan, and **Back** returns to the answer before it. In 0.31.0 the answer was text in the Console. **Ask in Console** in the popup still gives you that text.
+- **Why is it ON? draws the rungs.** Right-click a point in the Simulator and choose **Why is it ON?**, **Why is it OFF?** or **Why this value?**. A popup draws the CLICK rungs that explain the value, the nearest first. To ask about any other address, such as a C bit, a timer or a DS register, click **Why...** on the Simulator's toolbar and type its nickname or address. Each contact and instruction that passed power is green, and each one that did not is red. A word shows its value beside its address. The popup shows one scan. Click **Refresh** to see the latest scan. Double-click a contact to see why it was on or off in the same scan, and **Back** returns to the answer before it. In 0.31.0 the answer was text in the Console. **Ask in Console** in the popup still gives you that text.
 - Updated libraries:
   - pyrung 0.27.1 to 0.28.0. [Changelog](https://github.com/ssweber/pyrung/blob/v0.28.0/CHANGELOG.md)
 
