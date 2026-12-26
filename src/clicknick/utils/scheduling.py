@@ -7,10 +7,14 @@ No thread but Tk's may call Tk. A call from another thread waits until the Tk th
 its event loop. If the loop has stopped, as it does when ClickNick exits, the call can wait
 forever. So a background thread hands its callback to a ``UiInbox``, and the Tk thread runs
 it.
+
+Python's garbage collector can also call Tk from another thread, because deleting a
+``tkinter.Variable`` calls Tk. ``TkGarbageCollector`` keeps the collector on the Tk thread.
 """
 
 from __future__ import annotations
 
+import gc
 import threading
 import traceback
 from collections import deque
@@ -24,6 +28,62 @@ class Scheduler(Protocol):
     def after(self, ms: int, func: Callable[[], object]) -> Any: ...
 
     def after_cancel(self, id: Any) -> None: ...
+
+
+#: How often the Tk thread looks whether there is enough garbage to collect.
+GC_INTERVAL_MS = 500
+
+
+class TkGarbageCollector:
+    """Runs Python's garbage collector on the Tk thread only.
+
+    Python runs the collector on whichever thread creates the next object. A closed window
+    leaves its ``tkinter.Variable`` objects behind as garbage, and deleting one calls Tk. On
+    another thread, that call waits for the Tk thread. If the Tk thread is waiting for that
+    thread, such as in a call to pyclickplc's ``ModbusService``, both wait forever.
+
+    This turns the automatic collector off for the whole process. A timer on the Tk thread
+    then collects when Python would have. Most collections look only at objects made since
+    the last one. Every 10th also looks at those that survived one, and every 100th at all.
+    """
+
+    def __init__(self, scheduler: Scheduler, interval_ms: int = GC_INTERVAL_MS) -> None:
+        self._scheduler = scheduler
+        self._interval_ms = interval_ms
+        self._collections = 0
+        self._after_id: Any | None = None
+        gc.disable()
+        self._schedule()
+
+    def tick(self) -> None:
+        """Collect if enough objects were made since the last time. The timer calls this."""
+        self._after_id = None
+        self._schedule()
+        if gc.get_count()[0] <= gc.get_threshold()[0]:
+            return
+        self._collections += 1
+        if self._collections % 100 == 0:
+            gc.collect(2)
+        elif self._collections % 10 == 0:
+            gc.collect(1)
+        else:
+            gc.collect(0)
+
+    def close(self) -> None:
+        """Stop the timer and turn Python's own collector on again.
+
+        ClickNick does not call this when it exits. Threads can still run then, and Tk is gone.
+        """
+        if self._after_id is not None:
+            try:
+                self._scheduler.after_cancel(self._after_id)
+            except Exception:
+                pass  # Tk is gone, so the timer will not run again either.
+            self._after_id = None
+        gc.enable()
+
+    def _schedule(self) -> None:
+        self._after_id = self._scheduler.after(self._interval_ms, self.tick)
 
 
 class UiInbox:

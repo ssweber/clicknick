@@ -27,6 +27,7 @@
 - **The Simulator loads the zeros in a PLC data file.** In 0.31.0, a tag with an initial value started at that value, even when the file held 0.
 - **The PLC's clocks run after a start from a PLC data file.** In 0.31.0, a light that blinks on a clock bit such as SC7 stopped blinking.
 - **The Console keeps a `;` that is inside quotes or a comment.** `patch Sep ";"` patches the semicolon, and `step 5  # one; two` runs only `step 5`. In 0.31.0 the Console cut both lines at the `;`.
+- **ClickNick no longer freezes in rare cases while it talks to a PLC or the simulation.** In 0.31.0, the window could stop for 5 seconds as the simulation started, and the Simulator then showed no live values. In the Data View Editor, ClickNick could stop answering until you ended it. Both could happen after you closed a ClickNick window.
 
 ## v0.31.0 (2026-12-18)
 

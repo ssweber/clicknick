@@ -12,6 +12,13 @@ wait for each other (`utils/dialog_queue.py`).
 - The Dataview Editor and Verify use only the connected window's DataView folder (`click_dataview_folder`).
   They never use another `CLICK (*` folder.
 
+## Garbage collection
+
+`ClickNickApp.run` creates a `TkGarbageCollector` (`utils/scheduling.py`). Python's garbage collector then runs
+only on the Tk thread. Deleting a `tkinter.Variable` calls Tk, and on another thread that call waits for the Tk
+thread. If the Tk thread was waiting for that thread, ClickNick hung. Do not call `gc.collect()` or `gc.enable()`
+on another thread.
+
 ## Main window refresh
 
 - `ClickNickApp._refresh_ui()` recomputes the window title, the project name and the Workspace details. It
