@@ -18,6 +18,7 @@ import subprocess
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -221,6 +222,7 @@ class DapService:
         self._running = False
         self._speed: float | None = None
         self._actual_speed: float | None = None
+        self._clock: datetime | None = None
         self._source: dict[str, str] = {}
         self._forces: dict[str, PlcValue] = {}
         self._waiting_forces: dict[str, PlcValue] = {}
@@ -300,6 +302,14 @@ class DapService:
     def actual_speed(self) -> float | None:
         """Return how fast the simulation really ran, as a multiple of wall time."""
         return self._actual_speed
+
+    @property
+    def clock(self) -> datetime | None:
+        """Return the PLC's date and time from the latest frame.
+
+        The value is None until a frame reports the clock. pyrung 0.27.1 and older never do.
+        """
+        return self._clock
 
     @property
     def source(self) -> dict[str, str]:
@@ -621,6 +631,12 @@ class DapService:
             if isinstance(actual, int | float) and not isinstance(actual, bool)
             else None
         )
+        clock = body.get("rtc")
+        if isinstance(clock, str):
+            try:
+                self._clock = datetime.fromisoformat(clock)
+            except ValueError:
+                self._clock = None
         source = body.get("source")
         if isinstance(source, Mapping):
             self._source = {

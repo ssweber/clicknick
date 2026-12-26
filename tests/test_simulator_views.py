@@ -2473,3 +2473,39 @@ def test_a_slot_that_a_range_reaches_works_on_pyrung_and_its_link_runs(
     assert errors == []
     assert harness.messages("error") == ""
     assert "waiting" not in win._switch_text("X005")
+
+
+def test_the_toolbar_clock_opens_a_dialog_that_sets_it(simulator, ready, monkeypatch):
+    from clicknick.simulation_session import SimulationSession
+    from clicknick.views.set_clock_dialog import SetClockDialog
+
+    win = simulator(ready)
+    assert not win._clock_btn.winfo_manager(), "the program does not use the clock"
+
+    shown = datetime(2026, 12, 31, 12, 30, 5)
+    monkeypatch.setattr(SimulationSession, "clock", property(lambda _self: shown))
+    win._refresh_toolbar()
+    assert win._clock_btn.winfo_manager()
+    assert win._clock_btn.cget("text") == "2026-12-31 12:30:05"
+
+    sent = []
+    monkeypatch.setattr(ready.sim, "set_clock", sent.append)
+    win._clock_btn.invoke()
+    (dialog,) = [w for w in win.winfo_children() if isinstance(w, SetClockDialog)]
+    assert (dialog._date_var.get(), dialog._time_var.get()) == ("2026-12-31", "12:30:05")
+    dialog._time_var.set("25:00")
+    dialog.set_clock()
+    assert dialog.winfo_exists() and "such as 17:59:50" in dialog._error_var.get()
+    assert sent == []
+    dialog._time_var.set("17:59")
+    dialog.set_clock()
+    assert sent == [datetime(2026, 12, 31, 17, 59)]
+    assert not dialog.winfo_exists()
+
+
+@pytest.mark.parametrize("date", ["2026-02-30", "", "9999-01-01", "31.12.2026"])
+def test_the_clock_dialog_refuses_a_date_that_pyrung_refuses(date):
+    from clicknick.views.set_clock_dialog import parse_clock
+
+    with pytest.raises(ValueError):
+        parse_clock(date, "12:00")

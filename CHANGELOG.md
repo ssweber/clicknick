@@ -16,6 +16,10 @@
   - A run ends at the scan in which a rung puts the PLC in STOP. If a test ends early, check `plc.mode`.
   - Most Console commands refuse a word that they do not use. Write `cause Motor:false`, not `cause Motor to=false`.
 
+### Added
+
+- **Set the PLC's date and time in the Simulator.** If your program uses the date and time (SD19 to SD26), the Simulator's toolbar shows the simulated PLC's clock. Click it to set another date and time, in RUN, STEP or STOP. You can then check a rung that turns on at 18:00 without waiting for 18:00. A **Restart** sets the clock back to the computer's time, or to the date and time in your PLC data file if it has them.
+
 ### Changed
 
 - **Why is it ON? draws the rungs.** Right-click a point in the Simulator and choose **Why is it ON?**, **Why is it OFF?** or **Why this value?**. A popup draws the CLICK rungs that explain the value, the nearest first. To ask about any other address, such as a C bit, a timer or a DS register, click **Why...** on the Simulator's toolbar and type its nickname or address. Each contact and instruction that passed power is green, and each one that did not is red. A word shows its value beside its address. The popup shows one scan, and **Refresh** shows the last one. Double-click a contact to see why it was on or off in the same scan, and **Back** returns to the answer before it. In 0.31.0 the answer was text in the Console. **Ask in Console** in the popup still gives you that text.

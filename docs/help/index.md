@@ -42,6 +42,7 @@ A force on a point that no rung uses waits, with a dashed padlock, until a progr
 When you edit the workspace's ladder source (`src/plc/`), the Simulator offers the new program the same way. In the Console, `reload` loads it too.
 
 - **Restart** on the Simulator's toolbar starts over from what the workspace holds now (CLICK's last save and any edits). It starts from power-on values or your [PLC data file](#plc-data-file), in the same mode, and keeps your switches, forces and bench links.
+- If your program uses the PLC's date and time, the toolbar shows them. Click them to set another date and time, such as 17:59:50 to check a rung that turns on at 18:00. In STOP the clock stands still. A **Restart** sets it back to the computer's time, or to the date and time in your [PLC data file](#plc-data-file) if it has them.
 - The simulation keeps running after you close the Simulator, so the Data View Editor or an HMI can stay connected. To stop it, click **Stop** beside the Test heading in the main window. That heading also shows whether the simulation is running (**Test - Sim on :502**).
 
 Each thing you do on the panel appears in the Console as a green `#` line with the matching command, such as `# force Motor_Run false`. This teaches you the Console's commands as you use the panel.

@@ -38,6 +38,9 @@ The Record button starts a recording in pyrung of what the user does on the pane
 Console. While a recording runs, the button reads "Stop recording", whether the button or a
 Console record line started it. Stop recording saves the file in the workspace's tests folder.
 On a temporary workspace, Record opens Workspace setup instead.
+
+While the program uses the PLC's date and time, the toolbar shows them on a button. The
+button opens a dialog that sets them.
 """
 
 from __future__ import annotations
@@ -61,6 +64,7 @@ from ..widgets.tooltip import bind_tooltip
 from . import sim_palette as P
 from .console_panel import ConsolePanel, ConsoleWindow, Transcript
 from .plc_data_dialog import SaveStateDialog
+from .set_clock_dialog import SetClockDialog
 from .sim_link_dialog import LinkDialog
 from .why_popup import WhyPopup
 
@@ -579,6 +583,11 @@ class SimulatorWindow(tk.Toplevel):
         )
         if port is not None:
             self._simulation.set_modbus_port(port)
+
+    def _set_clock(self) -> None:
+        clock = self._simulation.clock
+        if clock is not None:
+            SetClockDialog(self._clock_btn, clock=clock, on_set=self._simulation.set_clock)
 
     def _toggle_recording(self) -> None:
         """Start a recording, or stop the one that runs and save it in the workspace.
@@ -1592,15 +1601,25 @@ class SimulatorWindow(tk.Toplevel):
         self._status_var.set(status)
         self._scan_var.set(f"Scan {scan}" if ready and scan is not None else "")
         self._modbus_var.set(sim.modbus_text)
+        clock = sim.clock if ready else None
+        if clock is not None:
+            self._clock_btn.configure(
+                text=clock.isoformat(sep=" ", timespec="seconds"),
+                state="disabled" if sim.writing else "normal",
+            )
+            if not self._clock_btn.winfo_manager():
+                self._clock_btn.pack(anchor="w")
+        elif self._clock_btn.winfo_manager():
+            self._clock_btn.pack_forget()
 
         show_step = ready and position == "step"
         show_run = ready and position == "run"
         if show_step and not self._step_bar.winfo_manager():
-            self._step_bar.pack(side=tk.LEFT, padx=(12, 0), after=self._scan_label)
+            self._step_bar.pack(side=tk.LEFT, padx=(12, 0), after=self._scan_box)
         elif not show_step and self._step_bar.winfo_manager():
             self._step_bar.pack_forget()
         if show_run and not self._run_bar.winfo_manager():
-            self._run_bar.pack(side=tk.LEFT, padx=(12, 0), after=self._scan_label)
+            self._run_bar.pack(side=tk.LEFT, padx=(12, 0), after=self._scan_box)
         elif not show_run and self._run_bar.winfo_manager():
             self._run_bar.pack_forget()
         if not self._speed_box_focused:
@@ -2022,14 +2041,26 @@ class SimulatorWindow(tk.Toplevel):
         style.configure("SimBanner.TLabel", background="#fff4e6")
         style.configure("SimScan.TLabel", font=("Segoe UI", 10, "bold"))
         style.configure("SimRecording.TButton", foreground=P.MODE_STOP)
+        style.configure("SimClock.Toolbutton", foreground="#0b57d0", font=_FONT, padding=0)
 
         bar = ttk.Frame(self, padding=(8, 6))
         bar.pack(fill=tk.X)
         self._toolbar = bar
+        self._scan_box = ttk.Frame(bar)
+        self._scan_box.pack(side=tk.LEFT)
         self._scan_label = ttk.Label(
-            bar, textvariable=self._scan_var, style="SimScan.TLabel", width=11
+            self._scan_box, textvariable=self._scan_var, style="SimScan.TLabel", width=11
         )
-        self._scan_label.pack(side=tk.LEFT)
+        self._scan_label.pack(anchor="w")
+        # Shown only while the program uses the PLC's date and time. It sits under the scan
+        # count, because the toolbar has no room for one more button in STEP.
+        self._clock_btn = ttk.Button(
+            self._scan_box, style="SimClock.Toolbutton", cursor="hand2", command=self._set_clock
+        )
+        bind_tooltip(
+            self._clock_btn,
+            "The simulated PLC's date and time. Click to set them.",
+        )
         # This label says who moved the mode switch, or what the simulation is doing. The
         # CPU's switch on the panel shows the mode. The Step and Run controls are packed
         # between the scan count and this label.

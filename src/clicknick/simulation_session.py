@@ -29,6 +29,7 @@ import threading
 import traceback
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol
@@ -74,7 +75,7 @@ from .services.sim_state import (
     settle_state_file,
     workspace_state_path,
 )
-from .services.tag_names import name_word, system_tag_addresses, system_tag_keys
+from .services.tag_names import is_clock_tag, name_word, system_tag_addresses, system_tag_keys
 from .utils.scheduling import UiInbox
 
 if TYPE_CHECKING:
@@ -764,6 +765,7 @@ class SimulationSession:
         # _restore_when_known trims nothing while it is set.
         self._layout_error: str | None = None
         self._layout_key: tuple[float | None, tuple[int, Any] | None] | None = None
+        self._uses_clock = False
 
     # ------------------------------------------------------------------
     # Listeners and thread hand-off
@@ -973,6 +975,15 @@ class SimulationSession:
     def actual_speed(self) -> float | None:
         """Return the measured speed while free-running, if the simulation reports it."""
         return self._dap.actual_speed if self._dap is not None else None
+
+    @property
+    def clock(self) -> datetime | None:
+        """Return the simulated PLC's date and time, or None while the program does not use them.
+
+        The clock comes from the latest frame. The clock's own addresses, such as SD24, change
+        only when a scan runs, so in STOP they do not show a time that the user just set.
+        """
+        return self._dap.clock if self._dap is not None and self._uses_clock else None
 
     @property
     def speed_text(self) -> str:
@@ -3934,6 +3945,13 @@ class SimulationSession:
             )
         self._emit("frame")
 
+    def set_clock(self, when: datetime) -> None:
+        """Set the simulated PLC's date and time. The next scan reads them."""
+        dap = self._dap
+        if dap is not None:
+            text = when.isoformat(sep=" ", timespec="seconds")
+            self._send(dap, f"rtc {text}", "Setting the PLC's date and time")
+
     # ------------------------------------------------------------------
     # Hardware layout
     # ------------------------------------------------------------------
@@ -3948,6 +3966,16 @@ class SimulationSession:
             for tag in analysis.known_tag_names()
             if tag in tag_to_key and not tag.startswith(MODULE_STATUS_PREFIX)
         )
+
+    def _read_uses_clock(self) -> bool:
+        """Return True if the workspace's program uses an address of the PLC's date and time.
+
+        While the workspace has no analysis, keep the last answer.
+        """
+        analysis = self._get_analysis()
+        if analysis is None or not analysis.is_available:
+            return self._uses_clock
+        return any(is_clock_tag(tag) for tag in analysis.known_tag_names())
 
     def _apply_restore(self, layout: PanelLayout) -> None:
         self._restore_pending = False
@@ -4005,7 +4033,11 @@ class SimulationSession:
             except Exception as exc:
                 layout = build_panel_layout((), used)
                 error = layout_error_text(exc)
-        changed = layout != self._layout or error != self._layout_error
+        uses_clock = self._read_uses_clock()
+        changed = (
+            layout != self._layout or error != self._layout_error or uses_clock != self._uses_clock
+        )
+        self._uses_clock = uses_clock
         self._layout = layout
         self._layout_error = error
         self._restore_when_known()
