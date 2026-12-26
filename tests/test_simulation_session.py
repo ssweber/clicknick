@@ -214,7 +214,7 @@ class FakeDap:
     *patch_attempts*. It records the lines that it accepts in *calls*, with the patches that it
     applied.
 
-    Like pyrung 0.27.1, it starts, stops and saves a recording on a ``record`` line, and
+    Like pyrung, it starts, stops and saves a recording on a ``record`` line, and
     refuses a reload while a recording runs. It writes no recording to disk. The answer to
     ``record save`` ends with *save_notice* when that is set, as pyrung's answer ends with what
     a replay cannot restore.
@@ -430,7 +430,7 @@ class FakeDap:
             self._set_links(enabled={target: action == "enable"})
 
     def _line_record(self, rest):
-        """Read a ``record`` line as pyrung 0.27.1 does, and save no file.
+        """Read a ``record`` line as pyrung does, and save no file.
 
         ``record <name>`` starts a recording. ``record stop`` stops it. ``record save <file>``
         stops it if it runs, and keeps the file name in *saved*. With *save_error*, the save

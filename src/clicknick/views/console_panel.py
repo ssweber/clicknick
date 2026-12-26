@@ -15,6 +15,8 @@ import tkinter as tk
 from tkinter import ttk
 from typing import TYPE_CHECKING
 
+from pyrung.live import split_commands
+
 from ..services.console_completer import ConsoleCompleter
 from ..widgets.console_input import ConsoleInput
 from ..widgets.tooltip import bind_tooltip
@@ -202,7 +204,7 @@ class ConsolePanel(ttk.Frame):
                 "error",
             )
             return
-        subs = [s.strip() for s in command.split(";") if s.strip()]
+        subs = split_commands(command)
         verbs = [sub.split(None, 1)[0].lower() for sub in subs]
         # Refuse autoreload. The program must change only when ClickNick writes it, so that
         # ClickNick knows which names apply.

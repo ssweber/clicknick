@@ -105,7 +105,7 @@ USED_NAMES = {
         "ordered_rules",
         "save_check_config",
     ),
-    "pyrung.live": ("command_grammar", "send_command"),
+    "pyrung.live": ("command_grammar", "send_command", "split_commands"),
 }
 
 # This file splits the name of each internal module, so that its own strings name none of them.

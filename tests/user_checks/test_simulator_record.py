@@ -17,8 +17,6 @@ from . import record_exit, sim_rig
 make_rig = sim_rig.make_rig  # the fixture
 
 
-#: The name of the thread that ``SimulationSession.close`` starts to wait for the save.
-CLOSE_WAITER = "sim-dap-close"
 #: Seconds from close() until the recording is saved and the simulation has ended. pyrung
 #: saves in well under a second. A thread that waits for Tk makes it take 5 s or more.
 EXIT_LIMIT_S = 3.0
@@ -136,7 +134,9 @@ def test_a_recording_replays_from_an_input_held_on_at_record(make_rig, notices) 
     _replays(rig, notices, path, "assert Lamp == true", "assert Lamp == false")
 
 
-def test_closing_the_session_while_recording_saves_the_recording(make_rig, notices) -> None:
+def test_closing_the_session_while_recording_saves_the_recording(
+    make_rig, notices, monkeypatch
+) -> None:
     """Simulator: the session closes while a recording runs, ClickNick stays open -> close() returns at once and the recording is saved."""
     rig = make_rig(*record_exit.lamp_project(), record_exit.CPU_ONLY, durable=True)
 
@@ -153,18 +153,24 @@ def test_closing_the_session_while_recording_saves_the_recording(make_rig, notic
 
     notices.step("Close the Simulator window and the session, as closing ClickNick does")
     rig.win._on_close()
-    before = {t.ident for t in threading.enumerate() if t.name == CLOSE_WAITER}
+    # The waiter can end before close() returns to this thread, so it records itself as it runs.
+    waiters: list[threading.Thread] = []
+    wait_for_stop = rig.sim._wait_for_stop
+
+    def recorded_wait() -> None:
+        waiters.append(threading.current_thread())
+        wait_for_stop()
+
+    monkeypatch.setattr(rig.sim, "_wait_for_stop", recorded_wait)
     started = time.perf_counter()
     rig.sim.close()
     returned = time.perf_counter() - started
-    (waiter,) = [
-        t for t in threading.enumerate() if t.name == CLOSE_WAITER and t.ident not in before
-    ]
-    assert not waiter.daemon, "Python waits for the save before it exits"
     # Tk runs on, as it does when CLICK closes and ClickNick stays open.
     # test_the_recording_is_saved_when_clicknick_exits checks an exit, where Tk stops.
-    rig.wait(lambda: not waiter.is_alive(), "the waiter to end", STOP_WAIT_S + 5)
+    rig.wait(lambda: waiters and not waiters[0].is_alive(), "the waiter to end", STOP_WAIT_S + 5)
     ended = time.perf_counter() - started
+    (waiter,) = waiters
+    assert not waiter.daemon, "Python waits for the save before it exits"
     notices.record(
         "Timing", f"close() returned after {returned:.3f} s. The waiter ended after {ended:.2f} s."
     )

@@ -123,8 +123,9 @@ records the lines as if the user had typed them. It leaves out `continue` and `p
   `pyrungCausal`, the tag reads, `launch` and `disconnect`.
 
 The Console pane sends its own lines through pyrung's live socket (`pyrung.live.send_command`), not over DAP.
-It splits a line on `;` (`ConsolePanel._submit_command_text`). Its `autoreload` and `reload` refusals rely on
-that split.
+pyrung's `split_commands` splits a line into its commands (`ConsolePanel._submit_command_text`), so a `;` in
+quotes or in a `#` comment starts no command. The pane's `autoreload`, `replay`, `record` and `reload` refusals
+rely on that split.
 
 ## The Why popup
 

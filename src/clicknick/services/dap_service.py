@@ -243,8 +243,8 @@ class DapService:
         """Return how many times the PLC went from STOP to RUN.
 
         pyrung then numbers the scans from 1 again, so a scan id means nothing in another run.
-        A lower scan id than before is no sign of that. In RUN, pyrung can send a frame of an
-        earlier scan after the frame of a later one.
+        The scan ids cannot show this. After a restart, the first frame that arrives can have a
+        higher scan id than the last frame before it.
         """
         return self._runs
 

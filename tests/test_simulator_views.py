@@ -2143,6 +2143,29 @@ def test_the_console_refuses_replay_and_sends_nothing(simulator, ready):
     assert ready.sim.recording is None
 
 
+@pytest.mark.parametrize(
+    ("line", "commands"),
+    [
+        ('patch Sep ";"; step 1', ['patch Sep ";"', "step 1"]),
+        ("step 5  # one; two", ["step 5"]),
+        ('patch Msg "; reload"', ['patch Msg "; reload"']),
+        ("step 1  # then; reload", ["step 1"]),
+        ("# only a comment", []),
+    ],
+)
+def test_the_console_splits_a_line_as_pyrung_does(simulator, ready, line, commands):
+    """A `;` in quotes or in a comment starts no command, so no command there is refused."""
+    win = simulator(ready)
+    sent: list[str] = []
+    win._console._send = lambda command, **_kw: (sent.append(command), (True, ""))[1]
+
+    win._console._submit_command_text(line)
+    ready.scheduler.run_ready()
+
+    assert sent == commands
+    assert "Send reload on its own" not in _output(win._console)
+
+
 def _durable(harness) -> Path:
     """Pair *harness*'s project with a durable workspace, so the simulation can record."""
     workspace = harness.analysis.project_dir
