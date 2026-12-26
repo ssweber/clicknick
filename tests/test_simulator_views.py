@@ -2503,6 +2503,27 @@ def test_the_toolbar_clock_opens_a_dialog_that_sets_it(simulator, ready, monkeyp
     assert not dialog.winfo_exists()
 
 
+def test_enter_on_a_button_of_the_clock_dialog_presses_that_button(simulator, ready):
+    from clicknick.views.set_clock_dialog import SetClockDialog
+
+    win = simulator(ready)
+    sent = []
+
+    def press(text):
+        dialog = SetClockDialog(win._clock_btn, clock=datetime(2026, 1, 2), on_set=sent.append)
+        widgets = [w for frame in dialog.winfo_children() for w in frame.winfo_children()]
+        (button,) = [w for w in widgets if w.winfo_class() == "TButton" and w["text"] == text]
+        dialog._on_return(SimpleNamespace(widget=button))
+        return dialog
+
+    assert not press("Cancel").winfo_exists()
+    dialog = press("Use computer's time")
+    assert dialog.winfo_exists() and dialog._date_var.get() != "2026-01-02"
+    assert sent == []
+    dialog._on_return(SimpleNamespace(widget=dialog._time_entry))
+    assert len(sent) == 1
+
+
 @pytest.mark.parametrize("date", ["2026-02-30", "", "9999-01-01", "31.12.2026"])
 def test_the_clock_dialog_refuses_a_date_that_pyrung_refuses(date):
     from clicknick.views.set_clock_dialog import parse_clock

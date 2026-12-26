@@ -86,6 +86,20 @@ def test_a_contact_that_is_in_two_branches_takes_its_state_from_its_own_branch()
     assert (0, 1) not in one.cells, "the answer says nothing about the first branch"
 
 
+@pytest.mark.parametrize("name", ["count_up", "count_down"])
+def test_the_contacts_of_a_counter_and_its_reset_have_a_state(name):
+    """A Count Down has an empty row above its main input. A Count Up has none."""
+    lines = rung_lines([(wired("X001"), f"{name}(CT1,CTD1,preset=5)"), (wired("C1"), ".reset()")])
+    (rung,) = read_rungs(lines)
+    asked = entry(
+        ["CT1"],
+        [contact("no", "Go", True)],
+        pins={"reset": {"contacts": [contact("no", "Seen", False)]}},
+    )
+    live = rung_live(rung, [asked], address)
+    assert [live.cells[at].on for at in sorted(live.cells)] == [True, False]
+
+
 def test_a_contact_that_two_entries_disagree_about_has_no_state():
     first = entry(["Early"], [contact("no", "Go", True, True)])
     second = entry(["Late"], [contact("no", "Go", False, False)])
@@ -189,6 +203,14 @@ def test_the_notes_name_forces_and_stop():
         "Y001 Early is forced OFF. A rung cannot change it.",
         "DS1 is forced 3 from the next scan.",
         "No rung writes this address.",
+    )
+
+
+def test_in_stop_before_any_scan_the_note_names_no_last_scan():
+    effect = {"tag": "Early", "scan": 0, "from": None, "to": False}
+    why = answer(entry(["Early"], []), stopped=True, effect=effect)
+    assert explain("Y001", why, ladder(), address).notes == (
+        "The PLC is in STOP, and no scan has run yet.",
     )
 
 

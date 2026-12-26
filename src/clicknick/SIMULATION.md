@@ -149,6 +149,10 @@ CLICK's rungs, and `views/why_popup.py` draws them.
   (`widgets/tag_input.py`) asks about any address, because the panel shows only inputs, outputs and analog
   channels. `SimulationSession.find_address` finds the address of what the user typed. The box offers only
   names that have a CLICK address (`addressed_tags`). pyrung also knows names such as a timer's `_TT`.
+- The session keeps the rungs that it read for one program (`_running_program`). A write changes that program,
+  and so does a reload by another client, which `DapService.other_reloads` counts from the frames' `source`. A
+  question waits behind a write on the action worker, so the new program answers it. The session drops that
+  answer and asks again. It answers a double-click with a sentence, because the traced scan ran the old program.
 - pyrung sends no value for an address that no rung uses. The heading then shows only the address.
 
 - pyrung sends one entry for each rung, or branch of a rung. An entry has tag names, a source line and flat

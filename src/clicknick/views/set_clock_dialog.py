@@ -91,11 +91,18 @@ class SetClockDialog(tk.Toplevel):
             side=tk.LEFT, padx=(0, 24)
         )
 
-        self.bind("<Return>", lambda _e: self.set_clock())
+        self.bind("<Return>", self._on_return)
         self.bind("<Escape>", lambda _e: self.destroy())
         self._time_entry.focus_set()
         self._time_entry.selection_range(0, tk.END)
         self.grab_set()
+
+    def _on_return(self, event: tk.Event) -> None:
+        """Press the button that has the focus, or Set from a box."""
+        if isinstance(event.widget, ttk.Button):
+            event.widget.invoke()
+        else:
+            self.set_clock()
 
     def use_computer_time(self) -> None:
         """Put the computer's date and time in the boxes."""

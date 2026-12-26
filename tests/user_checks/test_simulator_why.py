@@ -22,6 +22,7 @@ from pyrung import (
     subroutine,
 )
 from pyrung.click import ClickBlocks, TagMap
+from pyrung.live import send_command
 
 from clicknick.ladder.drawing import CellLive
 from clicknick.widgets.long_message import work_area
@@ -291,6 +292,58 @@ def test_why_shows_text_when_click_saved_another_program(make_rig, notices) -> N
     answer = _ask(rig, "Y001")
     assert all(r.rung is None and r.lines for r in answer.rungs)
     assert any("cannot draw" in note for note in answer.notes)
+
+
+def test_why_after_a_write_or_a_reload_draws_no_rung_of_the_old_program(make_rig, notices) -> None:
+    """Simulator: ask Why, swap two rungs, click Write and ask at once -> the new rung. Then reload from pyrung live -> text."""
+    x, y, c, *_ = ClickBlocks()
+    go, lamp, stop, spare = Bool("Go"), Bool("Lamp"), Bool("Stop"), Bool("Spare")
+
+    @program
+    def before():
+        with rung(go):
+            out(lamp)
+        with rung(stop):
+            out(spare)
+
+    @program
+    def after():
+        with rung(stop):
+            out(spare)
+        with rung(go):
+            out(lamp)
+
+    mapping = TagMap(
+        [go.map_to(x[1]), stop.map_to(x[2]), lamp.map_to(y[1]), spare.map_to(c[50])],
+        include_system=False,
+    )
+    rig = make_rig(before, mapping)
+    rig.start()
+    _send(rig, "mode run", "patch X001 true", "step")
+    assert _ask(rig, "Y001").rungs[0].title == "Main Program, rung 1"
+
+    notices.step("Save in CLICK with the two rungs swapped, write the program and ask at once")
+    rig.save(program=after)
+    rig.wait_for_offer()
+    answers: list = []
+    rig.press_banner_button(rig.banner_buttons()[0])
+    assert rig.sim.writing
+    rig.sim.ask_why("Y001", answers.append)
+    rig.wait(lambda: answers, "the answer")
+    nearest = answers[0].rungs[0]
+    assert nearest.title == "Main Program, rung 2"
+    assert nearest.rung.instructions[0].operand == "Y001"
+    assert nearest.live.cells == {(0, 0): CellLive(True)}
+
+    notices.step("Edit src/plc, and reload as an agent on pyrung live does")
+    source = rig.project.project_dir / "src" / "plc" / "main.py"
+    text = source.read_text(encoding="utf-8")
+    source.write_text("# An agent edited this file.\n\n\n" + text, encoding="utf-8")
+    ok, text = send_command(rig.sim.session_name, "reload")
+    assert ok, text
+    rig.wait(lambda: rig.sim._dap.other_reloads == 1, "the reload's frame", 10)
+    answer = _ask(rig, "Y001")
+    assert answer.rungs and all(r.rung is None and r.lines for r in answer.rungs)
 
 
 def test_the_why_button_asks_about_any_address(make_rig, notices, monkeypatch) -> None:

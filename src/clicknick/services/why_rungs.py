@@ -344,7 +344,9 @@ def rung_live(
         writes = {to_address(tag) for tag in entry["writes"]}
         for row in _rows_of(entry, rung, writes):
             token = rung.instructions[row]
-            contacts.setdefault(row, []).extend(entry["contacts"])
+            # A Count Down has its main input one row below the top of its box.
+            lead = getattr(token, "lead_rows", 0)
+            contacts.setdefault(row + lead, []).extend(entry["contacts"])
             power.setdefault(row, []).append(entry["powered"] if entry["ran"] else None)
             values = read.setdefault(row, {})
             for each in entry["reads"]:
@@ -352,7 +354,8 @@ def rung_live(
                 if each["known"]:
                     values[address] = show_value(address, each["value"])
             pin_names = token.pin_names() if hasattr(token, "pin_rows") else ()
-            for name, offset in zip(pin_names, getattr(token, "pin_rows", ()), strict=False):
+            pin_rows = getattr(token, "pin_rows", ())[lead:]
+            for name, offset in zip(pin_names, pin_rows, strict=False):
                 pin = entry["pins"].get(name.strip("."))
                 if pin is not None:
                     contacts.setdefault(row + offset, []).extend(pin["contacts"])
@@ -426,7 +429,9 @@ def _notes(
         return [f"{name(tag)} is forced {show_value('', value)}" for tag, value in values.items()]
 
     notes = []
-    if why["stopped"]:
+    if why["stopped"] and not why["effect"]["scan"]:
+        notes.append("The PLC is in STOP, and no scan has run yet.")
+    elif why["stopped"]:
         notes.append("The PLC is in STOP. These are the rungs of the last scan.")
     if not why["ran"]:
         notes.append(
