@@ -92,7 +92,7 @@ _EXPRESSION_STOPS = frozenset(",&|()=!<>~[]'\"")
 def expression_word(name: str) -> str:
     """Return the tag name or CLICK address *name* as a tag in a console expression.
 
-    The ``how`` line reads its target with pyrung's expression parser. That parser reads a
+    A ``run until`` line reads its condition with pyrung's expression parser. That parser reads a
     bare tag name only if the name starts with a letter or ``_``. A bare name also ends at
     whitespace and at an operator such as ``&`` or ``(``. A name that does not start with a
     letter or ``_``, or that holds whitespace or an operator, goes in quotes, the same as in

@@ -18,7 +18,7 @@ AI is optional. If you use a coding agent, point it at the workspace, not the `.
     <li class="agent-flow__step">
       <strong>Works in the offline model</strong>
       <dl class="workspace__rows">
-        <dt>why · how · step · force</dt><dd>trace, search, and step the scan</dd>
+        <dt>why · step · force</dt><dd>trace and step the scan</dd>
         <dt>pytest · check</dt><dd>the same tests and checks you run</dd>
       </dl>
       <p>pyrung's model of the scan. No connection to the PLC.</p>

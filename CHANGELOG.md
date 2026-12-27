@@ -8,6 +8,13 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- **How (experimental) is gone from the Simulator.** The right-click menu of an output no longer has **How to turn it ON** and **How to turn it OFF**, and the Console no longer has `how`. On real programs, `how` could take minutes and then stop without an answer. Use **Why is it OFF?** instead. It draws the rungs that hold the output off. Double-click a red contact to trace it back to an input. Then change that input on the panel and click **Refresh**.
+- **pyrung removed more commands and functions that your workspace's tests and recordings may use.** Its changelog lists each one.
+  - The Console no longer has `effect` and `recovers`. `cause Motor:false`, which the 0.32.0 notes told you to use, is gone too. `cause Motor` still works.
+  - In a test, `plc.how()`, `plc.effect()`, `plc.cause(tag, to=...)`, `plc.recovers()` and `plc.query.stranded_bits()` are gone. To check that a tag can turn on or off, set the inputs, step the PLC and read the tag.
+
 ### Changed
 
 - **The Why popup shows fewer rungs at first.** It opens with only the rungs that write the address you asked about. Double-click a contact to see the rungs that write it. To see every rung that leads to the value, click **Show more rungs** below them. 0.32.0 drew them all at once.

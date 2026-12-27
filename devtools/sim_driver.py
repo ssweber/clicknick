@@ -18,8 +18,11 @@ from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 if TYPE_CHECKING:
+    from tkinter import ttk
+
     from clicknick.simulation_session import SimulationSession
     from clicknick.views.simulator_window import SimulatorWindow
+    from clicknick.views.why_popup import WhyPopup
 
 
 class Pointer(Protocol):
@@ -138,13 +141,6 @@ class Driver:
     def mode_point(self, position: str) -> tuple[int, int]:
         return self._item_point(self.win._mode_labels[position])
 
-    def input_point(self) -> tuple[int, int]:
-        entry = self.win._console._console_input
-        return (
-            entry.winfo_rootx() - self.left + entry.winfo_width() // 3,
-            entry.winfo_rooty() - self.top + entry.winfo_height() // 2,
-        )
-
     # -- Actions -----------------------------------------------------------
 
     def wait_until(self, condition: Callable[[], bool], what: str, timeout: float = 30.0) -> Scene:
@@ -223,9 +219,65 @@ class Driver:
         menu.invoke(drawn.rows[label][0])
         menu.destroy()
         yield 0.1
+
+    # -- The Why popup -----------------------------------------------------
+
+    def ask_why(self, point: tuple[int, int], label: str, place: tuple[int, int]) -> Scene:
+        """Right-click *point*, choose *label*, and wait until the Why popup shows the answer.
+
+        The popup opens at *place*, in pixels from the top left corner of the captured area.
+        The app opens it at the real mouse pointer, which can be anywhere.
+        """
+        win = self.win
+        win.winfo_pointerx = lambda: place[0] + self.left  # type: ignore[method-assign]
+        win.winfo_pointery = lambda: place[1] + self.top  # type: ignore[method-assign]
+        try:
+            yield from self.choose_from_menu(point, label)
+        finally:
+            del win.winfo_pointerx, win.winfo_pointery
+        yield from self.wait_for_why()
+
+    def _why(self) -> WhyPopup:
+        popup = self.win._why_popup
+        assert popup is not None
+        return popup
+
+    def wait_for_why(self) -> Scene:
+        """Wait until the Why popup shows the answer to its last question."""
         yield from self.wait_until(
-            lambda: not self.win._console.busy, f"the Console command from {label!r}", 30
+            lambda: self._why()._answer is not None and not self._why()._asking, "the answer"
         )
+
+    def trace_why(self, address: str) -> Scene:
+        """Double-click the first place in the Why popup's drawing that shows *address*."""
+        canvas = self._why()._canvas
+        spot = next(spot for spot in self._why()._spots if spot.address == address)
+        x = round((spot.x1 + spot.x2) / 2 - canvas.canvasx(0))
+        y = round((spot.y1 + spot.y2) / 2 - canvas.canvasy(0))
+        yield from self.move(
+            (canvas.winfo_rootx() + x - self.left, canvas.winfo_rooty() + y - self.top)
+        )
+        canvas.event_generate("<Motion>", x=x, y=y)
+        yield 0.4
+        self.recorder.show_click()
+        # Tk recognizes the double-click from the second press following the first.
+        for sequence in ("<ButtonPress-1>", "<ButtonRelease-1>") * 2:
+            canvas.event_generate(sequence, x=x, y=y)
+        yield 0.1
+        yield from self.wait_for_why()
+
+    def click_button(self, button: ttk.Button) -> Scene:
+        """Click *button*, a button of any window in the captured area."""
+        x, y = button.winfo_width() // 2, button.winfo_height() // 2
+        yield from self.move(
+            (button.winfo_rootx() + x - self.left, button.winfo_rooty() + y - self.top)
+        )
+        button.event_generate("<Enter>", x=x, y=y)
+        self.recorder.show_click()
+        button.event_generate("<ButtonPress-1>", x=x, y=y)
+        yield 0.12
+        button.event_generate("<ButtonRelease-1>", x=x, y=y)
+        yield 0.1
 
     def park(self) -> Scene:
         """Move the pointer into the empty rack, off anything worth watching."""
@@ -238,70 +290,9 @@ class Driver:
             0.4,
         )
 
-    def click_input(self) -> Scene:
-        """Click into the command line, then move the pointer off the Console's output."""
-        yield from self.move(self.input_point())
-        self.recorder.show_click()
-        self.win._console._console_input.focus_force()
-        yield 0.25
-        yield from self.park()
-
     def leave_canvas(self) -> None:
         """Clear any hover tooltip the last click left behind."""
         self._canvas_event("<Leave>", (0, 0))
-
-    def _dropdown_above_input(self) -> None:
-        """Open completions upward, as they do at the bottom of the screen.
-
-        The input is the window's last row, so the completions would otherwise fall outside the
-        capture.
-        """
-        entry = self.win._console._console_input
-        if not entry._dropdown.is_dropdown_open():
-            return
-        popdown = entry.tk.call("ttk::combobox::PopdownWindow", entry)
-        entry.update_idletasks()
-        height = int(entry.tk.call("winfo", "height", popdown))
-        position = f"+{entry.winfo_rootx()}+{entry.winfo_rooty() - height}"
-        entry.tk.call("wm", "geometry", popdown, position)
-
-    def type_text(self, text: str, per_char: float = 0.09) -> Scene:
-        entry = self.win._console._console_input
-        for char in text:
-            keysym = "space" if char == " " else char
-            entry.event_generate(f"<KeyPress-{keysym}>")
-            entry.event_generate(f"<KeyRelease-{keysym}>")
-            self._dropdown_above_input()
-            yield per_char
-
-    def tab_accept(self) -> None:
-        self.win._console._console_input.event_generate("<KeyPress-Tab>")
-
-    def enter(self) -> None:
-        self.win._console._console_input.event_generate("<KeyPress-Return>")
-
-    def command(self, parts: list[str]) -> Scene:
-        """Type *parts*, taking each completed word from the dropdown with Tab.
-
-        A part ending in ``|`` is typed up to the bar and then accepted with Tab.
-        """
-        console = self.win._console
-        console.focus_input()
-        console._console_input.focus_force()
-        yield 0.2
-        for part in parts:
-            if part.endswith("|"):
-                yield from self.type_text(part[:-1])
-                yield 0.4
-                self.tab_accept()
-                yield 0.25
-            else:
-                yield from self.type_text(part)
-        yield 0.3
-        self.enter()
-        yield 0.1
-        yield from self.wait_until(lambda: not self.win._console.busy, "the console command", 90)
-        yield 0.1
 
     def output(self, address: str) -> object:
         return self.sim.values.get(address)

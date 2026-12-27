@@ -2,7 +2,7 @@
 
 CLICK Programming Software has no simulator. ClickNick adds one: run your saved program on your laptop, work the switches, and ask why an output did or didn't come on.
 
-![ClickNick Simulator: pressing Start does nothing, the Console's why and how queries explain it, the panel's switches start the motor, right-clicking the output shows its simplified logic, and a force stops it](assets/simulator.gif)
+![ClickNick Simulator: pressing Start does nothing, the Why popup draws the rungs that hold the motor off, the panel's switches start it, and a force stops it](assets/simulator.gif)
 
 pyrung, the engine underneath, is checked against a real CLICK, case by case: [conformance results](https://pyrung.com/pyrung/guides/conformance/) · [how it was built](https://pyrung.com/blog/click-plc-simulator/).
 

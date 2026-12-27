@@ -105,10 +105,9 @@ def _make_completer() -> ConsoleCompleter:
                 (SlotSpec("choices", True, choices=("install", "remove", "status")),),
                 "capture",
             ),
-            # Mirrors pyrung's declared grammar for `how` (see pyrung.live.command_grammar):
-            # comma-separated targets, plus the keyword-introduced avoid clause.
-            "how": CommandSpec(
-                "how",
+            # A made-up command with a comma-separated list and a clause that a keyword starts.
+            "watch": CommandSpec(
+                "watch",
                 (
                     SlotSpec("expression", True, label="target", repeat=True, separator=","),
                     SlotSpec(
@@ -142,7 +141,7 @@ class TestComplete:
             "bounds",
             "inspect",
             "harness",
-            "how",
+            "watch",
         }
 
     def test_partial_verb(self, completer: ConsoleCompleter):
@@ -220,16 +219,16 @@ class TestComplete:
         assert "--paced" in r.candidates
 
     def test_expression_slot_offers_tags(self, completer: ConsoleCompleter):
-        r = completer.complete("how ", 4, _tag_provider)
+        r = completer.complete("watch ", 6, _tag_provider)
         assert r.slot_kind == "expression"
         assert r.candidates == ALL_TAGS
 
     def test_expression_slot_filters_tags(self, completer: ConsoleCompleter):
-        r = completer.complete("how Mot", 7, _tag_provider)
+        r = completer.complete("watch Mot", 9, _tag_provider)
         assert r.candidates == ["Motor_Run", "Motor_Start"]
 
     def test_expression_greedy_second_token(self, completer: ConsoleCompleter):
-        r = completer.complete("how Motor_Run & Pump", 20, _tag_provider)
+        r = completer.complete("watch Motor_Run & Pump", 22, _tag_provider)
         assert r.slot_kind == "expression"
         assert r.candidates == ["Pump_On"]
 
@@ -239,33 +238,35 @@ class TestComplete:
         assert "Motor_Run" in r.candidates
 
     def test_multi_target_after_comma_space(self, completer: ConsoleCompleter):
-        """`how A, B` — the second target completes like the first."""
-        text = "how Motor_Run, Pum"
+        """`watch A, B` — the second target completes like the first."""
+        text = "watch Motor_Run, Pum"
         r = completer.complete(text, len(text), _tag_provider)
         assert r.slot_kind == "expression"
         assert r.candidates == ["Pump_On"]
         # Splice must replace only the second target, leaving the first intact.
-        assert text[: r.token_start] + "Pump_On" + text[r.token_end :] == "how Motor_Run, Pump_On"
+        assert text[: r.token_start] + "Pump_On" + text[r.token_end :] == "watch Motor_Run, Pump_On"
 
     def test_multi_target_comma_no_space(self, completer: ConsoleCompleter):
-        """`how A,B` — a comma with no space still starts a fresh tag."""
-        text = "how Motor_Run,Pum"
+        """`watch A,B` — a comma with no space still starts a fresh tag."""
+        text = "watch Motor_Run,Pum"
         r = completer.complete(text, len(text), _tag_provider)
         assert r.candidates == ["Pump_On"]
-        assert text[: r.token_start] + "Pump_On" + text[r.token_end :] == "how Motor_Run,Pump_On"
+        assert text[: r.token_start] + "Pump_On" + text[r.token_end :] == "watch Motor_Run,Pump_On"
 
     def test_multi_target_bare_comma_returns_all_tags(self, completer: ConsoleCompleter):
-        text = "how Motor_Run,"
+        text = "watch Motor_Run,"
         r = completer.complete(text, len(text), _tag_provider)
         assert r.candidates == ALL_TAGS
         assert r.token_start == len(text)
 
     def test_multi_target_comma_then_tilde(self, completer: ConsoleCompleter):
-        """The comma and ~ prefixes compose: `how A, ~B`."""
-        text = "how Motor_Run, ~Pum"
+        """The comma and ~ prefixes compose: `watch A, ~B`."""
+        text = "watch Motor_Run, ~Pum"
         r = completer.complete(text, len(text), _tag_provider)
         assert r.candidates == ["Pump_On"]
-        assert text[: r.token_start] + "Pump_On" + text[r.token_end :] == "how Motor_Run, ~Pump_On"
+        assert (
+            text[: r.token_start] + "Pump_On" + text[r.token_end :] == "watch Motor_Run, ~Pump_On"
+        )
 
     def test_tilde_prefix_strips_for_tag_filtering(self, completer: ConsoleCompleter):
         r = completer.complete("get ~Mot", 8, _tag_provider)
@@ -274,9 +275,9 @@ class TestComplete:
         assert r.token_end == 8
 
     def test_tilde_prefix_in_expression_slot(self, completer: ConsoleCompleter):
-        r = completer.complete("how ~Pum", 8, _tag_provider)
+        r = completer.complete("watch ~Pum", 10, _tag_provider)
         assert r.candidates == ["Pump_On"]
-        assert r.token_start == 5
+        assert r.token_start == 7
 
     def test_bare_tilde_returns_all_tags(self, completer: ConsoleCompleter):
         r = completer.complete("get ~", 5, _tag_provider)
@@ -317,9 +318,9 @@ class TestQuotedNames:
             ("get 'Start P", 'get "Start PB"'),
             ('get "Start PB"', 'get "Start PB"'),
             ('get Motor_Run "Start P', 'get Motor_Run "Start PB"'),
-            ('how ~"Start P', 'how ~"Start PB"'),
-            ('how Motor_Run, "Start P', 'how Motor_Run, "Start PB"'),
-            ('how Motor_Run,"Start P', 'how Motor_Run,"Start PB"'),
+            ('watch ~"Start P', 'watch ~"Start PB"'),
+            ('watch Motor_Run, "Start P', 'watch Motor_Run, "Start PB"'),
+            ('watch Motor_Run,"Start P', 'watch Motor_Run,"Start PB"'),
         ],
     )
     def test_a_prefix_that_starts_with_a_quote_matches(
@@ -345,7 +346,7 @@ class TestQuotedNames:
         self, completer: ConsoleCompleter
     ):
         """pyrung's expression parser reads a bare name only if it starts with a letter or _."""
-        r = completer.complete("how 2nd", 7, _spaced_provider)
+        r = completer.complete("watch 2nd", 9, _spaced_provider)
         assert r.candidates == ['"2ndPump"']
         r = completer.complete("get 2nd", 7, _spaced_provider)
         assert r.candidates == ["2ndPump"]
@@ -380,63 +381,38 @@ class TestGrammarLoading:
         assert "run" in spec.slots[0].choices
 
     def test_no_verb_that_pyrung_dropped_is_offered(self):
-        """pyrung 0.17.0 dropped these console commands. The completer must not offer one."""
+        """pyrung dropped these console commands. The completer must not offer one."""
         c = ConsoleCompleter()
         c.load_grammar()
         dropped = {"log", "note", "candidates", "accept", "deny", "suppress", "spec", "prove"}
+        dropped |= {"how", "effect", "recovers"}
         assert dropped.isdisjoint(c._verbs)
         assert dropped.isdisjoint(c._specs)
 
-    def test_how_slots_all_offer_tags(self):
-        """Every `how` slot — target and avoid — must complete tags.
+    def test_run_until_completes_tags_against_real_grammar(self):
+        """The condition of `run until` must complete tags.
 
-        The grammar comes from pyrung; a change there can silently downgrade a slot
-        to freeform and kill completion. Pin it against real pyrung.
+        The grammar comes from pyrung. A change there can turn the slot into freeform text,
+        and the completer would then offer no tags. So this test reads the real pyrung.
         """
         c = ConsoleCompleter()
         c.load_grammar()
-        spec = c._specs["how"]
-        assert spec.slots, "how has no parsed slots"
-        assert all(s.kind == "expression" for s in spec.slots), spec.slots
-
-    def test_how_grammar_carries_comma_and_keyword_metadata(self):
-        """pyrung's published grammar carries what its usage prose cannot: the
-        comma separator and the `avoid` keyword."""
-        c = ConsoleCompleter()
-        c.load_grammar()
-        slots = c._specs["how"].slots
-        target = slots[0]
-        assert target.repeat is True
-        assert target.separator == ","
-        assert {s.keyword for s in slots if s.keyword} == {"avoid"}
-
-    def test_how_completes_second_target_against_real_grammar(self):
-        c = ConsoleCompleter()
-        c.load_grammar()
-        text = "how Motor_Run, Pum"
+        text = "run until Pum"
         r = c.complete(text, len(text), _tag_provider)
         assert r.slot_kind == "expression"
         assert r.candidates == ["Pump_On"]
 
-    def test_avoid_clause_completes_tags_against_real_grammar(self):
+    def test_clause_keywords_are_offered_after_a_condition(self):
         c = ConsoleCompleter()
         c.load_grammar()
-        text = "how Motor_Run avoid Pum"
+        text = "run until Motor_Run wi"
         r = c.complete(text, len(text), _tag_provider)
-        assert r.candidates == ["Pump_On"]
-
-    def test_clause_keywords_are_offered_after_a_target(self):
-        c = ConsoleCompleter()
-        c.load_grammar()
-        text = "how Motor_Run av"
-        r = c.complete(text, len(text), _tag_provider)
-        assert r.candidates == ["avoid"]
+        assert r.candidates == ["within"]
 
     def test_used_keyword_not_offered_again(self):
         c = ConsoleCompleter()
         c.load_grammar()
-        text = "how Motor_Run avoid Pump_On "
+        text = "run until Motor_Run "
         r = c.complete(text, len(text), _tag_provider)
-        assert "avoid" not in r.candidates
-        assert r.slot_kind == "expression"
-        assert r.hint == "avoid"
+        assert "within" in r.candidates
+        assert "until" not in r.candidates
