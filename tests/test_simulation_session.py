@@ -1067,6 +1067,7 @@ def _why(*rungs):
 def _why_rung():
     return {
         "subroutine": None, "run": 1, "ran": True, "source_line": 1, "lines": ["out(Y001)"],
+        "leads_to": ["Y001"],
     }  # fmt: skip
 
 

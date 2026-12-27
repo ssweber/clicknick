@@ -2,10 +2,10 @@
 
 The Simulator's right-click menu opens it with **Why is it ON?** and the like. The toolbar's
 **Why...** opens it empty. Its box asks about any nickname or address. The popup asks
-the session (``SimulationSession.ask_why``) and draws each rung of the answer, the nearest
-first. A contact or an instruction that passes power is green, and one that does not is red.
-A word shows its value beside its address. An address that the answer does not cover has no
-color.
+the session (``SimulationSession.ask_why``) and draws the rungs that write the address. A button
+below them shows the rungs that lead to those. A contact or an instruction that passes power is
+green, and one that does not is red. A word shows its value beside its address. An address that
+the answer does not cover has no color.
 
 The popup shows one scan. **Refresh** asks about the last scan and starts none.
 
@@ -41,7 +41,7 @@ _PAD = 10
 #: The largest drawing area. A larger answer scrolls.
 _MAX_W, _MAX_H = 860, 560
 _MIN_W, _MIN_H = 380, 90
-#: The popup draws at most this many rungs, and counts the rest.
+#: The popup draws at most this many rungs until the user asks for the rest.
 MOST_RUNGS = 15
 _HINT = "Double-click a contact to see why"
 _PROMPT = "Type a nickname or an address, such as C1 or DS5, and press Enter."
@@ -54,9 +54,11 @@ _FRAME_H = 230
 
 @dataclass(frozen=True)
 class _Seen:
-    """An answer that the user traced on from, and how far it was scrolled."""
+    """An answer that the user traced on from, and how it was shown."""
 
     answer: WhyAnswer
+    #: True if all its rungs were shown
+    all_rungs: bool
     x: float
     y: float
 
@@ -158,7 +160,9 @@ class WhyPopup(tk.Toplevel):
         spot = self._spot_at(event)
         if spot is None or self._answer is None:
             return
-        self._trail.append(_Seen(self._answer, self._canvas.xview()[0], self._canvas.yview()[0]))
+        self._trail.append(
+            _Seen(self._answer, self._all_rungs, self._canvas.xview()[0], self._canvas.yview()[0])
+        )
         self._ask(spot.address, self._answer)
 
     def _go_back(self) -> None:
@@ -168,6 +172,7 @@ class WhyPopup(tk.Toplevel):
         seen = self._trail[-1]
         self._asked += 1
         self._address = seen.answer.address
+        self._all_rungs = seen.all_rungs
         self._show_answer(seen.answer)
         self._canvas.xview_moveto(seen.x)
         self._canvas.yview_moveto(seen.y)
@@ -218,11 +223,20 @@ class WhyPopup(tk.Toplevel):
         y: float = _PAD if answer.notes else 0
         for note in answer.notes:
             y = self._write(_PAD, y, note, "addr") + 4
-        shown = answer.rungs[:MOST_RUNGS]
-        for rung in shown:
+        first = [rung for rung in answer.rungs if rung.direct][:MOST_RUNGS]
+        rest = [rung for rung in answer.rungs if not any(rung is each for each in first)]
+        for rung in first:
             y = self._draw_rung(rung, answer.nicknames, y)
-        if more := len(answer.rungs) - len(shown):
-            y = self._write(_PAD, y, f"{more} more rungs lead to these.", "addr", _MUTED) + _PAD
+        if rest:
+            verb = "Hide" if self._all_rungs else "Show"
+            rungs = "rung" if len(rest) == 1 else "rungs"
+            if not self._all_rungs:
+                rungs = f"more {rungs}"
+            self._more_btn.configure(text=f"{verb} {len(rest)} {rungs}")
+            canvas.create_window(_PAD, y, window=self._more_btn, anchor="nw", tags="more")
+            y += self._more_btn.winfo_reqheight() + _PAD
+        for rung in rest if self._all_rungs else ():
+            y = self._draw_rung(rung, answer.nicknames, y)
         right = max(
             (canvas.bbox(i)[2] for i in canvas.find_all() if canvas.coords(i)[-2] != 5000),
             default=0,
@@ -230,6 +244,16 @@ class WhyPopup(tk.Toplevel):
         self._fit(right + _PAD, y)
         self._hint.configure(text=_HINT if self._spots else "", foreground=_MUTED)
         self._keep_on_screen()
+
+    def _toggle_rest(self) -> None:
+        """Show or hide the rungs below the button. The rungs above it stay where they are."""
+        if self._answer is None or self._asking:
+            return
+        top = self._canvas.canvasy(0)
+        self._all_rungs = not self._all_rungs
+        self._show_answer(self._answer)
+        height = float(str(self._canvas.cget("scrollregion")).split()[3])
+        self._canvas.yview_moveto(top / height if height else 0)
 
     def _place(self) -> tuple[int, int]:
         """Return where the popup is. Until its first answer, that is where it asked to open.
@@ -306,6 +330,7 @@ class WhyPopup(tk.Toplevel):
         """
         if address != self._address:
             self._address = address
+            self._all_rungs = False
             self._heading.configure(text=f"Why {address}?")
             self._scan.configure(text="")
         self._canvas.delete("hover")
@@ -356,6 +381,7 @@ class WhyPopup(tk.Toplevel):
         self._asking = False
         self._closed = False
         self._answer: WhyAnswer | None = None
+        self._all_rungs = False
         self._trail: list[_Seen] = []
         self._size: tuple[float, float] = (_MIN_W, _MIN_H)
         self._spots: list[Spot] = []
@@ -413,6 +439,8 @@ class WhyPopup(tk.Toplevel):
         self._canvas.grid(row=0, column=0, sticky="nsew")
         self._xbar.grid(row=1, column=0, sticky="ew")
         self._ybar.grid(row=0, column=1, sticky="ns")
+
+        self._more_btn = ttk.Button(self._canvas, command=self._toggle_rest)
 
         self._canvas.bind("<Motion>", self._on_motion)
         self._canvas.bind("<Leave>", self._on_leave)

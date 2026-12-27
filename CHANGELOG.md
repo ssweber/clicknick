@@ -8,6 +8,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **The Why popup shows fewer rungs at first.** It opens with only the rungs that write the address you asked about. Double-click a contact to see the rungs that write it. To see every rung that leads to the value, click **Show more rungs** below them. 0.32.0 drew them all at once.
+
 ## v0.32.0 (2026-12-26)
 
 Now the Simulator shows why a value is on or off as you would see it in CLICK. Right-click a point, and a popup draws the rungs that explain it, with what passed power in green and what did not in red. Double-click a contact to trace it further. For any other address, click **Why...** on the toolbar.

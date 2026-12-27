@@ -153,6 +153,10 @@ CLICK's rungs, and `views/why_popup.py` draws them.
   and so does a reload by another client, which `DapService.other_reloads` counts from the frames' `source`. A
   question waits behind a write on the action worker, so the new program answers it. The session drops that
   answer and asks again. It answers a double-click with a sentence, because the traced scan ran the old program.
+- The popup first draws only the rungs that write the address (`WhyRung.direct`). `leads_to` in pyrung's entry
+  names what the rung leads to. In pyrung's example programs, that is one rung for most addresses, and up to 102
+  for the whole answer. A button shows the rest. If the scan did not reach a rung that writes the address, the
+  calls of its subroutine and the returns in it are direct too, because only they say why.
 - pyrung sends no value for an address that no rung uses. The heading then shows only the address.
 
 - pyrung sends one entry for each rung, or branch of a rung. An entry has tag names, a source line and flat
