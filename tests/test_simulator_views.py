@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -1328,6 +1329,89 @@ def test_the_why_popup_is_reused_and_shows_a_refusal(simulator, ready, monkeypat
     assert win._why_popup is not popup, "a closed popup is replaced"
     win._on_close()
     assert win._why_popup.closed
+
+
+def test_the_why_popup_shows_the_rungs_that_write_the_address_first(simulator, ready, monkeypatch):
+    """A button shows the rungs that lead to those. Back and Refresh keep what it shows."""
+    from clicknick.services.why_rungs import WhyAnswer, WhyRung
+    from clicknick.views.why_popup import _Seen
+
+    def answer(address: str, *rungs: WhyRung) -> WhyAnswer:
+        return WhyAnswer(address, "", "ON", 4, (), rungs)
+
+    # Two rungs with the same text are still two rungs.
+    lead = WhyRung("Lead", lines=("out(C1)",), direct=False)
+    motor = answer("Y001", WhyRung("Motor"), lead, replace(lead))
+    many = answer("DS1", *(WhyRung(f"Step {n}") for n in range(20)))
+    alone = answer("C1", WhyRung("Alone"))
+    answers = {"Y001": motor, "DS1": many, "C1": alone}
+    monkeypatch.setattr(ready.sim, "ask_why", lambda address, done, **_: done(answers[address]))
+    win = simulator(ready)
+    win._ask_why("Y001")
+    popup = win._why_popup
+    more = popup._more_btn
+
+    def shown() -> list[str]:
+        titles = {rung.title for each in answers.values() for rung in each.rungs}
+        return [line for line in _why_text(popup).splitlines() if line in titles]
+
+    assert shown() == ["Motor"]
+    assert more.cget("text") == "Show 2 more rungs"
+    more.invoke()
+    assert shown() == ["Motor", "Lead", "Lead"]
+    assert more.cget("text") == "Hide 2 rungs"
+    popup._refresh_btn.invoke()
+    assert len(shown()) == 3, "Refresh asks about the same address"
+
+    popup._trail.append(_Seen(motor, True, 0, 0))
+    popup._ask("C1", motor)
+    assert shown() == ["Alone"]
+    assert not popup._canvas.find_withtag("more"), "there is nothing more to show"
+    popup._go_back()
+    assert len(shown()) == 3
+    more.invoke()
+    assert shown() == ["Motor"]
+
+    win._ask_why("DS1")
+    assert len(shown()) == 15
+    assert more.cget("text") == "Show 5 more rungs"
+    more.invoke()
+    assert len(shown()) == 20
+
+
+def test_the_why_popup_shows_the_scan_that_set_the_value(simulator, ready, monkeypatch):
+    from clicknick.services.why_rungs import WhyAnswer, WhyRung
+
+    rungs = (WhyRung("Latch"),)
+    now = WhyAnswer("C1", "Running", "ON", 24, (), rungs, since=4, moment="run 1")
+    then = WhyAnswer("C1", "Running", "ON", 4, (), rungs, moment="run 1")
+    asked: list = []
+
+    def ask_why(address, done, *, traced_from=None):
+        asked.append((address, traced_from))
+        done(now if traced_from is None else then)
+
+    monkeypatch.setattr(ready.sim, "ask_why", ask_why)
+    win = simulator(ready)
+    win._ask_why("C1")
+    popup = win._why_popup
+    button = popup._since_btn
+    assert popup._heading.cget("text") == "C1 Running is ON since scan 4"
+    assert button.cget("text") == "Show scan 4" and button.winfo_manager()
+
+    button.invoke()
+    assert asked[-1] == ("C1", replace(now, scan=4)), "the session checks the run of the answer"
+    assert popup._heading.cget("text") == "C1 Running is ON"
+    assert popup._scan.cget("text") == "scan 4"
+    assert not button.winfo_manager()
+    assert popup._back_btn.cget("text").endswith("Back to scan 24")
+
+    popup._back_btn.invoke()
+    assert popup._scan.cget("text") == "scan 24" and button.winfo_manager()
+
+    popup._show_answer(replace(now, rungs=()))
+    assert popup._heading.cget("text").endswith("since scan 4")
+    assert not button.winfo_manager(), "no rung writes an input, so the scan has none to show"
 
 
 def test_the_why_button_asks_about_any_address(simulator, ready, monkeypatch):

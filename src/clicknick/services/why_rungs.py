@@ -82,6 +82,8 @@ class WhyRung:
     live: RungLive | None = None
     #: pyrung's text: for an entry with no rung, or for what the drawing cannot show
     lines: tuple[str, ...] = ()
+    #: True for a rung that explains the value by itself. The other rungs lead to these.
+    direct: bool = True
 
 
 @dataclass(frozen=True)
@@ -96,6 +98,8 @@ class WhyAnswer:
     notes: tuple[str, ...]
     rungs: tuple[WhyRung, ...]
     nicknames: Mapping[str, str] = field(default_factory=dict)
+    #: The earlier scan that set the value, or None if *scan* set it or pyrung does not know
+    since: int | None = None
     #: What the session knows about the run that *scan* belongs to. Only the session reads it.
     moment: object = None
 
@@ -456,6 +460,47 @@ def _notes(
     return tuple(notes)
 
 
+def _since(effect: Mapping[str, Any]) -> int | None:
+    """Return the scan before the one of the answer that set the asked value, or None.
+
+    pyrung names scan 0 if its history does not hold the change, such as for a value that the
+    simulation started with.
+    """
+    since = (effect.get("crumb") or {}).get("scan")
+    return since if since and effect["scan"] and since < effect["scan"] else None
+
+
+def _direct(why: Mapping[str, Any]) -> list[bool]:
+    """Return, for each entry of *why*, whether it explains the value of the asked tag by itself.
+
+    Such an entry writes the tag. If the scan did not reach it, then the rungs that call its
+    subroutine, and the early returns in that subroutine, say why. They count too.
+    """
+    entries, tag = why["rungs"], why["effect"]["tag"]
+    direct = [tag in entry["leads_to"] for entry in entries]
+    if not any(direct):
+        # Hide no rung if the answer does not say which one writes the tag.
+        return [True] * len(entries)
+    #: The programs with an entry that the scan did not reach
+    missed: set[str | None] = set()
+    todo = [entry for entry, found in zip(entries, direct, strict=True) if found]
+    while todo:
+        entry = todo.pop()
+        program = entry["subroutine"]
+        if entry["ran"] or program in missed:
+            continue
+        missed.add(program)
+        for at, other in enumerate(entries):
+            returns = "a return" in other["leads_to"] and other["subroutine"] == program
+            calls = "a call" in other["leads_to"] and any(
+                f'call("{program}")' in text for text in other["instructions"]
+            )
+            if (returns or calls) and not direct[at]:
+                direct[at] = True
+                todo.append(other)
+    return direct
+
+
 def _title(entry: Mapping[str, Any], number: int | None) -> str:
     program = entry["subroutine"] or "Main Program"
     title = f"{program}, rung {number}" if number else str(program)
@@ -483,6 +528,8 @@ def explain(
 
     # The entries of one rung, in the order that pyrung gives them, nearest first
     groups: dict[tuple, tuple[int | None, LadderProgram | None, list[Mapping[str, Any]]]] = {}
+    direct: set[tuple] = set()
+    explains = _direct(why)
     for index, entry in enumerate(why["rungs"]):
         program = (
             None if ladder is None else ladder.programs.get((entry["subroutine"] or "").casefold())
@@ -490,16 +537,19 @@ def explain(
         number = None if program is None else program.number_at(entry["source_line"])
         key = (entry["subroutine"], number, entry["run"]) if number else (index,)
         groups.setdefault(key, (number, program, []))[2].append(entry)
+        if explains[index]:
+            direct.add(key)
 
     rungs = []
-    for number, program, entries in groups.values():
+    for key, (number, program, entries) in groups.items():
+        near = key in direct
         title = _title(entries[0], number)
         if program is None or number is None:
-            rungs.append(WhyRung(title, lines=tuple(entries[0]["lines"])))
+            rungs.append(WhyRung(title, lines=tuple(entries[0]["lines"]), direct=near))
             continue
         rung = program.rungs[number - 1]
         live = rung_live(rung, entries, to_address)
-        rungs.append(WhyRung(title, rung, live, _unseen(rung, live)))
+        rungs.append(WhyRung(title, rung, live, _unseen(rung, live), near))
     effect = why["effect"]
     return WhyAnswer(
         address=address,
@@ -509,4 +559,5 @@ def explain(
         notes=_notes(address, why, name, undrawn=ladder is None and bool(why["rungs"])),
         rungs=tuple(rungs),
         nicknames=nicknames,
+        since=_since(effect),
     )

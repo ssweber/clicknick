@@ -214,6 +214,59 @@ def test_in_stop_before_any_scan_the_note_names_no_last_scan():
     )
 
 
+def test_the_rungs_that_write_the_address_are_direct():
+    why = answer(
+        entry(["Early"], []), entry(["Seen"], []), entry(["Early"], [], powered=False)
+    )  # fmt: skip
+    assert [r.direct for r in explain("Y001", why, None, address).rungs] == [True, False, True]
+
+
+def test_the_calls_of_a_rung_that_the_scan_did_not_reach_are_direct():
+    """The rung cannot say why it did not run. The call does, and a return above the rung."""
+
+    def call(name: str, **changes: Any) -> dict[str, Any]:
+        texts = [f'call("{name}")']
+        return entry([], [], leads_to=["a call"], instructions=texts, **changes)
+
+    def rungs(ran: bool) -> list[dict[str, Any]]:
+        return [
+            entry(["Early"], [], subroutine="Mixer", ran=ran),
+            entry([], [], subroutine="Mixer", leads_to=["a return"]),
+            call("Mixer", subroutine="Outer", ran=ran),
+            call("Outer"),
+            call("Other"),
+            entry(["Seen"], []),
+        ]
+
+    def direct(ran: bool) -> list[bool]:
+        return [r.direct for r in explain("Y001", answer(*rungs(ran)), None, address).rungs]
+
+    assert direct(ran=True) == [True, False, False, False, False, False]
+    assert direct(ran=False) == [True, True, True, True, False, False]
+
+
+@pytest.mark.parametrize(
+    ("crumb", "since"),
+    [
+        ({"scan": 4, "kind": "same"}, 4),
+        ({"scan": 7, "kind": "changed"}, None),
+        ({"scan": 0, "kind": "same"}, None),
+        ({"scan": None, "kind": "same"}, None),
+        (None, None),
+    ],
+)
+def test_the_answer_names_the_earlier_scan_that_set_the_value(crumb, since):
+    """The answer is about scan 7. Scan 0 means that the history does not hold the change."""
+    effect = {"tag": "Early", "scan": 7, "from": None, "to": True, "crumb": crumb}
+    why = answer(entry(["Early"], []), effect=effect)
+    assert explain("Y001", why, None, address).since == since
+
+
+def test_every_rung_is_direct_if_none_says_that_it_writes_the_address():
+    why = answer(entry(["Seen"], []), entry(["Late"], []))
+    assert all(r.direct for r in explain("Y001", why, None, address).rungs)
+
+
 def test_values_read_as_click_shows_them():
     shown = [show_value(a, v) for a, v in [("DH1", 10), ("DF1", 2.5), ("TXT1", "A"), ("DS1", -3)]]
     assert shown == ["Ah", "2.5", '"A"', "-3"]

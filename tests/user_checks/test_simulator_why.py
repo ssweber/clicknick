@@ -18,6 +18,7 @@ from pyrung import (
     on_delay,
     out,
     program,
+    reset,
     rung,
     subroutine,
 )
@@ -103,6 +104,15 @@ def _ask(rig, address: str):
     return answers[0]
 
 
+def _titles(rig) -> list[str]:
+    """Return the title of each rung that the popup draws, from the top."""
+    popup = rig.win._why_popup
+    canvas = popup._canvas
+    texts = [canvas.itemcget(i, "text") for i in canvas.find_all() if canvas.type(i) == "text"]
+    titles = {rung.title for rung in popup._answer.rungs}
+    return [text for text in texts if text in titles]
+
+
 def _send(rig, *lines: str) -> None:
     for line in lines:
         rig.sim._dap.console(line)
@@ -123,6 +133,16 @@ def test_why_draws_the_rungs_of_the_conveyor(make_rig, notices) -> None:
     assert answer.rungs[1].live.cells == {
         (0, 0): CellLive(True), (0, 1): CellLive(True), (1, 1): CellLive(False),
     }  # fmt: skip
+    assert _titles(rig) == ["Main Program, rung 4"], "only the rung that writes Y001"
+
+    notices.step("Click Show 3 more rungs, then Hide 3 rungs")
+    more = rig.win._why_popup._more_btn
+    assert more.cget("text") == "Show 3 more rungs" and more.winfo_ismapped()
+    more.invoke()
+    rig.settle(0.2)
+    assert _titles(rig) == [f"Main Program, rung {n}" for n in (4, 1, 2, 3)]
+    more.invoke()
+    assert _titles(rig) == ["Main Program, rung 4"]
 
     notices.step("Right-click Y002 and choose Why is it OFF?")
     answer = _ask(rig, "Y002")
@@ -162,7 +182,7 @@ def test_a_double_click_traces_a_value_and_back_returns(make_rig, notices) -> No
     popup = rig.win._why_popup
 
     def heading() -> str:
-        return str(popup._heading.cget("text"))
+        return str(popup._heading.cget("text")).split(" since scan ")[0]
 
     def back() -> tuple[str, bool]:
         return str(popup._back_btn.cget("text")), popup._back_btn.instate(["!disabled"])
@@ -261,6 +281,7 @@ def test_why_matches_contacts_loops_pins_and_subroutines(make_rig, notices) -> N
     notices.step("Ask about a coil in a subroutine")
     mixing = _ask(rig, "Y004").rungs
     assert [r.title for r in mixing] == ["Mixer, rung 1", "Main Program, rung 9"]
+    assert _titles(rig) == ["Mixer, rung 1"]
 
     notices.step("Force the coil OFF and ask again")
     _send(rig, "force Y003 false", "step")
@@ -270,6 +291,88 @@ def test_why_matches_contacts_loops_pins_and_subroutines(make_rig, notices) -> N
     answer = _ask(rig, "X001")
     assert answer.notes == ("X001 is an input, and no rung writes it. The trace ends here.",)
     assert not answer.rungs
+
+
+def test_why_shows_the_call_of_a_subroutine_that_did_not_run(make_rig, notices) -> None:
+    """Simulator: Why on a coil in a subroutine that nothing called -> its rung and the Call."""
+    x, y, c, *_ = ClickBlocks()
+    go, auto, ready, lamp = Bool("Go"), Bool("Auto"), Bool("Ready"), Bool("Lamp")
+
+    @program
+    def calls():
+        with rung(ready):
+            out(auto)
+        with rung(auto):
+            call("Lights")
+        with subroutine("Lights"):
+            with rung(go):
+                out(lamp)
+
+    mapping = TagMap(
+        [go.map_to(x[1]), ready.map_to(x[2]), auto.map_to(c[1]), lamp.map_to(y[1])],
+        include_system=False,
+    )
+    rig = make_rig(calls, mapping)
+    rig.start()
+    _send(rig, "mode run", "patch X001 true", "step")
+
+    notices.step("Ask about Y001. Its rung is in Lights, and the contact of the Call is off")
+    _ask(rig, "Y001")
+    assert _titles(rig) == [
+        "Lights, rung 1: the scan did not reach this rung", "Main Program, rung 2",
+    ]  # fmt: skip
+    assert rig.win._why_popup._more_btn.cget("text") == "Show 1 more rung"
+
+    notices.step("Turn X002 on, so that the scan calls Lights, and ask again")
+    _send(rig, "patch X002 true", "step")
+    _ask(rig, "Y001")
+    assert _titles(rig) == ["Lights, rung 1"]
+
+
+def test_why_goes_to_the_scan_that_latched_a_bit(make_rig, notices) -> None:
+    """Simulator: latch a bit, let go of the button, Why, Show scan -> the rung that set it, with power."""
+    x, _y, c, *_ = ClickBlocks()
+    start, stop, run = Bool("Start"), Bool("Stop"), Bool("Run")
+
+    @program
+    def latched():
+        with rung(start):
+            latch(run)
+        with rung(stop):
+            reset(run)
+
+    mapping = TagMap(
+        [start.map_to(x[1]), stop.map_to(x[2]), run.map_to(c[1])], include_system=False
+    )
+    rig = make_rig(latched, mapping)
+    rig.start()
+    _send(rig, "mode run", "step 3", "patch X001 true", "step", "patch X001 false", "step 20")
+
+    notices.step("Ask about C1. Neither of its rungs has power now")
+    answer = _ask(rig, "C1")
+    popup = rig.win._why_popup
+    assert answer.since is not None and answer.scan == answer.since + 20
+    assert [r.live.cells[(0, 0)] for r in answer.rungs] == [CellLive(False), CellLive(False)]
+    assert popup._heading.cget("text") == f"C1 Run is ON since scan {answer.since}"
+
+    notices.step("Click Show scan. The first rung had power then")
+    popup._since_btn.invoke()
+    rig.wait(lambda: popup._scan.cget("text") == f"scan {answer.since}", "the old scan", 10)
+    assert popup._answer.rungs[0].live.cells == {(0, 0): CellLive(True)}
+    assert popup._answer.rungs[0].live.rows == {0: True}
+    rig.settle(0.2)
+    assert not popup._since_btn.winfo_ismapped()
+
+    notices.step("Click Back, then let the PLC reset the bit and ask again")
+    popup._back_btn.invoke()
+    assert popup._scan.cget("text") == f"scan {answer.scan}"
+    _send(rig, "patch X002 true", "step", "patch X002 false", "step 5")
+    off = _ask(rig, "C1")
+    assert (off.value, off.since) == ("OFF", answer.scan + 1)
+
+    notices.step("Ask about X002. The heading names the scan, and there is no rung to go to")
+    assert _ask(rig, "X002").since is not None
+    assert not popup._since_btn.winfo_ismapped()
 
 
 def test_why_shows_text_when_click_saved_another_program(make_rig, notices) -> None:
@@ -363,7 +466,7 @@ def test_the_why_button_asks_about_any_address(make_rig, notices, monkeypatch) -
     rig.settle(0.3)
 
     def heading() -> str:
-        return str(popup._heading.cget("text"))
+        return str(popup._heading.cget("text")).split(" since scan ")[0]
 
     def press(*keys: str) -> None:
         for key in keys:
