@@ -1379,6 +1379,41 @@ def test_the_why_popup_shows_the_rungs_that_write_the_address_first(simulator, r
     assert len(shown()) == 20
 
 
+def test_the_why_popup_shows_the_scan_that_set_the_value(simulator, ready, monkeypatch):
+    from clicknick.services.why_rungs import WhyAnswer, WhyRung
+
+    rungs = (WhyRung("Latch"),)
+    now = WhyAnswer("C1", "Running", "ON", 24, (), rungs, since=4, moment="run 1")
+    then = WhyAnswer("C1", "Running", "ON", 4, (), rungs, moment="run 1")
+    asked: list = []
+
+    def ask_why(address, done, *, traced_from=None):
+        asked.append((address, traced_from))
+        done(now if traced_from is None else then)
+
+    monkeypatch.setattr(ready.sim, "ask_why", ask_why)
+    win = simulator(ready)
+    win._ask_why("C1")
+    popup = win._why_popup
+    button = popup._since_btn
+    assert popup._heading.cget("text") == "C1 Running is ON since scan 4"
+    assert button.cget("text") == "Show scan 4" and button.winfo_manager()
+
+    button.invoke()
+    assert asked[-1] == ("C1", replace(now, scan=4)), "the session checks the run of the answer"
+    assert popup._heading.cget("text") == "C1 Running is ON"
+    assert popup._scan.cget("text") == "scan 4"
+    assert not button.winfo_manager()
+    assert popup._back_btn.cget("text").endswith("Back to scan 24")
+
+    popup._back_btn.invoke()
+    assert popup._scan.cget("text") == "scan 24" and button.winfo_manager()
+
+    popup._show_answer(replace(now, rungs=()))
+    assert popup._heading.cget("text").endswith("since scan 4")
+    assert not button.winfo_manager(), "no rung writes an input, so the scan has none to show"
+
+
 def test_the_why_button_asks_about_any_address(simulator, ready, monkeypatch):
     """The toolbar's Why... opens the popup with a box for a nickname or an address."""
     from test_simulation_session import _name

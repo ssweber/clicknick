@@ -179,6 +179,9 @@ CLICK's rungs, and `views/why_popup.py` draws them.
   is under the pointer). That question names the scan of the answer on screen (`why Motor@12`), so a whole
   trace is about one scan. **Back** shows the saved answer again and asks nothing. **Refresh** asks about the
   last scan.
+- The `crumb` of the answer's `effect` names the scan that set the value (`WhyAnswer.since`). **Show scan** asks
+  `why` about that scan, as a trace does, so the popup needs no `cause` question. pyrung names scan 0 if its
+  history does not hold the change. The popup then names no scan.
 - pyrung numbers the scans from 1 again when the PLC goes from STOP to RUN. `why Motor@12` then answers about
   another scan 12, with no error. So `ask_why` stores with each answer the launch, the program and the run
   (`DapService.runs`). If one of them changed, it refuses the question and says to click Refresh.

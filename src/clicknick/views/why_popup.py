@@ -7,7 +7,9 @@ below them shows the rungs that lead to those. A contact or an instruction that 
 green, and one that does not is red. A word shows its value beside its address. An address that
 the answer does not cover has no color.
 
-The popup shows one scan. **Refresh** asks about the last scan and starts none.
+The popup shows one scan. **Refresh** asks about the last scan and starts none. If an earlier scan
+set the value, the heading names it, and **Show scan** draws the rungs as they were in that scan.
+A latched bit needs this, because its rungs can all be off by now.
 
 A double-click on a contact, a coil or an address in a box asks about that address instead, so the
 user can trace a value back to its cause. The new answer is about the same scan, also when the
@@ -127,6 +129,7 @@ class WhyPopup(tk.Toplevel):
 
     def _clear(self) -> None:
         self._canvas.delete("all")
+        self._since_btn.pack_forget()
         self._spots = []
         self._hovered = None
 
@@ -156,14 +159,24 @@ class WhyPopup(tk.Toplevel):
         self._hovered = None
         self._canvas.delete("hover")
 
-    def _on_double_click(self, event: tk.Event) -> None:
-        spot = self._spot_at(event)
-        if spot is None or self._answer is None:
+    def _trace(self, address: str, answer: WhyAnswer) -> None:
+        """Ask about *address* in the scan of *answer*. Back returns to what the popup shows."""
+        if self._answer is None:
             return
         self._trail.append(
             _Seen(self._answer, self._all_rungs, self._canvas.xview()[0], self._canvas.yview()[0])
         )
-        self._ask(spot.address, self._answer)
+        self._ask(address, answer)
+
+    def _on_double_click(self, event: tk.Event) -> None:
+        spot = self._spot_at(event)
+        if spot is not None and self._answer is not None:
+            self._trace(spot.address, self._answer)
+
+    def _show_since(self) -> None:
+        """Draw the rungs as they were in the scan that set the value."""
+        if self._answer is not None and not self._asking:
+            self._trace(self._address, replace(self._answer, scan=self._answer.since))
 
     def _go_back(self) -> None:
         """Show the answer before this one, as it was. An answer still on its way is dropped."""
@@ -180,11 +193,13 @@ class WhyPopup(tk.Toplevel):
         self._show_trail()
 
     def _show_trail(self) -> None:
-        """Name on the Back button the address that it goes back to."""
+        """Name on the Back button the address, or the scan of this one, that it goes back to."""
         text = "\N{BLACK LEFT-POINTING TRIANGLE} Back"
         if self._trail:
             answer = self._trail[-1].answer
-            text = f"{text} to {answer.address} {answer.nickname}".rstrip()
+            same = answer.address == self._address
+            place = f"scan {answer.scan}" if same else f"{answer.address} {answer.nickname}"
+            text = f"{text} to {place}".rstrip()
         self._back_btn.configure(text=text, state=tk.NORMAL if self._trail else tk.DISABLED)
 
     def _draw_rung(self, rung: WhyRung, nicknames, y: float) -> float:
@@ -214,12 +229,18 @@ class WhyPopup(tk.Toplevel):
     def _show_answer(self, answer: WhyAnswer) -> None:
         self._asking = False
         self._answer = answer
+        self._clear()
         name = f"{answer.address} {answer.nickname}".strip()
         # pyrung has no value for an address that no rung uses.
-        self._heading.configure(text=name if answer.value == "?" else f"{name} is {answer.value}")
+        heading = name if answer.value == "?" else f"{name} is {answer.value}"
+        if answer.since is not None:
+            heading = f"{heading} since scan {answer.since}"
+        self._heading.configure(text=heading)
+        if answer.since is not None and answer.rungs:
+            self._since_btn.configure(text=f"Show scan {answer.since}")
+            self._since_btn.pack(side=tk.LEFT, padx=(6, 0))
         self._scan.configure(text="" if answer.scan is None else f"scan {answer.scan}")
         canvas = self._canvas
-        self._clear()
         y: float = _PAD if answer.notes else 0
         for note in answer.notes:
             y = self._write(_PAD, y, note, "addr") + 4
@@ -401,6 +422,7 @@ class WhyPopup(tk.Toplevel):
         trace.pack(fill=tk.X)
         self._back_btn = ttk.Button(trace, command=self._go_back)
         self._back_btn.pack(side=tk.LEFT)
+        self._since_btn = ttk.Button(trace, command=self._show_since)
         self._hint = ttk.Label(trace, foreground=_MUTED)
         self._hint.pack(side=tk.RIGHT, padx=(16, 0))
         self._show_trail()

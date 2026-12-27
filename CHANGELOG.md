@@ -11,6 +11,7 @@
 ### Changed
 
 - **The Why popup shows fewer rungs at first.** It opens with only the rungs that write the address you asked about. Double-click a contact to see the rungs that write it. To see every rung that leads to the value, click **Show more rungs** below them. 0.32.0 drew them all at once.
+- **The Why popup says when a value was set.** The heading now reads, for example, **C1 Running is ON since scan 412**. Click **Show scan 412** to see the rungs as they were in that scan. Use it to find what latched a bit, or what turned a motor off. If the value has not changed since the simulation started, the popup names no scan.
 
 ## v0.32.0 (2026-12-26)
 

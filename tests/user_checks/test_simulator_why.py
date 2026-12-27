@@ -18,6 +18,7 @@ from pyrung import (
     on_delay,
     out,
     program,
+    reset,
     rung,
     subroutine,
 )
@@ -181,7 +182,7 @@ def test_a_double_click_traces_a_value_and_back_returns(make_rig, notices) -> No
     popup = rig.win._why_popup
 
     def heading() -> str:
-        return str(popup._heading.cget("text"))
+        return str(popup._heading.cget("text")).split(" since scan ")[0]
 
     def back() -> tuple[str, bool]:
         return str(popup._back_btn.cget("text")), popup._back_btn.instate(["!disabled"])
@@ -328,6 +329,52 @@ def test_why_shows_the_call_of_a_subroutine_that_did_not_run(make_rig, notices) 
     assert _titles(rig) == ["Lights, rung 1"]
 
 
+def test_why_goes_to_the_scan_that_latched_a_bit(make_rig, notices) -> None:
+    """Simulator: latch a bit, let go of the button, Why, Show scan -> the rung that set it, with power."""
+    x, _y, c, *_ = ClickBlocks()
+    start, stop, run = Bool("Start"), Bool("Stop"), Bool("Run")
+
+    @program
+    def latched():
+        with rung(start):
+            latch(run)
+        with rung(stop):
+            reset(run)
+
+    mapping = TagMap(
+        [start.map_to(x[1]), stop.map_to(x[2]), run.map_to(c[1])], include_system=False
+    )
+    rig = make_rig(latched, mapping)
+    rig.start()
+    _send(rig, "mode run", "step 3", "patch X001 true", "step", "patch X001 false", "step 20")
+
+    notices.step("Ask about C1. Neither of its rungs has power now")
+    answer = _ask(rig, "C1")
+    popup = rig.win._why_popup
+    assert answer.since is not None and answer.scan == answer.since + 20
+    assert [r.live.cells[(0, 0)] for r in answer.rungs] == [CellLive(False), CellLive(False)]
+    assert popup._heading.cget("text") == f"C1 Run is ON since scan {answer.since}"
+
+    notices.step("Click Show scan. The first rung had power then")
+    popup._since_btn.invoke()
+    rig.wait(lambda: popup._scan.cget("text") == f"scan {answer.since}", "the old scan", 10)
+    assert popup._answer.rungs[0].live.cells == {(0, 0): CellLive(True)}
+    assert popup._answer.rungs[0].live.rows == {0: True}
+    rig.settle(0.2)
+    assert not popup._since_btn.winfo_ismapped()
+
+    notices.step("Click Back, then let the PLC reset the bit and ask again")
+    popup._back_btn.invoke()
+    assert popup._scan.cget("text") == f"scan {answer.scan}"
+    _send(rig, "patch X002 true", "step", "patch X002 false", "step 5")
+    off = _ask(rig, "C1")
+    assert (off.value, off.since) == ("OFF", answer.scan + 1)
+
+    notices.step("Ask about X002. The heading names the scan, and there is no rung to go to")
+    assert _ask(rig, "X002").since is not None
+    assert not popup._since_btn.winfo_ismapped()
+
+
 def test_why_shows_text_when_click_saved_another_program(make_rig, notices) -> None:
     """Simulator: Why draws no rung of a program that the simulation does not run."""
     rig = make_rig(*_shapes_project())
@@ -419,7 +466,7 @@ def test_the_why_button_asks_about_any_address(make_rig, notices, monkeypatch) -
     rig.settle(0.3)
 
     def heading() -> str:
-        return str(popup._heading.cget("text"))
+        return str(popup._heading.cget("text")).split(" since scan ")[0]
 
     def press(*keys: str) -> None:
         for key in keys:

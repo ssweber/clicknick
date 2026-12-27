@@ -245,6 +245,23 @@ def test_the_calls_of_a_rung_that_the_scan_did_not_reach_are_direct():
     assert direct(ran=False) == [True, True, True, True, False, False]
 
 
+@pytest.mark.parametrize(
+    ("crumb", "since"),
+    [
+        ({"scan": 4, "kind": "same"}, 4),
+        ({"scan": 7, "kind": "changed"}, None),
+        ({"scan": 0, "kind": "same"}, None),
+        ({"scan": None, "kind": "same"}, None),
+        (None, None),
+    ],
+)
+def test_the_answer_names_the_earlier_scan_that_set_the_value(crumb, since):
+    """The answer is about scan 7. Scan 0 means that the history does not hold the change."""
+    effect = {"tag": "Early", "scan": 7, "from": None, "to": True, "crumb": crumb}
+    why = answer(entry(["Early"], []), effect=effect)
+    assert explain("Y001", why, None, address).since == since
+
+
 def test_every_rung_is_direct_if_none_says_that_it_writes_the_address():
     why = answer(entry(["Seen"], []), entry(["Late"], []))
     assert all(r.direct for r in explain("Y001", why, None, address).rungs)

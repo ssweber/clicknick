@@ -98,6 +98,8 @@ class WhyAnswer:
     notes: tuple[str, ...]
     rungs: tuple[WhyRung, ...]
     nicknames: Mapping[str, str] = field(default_factory=dict)
+    #: The earlier scan that set the value, or None if *scan* set it or pyrung does not know
+    since: int | None = None
     #: What the session knows about the run that *scan* belongs to. Only the session reads it.
     moment: object = None
 
@@ -458,6 +460,16 @@ def _notes(
     return tuple(notes)
 
 
+def _since(effect: Mapping[str, Any]) -> int | None:
+    """Return the scan before the one of the answer that set the asked value, or None.
+
+    pyrung names scan 0 if its history does not hold the change, such as for a value that the
+    simulation started with.
+    """
+    since = (effect.get("crumb") or {}).get("scan")
+    return since if since and effect["scan"] and since < effect["scan"] else None
+
+
 def _direct(why: Mapping[str, Any]) -> list[bool]:
     """Return, for each entry of *why*, whether it explains the value of the asked tag by itself.
 
@@ -547,4 +559,5 @@ def explain(
         notes=_notes(address, why, name, undrawn=ladder is None and bool(why["rungs"])),
         rungs=tuple(rungs),
         nicknames=nicknames,
+        since=_since(effect),
     )
