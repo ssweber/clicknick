@@ -1,4 +1,4 @@
-"""Record the Simulator + Console walkthrough for docs/tour/simulator.md.
+"""Record the Simulator walkthrough for docs/tour/simulator.md.
 
 Needs no CLICK install. The only mock is the connection to CLICK: this script
 exports a conveyor program to CLICK ladder CSVs and nicknames, generates the
@@ -14,7 +14,7 @@ sibling checkouts from `make install-dev`.
 
 Input is synthetic Tk events, so your own mouse is left alone, but the window
 takes keyboard focus and stays on top while recording. The screen is captured,
-because the completion dropdown is its own window. The pointer is drawn on
+because the Why popup is its own window. The pointer is drawn on
 afterwards. The right-click menu's popup is a lookalike, but its labels and the
 command it runs come from the app's real menu. The simulator listens on Modbus
 port 502, so close any running simulation first.
@@ -50,12 +50,15 @@ from clicknick.app import ICON_PNG_BASE64  # Also makes the process DPI-aware, a
 from clicknick.simulation_session import SimStatus, SimulationSession
 from clicknick.views import sim_palette
 from clicknick.views.simulator_window import SimulatorWindow
+from clicknick.widgets.rung_canvas import COLORS
 
 #: Draw the UI as a 125% display does. Fonts get real extra pixels, so text stays sharp.
 #: Resizing a capture would only blur it.
 UI_SCALE = 1.25
 WINDOW_SIZE = (1125, 850)
 CONSOLE_HEIGHT = 350
+#: Where the Why popup opens, in the recorded area: right of the inputs that the scene turns on.
+WHY_PLACE = (335, 85)
 CAPTURE_FPS = 15
 #: The highlight on the pointer, a big translucent dot so it reads at any gif scale.
 DOT_RADIUS = 30
@@ -227,12 +230,12 @@ def _palette_sheet(samples: list[Image.Image]) -> Image.Image:
 
 
 def _exact_palette(sheet: Image.Image, colors: int) -> Image.Image:
-    """Build a palette from the Simulator's own colors, then add the most used colors.
+    """Build a palette from the colors of the Simulator and its rungs, then add the most used.
 
     Flat UI colors stay exact this way. The padlock and LEDs cover few pixels, so choosing by use
     alone could lose them.
     """
-    named = vars(sim_palette).values()
+    named = [*vars(sim_palette).values(), *COLORS.values()]
     chosen = {
         ImageColor.getrgb(value): None
         for value in named
@@ -366,7 +369,7 @@ def write_gif(capture: Capture, path: Path, encoding: Encoding) -> None:
 
 
 def walkthrough(driver: Driver) -> Scene:
-    """Press Start and nothing happens. Ask the Console why, then how, and do it on the panel."""
+    """Press Start and nothing happens. Ask why, and fix it on the panel."""
     sim = driver.sim
     yield from driver.wait_until(lambda: sim.status is SimStatus.READY, "the simulation", 60)
     yield from driver.wait_until(lambda: sim.modbus_available, "the Modbus server", 15)
@@ -383,26 +386,30 @@ def walkthrough(driver: Driver) -> Scene:
     yield from driver.click(driver.switch_point("X001"), hold=1.2)
     yield 1.0
 
-    # Ask the Console.
-    yield from driver.click_input()
-    yield from driver.command(["why ", "Conv|"])
-    yield 4.5
-    yield from driver.command(["how ", "Conv|"])
-    yield 4.5
+    # Ask why the motor is off, then why Running is off.
+    yield from driver.ask_why(driver.output_point("Y001"), "Why is it OFF?", WHY_PLACE)
+    yield 3.0
+    yield from driver.trace_why("C1")
+    yield 4.0
 
-    # Follow the answer on the panel. Each switch writes its command to the Console.
+    # Turn on the inputs that hold Running off. Each switch writes its command to the Console.
     for address in ("X003", "X002", "X004"):
         yield from driver.click(driver.switch_point(address))
         yield 0.45
     yield from driver.click(driver.switch_point("X001"), hold=1.2)
-    yield from driver.park()
+    driver.leave_canvas()
     yield from driver.wait_until(lambda: driver.output("Y001") is True, "the motor output", 5)
-    yield 1.5
+    yield 1.0
 
-    # Ask the running output directly, from its right-click menu.
-    yield from driver.choose_from_menu(driver.output_point("Y001"), "Show simplified logic")
-    yield from driver.park()
-    yield 3.5
+    # Go back to the motor and ask again. Its rung is now green.
+    popup = driver.win._why_popup
+    yield from driver.click_button(popup._back_btn)
+    yield 0.8
+    yield from driver.click_button(popup._refresh_btn)
+    yield from driver.wait_for_why()
+    yield 3.0
+    popup.close()
+    yield 0.8
 
     # Force the motor off. The padlock shows, and the program can't change it.
     yield from driver.double_click(driver.output_point("Y001"))
@@ -509,7 +516,7 @@ def record(*, keep_workdir: bool) -> Capture:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Record the Simulator + Console gif.")
+    parser = argparse.ArgumentParser(description="Record the Simulator gif.")
     parser.add_argument("--output", type=Path, default=Path("dist/simulator-console.gif"))
     parser.add_argument("--keep-workdir", action="store_true", help="keep the mock project")
     parser.add_argument("--capture", type=Path, help="where to save the raw recording")

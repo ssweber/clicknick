@@ -31,7 +31,7 @@ Run the saved program without the PLC, and keep it current as you edit.
 
 1. Save in CLICK, then click **Simulate**. The Simulator draws your hardware from System Configuration. It reads the saved ladder files, not unsaved edits.
 2. Flip the CPU to **RUN** and work the switches, or step one scan at a time.
-3. Right-click a point to ask about it: **Why is it ON?** (or OFF) on any input or output, and on outputs **Show simplified logic** and **How (experimental)** to turn it on or off. For any other address, such as a C bit or a timer, click **Why...** on the toolbar and type its nickname or address. **Why** draws the rungs that write that address, with what passed power in green and what did not in red. Double-click a contact there to trace it further, and **Back** returns. The button below the rungs shows the other rungs that lead to them. If an earlier scan set the value, such as for a latched bit, **Show scan** draws the rungs as they were then. The other questions run in the Console, so you see the command they used.
+3. Right-click a point to ask about it: **Why is it ON?** (or OFF) on any input or output, and **Show simplified logic** on outputs. For any other address, such as a C bit or a timer, click **Why...** on the toolbar and type its nickname or address. **Why** draws the rungs that write that address, with what passed power in green and what did not in red. Double-click a contact there to trace it further, and **Back** returns. The button below the rungs shows the other rungs that lead to them. If an earlier scan set the value, such as for a latched bit, **Show scan** draws the rungs as they were then. **Show simplified logic** runs in the Console, so you see the command it used.
 4. Force a point from the same right-click menu (**Force ON** / **Force OFF**, or **Force value...** on an analog channel; **Release force** undoes it), or double-click an output to force it the other way from what it shows.
 5. Change the ladder and save in CLICK. The simulation keeps running the program it has, as a PLC does until you load a new one. The Simulator offers you the new program. Choose how to load it:
     - In RUN, **RUN Time Edit** loads the program and keeps every value, timer and force. **Stop and Write** goes through STOP and back to RUN. It keeps retentive values and forces and clears the rest.
@@ -55,10 +55,10 @@ Two to start with:
 
 ```text
 why Motor_Run
-how Motor_Run
+cause Motor_Run
 ```
 
-When the motor is off, `why Motor_Run` tells you what is holding it off. It shows the rung that drives the motor and the contacts that are not made. `how Motor_Run` searches for inputs you can set to turn the motor on. It answers with steps, such as "Set Start_PB=True", and shows what changed after each one. `how` can take a few minutes. On real programs it sometimes stops without an answer.
+When the motor is off, `why Motor_Run` tells you what is holding it off. It shows the rung that drives the motor and the contacts that are not made. `cause Motor_Run` shows what changed in the scan that last turned the motor on or off.
 
 ### Record a test
 

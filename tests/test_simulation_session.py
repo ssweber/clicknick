@@ -4910,8 +4910,8 @@ def test_pyrung_runs_a_built_program_up_to_its_marker(tmp_path, pyrung_dap, monk
     dap.console("force X002 true")
     dap.scan(2)
     assert dap.tag("C1") is True
-    # The program that pyrung runs has no rung 3, so nothing in it names C3
-    assert send_command(dap._test_session, "get C3") == (False, "Unknown tag 'C3'.")
+    # X002 is on, and rung 3 would turn C3 on
+    assert send_command(dap._test_session, "get C3") == (True, "C3 = False")
 
 
 def test_a_write_without_the_marker_clears_the_stop_notice(tmp_path, pyrung_dap, monkeypatch):

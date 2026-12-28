@@ -970,25 +970,6 @@ class DapService:
         return self._request("pyrungListLinks")
 
     # ------------------------------------------------------------------
-    # Causal analysis
-    # ------------------------------------------------------------------
-
-    def cause(self, tag: str, *, scan: int | None = None, to: Any = None) -> dict[str, Any] | None:
-        """Query a causal chain for *tag*.
-
-        Returns the response body dict or None on failure.
-        """
-        query = f"cause:{tag}"
-        if scan is not None:
-            query = f"cause:{tag}@{scan}"
-        elif to is not None:
-            query = f"cause:{tag}:{to}"
-        resp = self._send_and_wait("pyrungCausal", {"query": query})
-        if resp and resp.get("success"):
-            return resp.get("body")
-        return None
-
-    # ------------------------------------------------------------------
     # Tag queries via LiveServer console
     # ------------------------------------------------------------------
 

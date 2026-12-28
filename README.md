@@ -6,7 +6,7 @@
 
 CLICK Programming Software has no simulator. ClickNick adds one: run your saved program on your laptop, work the switches, and ask why an output did or didn't come on.
 
-![ClickNick Simulator: pressing Start does nothing, the Console's why and how queries explain it, the panel's switches start the motor, right-clicking the output shows its simplified logic, and a force stops it](https://github.com/user-attachments/assets/a1982f37-38f6-4103-a3c9-32469f0761c8)
+![ClickNick Simulator: pressing Start does nothing, the Why popup draws the rungs that hold the motor off, the panel's switches start it, and a force stops it](https://raw.githubusercontent.com/ssweber/clicknick/main/docs/assets/simulator.gif)
 
 pyrung, the engine underneath, is checked against a real CLICK, case by case: [conformance results](https://pyrung.com/pyrung/guides/conformance/) · [how it was built](https://pyrung.com/blog/click-plc-simulator/).
 
@@ -85,7 +85,6 @@ and the **Console** in a pane at the bottom (pop it out into its own window if y
 - Force points and set up machine conditions without changing the live PLC.
 - Work from saved PLC and tag data while troubleshooting.
 - Right-click a point or use the Console to ask why something happened - or why it did not.
-- Ask how to reach a state, including routes that must pass through or avoid particular conditions.
 - Connect the Data View Editor or an HMI over Modbus at `127.0.0.1:502`, like the real PLC.
 
 Interrupts, PID, and high-speed instructions are not yet supported.
@@ -117,7 +116,7 @@ ClickNick preserves a recovery snapshot before regeneration replaces generated s
 
 ## How pyrung fits in
 
-ClickNick is built on [pyrung](https://pyrung.com/pyrung/), the engine that runs your ladder as Python. That's what makes Check Program, the Console, and `why` / `how` possible, and it's what lets you run pytest, a diff, or a coding agent against the workspace. [How it fits.](https://pyrung.com/overview/)
+ClickNick is built on [pyrung](https://pyrung.com/pyrung/), the engine that runs your ladder as Python. That's what makes Check Program, the Console, and `why` possible, and it's what lets you run pytest, a diff, or a coding agent against the workspace. [How it fits.](https://pyrung.com/overview/)
 
 ## Feature details
 

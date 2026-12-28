@@ -58,7 +58,7 @@ from pyclickplc.addresses import get_addr_key, parse_address
 from ..services.link_annotation import comment_has_link, comment_with_link, when_text
 from ..services.saved_states import SavedState, is_inside, list_saved_states, prompt_for
 from ..services.sim_state import BenchLink, waiting_force_text, waiting_link_text
-from ..services.tag_names import expression_word, name_word
+from ..services.tag_names import name_word
 from ..simulation_session import SPEEDS, SWITCH_LABELS, SimStatus, format_speed
 from ..widgets.tooltip import bind_tooltip
 from . import sim_palette as P
@@ -902,13 +902,11 @@ class SimulatorWindow(tk.Toplevel):
     def _add_analysis_items(self, menu: tk.Menu, address: str, *, output: bool = False) -> None:
         """Add menu entries that ask questions about *address*.
 
-        The Why popup answers the first one. The console pane answers the others.
+        The Why popup answers the first one. The console pane answers the other one.
         """
         sim = self._simulation
         # A name that holds a space goes in quotes, so that the console reads it as one tag.
-        # `how` reads an expression, and it needs quotes on more names, such as "2ndPump".
-        name = sim.to_tag(address)
-        tag, target = name_word(name), expression_word(name)
+        tag = name_word(sim.to_tag(address))
         state = tk.NORMAL if sim.is_ready and not self._console.busy else tk.DISABLED
         value = sim.values.get(address)
         if isinstance(value, bool):
@@ -922,14 +920,6 @@ class SimulatorWindow(tk.Toplevel):
                 command=lambda: self._run_in_console(f"simplified {tag}"),
                 state=state,
             )
-            how = tk.Menu(menu, tearoff=0)
-            how.add_command(
-                label="How to turn it ON", command=lambda: self._run_in_console(f"how {target}")
-            )
-            how.add_command(
-                label="How to turn it OFF", command=lambda: self._run_in_console(f"how ~{target}")
-            )
-            menu.add_cascade(label="How (experimental)", menu=how, state=state)
         menu.add_separator()
 
     def _input_menu(self, event: tk.Event, address: str) -> None:

@@ -6,12 +6,31 @@
      Review and condense before release — entries accumulate during development and
      should be edited into shape before moving from Unreleased to a version heading. -->
 
-## Unreleased
+## v0.33.0 (2026-12-28)
+
+This release makes the Simulator's Why popup easier to read. It opens with only the rungs that write the address you asked about, and it names the scan that set the value. You can click to see the rungs as they were in that scan, for example to find what latched a bit.
+
+**How (experimental)** is gone, because it too often stopped without an answer. Read Breaking changes before you upgrade if you used it, or if your workspace has tests or recordings.
+
+### Breaking changes
+
+- **How (experimental) is gone from the Simulator.** The right-click menu of an output no longer has **How to turn it ON** and **How to turn it OFF**, and the Console no longer has `how`. On real programs, `how` could take minutes and then stop without an answer. Use **Why is it OFF?** instead. It draws the rungs that hold the output off. Double-click a red contact to trace it back to an input. Then change that input on the panel, click **Back** until the popup shows the output again, and click **Refresh**.
+- **Some tests and recordings in your workspace may need a change.** pyrung 0.29.0 removes more commands and functions, and changes some answers. [Its changelog](https://github.com/ssweber/pyrung/blob/v0.29.0/CHANGELOG.md) lists each case.
+  - The Console no longer has `how`, `effect`, `recovers` and lines such as `cause Motor:false`, which the 0.32.0 notes told you to use. A recording stops at such a line, so delete the line. `cause Motor` still works. A recording also stops at a `why` or `monitor` line with a misspelled name. Correct the name.
+  - In a test, `plc.how()`, `plc.effect()`, `plc.cause(tag, to=...)`, `plc.recovers()` and `plc.query.stranded_bits()` are gone. To check that a tag can turn on or off, set the inputs, step the PLC and read the tag.
+  - The text of `why()` changed, and `simplified()` gives another answer for some tags, or none. If a test compares them, check the new answer against your rungs and correct the test.
 
 ### Changed
 
-- **The Why popup shows fewer rungs at first.** It opens with only the rungs that write the address you asked about. Double-click a contact to see the rungs that write it. To see every rung that leads to the value, click **Show more rungs** below them. 0.32.0 drew them all at once.
-- **The Why popup says when a value was set.** The heading now reads, for example, **C1 Running is ON since scan 412**. Click **Show scan 412** to see the rungs as they were in that scan. Use it to find what latched a bit, or what turned a motor off. If the value has not changed since the simulation started, the popup names no scan.
+- **The Why popup shows fewer rungs at first.** It opens with only the rungs that write the address you asked about. Double-click a contact to see the rungs that write it. To see every rung that leads to the value, click **Show more rungs** below them. 0.32.0 drew up to 15 of them at once.
+- **The Why popup says when a value was set.** The heading now reads, for example, **C1 Running is ON since scan 412**. Click **Show scan 412** to see the rungs as they were in that scan. Use it to find what latched a bit, or what turned a motor off. The popup names no scan if the value has not changed since the simulation started, the PLC last went to RUN, or a new program was last written.
+- Updated libraries:
+  - pyrung 0.28.0 to 0.29.0. [Changelog](https://github.com/ssweber/pyrung/blob/v0.29.0/CHANGELOG.md)
+
+### Fixed
+
+- **Show simplified logic** no longer shows wrong logic for some outputs. If pyrung finds no simple form for an output, the Console says why.
+- The Console's `why`, `cause`, `get`, `monitor`, `simplified` and `run until` now accept a CLICK address, such as `why C1`. In 0.32.0, if C1 had a nickname, `why C1` always said that no rung writes it. `why` and `monitor` also refuse a misspelled name now.
 
 ## v0.32.0 (2026-12-26)
 

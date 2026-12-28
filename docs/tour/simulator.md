@@ -11,7 +11,7 @@ Click **Simulate**. ClickNick draws your CPU and modules from System Configurati
 - **It answers Modbus** at `127.0.0.1:502`, like the real PLC, so the Data View Editor or an HMI can connect.
 - **Start from the machine's state** with a data file read from the PLC. [More.](../help/index.md#plc-data-file)
 
-![ClickNick Simulator: pressing Start does nothing, the Console's why and how queries explain it, the panel's switches start the motor, right-clicking the output shows its simplified logic, and a force stops it](../assets/simulator.gif)
+![ClickNick Simulator: pressing Start does nothing, the Why popup draws the rungs that hold the motor off, the panel's switches start it, and a force stops it](../assets/simulator.gif)
 
 To find out why a point is on or off, right-click it and choose **Why is it ON?** or **Why is it OFF?**. ClickNick draws the rungs that write it. Double-click a contact to trace it further. To start from any other address, such as a timer, click **Why...** on the toolbar.
 
@@ -19,9 +19,7 @@ To find out why a point is on or off, right-click it and choose **Why is it ON?*
 
 Here a conveyor's motor stays off while you hold Start. Rung 1 sets `Running`, but the stop circuit is open, so rung 2 resets it.
 
-The **Console** pane at the bottom answers in text. `why` traces what's holding any tag on, off, or blocked.
-
-`how` is the experimental one. It searches for the inputs that reach a state you name, and it can take a few minutes. [More on the Console.](../help/index.md#the-console)
+The **Console** pane at the bottom answers in text. `why` traces what's holding any tag on, off, or blocked. [More on the Console.](../help/index.md#the-console)
 
 The Simulator, its Console, the Data View Editor and AI agents all drive the same simulated PLC. Nothing you do here touches the machine.
 

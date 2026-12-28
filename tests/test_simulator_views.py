@@ -1261,25 +1261,22 @@ def _menu_states(menu) -> dict[str, str]:
 
 
 @pytest.mark.parametrize(
-    ("tag", "words"),
+    ("tag", "word"),
     [
-        ("Motor Run", ('"Motor Run"', '"Motor Run"')),
-        ("2ndPump", ("2ndPump", '"2ndPump"')),
+        ("Motor Run", '"Motor Run"'),
+        ("2ndPump", "2ndPump"),
     ],
 )
 def test_the_analysis_menu_quotes_a_name_that_pyrung_cannot_read_bare(
-    simulator, ready, tk_root, monkeypatch, tag, words
+    simulator, ready, tk_root, monkeypatch, tag, word
 ):
     """Each entry of the menu puts the tag name in quotes when pyrung's console needs them.
 
     The console reads ``why Motor Run`` as a question about the two tags ``Motor`` and ``Run``.
-    The ``how`` line reads an expression, and pyrung's expression parser refuses a bare name
-    that starts with a digit, such as ``2ndPump``. The ``why`` and ``simplified`` lines read
-    such a name bare.
+    It reads a name that starts with a digit, such as ``2ndPump``, without quotes.
     """
     from test_simulation_session import _name
 
-    word, target = words
     _name(ready, "Y001", tag)
     win = simulator(ready)
     sent: list[str] = []
@@ -1292,12 +1289,8 @@ def test_the_analysis_menu_quotes_a_name_that_pyrung_cannot_read_bare(
     for i in range(menu.index("end") + 1):
         if menu.type(i) == "command":
             menu.invoke(i)
-        elif menu.type(i) == "cascade":
-            how = menu.nametowidget(menu.entrycget(i, "menu"))
-            for j in range(how.index("end") + 1):
-                how.invoke(j)
 
-    assert sent == [f"why {word}", f"simplified {word}", f"how {target}", f"how ~{target}"]
+    assert sent == [f"why {word}", f"simplified {word}"]
 
 
 def _why_text(popup) -> str:
@@ -1958,7 +1951,7 @@ def test_output_menu_asks_why_in_the_popup_and_then_in_the_console(simulator, re
     event = SimpleNamespace(x_root=0, y_root=0)
     menu = _popup_menu(win, monkeypatch, lambda: win._output_menu(event, "Y001"))
     labels = _labels_of(menu)
-    assert labels[:3] == ["Why?", "Show simplified logic", "How (experimental)"]
+    assert labels[:2] == ["Why?", "Show simplified logic"]
 
     win._toggle_console()  # hidden: asking shows it again
     asked = []
@@ -1977,13 +1970,12 @@ def test_output_menu_asks_why_in_the_popup_and_then_in_the_console(simulator, re
     assert str(menu.entrycget(0, "state")) == "disabled"
 
 
-def test_how_to_turn_off_negates_the_tag(simulator, ready, monkeypatch):
+def test_show_simplified_logic_asks_in_the_console(simulator, ready, monkeypatch):
     win = simulator(ready)
     event = SimpleNamespace(x_root=0, y_root=0)
     menu = _popup_menu(win, monkeypatch, lambda: win._output_menu(event, "Y001"))
-    how = menu.nametowidget(menu.entrycget(2, "menu"))
-    how.invoke(1)
-    assert ">>> how ~Y001" in _output(win._console)
+    menu.invoke("Show simplified logic")
+    assert ">>> simplified Y001" in _output(win._console)
 
 
 def test_panel_actions_echo_into_the_console(simulator, ready):

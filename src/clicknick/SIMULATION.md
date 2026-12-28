@@ -94,12 +94,12 @@ records the lines as if the user had typed them. It leaves out `continue` and `p
   in double quotes. pyrung's `quote_name` writes a name the same way. A link's enable keeps its `~` and its
   trigger outside the quotes: `~"Motor Run"` and `"Motor Run":2`. The JSON of a `mode run` line holds the bare
   name. CLICK forbids both quote characters in a nickname.
-- The Simulator's right-click menu sends `simplified`, `how` and `how ~` lines to the Console. Its **Why**
-  entry opens the Why popup, and the popup's **Ask in Console** sends the `why` line there. The
-  `why` and `simplified` lines quote a name through `name_word`. A `how` line reads an expression, and
-  pyrung's expression parser reads a bare tag name only if it starts with a letter or `_`. A bare name also
-  ends at an operator such as `&` or `(`. So the `how` lines quote a name through `expression_word`.
-  `expression_word` also quotes names such as `2ndPump` and `Fill(1)`.
+- The Simulator's right-click menu sends a `simplified` line to the Console. Its **Why** entry opens the Why
+  popup, and the popup's **Ask in Console** sends the `why` line there. Both lines quote a name through
+  `name_word`.
+- A `run until` line reads an expression. pyrung's expression parser reads a bare tag name only if it starts
+  with a letter or `_`. A bare name also ends at an operator such as `&` or `(`. So `expression_word` also
+  quotes names such as `2ndPump` and `Fill(1)`.
 - Console autocomplete (`services/console_completer.py`) writes each tag name through `expression_word` in an
   expression slot, and through `name_word` in a tag slot. If the user starts a name with a quote, autocomplete
   matches the text after the quote. The candidate that the user picks replaces the quote.
@@ -120,7 +120,7 @@ records the lines as if the user had typed them. It leaves out `continue` and `p
 - `continue`, `pause` and a single `step` go without waiting for the answer, so a refusal such as
   `Already running` shows nothing.
 - The requests that only read stay structured: `pyrungListForces`, `pyrungListLinks`, `pyrungModbusInfo`,
-  `pyrungCausal`, the tag reads, `launch` and `disconnect`.
+  the tag reads, `launch` and `disconnect`.
 
 The Console pane sends its own lines through pyrung's live socket (`pyrung.live.send_command`), not over DAP.
 pyrung's `split_commands` splits a line into its commands (`ConsolePanel._submit_command_text`), so a `;` in
@@ -210,8 +210,8 @@ CLICK's rungs, and `views/why_popup.py` draws them.
   `pack_bits(X003..X010, DS1)`, in the form that ClickNick generates, takes a patch, a force and a bench link.
 - pyrung refuses a force or a link on an address with the code `unknown` in two cases. One is a program with
   no TagMap: `Unknown tag 'X002' (address X002 is not mapped to a tag)`. The other is an SC or SD address
-  that pyrung does not model. The Console's `why` answers for any address. `simplified` and `how` answer for
-  a slot that a rung reaches, and refuse any other address that pyrung does not know.
+  that pyrung does not model. The Console's `why` answers for any address. `simplified` refuses
+  an address that no rung uses.
 - pyrung keeps a bench link or cut with an end that no rung uses in its table of waiting links, keyed by the
   feedback's address. The link does nothing, and the program's own wiring runs on the feedback. pyrung
   applies a bench link when a reload brings in rungs that use both ends. It applies a cut only when the new

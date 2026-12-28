@@ -5,8 +5,8 @@ clicknick stays in sync automatically when pyrung adds or changes commands.
 
 We read ``pyrung.live.command_grammar()`` — the published, machine-readable
 contract, which pyrung tests against its own usage strings. It states what usage
-prose cannot: which clauses are keyword-introduced (such as ``avoid``), and which
-slots take comma-separated conjuncts (``how A, B``).
+prose cannot: which clauses are keyword-introduced (such as ``until``), and which
+slots take a comma-separated list.
 """
 
 from __future__ import annotations
@@ -33,10 +33,10 @@ class SlotSpec:
     label: str = ""
     #: The slot may be given more than once.
     repeat: bool = False
-    #: What separates repeats — "," for comma-separated conjuncts (`how A, B`).
+    #: What separates repeats — "," for a comma-separated list (`A, B`).
     #: A comma is then a token boundary *inside* one slot, not the end of it.
     separator: str = " "
-    #: Literal word introducing this slot (`how X avoid Y`). Empty = positional.
+    #: Literal word introducing this slot (`run until X`). Empty = positional.
     keyword: str = ""
 
 
@@ -186,7 +186,7 @@ class ConsoleCompleter:
         if not spec.slots:
             return None
 
-        # Keyword clauses (`how X avoid Y`) are not positional: the most recent
+        # Keyword clauses (`run until X`) are not positional: the most recent
         # keyword among the typed args decides which slot we are in.
         keyworded = {s.keyword.lower(): s for s in spec.slots if s.keyword}
         if keyworded:
@@ -230,15 +230,15 @@ class ConsoleCompleter:
         tag_provider: Callable[[str], list[str]] | None,
     ) -> CompletionResult:
         if slot.kind in ("tag", "tags", "expression"):
-            # A comma-separated slot (multi-target `how A,B`, union `avoid A,B`) holds
-            # several conjuncts in one slot: only the text after the last comma is the
-            # tag being typed. Everything before it is already-committed input.
+            # A comma-separated slot (`A,B`) holds several tags in one slot: only the
+            # text after the last comma is the tag being typed. Everything before it is
+            # already-committed input.
             if slot.separator == ",":
                 comma = prefix.rfind(",")
                 if comma != -1:
                     prefix = prefix[comma + 1 :]
                     tok_start += comma + 1
-                    # `how A, B` — the space after the comma is not part of the tag.
+                    # `A, B` — the space after the comma is not part of the tag.
                     leading = len(prefix) - len(prefix.lstrip())
                     prefix = prefix[leading:]
                     tok_start += leading
@@ -294,9 +294,9 @@ class ConsoleCompleter:
         current: str,
         result: CompletionResult,
     ) -> CompletionResult:
-        """Append a command's unused clause keywords (for example, `avoid`) as candidates.
+        """Append a command's unused clause keywords (for example, `within`) as candidates.
 
-        Only at the start of a fresh token — mid-conjunct (`how A, av…`) a comma is
+        Only at the start of a fresh token — after a comma (`A, wi…`) the list is
         still open, so the user is naming a tag, not opening a clause.
         """
         if "," in current or not args:
