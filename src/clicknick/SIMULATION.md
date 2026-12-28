@@ -210,8 +210,8 @@ CLICK's rungs, and `views/why_popup.py` draws them.
   `pack_bits(X003..X010, DS1)`, in the form that ClickNick generates, takes a patch, a force and a bench link.
 - pyrung refuses a force or a link on an address with the code `unknown` in two cases. One is a program with
   no TagMap: `Unknown tag 'X002' (address X002 is not mapped to a tag)`. The other is an SC or SD address
-  that pyrung does not model. The Console's `why` answers for any address. `simplified` answers for
-  a slot that a rung reaches, and refuses any other address that pyrung does not know.
+  that pyrung does not model. The Console's `why` answers for any address. `simplified` refuses
+  an address that no rung uses.
 - pyrung keeps a bench link or cut with an end that no rung uses in its table of waiting links, keyed by the
   feedback's address. The link does nothing, and the program's own wiring runs on the feedback. pyrung
   applies a bench link when a reload brings in rungs that use both ends. It applies a cut only when the new
