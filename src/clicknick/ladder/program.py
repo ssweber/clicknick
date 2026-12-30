@@ -268,7 +268,7 @@ def _payload_addresses(payload: bytes) -> list[str]:
     """
     with recording() as found:
         listed = addresses(payload)
-    pass_on([record.message for record in found])
+    pass_on(found)
     return listed
 
 

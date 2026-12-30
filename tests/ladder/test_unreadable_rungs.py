@@ -20,6 +20,7 @@ from laddercodec import (
     LegacyEncodingWarning,
     Next,
     Program,
+    RawInstruction,
     RefusedFieldWarning,
     Rung,
     Tee,
@@ -1116,6 +1117,21 @@ def test_a_bin_load_passes_on_a_comment_that_laddercodec_cannot_read(monkeypatch
         result = prepare_bin_load(data, click_v4=True)
 
     assert result.payload == data
+
+
+def test_a_load_goes_on_when_the_addresses_of_a_cell_cannot_be_read() -> None:
+    """laddercodec then lists the other addresses, and warns about the cell."""
+    # The field count after the class name says 0xFF01, and the cell holds one field
+    blob = "Foo\0".encode("utf-16-le") + bytes.fromhex("2027000001ff050000006560ffffffff43003100")
+    unread = RawInstruction("Foo", blob + bytes(42), rows=1, sub=1)
+    rung = Rung([[Contact("X001"), *["-"] * 30]], [unread], None)
+
+    with pytest.warns(UndecodedRungWarning):
+        copied = prepare_rungs_load([rung], click_v4=True)
+    with pytest.warns(UndecodedRungWarning):
+        loaded = prepare_bin_load(copied.payload, click_v4=True)
+
+    assert copied.addresses == loaded.addresses == ["X001"]
 
 
 def test_paste_refuses_a_comment_that_laddercodec_could_not_read() -> None:

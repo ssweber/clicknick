@@ -10,7 +10,7 @@
 
 ### Fixed
 
-- **Pasted rungs keep all their addresses.** ClickNick adds a rung's addresses to the CLICK project before you paste, because CLICK drops any that the project lacks. It missed some: the step that a drum jumps to (`DS121` in `.jump(DS121)`), the last address of a text Copy (`TXT15` when `"HELLO"` goes to `TXT11`), and `SD50` and `SD60` in a Receive. This applies to Review Changes and to **Load Ladder CSV to Clipboard**.
+- **Pasted rungs keep all their addresses.** ClickNick adds a rung's addresses to the CLICK project before you paste, because CLICK drops any that the project lacks. It missed the step that a drum jumps to (`DS121` in `.jump(DS121)`) and the last address of a text Copy (`TXT15` when `"HELLO"` goes to `TXT11`). It now adds them, and `SD50` and `SD60` for a Receive. This applies to Review Changes and to **Load Ladder CSV to Clipboard**.
 
 ## v0.33.0 (2026-12-28)
 
