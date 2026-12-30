@@ -7,6 +7,9 @@ The tests live in `tests/`, with `tests/ladder/`. pytest's `testpaths` lists `sr
 
 A test never writes to the real `%LOCALAPPDATA%\ClickNick`. `conftest.py` points `LOCALAPPDATA` at a temp folder for every test, and a session guard fails the run if a file in the real folder changes.
 
+A test file that runs real pyrung uses the `tk_garbage_collected` fixture in `conftest.py`. Without it, Python can
+collect a Tk variable on DapService's reader thread, and a request to pyrung can then time out.
+
 ## Core data tests
 
 - `test_address_store.py` covers edit sessions, undo and redo, dirty state, no-op edits, base and overlay

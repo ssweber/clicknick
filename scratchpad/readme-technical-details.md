@@ -43,7 +43,3 @@ The Address Editor provides controls to create and manage visual blocks. Power u
 Colors may use hex values or these names: Red, Pink, Purple, Deep Purple, Indigo, Blue, Light Blue, Cyan, Teal, Green, Light Green, Lime, Yellow, Amber, Orange, Deep Orange, Brown, and Blue Grey.
 
 For example, use `<Alm Bits bg="Red">` at the start of a range and `</Alm Bits>` at the end.
-
-## Related material
-
-The expanded AI and coding-agent workflow is preserved in `scratchpad/agent-workflow.md`.
