@@ -1639,15 +1639,18 @@ def test_a_cut_row_pastes_elsewhere_with_its_new_value(editor, dialogs, tk_root)
     assert dialogs.errors == []
 
 
-def test_a_value_typed_into_a_read_only_row_shows_no_warning(editor, dialogs, tk_root):
+def test_a_value_typed_into_a_read_only_row_shows_no_warning(editor, dialogs, tk_root, monkeypatch):
     panel = _connected_panel(editor, dialogs, tk_root, ["SC1"])
 
     panel.sheet.select_cell(0, COL_NEW_VALUE)
     panel.sheet.open_cell()
     panel.sheet.set_text_editor_value("1")
-    panel.sheet.MT.close_text_editor(SimpleNamespace(keysym="Return", state=0))
+    table = panel.sheet.MT
+    monkeypatch.setattr(table, "focus_get", lambda: table.text_editor.tktext)
+    table.close_text_editor(SimpleNamespace(keysym="Return", state=0))
     tk_root.update()
 
+    assert not table.text_editor.open
     assert _values(panel, 1) == [("SC1", None)]
     assert dialogs.errors == []
 
