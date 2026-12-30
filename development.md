@@ -368,3 +368,11 @@ The smoke never connects to a PLC. It keeps away from your own ClickNick:
 
 `make smoke` is not part of `make test` or CI. `tests/test_click_smoke.py` tests the smoke with a
 fake runner.
+
+`devtools/click_user_checks.py` walks user checks that need ClickNick's windows and a real CLICK:
+unsaved edits when CLICK changes its project, and the Ctrl+C check of Review Changes. Run it with
+`uv run --no-sync python devtools\click_user_checks.py`. `--only NAME` picks a check, and `--help`
+lists them. Each check gets a CLICK of its own from the runner. ClickNick's windows show on your
+desktop, and the checks use the clipboard, so leave both alone while it runs. Close CLICK first.
+The script never connects to a PLC, and ClickNick's settings and workspaces go into `--out`. It
+is not part of `make user-checks`, `make test` or CI.

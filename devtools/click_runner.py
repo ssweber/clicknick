@@ -3954,17 +3954,26 @@ class Run:
         self.ladder_key("HOME", keys)
         self.log(f"showing {name}")
 
-    def ladder_key(self, name: str, keys: list[str], *, ctrl: bool = False) -> Cell:
+    def ladder_key(
+        self, name: str, keys: list[str], *, ctrl: bool = False, shift: bool = False
+    ) -> Cell:
         """Send the key *name* to the ladder view that CLICK shows, and return the cursor after it.
 
-        With *ctrl*, CLICK reads Ctrl as held down (``Desktop.send_ctrl_key``). *keys* gets
-        the key's name. A box that the key opens stops the run, and the abort dump shows it.
+        With *ctrl*, CLICK reads Ctrl as held down (``Desktop.send_ctrl_key``). With *shift*,
+        it reads Shift as held down (``Desktop.send_shift_key``). Give one of them at most.
+        *keys* gets the key's name. A box that the key opens stops the run, and the abort dump
+        shows it.
         """
         assert self.main is not None
+        assert not (ctrl and shift)
         view = self.desktop.ladder_view(self.main)
-        key = ("ctrl+" if ctrl else "") + name
+        key = ("ctrl+" if ctrl else "shift+" if shift else "") + name
         keys.append(key)
-        send = self.desktop.send_ctrl_key if ctrl else self.desktop.send_key
+        send = self.desktop.send_key
+        if ctrl:
+            send = self.desktop.send_ctrl_key
+        elif shift:
+            send = self.desktop.send_shift_key
         if not send(view, _VIRTUAL_KEYS[name]):
             # The key may have opened a box. The wait then stops at it
             self.wait(f"the main window alone after {key}", [], self.only_main)

@@ -2124,6 +2124,9 @@ class FakeClick(cd.Desktop):
     def send_ctrl_key(self, hwnd: int, vk: int) -> bool:
         raise AssertionError("only DrawClick draws wires")
 
+    def send_shift_key(self, hwnd: int, vk: int) -> bool:
+        raise AssertionError("no mode of the runner selects rungs with Shift")
+
     def post_key(self, hwnd: int, vk: int) -> None:
         self._message("WM_KEYDOWN")
         window = self.wins[hwnd]
@@ -7864,7 +7867,7 @@ def test_commands_outside_the_allowlist_are_refused(
         target.command(1, command_id)
 
 
-def test_the_allowlist_is_the_thirty_five_commands():
+def test_the_allowlist_is_the_thirty_six_commands():
     assert cd.ALLOWED_COMMANDS == {
         0xE125: "Paste",
         0xE122: "Copy",
@@ -7903,6 +7906,7 @@ def test_the_allowlist_is_the_thirty_five_commands():
         50050: "Call...",
         50051: "Return",
         50054: "End",
+        32924: "Import Data View",
     }
     # Nothing that reads a project from the PLC or writes anything into it
     assert not {32852, 32853, 32854} & set(cd.ALLOWED_COMMANDS)
@@ -9009,12 +9013,17 @@ def test_the_ladder_view_needs_an_active_mdi_child(monkeypatch):
 
 
 @pytest.mark.parametrize("fails", [None, "set", "restore"])
-def test_send_ctrl_key_raises_when_the_key_state_does_not_change(monkeypatch, fails):
-    # A Ctrl+Down and a plain Down end on the same cell. So the cursor check cannot see
-    # a Ctrl that never went down, or one that stayed down.
+@pytest.mark.parametrize("held", ["ctrl", "shift"])
+def test_a_key_with_ctrl_or_shift_raises_when_the_key_state_does_not_change(
+    monkeypatch, held, fails
+):
+    # Ctrl+Down, Shift+Down and a plain Down end on the same cell. So the cursor check cannot
+    # see a Ctrl or a Shift that never went down, or one that stayed down.
     from types import SimpleNamespace
 
     target = cd.Win32Desktop()
+    send = {"ctrl": target.send_ctrl_key, "shift": target.send_shift_key}[held]
+    keys = {"ctrl": cd.VK_CONTROL, "shift": cd.VK_SHIFT}
     calls: list[str] = []
     answers = iter([fails != "set", fails != "restore"])
 
@@ -9023,7 +9032,9 @@ def test_send_ctrl_key_raises_when_the_key_state_does_not_change(monkeypatch, fa
         return True
 
     def set_state(state: Any) -> bool:
-        calls.append("ctrl down" if state[cd.VK_CONTROL] & 0x80 else "ctrl up")
+        down = [name for name, vk in keys.items() if state[vk] & 0x80]
+        assert down in ([], [held])
+        calls.append("down" if down else "up")
         return next(answers)
 
     def send_key(hwnd: int, vk: int) -> bool:
@@ -9039,11 +9050,11 @@ def test_send_ctrl_key_raises_when_the_key_state_does_not_change(monkeypatch, fa
     monkeypatch.setattr(target, "_user32", fake)
     monkeypatch.setattr(target, "send_key", send_key)
     if fails is None:
-        assert target.send_ctrl_key(5, DOWN) is True
+        assert send(5, DOWN) is True
     else:
         with pytest.raises(OSError):
-            target.send_ctrl_key(5, DOWN)
+            send(5, DOWN)
     if fails == "set":
-        assert calls == ["attach True", "ctrl down", "attach False"]
+        assert calls == ["attach True", "down", "attach False"]
     else:
-        assert calls == ["attach True", "ctrl down", "key", "ctrl up", "attach False"]
+        assert calls == ["attach True", "down", "key", "up", "attach False"]
