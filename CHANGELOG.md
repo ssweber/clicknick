@@ -6,7 +6,9 @@
      Review and condense before release — entries accumulate during development and
      should be edited into shape before moving from Unreleased to a version heading. -->
 
-## Unreleased
+## v0.33.1 (2026-12-30)
+
+This patch release has three fixes. Upgrade if you paste rungs from ClickNick into CLICK, use the Simulator with more than one workspace, or paste rows into a Data View.
 
 ### Fixed
 
