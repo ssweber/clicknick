@@ -2556,6 +2556,29 @@ def test_another_workspace_keeps_its_settings_when_the_current_folder_is_gone(re
     assert load_state(second / "simulator.toml").switches == {"X002": True}
 
 
+@pytest.mark.parametrize("fails", ["is_file", "read_bytes"])
+def test_a_folder_that_cannot_be_read_does_not_count_as_moved(ready, tmp_path, monkeypatch, fails):
+    first, second = _paired_folder(tmp_path), _paired_folder(tmp_path, "second")
+    save_state(second / "simulator.toml", SimulatorState(switches={"X002": True}))
+    ready.sim.set_state_location("Line1", first)
+    shutil.rmtree(first)
+    ready.sim.toggle_switch("X001")
+    broken = first / ".clicknick.toml" if fails == "is_file" else second / "simulator.toml"
+    real = getattr(Path, fails)
+
+    def refuse(path: Path, *args, **kwargs):
+        if path == broken:
+            raise PermissionError("access denied")
+        return real(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, fails, refuse)
+        ready.sim.set_state_location("Line1", second)
+    ready.scheduler.fire(SAVE_DELAY_MS)
+
+    assert load_state(second / "simulator.toml").switches == {"X002": True}
+
+
 def test_a_failed_save_is_tried_again_before_a_switch(ready, tmp_path, monkeypatch):
     first, second = _paired_folder(tmp_path), _paired_folder(tmp_path, "second")
     ready.sim.set_state_location("Line1", first)

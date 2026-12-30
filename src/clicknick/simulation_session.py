@@ -586,10 +586,13 @@ def _mtime(path: Path | None) -> float | None:
 
 
 def _file_bytes(path: Path) -> bytes | None:
+    """Return what *path* holds, None if there is no file, or no bytes if it cannot be read."""
     try:
         return path.read_bytes()
-    except OSError:
+    except FileNotFoundError:
         return None
+    except OSError:
+        return b""
 
 
 class SimulationSession:
@@ -4101,9 +4104,13 @@ class SimulationSession:
         old = self._settings_workspace()
         if not self._unsaved or old is None or workspace_dir is None:
             return False
-        if (old / SIDECAR_NAME).is_file():
+        try:
+            if (old / SIDECAR_NAME).is_file():
+                return False
+        except OSError:  # The old folder's network share is gone, for example
             return False
-        return _file_bytes(workspace_state_path(workspace_dir)) == self._saved_settings
+        held = _file_bytes(workspace_state_path(workspace_dir))
+        return held != b"" and held == self._saved_settings
 
     def set_state_location(
         self, plc_name: str, workspace_dir: Path | None, *, moved: bool = False
