@@ -433,7 +433,9 @@ class ConnectionSession:
         if self.analysis is not None:
             self.analysis.relocate(old.workspace_path, config.workspace_path)
         if self.simulation is not None:
-            self.simulation.set_state_location(self._simulation_key(), self.workspace_dir)
+            self.simulation.set_state_location(
+                self._simulation_key(), self.workspace_dir, moved=True
+            )
 
     def save_simulator_settings(self) -> None:
         """Write the simulator settings that wait to be saved, to the workspace that holds them."""

@@ -577,6 +577,10 @@ pyrung cannot write some of that state, such as a counter's last input.
   and the file's modified time when the session last read it (`plc_data_mtime`). It names a file in the
   workspace relative to it, and any other file by its absolute path. The settings in `%LOCALAPPDATA%` do not
   record a PLC data file.
+- When the project switches to another workspace, the session loads the settings of that workspace, or starts with
+  none if it has none. It keeps the settings in memory only when they move: from `%LOCALAPPDATA%` into a workspace
+  that has none, or with the folder of the workspace. Move or Rename... says so (`moved=True`). If the user moved
+  the folder in File Explorer, `_is_moved_workspace` tells, so a change that could not be saved is not lost.
 - When the session reads the settings, it starts from that file. If the file's time is the one in the
   settings, the next start leaves the switches as the user left them. If CLICK wrote the file again while
   ClickNick was closed, the next start sets the switches from it, as a change seen by the watch does.

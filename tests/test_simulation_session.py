@@ -2442,6 +2442,161 @@ def test_workspace_settings_win_over_app_data(ready, tmp_path):
     assert "already had simulator settings" in (ready.sim.notice or "")
 
 
+def test_switching_workspace_loads_its_settings_and_leaves_the_other_file(ready, tmp_path):
+    first, data = _workspace_with_data(tmp_path)
+    second = _paired_folder(tmp_path, "second")
+    save_state(second / "simulator.toml", SimulatorState(switches={"X002": True}))
+    ready.sim.set_state_location("Line1", first)
+    ready.sim.set_plc_data_path(data)
+    ready.sim.toggle_switch("X001")
+    ready.sim.force("Y001", True)
+
+    ready.sim.set_state_location("Line1", second)  # The change above is not saved yet.
+
+    assert ready.sim.switch_on("X002")
+    assert not ready.sim.switch_on("X001")
+    assert ready.sim.plc_data_path is None
+    assert ready.sim.notice is None, "it named the PLC data file of the first workspace"
+    ready.sim.toggle_switch("X003")
+    ready.scheduler.fire(SAVE_DELAY_MS)
+    saved = load_state(second / "simulator.toml")
+    assert saved.switches == {"X002": True, "X003": True}
+    assert (saved.forces, saved.plc_data) == ({}, None)
+    kept = load_state(first / "simulator.toml")
+    assert (kept.switches, kept.forces) == ({"X001": True}, {"Y001": True})
+    assert kept.plc_data == "tests/data/2026-12-09-bug-infeed.csv"
+
+
+def test_switching_to_a_workspace_with_no_settings_starts_with_none(ready, tmp_path):
+    first, second = _paired_folder(tmp_path), _paired_folder(tmp_path, "second")
+    ready.sim.set_state_location("Line1", first)
+    ready.sim.toggle_switch("X001")
+
+    ready.sim.set_state_location("Line1", second)
+
+    assert not ready.sim.switch_on("X001")
+    assert load_state(first / "simulator.toml").switches == {"X001": True}
+    assert not (second / "simulator.toml").exists()
+
+
+def test_a_workspace_keeps_its_settings_when_app_data_holds_none(ready, tmp_path):
+    workspace = _paired_folder(tmp_path)
+    save_state(workspace / "simulator.toml", SimulatorState(switches={"X002": True}))
+    ready.sim.set_state_location("Line1", None)  # Nothing changed, so there is no file here.
+
+    ready.sim.set_state_location("Line1", workspace)
+
+    assert ready.sim.switch_on("X002")
+
+
+def test_a_moved_workspace_keeps_the_settings_in_memory(ready, tmp_path):
+    workspace = _paired_folder(tmp_path)
+    ready.sim.set_state_location("Line1", workspace)
+    ready.sim.force("Y001", True)
+    ready.scheduler.fire(SAVE_DELAY_MS)
+    moved = workspace.rename(tmp_path / "moved")
+
+    ready.sim.set_state_location("Line1", moved, moved=True)
+
+    assert ready.sim.state_path == moved / "simulator.toml"
+    assert ready.sim.forces == {"Y001": True}
+    assert ready.sim.restored_forces == 0, "the banner about restored forces stays away"
+
+
+def test_a_moved_workspace_keeps_its_plc_data_file(ready, tmp_path):
+    workspace, data = _workspace_with_data(tmp_path)
+    ready.sim.set_state_location("Line1", workspace)
+    ready.sim.set_plc_data_path(data)
+    ready.scheduler.fire(SAVE_DELAY_MS)
+    moved = workspace.rename(tmp_path / "moved")
+
+    ready.sim.set_state_location("Line1", moved, moved=True)
+
+    assert ready.sim.plc_data_path == moved / "tests" / "data" / data.name
+    ready.sim.toggle_switch("X001")
+    ready.scheduler.fire(SAVE_DELAY_MS)
+    assert load_state(moved / "simulator.toml").plc_data == f"tests/data/{data.name}"
+
+
+@pytest.mark.parametrize("saved_before", [True, False])
+@pytest.mark.parametrize("save_failed", [True, False])
+def test_a_change_made_after_the_user_moved_the_folder_is_kept(
+    ready, tmp_path, saved_before, save_failed
+):
+    """The error says to pick the folder at its new place, so the pick must not lose the change."""
+    workspace = _paired_folder(tmp_path)
+    ready.sim.set_state_location("Line1", workspace)
+    if saved_before:
+        ready.sim.toggle_switch("X001")
+        ready.scheduler.fire(SAVE_DELAY_MS)
+    moved = workspace.rename(tmp_path / "moved")  # In File Explorer
+    ready.sim.toggle_switch("X002")
+    if save_failed:
+        ready.scheduler.fire(SAVE_DELAY_MS)
+        assert "Could not save simulator settings" in ready.messages("error")
+
+    ready.sim.set_state_location("Line1", moved)  # Find Existing...
+    ready.scheduler.fire(SAVE_DELAY_MS)
+
+    expected = {"X001": True, "X002": True} if saved_before else {"X002": True}
+    assert load_state(moved / "simulator.toml").switches == expected
+    assert not workspace.exists()
+
+
+def test_another_workspace_keeps_its_settings_when_the_current_folder_is_gone(ready, tmp_path):
+    first, second = _paired_folder(tmp_path), _paired_folder(tmp_path, "second")
+    save_state(second / "simulator.toml", SimulatorState(switches={"X002": True}))
+    ready.sim.set_state_location("Line1", first)
+    shutil.rmtree(first)
+    ready.sim.toggle_switch("X001")
+
+    ready.sim.set_state_location("Line1", second)
+    ready.scheduler.fire(SAVE_DELAY_MS)
+
+    assert load_state(second / "simulator.toml").switches == {"X002": True}
+
+
+@pytest.mark.parametrize("fails", ["is_file", "read_bytes"])
+def test_a_folder_that_cannot_be_read_does_not_count_as_moved(ready, tmp_path, monkeypatch, fails):
+    first, second = _paired_folder(tmp_path), _paired_folder(tmp_path, "second")
+    save_state(second / "simulator.toml", SimulatorState(switches={"X002": True}))
+    ready.sim.set_state_location("Line1", first)
+    shutil.rmtree(first)
+    ready.sim.toggle_switch("X001")
+    broken = first / ".clicknick.toml" if fails == "is_file" else second / "simulator.toml"
+    real = getattr(Path, fails)
+
+    def refuse(path: Path, *args, **kwargs):
+        if path == broken:
+            raise PermissionError("access denied")
+        return real(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, fails, refuse)
+        ready.sim.set_state_location("Line1", second)
+    ready.scheduler.fire(SAVE_DELAY_MS)
+
+    assert load_state(second / "simulator.toml").switches == {"X002": True}
+
+
+def test_a_failed_save_is_tried_again_before_a_switch(ready, tmp_path, monkeypatch):
+    first, second = _paired_folder(tmp_path), _paired_folder(tmp_path, "second")
+    ready.sim.set_state_location("Line1", first)
+    ready.sim.toggle_switch("X001")
+
+    def locked(*_args, **_kwargs) -> None:
+        raise PermissionError("another program has the file open")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("clicknick.simulation_session.save_state", locked)
+        ready.scheduler.fire(SAVE_DELAY_MS)
+    assert not (first / "simulator.toml").exists()
+
+    ready.sim.set_state_location("Line1", second)
+
+    assert load_state(first / "simulator.toml").switches == {"X001": True}
+
+
 def test_run_hint_is_remembered(ready, tmp_path):
     ready.sim.set_state_location("Line1", None)
     ready.open()
@@ -2451,9 +2606,9 @@ def test_run_hint_is_remembered(ready, tmp_path):
     assert load_state(tmp_path / "app" / "Line1.toml").run_hint_seen
 
 
-def _paired_folder(tmp_path: Path) -> Path:
+def _paired_folder(tmp_path: Path, name: str = "ws") -> Path:
     """Return a workspace folder, with the .clicknick.toml that makes it one."""
-    workspace = tmp_path / "ws"
+    workspace = tmp_path / name
     workspace.mkdir(exist_ok=True)
     (workspace / ".clicknick.toml").write_text("", encoding="utf-8")
     return workspace

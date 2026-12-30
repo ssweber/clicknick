@@ -51,6 +51,7 @@ from .services.physical_response import (
     response_tokens,
 )
 from .services.program_carry import CarryPlan, address_of, plan_carry
+from .services.project_workspace import SIDECAR_NAME
 from .services.recordings import free_recording_path
 from .services.sim_hardware import (
     MODULE_STATUS_PREFIX,
@@ -64,7 +65,6 @@ from .services.sim_state import (
     BenchLink,
     RestoreResult,
     SimulatorState,
-    StateFile,
     adopt_snapshot,
     app_data_dir,
     load_state,
@@ -585,6 +585,16 @@ def _mtime(path: Path | None) -> float | None:
         return None
 
 
+def _file_bytes(path: Path) -> bytes | None:
+    """Return what *path* holds, None if there is no file, or no bytes if it cannot be read."""
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return b""
+
+
 class SimulationSession:
     """One simulated PLC, shared by the Simulator, its console and the Dataview."""
 
@@ -728,6 +738,10 @@ class SimulationSession:
         self._state = SimulatorState()
         self._state_path: Path | None = None
         self._save_after_id: Any | None = None
+        # True from a change until a save of it succeeds
+        self._unsaved = False
+        # What the settings file held at the last load or save, or None if there was no file
+        self._saved_settings: bytes | None = None
         self._restore_pending = False
         self._restored_forces = 0
         self._notice: str | None = None
@@ -1496,10 +1510,14 @@ class SimulationSession:
             save_state(path, state, workspace=self._settings_workspace())
         except OSError as exc:
             self._message(f"Could not save simulator settings to {path}: {exc}", "error")
+            return
+        self._unsaved = False
+        self._saved_settings = _file_bytes(path)
 
     def _schedule_save(self) -> None:
         if self._state_path is None or self._closed:
             return
+        self._unsaved = True
         self._cancel(self._save_after_id)
         self._save_after_id = self._scheduler.after(SAVE_DELAY_MS, self._save_now)
 
@@ -1953,7 +1971,8 @@ class SimulationSession:
             dap.terminate()
 
     def _flush_save(self) -> None:
-        if self._save_after_id is not None:
+        """Write a change that waits to be saved, or whose save failed."""
+        if self._unsaved:
             self._cancel(self._save_after_id)
             self._save_now()
 
@@ -4075,25 +4094,50 @@ class SimulationSession:
         if changed:
             self._emit("layout")
 
-    def set_state_location(self, plc_name: str, workspace_dir: Path | None) -> None:
-        """Load the remembered settings, moving them into a newly paired workspace."""
-        self._flush_save()
+    def _is_moved_workspace(self, workspace_dir: Path | None) -> bool:
+        """Return True if *workspace_dir* is the current workspace, moved outside ClickNick.
+
+        Only a workspace with a change that could not be saved needs this. Its old folder is
+        gone, and the settings file in *workspace_dir* is the one that ClickNick read or wrote
+        last.
+        """
+        old = self._settings_workspace()
+        if not self._unsaved or old is None or workspace_dir is None:
+            return False
+        try:
+            if (old / SIDECAR_NAME).is_file():
+                return False
+        except OSError:  # The old folder's network share is gone, for example
+            return False
+        held = _file_bytes(workspace_state_path(workspace_dir))
+        return held != b"" and held == self._saved_settings
+
+    def set_state_location(
+        self, plc_name: str, workspace_dir: Path | None, *, moved: bool = False
+    ) -> None:
+        """Load the settings of *workspace_dir*, or take these ones into a new workspace.
+
+        A workspace that has settings keeps them. Another workspace with none starts with none.
+        If *moved* is True, the folder of the current workspace moved, and its settings with it.
+        """
+        moved = moved or self._is_moved_workspace(workspace_dir)
+        if not moved:
+            self._flush_save()
         try:
             state_file = settle_state_file(
                 plc_name, workspace_dir, app_data_root=self._app_data_root
             )
         except OSError as exc:
             self._message(f"Could not move simulator settings: {exc}", "error")
-            state_file = StateFile(
-                settle_state_file(plc_name, None, app_data_root=self._app_data_root).path
-            )
+            state_file = settle_state_file(plc_name, None, app_data_root=self._app_data_root)
         if state_file.path == self._state_path:
             return
         first_load = self._state_path is None
+        previous = self._settings_workspace()
         self._state_path = state_file.path
-        # Read the file on the first load, or when the workspace had its own settings file.
-        # Otherwise the file only moved, and the settings in memory are already right.
-        if first_load or state_file.notice is not None:
+        between_workspaces = previous is not None and self._settings_workspace() is not None
+        # Without a load, the next change would write the settings in memory over the ones here.
+        if first_load or (not moved and (state_file.held_settings or between_workspaces)):
             try:
                 loaded = load_state(state_file.path)
             except (OSError, ValueError) as exc:
@@ -4117,12 +4161,23 @@ class SimulationSession:
                 )
             loaded = replace(loaded, unread_links=(), unread_forces=())
             self._state = loaded
+            if not first_load:
+                self._plc_data_path = self._plc_data_mtime = None
+                self._plc_data_missing = self._plc_data_warning = None
+                self._notice, self._notices = None, self._notices + 1
+            self._unsaved = False
+            self._saved_settings = _file_bytes(state_file.path)
             self._restore_plc_data(loaded)
             self._restore_pending = True
             self._restored_forces = len(loaded.forces)
             self._restored_links = len(loaded.links)
             self._restore_when_known()
             self._emit("desired")
+        else:
+            if moved and workspace_dir is not None and self._state.plc_data is not None:
+                self._plc_data_path = plc_data_path(self._state.plc_data, workspace_dir)
+            if self._unsaved:
+                self._schedule_save()
         self._remember_plc_data()
         if state_file.notice:
             self._set_notice(state_file.notice)

@@ -11,6 +11,7 @@
 ### Fixed
 
 - **Pasted rungs keep all their addresses.** ClickNick adds a rung's addresses to the CLICK project before you paste, because CLICK drops any that the project lacks. It missed the step that a drum jumps to (`DS121` in `.jump(DS121)`) and the last address of a text Copy (`TXT15` when `"HELLO"` goes to `TXT11`). It now adds them, and `SD50` and `SD60` for a Receive. This applies to Review Changes and to **Load Ladder CSV to Clipboard**.
+- **Each workspace keeps its own Simulator settings.** When you switched to another workspace, the Simulator kept the switches, forces and bench links of the one you left. The next change wrote them over the settings that the other workspace had saved. The Simulator now loads the settings of the workspace that you switch to.
 
 ## v0.33.0 (2026-12-28)
 
