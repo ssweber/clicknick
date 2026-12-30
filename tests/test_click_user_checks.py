@@ -426,6 +426,7 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bench:
     patch(click_temp, "temp_root", lambda: bench.click.temp_root)
 
     patch(mdb_shared, "get_database_backend", lambda: "odbc")
+    patch(mdb_shared, "has_access_driver", lambda: True)
     for module in (mdb_operations, data_source):
         patch(module, "MdbConnection", Database)
         patch(module, "load_all_addresses", Database.rows)
