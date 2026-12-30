@@ -4,7 +4,7 @@ These notes cover Review Changes (`views/review_changes_window.py`) and the serv
 (`services/rung_diff.py`, `services/click_snapshot.py`, `services/nickname_staging.py`). They also cover the
 strip on CLICK's ladder grid (`views/click_strip.py`, `services/review_strip.py`,
 `detection/ladder_grid.py`). Views are passive
-(rule 4 in the root `AGENTS.md`). The notes for the other windows in this folder are elsewhere. The table at
+(rule 4 in the root `AGENTS.md`). The notes for the other windows in `views/` are elsewhere. The table at
 the end of the root `AGENTS.md` names the file for each one.
 
 ## Rule
