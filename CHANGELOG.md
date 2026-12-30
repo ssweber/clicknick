@@ -6,6 +6,12 @@
      Review and condense before release — entries accumulate during development and
      should be edited into shape before moving from Unreleased to a version heading. -->
 
+## Unreleased
+
+### Fixed
+
+- **Pasted rungs keep all their addresses.** ClickNick adds a rung's addresses to the CLICK project before you paste, because CLICK drops any that the project lacks. It missed the step that a drum jumps to (`DS121` in `.jump(DS121)`) and the last address of a text Copy (`TXT15` when `"HELLO"` goes to `TXT11`). It now adds them, and `SD50` and `SD60` for a Receive. This applies to Review Changes and to **Load Ladder CSV to Clipboard**.
+
 ## v0.33.0 (2026-12-28)
 
 This release makes the Simulator's Why popup easier to read. It opens with only the rungs that write the address you asked about, and it names the scan that set the value. You can click to see the rungs as they were in that scan, for example to find what latched a bit.

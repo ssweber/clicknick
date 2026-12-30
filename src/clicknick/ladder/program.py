@@ -19,26 +19,21 @@ from typing import TYPE_CHECKING, Literal
 from laddercodec import (
     CSV_HEADER,
     Call,
-    Coil,
-    CompareContact,
-    ConditionToken,
-    Contact,
     CsvWriteError,
     EncodeError,
     ForLoop,
-    InstructionToken,
     Next,
     Program,
     Project,
     RawInstruction,
     Rung,
     Tee,
-    Timer,
     Undecoded,
     UndecodedRungWarning,
     UndecodedStop,
     UnknownCondition,
     UnknownInstruction,
+    addresses,
     csv_rows,
     decode,
     decode_program,
@@ -50,7 +45,6 @@ from laddercodec import (
     write_bundle,
     write_csv,
 )
-from pyclickplc.addresses import format_address_display, get_addr_key, parse_address
 
 from ..utils.click_temp import scr_files
 from ..utils.mdb_operations import ensure_addresses_exist
@@ -71,10 +65,6 @@ if TYPE_CHECKING:
 # Constants
 # ---------------------------------------------------------------------------
 
-ADDRESS_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z]{1,3}\d{1,5})(?![A-Za-z0-9_])")
-ADDRESS_RANGE_RE = re.compile(
-    r"(?<![A-Za-z0-9_])([A-Za-z]{1,3}\d{1,5})\s*\.\.\s*([A-Za-z]{1,3}\d{1,5})(?![A-Za-z0-9_])"
-)
 _WINDOWS_UNSAFE_FILENAME_RE = re.compile(r'[<>:"/\\|?*]')
 # The marker field of a ladder CSV row that starts a rung: R, or R and its number
 _RUNG_MARKER_RE = re.compile(r"R[0-9]*")
@@ -266,103 +256,32 @@ def check_click_version(rungs: list[Rung], *, click_v4: bool, first_rung: int = 
 
 
 # ---------------------------------------------------------------------------
-# Address extraction
+# Addresses to add before a paste
 # ---------------------------------------------------------------------------
 
 
-def _extract_operand_candidates(token: ConditionToken | InstructionToken) -> list[str]:
-    def _append(value: str | None, *, address_only: bool = False) -> None:
-        if not value:
-            return
-        candidate = value.strip().upper()
-        if not candidate:
-            return
-        if address_only and not ADDRESS_TOKEN_RE.fullmatch(candidate):
-            return
-        out.append(candidate)
+def _payload_addresses(payload: bytes) -> list[str]:
+    """Return every address that CLICK's database must hold before *payload* is pasted.
 
-    out: list[str] = []
-
-    if isinstance(token, Tee):  # A contact with a wire down from its cell
-        token = token.contact
-    if isinstance(token, Undecoded):
-        # The marker's text is laddercodec's reason. The reason may name an address that no
-        # instruction reads.
-        return out
-    if isinstance(token, Contact):
-        _append(token.operand)
-        return out
-    if isinstance(token, Coil):
-        _append(token.operand)
-        _append(token.range_end)
-        return out
-    if isinstance(token, CompareContact):
-        _append(token.left)
-        _append(token.right)
-        return out
-    if isinstance(token, Timer):
-        _append(token.done)
-        _append(token.accumulator)
-        _append(token.preset, address_only=True)
-        return out
-
-    if isinstance(token, str):
-        text = token.strip().upper()
-    elif hasattr(token, "to_csv"):
-        text = token.to_csv().upper()
-    else:
-        return []
-    if not text:
-        return []
-    for match in ADDRESS_RANGE_RE.finditer(text):
-        _append(match.group(1))
-        _append(match.group(2))
-    for match in ADDRESS_TOKEN_RE.finditer(text):
-        _append(match.group(1))
-    return list(dict.fromkeys(out))
-
-
-def extract_addresses_from_rungs(rungs: list[Rung]) -> list[str]:
-    """Parse operand addresses from already-parsed rung objects."""
-    seen_keys: set[int] = set()
-    parsed: list[str] = []
-    for rung in rungs:
-        for conditions, af in zip(rung.conditions, rung.instructions, strict=True):
-            for token in [*conditions, af]:
-                for candidate in _extract_operand_candidates(token):
-                    try:
-                        memory_type, address = parse_address(candidate)
-                    except ValueError:
-                        continue
-                    addr_key = get_addr_key(memory_type, address)
-                    if addr_key in seen_keys:
-                        continue
-                    seen_keys.add(addr_key)
-                    parsed.append(format_address_display(memory_type, address))
-    return parsed
-
-
-def extract_addresses_from_csv(path: Path, *, best_effort: bool = False) -> list[str]:
-    """Parse operand addresses from a CSV file (single or multi-rung)."""
-    rungs = read_csv(path, strict=not best_effort)
-    return extract_addresses_from_rungs(rungs)
-
-
-def extract_addresses_from_bin(data: bytes) -> list[str]:
-    """Parse operand addresses from a clipboard-format binary payload."""
-    return extract_addresses_from_rungs(decode(data))
+    CLICK drops a pasted operand whose address has no row there. If laddercodec cannot read
+    the fields of a cell, its warning is passed on, and the list lacks that cell's addresses.
+    """
+    with recording() as found:
+        listed = addresses(payload)
+    pass_on(found)
+    return listed
 
 
 def _provision_mdb_addresses(
-    addresses: list[str], *, mdb_path: Path | None = None
+    needed: list[str], *, mdb_path: Path | None = None
 ) -> tuple[int, Path | None, str | None]:
     """Insert missing addresses into the MDB when one is available."""
     addresses_inserted = 0
     mdb_error = None
 
-    if addresses and mdb_path:
+    if needed and mdb_path:
         try:
-            result = ensure_addresses_exist(str(mdb_path), addresses)
+            result = ensure_addresses_exist(str(mdb_path), needed)
             addresses_inserted = result.get("inserted_count", 0)
         except (FileNotFoundError, RuntimeError) as exc:
             mdb_error = str(exc)
@@ -1601,16 +1520,16 @@ def prepare_rungs_load(
             "ClickNick cannot copy these rungs into CLICK as they are:\n" + "\n".join(lines)
         )
 
-    addresses = extract_addresses_from_rungs(rungs)
+    needed = _payload_addresses(payload)
     addresses_inserted, resolved_mdb_path, mdb_error = _provision_mdb_addresses(
-        addresses,
+        needed,
         mdb_path=mdb_path,
     )
 
     return PrepareResult(
         payload=payload,
         rung_count=len(rungs),
-        addresses=addresses,
+        addresses=needed,
         addresses_inserted=addresses_inserted,
         mdb_path=resolved_mdb_path,
         mdb_error=mdb_error,
@@ -1652,16 +1571,16 @@ def prepare_bin_load(data: bytes, *, click_v4: bool, mdb_path: Path | None = Non
         raise ValueError(found[0].strip().removeprefix("copied "))
     pass_on([note.warning for note in notes if note.rule is not Rule.WARN])
     check_click_version(rungs, click_v4=click_v4)
-    addresses = extract_addresses_from_rungs(rungs)
+    needed = _payload_addresses(data)
     addresses_inserted, resolved_mdb_path, mdb_error = _provision_mdb_addresses(
-        addresses,
+        needed,
         mdb_path=mdb_path,
     )
 
     return PrepareResult(
         payload=data,
         rung_count=len(rungs),
-        addresses=addresses,
+        addresses=needed,
         addresses_inserted=addresses_inserted,
         mdb_path=resolved_mdb_path,
         mdb_error=mdb_error,

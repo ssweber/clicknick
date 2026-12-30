@@ -9,14 +9,12 @@ from laddercodec import (
     BlockCopy,
     Break,
     Coil,
-    CompareContact,
     Contact,
+    Copy,
     EncodeError,
     Program,
     Rung,
     Tee,
-    Timer,
-    Undecoded,
     decode,
     encode,
     read_csv,
@@ -41,13 +39,10 @@ from clicknick.ladder.program import (
     _dedupe_filename_stem,
     _describe_row_wires,
     _describe_single_rung,
-    _extract_operand_candidates,
     check_click_version,
     decode_to_csv,
     describe_csv,
-    extract_addresses_from_bin,
-    extract_addresses_from_csv,
-    extract_addresses_from_rungs,
+    prepare_bin_load,
     prepare_csv_load,
     prepare_rungs_load,
     program_save,
@@ -55,86 +50,73 @@ from clicknick.ladder.program import (
 )
 
 # ---------------------------------------------------------------------------
-# _extract_operand_candidates
+# Addresses to add before a paste
 # ---------------------------------------------------------------------------
 
+SPECIMEN_RUNGS = Path(__file__).resolve().parents[2] / "devtools" / "specimen" / "rungs"
 
-class TestExtractOperandCandidates:
-    def test_contact(self):
-        assert _extract_operand_candidates(Contact("X001")) == ["X001"]
 
-    def test_coil_with_range(self):
-        assert _extract_operand_candidates(Coil("Y001", range_end="Y005")) == [
-            "Y001",
-            "Y005",
-        ]
+class TestAddressesAddedBeforeAPaste:
+    """CLICK drops a pasted operand whose address has no row in SC_.mdb."""
 
-    def test_coil_without_range(self):
-        assert _extract_operand_candidates(Coil("Y001", range_end=None)) == [
-            "Y001",
-        ]
+    @pytest.fixture
+    def provisioned(self, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        added: list[str] = []
 
-    def test_compare_contact(self):
-        result = _extract_operand_candidates(CompareContact("==", "DS1", "100"))
-        assert result == ["DS1", "100"]
+        def _ensure(_db_path: str, addresses: list[str]) -> dict[str, int]:
+            added.extend(addresses)
+            return {"inserted_count": len(addresses)}
 
+        monkeypatch.setattr("clicknick.ladder.program.ensure_addresses_exist", _ensure)
+        return added
+
+    @pytest.mark.parametrize("show_nicknames", [False, True])
     @pytest.mark.parametrize(
-        ("contact", "expected"),
+        ("rung", "expected"),
         [
-            (Contact("X001", kind="nc"), ["X001"]),
-            (CompareContact("==", "DS1", "DS2"), ["DS1", "DS2"]),
+            pytest.param(
+                Rung([["-"] * 31], [Copy('"HELLO"', "TXT11")], None),
+                ["TXT11", "TXT15"],
+                id="the end of a text",
+            ),
+            pytest.param(
+                read_csv(SPECIMEN_RUNGS / "receive-bits.csv")[0],
+                ["C24", "C174", "C175", "C176", "C1", "C190", "C193", "SD50", "SD60"],
+                id="the port's registers of a Receive",
+            ),
+            pytest.param(
+                read_csv(SPECIMEN_RUNGS / "drum-event.csv")[0],
+                ["C62", "DS120", "C120", "DS121", "C111", "C112", "C113"]
+                + ["C101", "C102", "C103", "C63", "C64", "C65"],
+                id="the step that a drum jumps to",
+            ),
+            pytest.param(
+                Rung(
+                    [
+                        ["-", Tee(Contact("X001")), *["-"] * 29],
+                        ["", Contact("X002"), *["-"] * 29],
+                    ],
+                    [Coil("Y001"), Coil("Y002")],
+                    None,
+                ),
+                ["X001", "Y001", "X002", "Y002"],
+                id="a wire down from a contact",
+            ),
         ],
     )
-    def test_contact_with_a_wire_down(self, contact, expected):
-        assert _extract_operand_candidates(Tee(contact)) == expected
-
-    def test_addresses_of_a_rung_with_a_wire_down_from_a_contact(self):
-        rung = Rung(
-            conditions=[[Tee(Contact("X001")), *["-"] * 30], ["|", Contact("X002"), *["-"] * 29]],
-            instructions=[Coil("Y001"), Coil("Y002")],
-            comment=None,
+    def test_both_copy_paths_add_every_address(self, provisioned, rung, expected, show_nicknames):
+        copied = prepare_rungs_load(
+            [rung], click_v4=True, mdb_path=Path("SC_.mdb"), show_nicknames=show_nicknames
         )
-        assert extract_addresses_from_rungs([rung]) == ["X001", "Y001", "X002", "Y002"]
 
-    def test_undecoded_marker_has_no_address(self):
-        marker = Undecoded("bad bytes after DS1 at X001", rung=0)
-        assert _extract_operand_candidates(marker) == []
+        assert copied.addresses == expected
+        assert provisioned == expected
 
-    def test_timer(self):
-        assert _extract_operand_candidates(Timer("on_delay", "T1", "TD1", "1000", "Tms")) == [
-            "T1",
-            "TD1",
-        ]
+        provisioned.clear()
+        loaded = prepare_bin_load(copied.payload, click_v4=True, mdb_path=Path("SC_.mdb"))
 
-    def test_plain_string(self):
-        assert _extract_operand_candidates("X001") == ["X001"]
-
-    def test_plain_string_with_range(self):
-        result = _extract_operand_candidates("X001 .. X005")
-        # Range regex captures both ends, then token regex also captures both
-        assert "X001" in result
-        assert "X005" in result
-
-    def test_empty_string(self):
-        assert _extract_operand_candidates("") == []
-
-
-# ---------------------------------------------------------------------------
-# Address extraction
-# ---------------------------------------------------------------------------
-
-
-class TestExtractAddresses:
-    def test_extract_addresses_from_bin_matches_csv_fixture(self):
-        fixture_dir = (
-            Path(__file__).resolve().parents[1] / "fixtures" / "ladder_captures" / "golden"
-        )
-        csv_path = fixture_dir / "instr-6row-multi-output.csv"
-        bin_path = fixture_dir / "instr-6row-multi-output.bin"
-        expected = ["DS181", "C1061", "DS182"]
-
-        assert extract_addresses_from_csv(csv_path) == expected
-        assert extract_addresses_from_bin(bin_path.read_bytes()) == expected
+        assert loaded.addresses == expected
+        assert provisioned == expected
 
     def test_prepare_rungs_load_provisions_blockcopy_range_endpoints(
         self, monkeypatch: pytest.MonkeyPatch
