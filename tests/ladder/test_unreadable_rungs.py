@@ -1109,12 +1109,13 @@ def test_a_bin_load_passes_on_a_comment_that_laddercodec_cannot_read(monkeypatch
         warnings.warn(UndecodedCommentWarning(0, "bad RTF"), stacklevel=1)
         return [_rung("C1", comment="UNDECODED comment: bad RTF")]
 
+    data = encode(_rung("C1"))
     monkeypatch.setattr("clicknick.ladder.program.decode", decode)
 
     with pytest.warns(UndecodedCommentWarning):
-        result = prepare_bin_load(b"clip", click_v4=True)
+        result = prepare_bin_load(data, click_v4=True)
 
-    assert result.payload == b"clip"
+    assert result.payload == data
 
 
 def test_paste_refuses_a_comment_that_laddercodec_could_not_read() -> None:
