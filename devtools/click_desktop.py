@@ -108,6 +108,10 @@ EDGE_DIALOG = 50003
 CALL_DIALOG = 50050
 RETURN_INSTRUCTION = 50051
 END_INSTRUCTION = 50054
+# This is Monitor > Data View > Import, "Import Data View" in the string table. It asks for a .cdv
+# file on the PC and copies the file into the open project. It sends nothing to the PLC. Live runs
+# on 2026-11-29 used it offline.
+IMPORT_DATA_VIEW = 32924
 
 ALLOWED_COMMANDS = {
     PASTE: "Paste",
@@ -145,6 +149,7 @@ ALLOWED_COMMANDS = {
     CALL_DIALOG: "Call...",
     RETURN_INSTRUCTION: "Return",
     END_INSTRUCTION: "End",
+    IMPORT_DATA_VIEW: "Import Data View",
 }
 
 # The class of the IP address control (Send's Server IP Address). It has four Edits as children,
@@ -299,6 +304,13 @@ class Desktop(ABC):
         CLICK's ladder view draws a wire on Ctrl and an arrow key. The view reads Ctrl from
         its thread's keyboard state, which a sent WM_KEYDOWN does not set. So the runner sets
         that state for the key and puts it back after. Nothing reaches another window.
+        """
+
+    @abstractmethod
+    def send_shift_key(self, hwnd: int, vk: int) -> bool:
+        """Do what ``send_ctrl_key`` does, with Shift in place of Ctrl.
+
+        In CLICK's ladder view, Shift+Down adds the next rung to the rungs selected.
         """
 
     @abstractmethod
@@ -493,6 +505,8 @@ WM_LBUTTONDOWN = 0x0201
 WM_LBUTTONUP = 0x0202
 WM_MDIACTIVATE = 0x0222
 WM_MDIGETACTIVE = 0x0229
+VK_SHIFT = 0x10
+VK_LSHIFT = 0xA0
 VK_CONTROL = 0x11
 VK_LCONTROL = 0xA2
 MK_LBUTTON = 0x0001
@@ -1095,14 +1109,20 @@ class Win32Desktop(Desktop):
         return self._send(client, WM_MDIACTIVATE, child) is not None
 
     def send_ctrl_key(self, hwnd: int, vk: int) -> bool:
-        """Attach this thread's input to the thread of *hwnd*, mark Ctrl as down, send the key,
-        then restore the key state and detach.
+        return self._send_key_with(hwnd, vk, VK_CONTROL, VK_LCONTROL)
+
+    def send_shift_key(self, hwnd: int, vk: int) -> bool:
+        return self._send_key_with(hwnd, vk, VK_SHIFT, VK_LSHIFT)
+
+    def _send_key_with(self, hwnd: int, vk: int, *held: int) -> bool:
+        """Attach this thread's input to the thread of *hwnd*, mark the keys *held* as down,
+        send the key *vk*, then restore the key state and detach.
 
         AttachThreadInput gives this thread and CLICK's thread one keyboard state. So
         SetKeyboardState here sets the state that CLICK's view reads. A live run on 2026-12-05
-        drew wires this way. If either SetKeyboardState fails, this raises OSError. The
-        runner cannot see that failure in the cursor, because Ctrl+Down and Down end on the
-        same cell.
+        drew wires this way, and live runs on 2026-11-26 selected rungs with Shift+Down. If
+        either SetKeyboardState fails, this raises OSError. The runner cannot see that failure
+        in the cursor, because Ctrl+Down, Shift+Down and Down end on the same cell.
         """
         user32 = self._user32
         thread = user32.GetWindowThreadProcessId(hwnd, None)
@@ -1114,8 +1134,8 @@ class Win32Desktop(Desktop):
             if not user32.GetKeyboardState(state):
                 raise ctypes.WinError(ctypes.get_last_error())
             saved = bytes(state)
-            state[VK_CONTROL] |= 0x80
-            state[VK_LCONTROL] |= 0x80
+            for key in held:
+                state[key] |= 0x80
             if not user32.SetKeyboardState(state):
                 raise ctypes.WinError(ctypes.get_last_error())
             try:
