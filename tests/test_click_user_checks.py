@@ -187,7 +187,10 @@ class UserClick(FakeClick):
         self._later(*acts[command_id])
 
     def _files(self) -> dict[str, bytes]:
-        found = [p for p in self.temp.rglob("*") if p.is_file()]
+        # Not the workspace that ClickNick builds here, whose files come and go during a save
+        found = [
+            p for p in (*self.temp.glob("[!.]*"), *self.temp.glob("DataView/*")) if p.is_file()
+        ]
         return {str(p.relative_to(self.temp)): p.read_bytes() for p in found}
 
     def _write(self, ckp: Path) -> None:
