@@ -1501,9 +1501,12 @@ def test_a_new_value_pasted_with_the_rows_own_address_is_checked_and_kept(editor
     assert [line.split(":")[0] for line in _refused(dialogs)] == ["DS2"]
 
 
-@pytest.mark.parametrize("address", ["NOPE1", ""])
+@pytest.mark.parametrize(
+    ("address", "refused"),
+    [("NOPE1", "Row 2: NOPE1 is not a CLICK address"), ("", "Rows with no address: 2")],
+)
 def test_a_new_value_pasted_without_a_valid_address_is_named_by_its_row(
-    editor, dialogs, tk_root, address
+    editor, dialogs, tk_root, address, refused
 ):
     panel = _connected_panel(editor, dialogs, tk_root, ["DS1", "DS2"])
     _paste(panel, tk_root, 0, COL_NEW_VALUE, "5\n6")
@@ -1511,7 +1514,7 @@ def test_a_new_value_pasted_without_a_valid_address_is_named_by_its_row(
     _paste(panel, tk_root, 0, 0, f"{_copied_row('DS3', '7')}\n{_copied_row(address, '8')}")
 
     assert _values(panel, 2) == [("DS3", 7), ("", None)]
-    assert _refused(dialogs) == ["Row 2: No address set"]
+    assert _refused(dialogs) == [refused]
 
 
 def test_a_new_value_pasted_into_a_row_that_cannot_be_written_is_named(editor, dialogs, tk_root):
@@ -1521,7 +1524,7 @@ def test_a_new_value_pasted_into_a_row_that_cannot_be_written_is_named(editor, d
     _paste(panel, tk_root, 0, COL_NEW_VALUE, "5\n1\n6")
 
     assert _values(panel, 3) == [("DS1", 5), ("SC1", None), ("", None)]
-    assert _refused(dialogs) == ["SC1: Read-only address", "Row 3: No address set"]
+    assert _refused(dialogs) == ["SC1: Read-only address", "Rows with no address: 3"]
 
 
 def test_one_warning_names_every_refused_value_with_its_pasted_address(editor, dialogs, tk_root):
@@ -1540,8 +1543,33 @@ def test_one_warning_names_every_refused_value_with_its_pasted_address(editor, d
     assert _refused(dialogs) == [
         "SC1: Read-only address",
         "X001: Must be 0 or 1",
-        "Row 3: No address set",
+        "Row 3: NOPE1 is not a CLICK address",
     ]
+
+
+def test_rows_with_no_address_do_not_hide_another_refused_value(editor, dialogs, tk_root):
+    panel = _connected_panel(editor, dialogs, tk_root, ["DS1"])
+    _paste(panel, tk_root, 21, 0, "DS2")
+
+    _paste(panel, tk_root, 0, COL_NEW_VALUE, "\n".join([*["5"] * 21, "abc"]))
+
+    refused = _refused(dialogs)
+    assert refused[0].startswith("DS2: ")
+    assert refused[1:] == ["Rows with no address: 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 and 10 more"]
+
+
+def test_a_refused_paste_while_a_cell_editor_is_open_leaves_no_old_value(editor, dialogs, tk_root):
+    """The old New Value must not end up on the pasted address, where Write would send it."""
+    panel = _connected_panel(editor, dialogs, tk_root, ["X001", "DS5"])
+    _paste(panel, tk_root, 0, COL_NEW_VALUE, "1")
+    panel.sheet.select_cell(1, COL_NEW_VALUE)
+    panel.sheet.open_cell()
+    assert panel.sheet.MT.text_editor.open
+
+    _paste(panel, tk_root, 0, 0, _copied_row("DS1", "abc"))
+
+    assert _values(panel, 1) == [("DS1", None)]
+    assert [line.split(":")[0] for line in _refused(dialogs)] == ["DS1"]
 
 
 def test_a_paste_of_addresses_and_new_values_is_one_undo_step(editor, dialogs, tk_root):

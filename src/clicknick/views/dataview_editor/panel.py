@@ -598,11 +598,17 @@ class DataviewPanel(ttk.Frame):
     def _warn_rejected_pastes(self) -> None:
         """Name the New Values that a paste or fill supplied and the panel refused."""
         rejected, self._rejected_pastes = self._rejected_pastes, []
-        if not rejected or not self.winfo_exists():
+        rows, self._rejected_rows = self._rejected_rows, []
+        if not (rejected or rows) or not self.winfo_exists():
             return
         shown = rejected[:_MAX_REJECTIONS_SHOWN]
         if len(rejected) > len(shown):
             shown.append(f"and {len(rejected) - len(shown)} more")
+        if rows:
+            numbers = ", ".join(str(row_idx + 1) for row_idx in rows[:_MAX_REJECTIONS_SHOWN])
+            if len(rows) > _MAX_REJECTIONS_SHOWN:
+                numbers += f" and {len(rows) - _MAX_REJECTIONS_SHOWN} more"
+            shown.append(f"Rows with no address: {numbers}")
         intro = "These New Values were not pasted:"
         messagebox.showwarning("Invalid New Value", "\n".join([intro, *shown]), parent=self)
 
@@ -630,21 +636,25 @@ class DataviewPanel(ttk.Frame):
         return pasted_row
 
     def _reject_new_value(
-        self, row_idx: int, row: DataViewRecord, text: str, error: str
+        self, row_idx: int, row: DataViewRecord, text: str, error: str, *, pasted: bool
     ) -> str | None:
         """Refuse a New Value that was checked against *row*.
 
         If you typed the text in the cell editor, the panel asks for it again once tksheet has
-        closed the editor. If a paste or fill supplied the value, the cell keeps its old
+        closed the editor. A paste can come while an editor is open, so *pasted* tells the two
+        apart. If a paste or fill supplied the value, the cell keeps its old
         value, or is empty if the paste changed the row's address. The value is listed in one
         warning that appears when the next paste starts or the event loop next runs. Clearing
         a cell is never refused.
         """
-        if not self.sheet.MT.text_editor.open:
-            if not self._rejected_pastes:
+        if pasted or not self.sheet.MT.text_editor.open:
+            if not (self._rejected_pastes or self._rejected_rows):
                 self._rejected_pastes_after_id = self.after(0, self._warn_rejected_pastes)
-            cell = row.address or f"Row {row_idx + 1}"
-            self._rejected_pastes.append(f"{cell}: {error or 'Invalid value'}")
+            if row.address or error:
+                cell = row.address or f"Row {row_idx + 1}"
+                self._rejected_pastes.append(f"{cell}: {error or 'Invalid value'}")
+            else:
+                self._rejected_rows.append(row_idx)
             return self._new_value_display(row)
         self._rejected_edit = (row_idx, text, error or "Invalid value")
         self._rejected_edit_after_id = self.after_idle(self.reopen_rejected_edit)
@@ -693,24 +703,32 @@ class DataviewPanel(ttk.Frame):
             if row_idx is None or row_idx >= len(self.rows):
                 return event.value
 
-            # In a paste, tksheet puts the text of every pasted cell in event.data.
-            pasted_cells = getattr(event, "data", None) or {}
+            # In a paste, tksheet puts the text of every pasted cell in event.data. For a typed
+            # edit, it puts only that cell there, and names the event "end_edit_table".
+            typed = getattr(event, "eventname", None) == "end_edit_table"
+            pasted_cells = {} if typed else getattr(event, "data", None) or {}
             row = self._row_after_paste(row_idx, pasted_cells)
+            pasted = (row_idx, COL_NEW_VALUE) in pasted_cells
             display_text = self._display_text(event.value)
             if not self._is_row_write_enabled(row):
-                pasted = (row_idx, COL_NEW_VALUE) in pasted_cells
-                if display_text and pasted and not self.sheet.MT.text_editor.open:
-                    error = "Read-only address" if row.address else "No address set"
-                    return self._reject_new_value(row_idx, row, display_text, error)
+                if display_text and pasted:
+                    address = (pasted_cells.get((row_idx, COL_ADDRESS)) or "").strip()
+                    if row.address:
+                        error = "Read-only address"
+                    else:
+                        error = f"{address} is not a CLICK address" if address else ""
+                    return self._reject_new_value(row_idx, row, display_text, error, pasted=True)
                 return self._new_value_display(row)
 
             ok, error = DataViewFile.validate_row_display(row, display_text)
             if not ok:
-                return self._reject_new_value(row_idx, row, display_text, error)
+                return self._reject_new_value(row_idx, row, display_text, error, pasted=pasted)
 
             parsed = DataViewFile.try_parse_display(display_text, row.data_type)
             if not parsed.ok:
-                return self._reject_new_value(row_idx, row, display_text, parsed.error)
+                return self._reject_new_value(
+                    row_idx, row, display_text, parsed.error, pasted=pasted
+                )
             return DataViewFile.value_to_display(parsed.value, row.data_type)
 
         return event.value
@@ -843,6 +861,7 @@ class DataviewPanel(ttk.Frame):
                     self.after_cancel(after_id)
             self._rejected_pastes_after_id = self._rejected_edit_after_id = None
             self._rejected_pastes.clear()
+            self._rejected_rows.clear()
 
     def __init__(
         self,
@@ -871,6 +890,8 @@ class DataviewPanel(ttk.Frame):
 
         self._rejected_edit: tuple[int, str, str] | None = None
         self._rejected_pastes: list[str] = []
+        # The rows with no address that a paste gave a New Value
+        self._rejected_rows: list[int] = []
         self._rejected_pastes_after_id: str | None = None
         self._rejected_edit_after_id: str | None = None
         self.file_path = file_path
