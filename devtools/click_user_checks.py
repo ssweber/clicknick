@@ -40,8 +40,9 @@ These rules keep the script away from your own work:
 - The script never connects to a PLC. It uses the runner's ``new`` mode, which has no such step.
 
 ClickNick's windows show on the desktop, and the checks use the clipboard. Leave the mouse, the
-keyboard and the clipboard alone while the script runs. The script is never part of ``make test``
-or CI.
+keyboard and the clipboard alone while the script runs. What you had on the clipboard is lost, and
+it holds CLICK rungs afterwards. The runner ends CLICK's process, so a check can leave a
+``CLICK (...)`` folder in %TEMP%. The script is never part of ``make test`` or CI.
 """
 
 from __future__ import annotations

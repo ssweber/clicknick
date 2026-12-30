@@ -477,6 +477,14 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
 - CSV loaded, then Save As in CLICK -> CSV stays loaded.
 - Close ClickNick with unsaved edits -> prompt; Cancel keeps it open.
 - Start ClickNick with CLICK open -> Select Window box shows the project.
+- Unsaved Address Editor edits, CLICK File > Save As -> "Project Changed": Yes, Sync -> edits in the renamed
+  project (Address Picker); open editor shows the new project name.
+- Unsaved edits, open another project in the same CLICK window -> No -> new project loads clean, its nicknames
+  untouched.
+- Unsaved Dataview edit + Save As -> one Keep question -> Yes, then save the Dataview -> .cdv under the renamed
+  project.
+- Unsaved Dataview edit + File > Open another project in the same window -> No -> the other project's .cdv
+  untouched.
 - A cell mid-edit with CLICK focused, then change project in CLICK -> the Keep question still appears.
 - Two CLICK windows, connected to the second -> Load Ladder CSV to Clipboard pastes in the second; not
   connected -> refuses.
@@ -522,8 +530,19 @@ can automate. Items marked (runner) the runner can answer. When a check is walke
 - Unsaved paste then a re-export taking it back: delete all rungs + paste whole -> CLICK holds the new export.
 - Paste a step, Sync in ClickNick, back to Review Changes -> goes on from the paste.
 - Next without pasting, then save in CLICK -> that program is a step again.
+- Ctrl+C check: in a step that replaces rungs 2 to 4, click rung 2's number, press Shift+Down twice and press
+  Ctrl+C -> the card says "Selection matches rungs 2 to 4". Ctrl+V then pastes the new rungs.
+- Ctrl+C check: select one rung too many and press Ctrl+C -> the card says "one rung too many" and names it.
+  Ctrl+V in CLICK then pastes the rungs that you copied, not the new ones.
+- Ctrl+C check on a new empty rung: press Insert, add one rung, click its number and press Ctrl+C -> the card
+  says "Selection is an empty rung". If it says "does not match", ClickNick does not read CLICK's empty rung as
+  empty.
 - Ctrl+C check with only the cursor in a rung's logic, not on its number -> what does the card say? CLICK may
   copy the rung, one cell or nothing.
+- Ctrl+C check that includes main's End rung -> the card names the End. If it says "does not match" with no End,
+  CLICK leaves the End out of a copy.
+- Ctrl+C check of a rung with a Math, with Show Nicknames on in CLICK -> the card says "Selection matches" or
+  asks you to check by eye. It must not say "does not match".
 - The strip on CLICK's ladder with Windows display scaling at 125% and at 150%, and with CLICK on a second
   monitor -> it sits in the row of column letters and ends before AF.
 - The strip with your own CLICK in normal use: tiled, cascaded and maximised program windows, a zoom with
