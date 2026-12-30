@@ -407,10 +407,14 @@ def save_state(path: Path, state: SimulatorState, *, workspace: Path | None = No
 
 @dataclass(frozen=True)
 class StateFile:
-    """Where the state lives now, and anything the user should be told about the move."""
+    """Where the state lives now, and anything the user should be told about the move.
+
+    *held_settings* is True if a file was already at *path*, so its settings are the ones to use.
+    """
 
     path: Path
     notice: str | None = None
+    held_settings: bool = False
 
 
 def settle_state_file(
@@ -425,17 +429,18 @@ def settle_state_file(
     """
     app_path = app_data_state_path(plc_name, root=app_data_root)
     if workspace_dir is None:
-        return StateFile(app_path)
+        return StateFile(app_path, held_settings=app_path.is_file())
 
     target = workspace_state_path(workspace_dir)
     if not app_path.is_file():
-        return StateFile(target)
+        return StateFile(target, held_settings=target.is_file())
     if target.is_file():
         app_path.unlink(missing_ok=True)
         return StateFile(
             target,
             "This workspace already had simulator settings, so ClickNick is using "
             "them instead of the ones saved before the workspace was set up.",
+            held_settings=True,
         )
     check_workspace_exists(workspace_dir)
     try:

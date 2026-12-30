@@ -1062,6 +1062,20 @@ def test_switching_workspace_moves_and_restarts_the_simulation(tmp_path, monkeyp
     assert session.workspace_dir == workspace.resolve()
 
 
+def test_moving_the_workspace_keeps_the_simulator_settings_in_use(tmp_path, monkeypatch) -> None:
+    session = ConnectionSession(ClickConnection("1", 2, "Example.ckp"), has_database=True)
+    session.simulation = MagicMock()
+    monkeypatch.setattr(session, "_simulation_key", lambda: "Line1")
+    session.pairing = WorkspacePairing(ProjectWorkspaceConfig("Line1", tmp_path / "old"), [])
+
+    session.workspace_moved(ProjectWorkspaceConfig("Line1", tmp_path / "new"))
+
+    session.simulation.set_state_location.assert_called_once_with(
+        "Line1", (tmp_path / "new").resolve(), moved=True
+    )
+    session.simulation.relaunch.assert_not_called()
+
+
 def test_closing_the_connection_closes_the_simulator_first() -> None:
     session = ConnectionSession(ClickConnection("1", 2, "Example.ckp"), has_database=True)
     order: list[str] = []

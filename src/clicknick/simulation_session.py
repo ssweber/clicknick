@@ -64,7 +64,6 @@ from .services.sim_state import (
     BenchLink,
     RestoreResult,
     SimulatorState,
-    StateFile,
     adopt_snapshot,
     app_data_dir,
     load_state,
@@ -4075,8 +4074,14 @@ class SimulationSession:
         if changed:
             self._emit("layout")
 
-    def set_state_location(self, plc_name: str, workspace_dir: Path | None) -> None:
-        """Load the remembered settings, moving them into a newly paired workspace."""
+    def set_state_location(
+        self, plc_name: str, workspace_dir: Path | None, *, moved: bool = False
+    ) -> None:
+        """Load the settings of *workspace_dir*, or take these ones into a new workspace.
+
+        A workspace that has settings keeps them. Another workspace with none starts with none.
+        If *moved* is True, the folder of the current workspace moved, and its settings with it.
+        """
         self._flush_save()
         try:
             state_file = settle_state_file(
@@ -4084,16 +4089,15 @@ class SimulationSession:
             )
         except OSError as exc:
             self._message(f"Could not move simulator settings: {exc}", "error")
-            state_file = StateFile(
-                settle_state_file(plc_name, None, app_data_root=self._app_data_root).path
-            )
+            state_file = settle_state_file(plc_name, None, app_data_root=self._app_data_root)
         if state_file.path == self._state_path:
             return
         first_load = self._state_path is None
+        previous = self._settings_workspace()
         self._state_path = state_file.path
-        # Read the file on the first load, or when the workspace had its own settings file.
-        # Otherwise the file only moved, and the settings in memory are already right.
-        if first_load or state_file.notice is not None:
+        between_workspaces = previous is not None and self._settings_workspace() is not None
+        # Without a load, the next change would write the settings in memory over the ones here.
+        if first_load or (not moved and (state_file.held_settings or between_workspaces)):
             try:
                 loaded = load_state(state_file.path)
             except (OSError, ValueError) as exc:
@@ -4117,6 +4121,9 @@ class SimulationSession:
                 )
             loaded = replace(loaded, unread_links=(), unread_forces=())
             self._state = loaded
+            if not first_load:
+                self._plc_data_path = self._plc_data_mtime = None
+                self._plc_data_missing = self._plc_data_warning = None
             self._restore_plc_data(loaded)
             self._restore_pending = True
             self._restored_forces = len(loaded.forces)
