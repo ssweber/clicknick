@@ -23,7 +23,7 @@ from .drive import (
 from .modbus import ModbusPlc
 
 WARNING = 'Warning box "Invalid New Value"'
-PASTE_INTRO = "These cells kept their old value, because the pasted value is not valid:"
+PASTE_INTRO = "These New Values were not pasted:"
 
 
 @pytest.fixture

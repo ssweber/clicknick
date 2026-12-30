@@ -1299,7 +1299,7 @@ def test_a_paste_applies_the_valid_cells_and_lists_the_rest_in_one_warning(
     assert [row.new_value for row in panel.rows[:3]] == [None, 7, None]
     assert len(dialogs.errors) == 1
     first, *lines = dialogs.errors[0].splitlines()
-    assert first == "These cells kept their old value, because the pasted value is not valid:"
+    assert first == "These New Values were not pasted:"
     assert [line.split(":")[0] for line in lines] == ["DS1", "DS3"]
     assert panel.undo()
     assert [row.new_value for row in panel.rows[:3]] == [None, None, None]
@@ -1433,6 +1433,225 @@ def test_a_destroyed_panel_has_no_idle_warning_left(editor, dialogs, tk_root):
     panel.destroy()
     tk_root.update()
 
+    assert dialogs.errors == []
+
+
+def _copied_row(address, new_value):
+    """Return the text that copying the Address to New Value cells of a row puts on the clipboard."""
+    return f"{address}\t\t\t{new_value}"
+
+
+def _connected_panel(editor, dialogs, tk_root, addresses):
+    panel = _panel_with(editor, dialogs, tk_root, addresses)
+    panel.set_modbus_columns_visible(True)
+    tk_root.update()
+    return panel
+
+
+def _values(panel, count):
+    """Return the address and New Value of the first *count* rows. Check the sheet shows them."""
+    for index, row in enumerate(panel.rows[:count]):
+        assert panel.sheet.get_cell_data(index, COL_ADDRESS) == row.address
+        assert panel.sheet.get_cell_data(index, COL_NEW_VALUE) == panel._new_value_display(row)
+    return [(row.address, row.new_value) for row in panel.rows[:count]]
+
+
+def _refused(dialogs):
+    (message,) = dialogs.errors
+    return message.splitlines()[1:]
+
+
+def test_rows_pasted_into_empty_rows_keep_their_new_values(editor, dialogs, tk_root):
+    panel = _connected_panel(editor, dialogs, tk_root, [])
+
+    _paste(panel, tk_root, 0, 0, f"{_copied_row('DS1', '100')}\n{_copied_row('x1', '1')}")
+
+    assert _values(panel, 2) == [("DS1", 100), ("X001", True)]
+    assert dialogs.errors == []
+
+
+def test_a_pasted_new_value_is_checked_against_the_address_pasted_with_it(editor, dialogs, tk_root):
+    panel = _connected_panel(editor, dialogs, tk_root, ["X001", "DS5"])
+
+    _paste(panel, tk_root, 0, 0, f"{_copied_row('DS1', '100')}\n{_copied_row('X002', '100')}")
+
+    assert _values(panel, 2) == [("DS1", 100), ("X002", None)]
+    assert _refused(dialogs) == ["X002: Must be 0 or 1"]
+
+
+def test_a_pasted_new_value_equal_to_the_old_one_stays_when_the_address_changes(
+    editor, dialogs, tk_root
+):
+    """tksheet does not report the New Value cell as changed, because its text is the same."""
+    panel = _connected_panel(editor, dialogs, tk_root, ["DS1"])
+    _paste(panel, tk_root, 0, COL_NEW_VALUE, "1")
+
+    _paste(panel, tk_root, 0, 0, _copied_row("X001", "1"))
+
+    assert _values(panel, 1) == [("X001", True)]
+
+
+def test_a_new_value_pasted_with_the_rows_own_address_is_checked_and_kept(editor, dialogs, tk_root):
+    panel = _connected_panel(editor, dialogs, tk_root, ["DS1", "DS2"])
+    _paste(panel, tk_root, 0, COL_NEW_VALUE, "5\n6")
+
+    _paste(panel, tk_root, 0, 0, f"{_copied_row('ds1', '7')}\n{_copied_row('DS2', 'abc')}")
+
+    assert _values(panel, 2) == [("DS1", 7), ("DS2", 6)]
+    assert [line.split(":")[0] for line in _refused(dialogs)] == ["DS2"]
+
+
+@pytest.mark.parametrize(
+    ("address", "refused"),
+    [("NOPE1", "Row 2: NOPE1 is not a CLICK address"), ("", "Rows with no address: 2")],
+)
+def test_a_new_value_pasted_without_a_valid_address_is_named_by_its_row(
+    editor, dialogs, tk_root, address, refused
+):
+    panel = _connected_panel(editor, dialogs, tk_root, ["DS1", "DS2"])
+    _paste(panel, tk_root, 0, COL_NEW_VALUE, "5\n6")
+
+    _paste(panel, tk_root, 0, 0, f"{_copied_row('DS3', '7')}\n{_copied_row(address, '8')}")
+
+    assert _values(panel, 2) == [("DS3", 7), ("", None)]
+    assert _refused(dialogs) == [refused]
+
+
+def test_a_new_value_pasted_into_a_row_that_cannot_be_written_is_named(editor, dialogs, tk_root):
+    """The third row is empty, and the paste holds no addresses."""
+    panel = _connected_panel(editor, dialogs, tk_root, ["DS1", "SC1"])
+
+    _paste(panel, tk_root, 0, COL_NEW_VALUE, "5\n1\n6")
+
+    assert _values(panel, 3) == [("DS1", 5), ("SC1", None), ("", None)]
+    assert _refused(dialogs) == ["SC1: Read-only address", "Rows with no address: 3"]
+
+
+def test_one_warning_names_every_refused_value_with_its_pasted_address(editor, dialogs, tk_root):
+    panel = _connected_panel(editor, dialogs, tk_root, ["DS1", "DS2"])
+    rows = [("SC1", "1"), ("X001", "2"), ("NOPE1", "3"), ("DS9", "4"), ("SC2", "")]
+
+    _paste(panel, tk_root, 0, 0, "\n".join(_copied_row(*row) for row in rows))
+
+    assert _values(panel, 5) == [
+        ("SC1", None),
+        ("X001", None),
+        ("", None),
+        ("DS9", 4),
+        ("SC2", None),
+    ]
+    assert _refused(dialogs) == [
+        "SC1: Read-only address",
+        "X001: Must be 0 or 1",
+        "Row 3: NOPE1 is not a CLICK address",
+    ]
+
+
+def test_rows_with_no_address_do_not_hide_another_refused_value(editor, dialogs, tk_root):
+    panel = _connected_panel(editor, dialogs, tk_root, ["DS1"])
+    _paste(panel, tk_root, 21, 0, "DS2")
+
+    _paste(panel, tk_root, 0, COL_NEW_VALUE, "\n".join([*["5"] * 21, "abc"]))
+
+    refused = _refused(dialogs)
+    assert refused[0].startswith("DS2: ")
+    assert refused[1:] == ["Rows with no address: 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 and 10 more"]
+
+
+def test_a_refused_paste_while_a_cell_editor_is_open_leaves_no_old_value(editor, dialogs, tk_root):
+    """The old New Value must not end up on the pasted address, where Write would send it."""
+    panel = _connected_panel(editor, dialogs, tk_root, ["X001", "DS5"])
+    _paste(panel, tk_root, 0, COL_NEW_VALUE, "1")
+    panel.sheet.select_cell(1, COL_NEW_VALUE)
+    panel.sheet.open_cell()
+    assert panel.sheet.MT.text_editor.open
+
+    _paste(panel, tk_root, 0, 0, _copied_row("DS1", "abc"))
+
+    assert _values(panel, 1) == [("DS1", None)]
+    assert [line.split(":")[0] for line in _refused(dialogs)] == ["DS1"]
+
+
+def test_a_paste_of_addresses_and_new_values_is_one_undo_step(editor, dialogs, tk_root):
+    panel = _connected_panel(editor, dialogs, tk_root, ["X001", "DS5"])
+    _paste(panel, tk_root, 0, COL_NEW_VALUE, "1\n6")
+    before = _values(panel, 3)
+    steps = len(panel._undo_stack)
+
+    _paste(panel, tk_root, 0, 0, "\n".join(_copied_row(f"DS{n}", n) for n in (1, 2, 3)))
+    after = _values(panel, 3)
+
+    assert after == [("DS1", 1), ("DS2", 2), ("DS3", 3)]
+    assert len(panel._undo_stack) == steps + 1
+    assert panel.undo()
+    assert _values(panel, 3) == before == [("X001", True), ("DS5", 6), ("", None)]
+    assert panel.redo()
+    assert _values(panel, 3) == after
+
+
+def test_rows_pasted_past_the_last_row_keep_the_new_values_that_fit(editor, dialogs, tk_root):
+    panel = _connected_panel(editor, dialogs, tk_root, [])
+    last = len(panel.rows) - 1
+
+    _paste(panel, tk_root, last, 0, f"{_copied_row('DS1', '1')}\n{_copied_row('DS2', '2')}")
+
+    assert len(panel.rows) == last + 1
+    assert (panel.rows[last].address, panel.rows[last].new_value) == ("DS1", 1)
+    assert dialogs.errors == []
+
+
+def test_rows_pasted_while_a_column_before_new_value_is_hidden_keep_their_new_values(
+    editor, dialogs, tk_root
+):
+    panel = _connected_panel(editor, dialogs, tk_root, ["X001"])
+    panel.sheet.hide_columns(columns={1, 2}, data_indexes=True)
+    tk_root.update()
+
+    _paste(panel, tk_root, 0, 0, "DS1\t100\nDS2\t200")
+
+    assert _values(panel, 2) == [("DS1", 100), ("DS2", 200)]
+    assert dialogs.errors == []
+
+
+def test_an_address_pasted_without_a_new_value_column_clears_the_new_value(
+    editor, dialogs, tk_root
+):
+    panel = _connected_panel(editor, dialogs, tk_root, ["DS1"])
+    _paste(panel, tk_root, 0, COL_NEW_VALUE, "5")
+
+    _paste(panel, tk_root, 0, 0, "DS2")
+
+    assert _values(panel, 1) == [("DS2", None)]
+    assert dialogs.errors == []
+
+
+def test_a_cut_row_pastes_elsewhere_with_its_new_value(editor, dialogs, tk_root):
+    panel = _connected_panel(editor, dialogs, tk_root, ["DS1"])
+    _paste(panel, tk_root, 0, COL_NEW_VALUE, "5")
+
+    panel.sheet.select_row(0)
+    panel.sheet.MT.ctrl_x()
+    tk_root.update()
+    assert _values(panel, 1) == [("", None)]
+
+    _paste(panel, tk_root, 1, 0, tk_root.clipboard_get())
+    assert _values(panel, 2) == [("", None), ("DS1", 5)]
+    assert dialogs.errors == []
+
+
+def test_a_value_typed_into_a_read_only_row_shows_no_warning(editor, dialogs, tk_root, monkeypatch):
+    panel = _connected_panel(editor, dialogs, tk_root, ["SC1"])
+
+    panel.sheet.select_cell(0, COL_NEW_VALUE)
+    panel.sheet.open_cell()
+    panel.sheet.set_text_editor_value("1")
+    table = panel.sheet.MT
+    monkeypatch.setattr(table, "focus_get", lambda: table.text_editor.tktext)
+    table.close_text_editor(SimpleNamespace(keysym="Return", state=0))
+    tk_root.update()
+
+    assert not table.text_editor.open
+    assert _values(panel, 1) == [("SC1", None)]
     assert dialogs.errors == []
 
 
