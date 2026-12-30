@@ -13,13 +13,16 @@ Prose in this repo follows the `writing` skill in the bob plugin (`/bob:writing`
 
 ## Rules
 
-- Run the tests with `make test`. Never run `uv run pytest` directly.
+- Run the whole suite with `make test`, never with a bare `uv run pytest`. To run only a few test files, use
+  `uv run --no-sync pytest <files>`.
 - Everything that looks for SC_.mdb, Address.csv, Project.ini, Scr*.tmp or the DataView folder goes through
   `utils/click_temp.py` (`click_temp_dir`), from the connected window's hwnd.
 - Every command that tells a user to install ClickNick with uv names a supported Python version (`--python 3.14`).
   On a Python that ClickNick does not support yet, uv can install an old ClickNick with no error. When a release
   supports a newer Python, change the version in the commands. Do not remove it. A command that installs an older
   release names a Python version that the release supports.
+- This repo is public. Nothing from a real CLICK project (a program name, a nickname, rung text) goes in code, tests,
+  docs, the changelog, commits or pull requests. Use invented names and plain addresses, such as X001 and Sub1.
 - Views never own a `DapService`.
 - Never call `ClickNickApp._refresh_ui()` by hand. `src/clicknick/CONNECTION.md` says what refreshes the main
   window.
@@ -136,12 +139,12 @@ touches.
 |---|---|
 | `src/clicknick/` (the files at the top) | `src/clicknick/CONNECTION.md` for every file except `simulation_session.py` (the main window and the connection). `src/clicknick/SIMULATION.md` for `simulation_session.py`, `app.py` and `connection_session.py` (the simulation, and what starts and stops it). `src/clicknick/services/AGENTS.md` for `connection_session.py` (analysis builds). `src/clicknick/data/AGENTS.md` for `connection_controller.py` (the redraw after a Sync). |
 | `src/clicknick/data/`, `src/clicknick/models/` | `src/clicknick/data/AGENTS.md`. For `data/cdv_file.py`, also `src/clicknick/CONNECTION.md` (CLICK's temp folder). |
-| `src/clicknick/services/` | `src/clicknick/services/AGENTS.md` (analysis, backups, `rung verify`, the workspace lock). `src/clicknick/data/AGENTS.md` for `block_service.py` and `click_redraw.py` (cascades, the redraw after a Sync). `src/clicknick/data/AGENTS.md` for `nickname_staging.py`, `comment_upgrade_service.py`, `system_nickname_service.py`, `row_service.py` and `import_service.py` (they open or receive an edit session). `src/clicknick/views/AGENTS.md` for `rung_diff.py`, `click_snapshot.py`, `copy_check.py`, `review_strip.py` and `nickname_staging.py` (Review Changes). `src/clicknick/SIMULATION.md` for `dap_service.py`, `sim_state.py`, `saved_states.py`, `program_carry.py`, `link_annotation.py`, `console_completer.py`, `sim_hardware.py`, `physical_response.py`, `program_stops.py`, `recordings.py` and `why_rungs.py` (the simulation). |
-| `src/clicknick/views/` | `src/clicknick/views/AGENTS.md` (Review Changes). `src/clicknick/data/AGENTS.md` for `address_editor/` and `simulator_window.py` (they open edit sessions). `src/clicknick/data/AGENTS.md` for `redraw_splash.py` (the notice during the redraw after a Sync). `src/clicknick/SIMULATION.md` for `simulator_window.py`, `console_panel.py`, `sim_link_dialog.py`, `plc_data_dialog.py`, `sim_palette.py`, `why_popup.py`, `set_clock_dialog.py` and `dataview_editor/` (the simulation). `src/clicknick/CONNECTION.md` for `dataview_editor/` (its DataView folder) and `overlay.py` (the autocomplete popup). |
-| `src/clicknick/live/` | `src/clicknick/services/AGENTS.md` (`clicknick-cli` backup, restore, `rung apply`, `rung diff` and `rung verify`). `src/clicknick/views/AGENTS.md` for `rung apply`. `src/clicknick/data/AGENTS.md` for `dispatch.py` and `tag_commands.py` (they open edit sessions). |
+| `src/clicknick/services/` | `src/clicknick/services/AGENTS.md` (analysis, backups, `rung verify`, the workspace lock). `src/clicknick/data/AGENTS.md` for `block_service.py` and `click_redraw.py` (cascades, the redraw after a Sync). `src/clicknick/data/AGENTS.md` for `nickname_staging.py`, `comment_upgrade_service.py`, `system_nickname_service.py`, `row_service.py` and `import_service.py` (they open or receive an edit session). `src/clicknick/REVIEW_CHANGES.md` for `rung_diff.py`, `click_snapshot.py`, `copy_check.py`, `review_strip.py` and `nickname_staging.py` (Review Changes). `src/clicknick/SIMULATION.md` for `dap_service.py`, `sim_state.py`, `saved_states.py`, `program_carry.py`, `link_annotation.py`, `console_completer.py`, `sim_hardware.py`, `physical_response.py`, `program_stops.py`, `recordings.py` and `why_rungs.py` (the simulation). |
+| `src/clicknick/views/` | `src/clicknick/views/AGENTS.md` (which file to read for each view). `src/clicknick/REVIEW_CHANGES.md` for `review_*.py`, `rung_panes.py`, `click_strip.py` and `fit_text.py` (Review Changes). `src/clicknick/data/AGENTS.md` for `address_editor/` and `simulator_window.py` (they open edit sessions). `src/clicknick/data/AGENTS.md` for `redraw_splash.py` (the notice during the redraw after a Sync). `src/clicknick/SIMULATION.md` for `simulator_window.py`, `console_panel.py`, `sim_link_dialog.py`, `plc_data_dialog.py`, `sim_palette.py`, `why_popup.py`, `set_clock_dialog.py` and `dataview_editor/` (the simulation). `src/clicknick/CONNECTION.md` for `dataview_editor/` (its DataView folder) and `overlay.py` (the autocomplete popup). |
+| `src/clicknick/live/` | `src/clicknick/services/AGENTS.md` (`clicknick-cli` backup, restore, `rung apply`, `rung diff` and `rung verify`). `src/clicknick/REVIEW_CHANGES.md` for `rung apply`. `src/clicknick/data/AGENTS.md` for `dispatch.py` and `tag_commands.py` (they open edit sessions). |
 | `src/clicknick/utils/` | `src/clicknick/CONNECTION.md` for `click_temp.py` and `dialog_queue.py`. |
 | `src/clicknick/ladder/` | `src/clicknick/ladder/AGENTS.md`. |
 | `src/clicknick/widgets/` | `src/clicknick/SIMULATION.md` for `console_input.py` (the Console). `src/clicknick/CONNECTION.md` for `nickname_combobox.py` (the autocomplete popup). `src/clicknick/ladder/AGENTS.md` for `rung_canvas.py` (the rung drawing). Only this file for the others. |
-| `src/clicknick/detection/` | `src/clicknick/CONNECTION.md` for `window_detector.py` (the list of CLICK windows) and `dataview_windows.py` (CLICK's Data View windows). `src/clicknick/views/AGENTS.md` for `ladder_grid.py` (the strip of Review Changes on CLICK's ladder grid). Only this file for the others. |
+| `src/clicknick/detection/` | `src/clicknick/CONNECTION.md` for `window_detector.py` (the list of CLICK windows) and `dataview_windows.py` (CLICK's Data View windows). `src/clicknick/REVIEW_CHANGES.md` for `ladder_grid.py` (the strip of Review Changes on CLICK's ladder grid). Only this file for the others. |
 | `src/clicknick/resources/` | Only this file. |
 | `tests/` | `tests/AGENTS.md`, and the file for the code that the test covers. |

@@ -40,7 +40,8 @@ check `/plugins` before dispatching builders.
 - Run `make lint UV_NO_SYNC=1` and `timeout 900 make test UV_NO_SYNC=1`, never a bare `make`, which runs
   `make install`. The hook wraps `make` in a 600 s timeout unless a leading `timeout N` says otherwise, and the
   suite can pass 600 s under load. With no queue, nothing but this rule refuses a bare `make`.
-- Use `make` commands for the suite, not a bare `uv run pytest`. Targeted pytest is fine. Do not
+- Use `make` commands for the whole suite, not a bare `uv run pytest`. Targeted pytest is fine through the
+  bounded runner: `R --timeout 300 -- uv run --no-sync pytest <files>`. Do not
   put `cd` before commands in the main checkout. Do not inline multi-line content in shell
   commands (heredocs, `python -c`). Write a file with Write, then run it.
 - Write files with LF line endings. `.gitattributes` says `eol=lf`, but some working-tree files
@@ -61,15 +62,16 @@ lock with the docs group, which replaces any sibling installed there.
   - every edit goes through `edit_session()` and commits all or nothing;
   - views are passive observers that refresh the changed keys;
   - `services/` and `data/` never import tkinter (`tests/test_store_boundaries.py`);
-  - one home per fact (`ClickNickApp._data`, `_click`);
+  - one home per fact (`ClickNickApp._data`, `_session`);
   - no compatibility shims.
 - Ground truth is what CLICK Programming Software (v2.60-v4.00) writes, reads and shows: its
   SC_.mdb, Scr*.tmp saves, .cdv files, the clipboard. Never edit a recorded expectation to fit
   the code.
 - Agents never touch Sam's real CLICK. Do not send keystrokes or clicks into a CLICK window. Do
   not read or write a live project's temp folder or SC_.mdb. Do not launch ClickNick against it.
-  Tests and probes use fixtures, temp copies and fakes. Record questions that only CLICK
-  can answer on the affected issue.
+  Tests and probes use fixtures, temp copies and fakes.
+- A question that only CLICK can answer goes to ClickNick's runner first (`devtools/click_runner.py`, see
+  `development.md`). The runner starts a CLICK of its own. Record what it cannot answer on the affected issue.
 - A bug fix comes with a regression test that fails on the base and passes on the branch, at the
   lowest layer that shows it (service or store over a Tk view).
 - CHANGELOG (Unreleased) moves with what a user sees, in every pull request. Docs (`docs/`,
