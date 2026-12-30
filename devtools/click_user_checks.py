@@ -302,15 +302,30 @@ class Stage:
         else:
             self.callback_errors.append("".join(traceback.format_exception(kind, error, trace)))
 
+    def _dialog(self) -> tk.Misc | None:
+        """Return the ClickNick dialog that holds the grab, or None.
+
+        Tk lists the grabs of every Tk app in the process, and ``nametowidget`` does not know the
+        list of an open combobox.
+        """
+        root = self.app.root
+        for name in root.tk.splitlist(root.tk.call("grab", "current")):
+            try:
+                window = root.nametowidget(name)
+            except KeyError:
+                continue
+            if window.grab_status() is not None:
+                return window.winfo_toplevel()
+        return None
+
     def look(self) -> None:
         """Fail the check if ClickNick showed a box that no step expects, or a callback raised."""
         if self.interrupted:
             raise KeyboardInterrupt
         if self.boxes.unexpected:
             raise CheckFailed(self.boxes.unexpected[0])
-        dialog = str(self.app.root.tk.call("grab", "current"))
-        if dialog and "popdown" not in dialog:
-            window = self.app.root.nametowidget(dialog).winfo_toplevel()
+        window = self._dialog()
+        if window is not None:
             text = f"ClickNick opened a dialog that no step expects: {window.title()!r}: "
             text += " | ".join(_texts(window))
             self.boxes.unexpected.append(text)

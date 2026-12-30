@@ -600,6 +600,47 @@ def test_an_unexpected_question_fails_its_check_and_the_next_check_runs(bench, c
     assert lines[-1] == "Status: fail"
 
 
+def _grabbed_dialog(root, title: str) -> tk.Toplevel:
+    dialog = tk.Toplevel(root)
+    dialog.title(title)
+    tk.Label(dialog, text="Pick a folder").pack()
+    dialog.grab_set()
+    return dialog
+
+
+def test_a_dialog_of_clicknick_fails_its_check_and_is_closed(bench):
+    dialogs = []
+
+    def opens(stage: cu.Stage) -> str:
+        """ClickNick opens a dialog of its own."""
+        app = stage.open_clicknick()
+        app.root.after(1, lambda: dialogs.append(_grabbed_dialog(app.root, "Workspace setup")))
+        stage.let_run(5)
+        return "not reached"
+
+    assert bench.main(checks=[cu.CheckSpec("opens", opens)]) == cs.EXIT_FAIL
+    text = "ClickNick opened a dialog that no step expects: 'Workspace setup': Pick a folder"
+    assert bench.result("opens")["text"] == text
+    assert len(dialogs) == 1
+
+
+def test_a_dialog_of_another_tk_app_does_not_fail_a_check(bench, tk_root):
+    """Tk names it too, because it lists the grabs of every Tk app in the process."""
+    other = _grabbed_dialog(tk_root, "Not ClickNick's")
+
+    def opens(stage: cu.Stage) -> str:
+        """Open ClickNick."""
+        app = stage.open_clicknick()
+        assert app.root.tk.call("grab", "current")
+        stage.let_run(0.1)
+        return "opened"
+
+    try:
+        assert bench.main(checks=[cu.CheckSpec("opens", opens)]) == cs.EXIT_PASS
+    finally:
+        other.destroy()
+
+
 def test_clicknick_keeps_its_files_under_out(bench):
     from clicknick.services import workspace_mirror
 
