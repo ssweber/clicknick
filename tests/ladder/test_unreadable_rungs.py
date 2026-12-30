@@ -1121,7 +1121,7 @@ def test_a_bin_load_passes_on_a_comment_that_laddercodec_cannot_read(monkeypatch
 
 def test_a_load_goes_on_when_the_addresses_of_a_cell_cannot_be_read() -> None:
     """laddercodec then lists the other addresses, and warns about the cell."""
-    # The field count after the class name says 0xFF01, and the cell holds one field
+    # The part count after the class name says 0xFF01, so the read runs past the end of the cell
     blob = "Foo\0".encode("utf-16-le") + bytes.fromhex("2027000001ff050000006560ffffffff43003100")
     unread = RawInstruction("Foo", blob + bytes(42), rows=1, sub=1)
     rung = Rung([[Contact("X001"), *["-"] * 30]], [unread], None)
