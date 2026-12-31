@@ -20,7 +20,7 @@ ClickNick pins the libraries it uses, so its own version number is the only one 
 
 ## v0.33.1 (2026-12-30)
 
-**Check this:** Pasted rungs with a version below 0.33.1? Check drums with a jump step, text copied into TXT, and Receive. CLICK may have dropped an address. Upgrading doesn't fix rungs that you already pasted. If you skipped some versions, see [Check your work](#check-your-work).
+**Check this:** Pasted rungs with a version below 0.33.1? Check drums with a jump step, text copied into TXT, and Receive. CLICK may have dropped an address. Upgrading doesn't fix rungs that you already pasted. If you used earlier versions, see [Check your work](#check-your-work).
 
 **What's different:**
 
@@ -30,15 +30,20 @@ ClickNick pins the libraries it uses, so its own version number is the only one 
 
 ## Check your work
 
-Upgrading doesn't fix what is already in your CLICK project. Find the **oldest** version of ClickNick that you used on the project, and check every row with a higher number. `src/plc` is the ladder source in your ClickNick workspace. An AI assistant may have edited it or pasted from it for you.
+Upgrading doesn't fix what is already in your CLICK project.
+
+1. Save the project in CLICK and connect ClickNick to it. If a **Paste Again** message opens, do what it says. It finds some faults that you can't see in CLICK.
+2. Find the **oldest** version of ClickNick that you used on the project, and check every row with a higher number.
+
+`src/plc` is the ladder source in your ClickNick workspace. An AI assistant may have edited it or pasted from it for you.
 
 | Used a version below | If you | Check in CLICK |
 |---|---|---|
 | **0.33.1** | pasted rungs | Drums with a jump step, text copied into TXT, and Receive. An address may be missing. |
 | **0.32.0** | synced tags from `src/plc` that have a default | Addresses with both an Initial Value and Retentive on. CLICK ignores that initial value. |
 | **0.29.0** | pasted rungs from `src/plc` | Send and Receive that start at an XD or YD on the other device. XD1 became XD2, and XD2 became XD4. XD0 and YD0 are right. |
-| **0.28.0** | pasted rungs from `src/plc` | Math formulas. The order of the operations may be wrong. |
-| **0.27.0** | pasted rungs with comments | Characters such as `é`, `°` or `→` in the comments. They became plain ones, such as `e`, `?` or `->`. |
-| **0.26.0** | pasted rungs from `src/plc` | Copies and Fills into DH or YD of a constant such as 14 or 30, whose hex form has an E. Text with a double quote in it. Copies between TXT and a number register. Sums, averages, minimums and maximums over addresses that skip, such as X001 and X003. |
-| **0.24.0** | pasted rungs | Math with a constant: on DH registers, a 10 may run as 10h, which is 16, and a number above 32767 may be cut short. In rungs that ClickNick had read from CLICK: missing branches, and Send and Receive that changed to CPU Port 2 or to slave ID 1. |
-| **0.24.0** | edited addresses or Data Views | Address comments with missing text, or with block tags such as `<Pumps>` that don't belong there. Data View rows that lost their address. |
+| **0.28.0** | pasted rungs from `src/plc` | Math formulas. The order of the operations may be wrong. On DH registers, a 10 may run as 10h, which is 16. |
+| **0.27.0** | pasted rungs with comments | Comments with characters such as `é`, `°` or `→`. They may have become `e`, `?` or `->`, or text may be missing. |
+| **0.26.0** | pasted rungs from `src/plc` | Copies and Fills into DH or YD of a constant such as 14 or 30, whose hex form has an E. Text with a double quote in it. Copies between TXT and a number register. Math over a range, such as a sum or an average, that should skip an address: X001 and X003 became X001 to X003, so X002 counts too. |
+| **0.24.0** | pasted rungs that ClickNick had read from CLICK | Missing branches. Send and Receive that changed to CPU Port 2 or to slave ID 1. |
+| **0.24.0** | edited or synced addresses, or saved Data Views | Address comments with missing text, or with block tags such as `<Pumps>` that don't belong there. Data View rows that lost their address. |
