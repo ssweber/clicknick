@@ -80,7 +80,8 @@ The version comes from the git tag, so there is no version number to edit.
    hand, because the tests can't drive CLICK.
 4. Run `make docs-check`.
 5. In `CHANGELOG.md`, condense `Unreleased` as its style comment says and move it under
-   `## vX.Y.Z - YYYY-MM-DD`.
+   `## vX.Y.Z (YYYY-MM-DD)`. If a fix can't repair what users already made, check that "Check
+   your work" has a row for it.
 6. Run `make trust-report`. If a check is red here, the release fails later.
 7. Open a pull request into `main`. When CI passes, squash-merge it.
 8. Publish a GitHub release tagged `vX.Y.Z`. `.github/workflows/publish.yml` then builds on
